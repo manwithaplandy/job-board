@@ -879,12 +879,14 @@ export const KIT_JS: string = `(function () {
   var parentOf = getterOf(Node.prototype, "parentNode");
   var nextSiblingOf = getterOf(Node.prototype, "nextSibling");
   /* The chart element is the kit's while a chart is drawn in it (host.chart empties it), so
-     its height is the chart's: drawChart sets height auto, min-height 0 and max-height none
-     on it, at important priority, so no height the view's own CSS gives that element (a
+     its height is the chart's: drawChart sets height auto, min-height auto and max-height
+     none on it, at important priority, so no height the view's own CSS gives that element (a
      min-height left from a skeleton, a fixed height) can leave a blank gap under the chart
-     or cut it off. The width and the element's place in the layout stay the view's. */
+     or cut it off. min-height auto, not 0: in a flex or grid layout it keeps the item from
+     being squeezed below the chart; elsewhere it is 0. The width and the element's place in
+     the layout stay the view's. */
   var styleOfHtml = typeof HTMLElement === "function" ? getterOf(HTMLElement.prototype, "style") : null;
-  var CHART_EL_SIZE = [["height", "auto"], ["min-height", "0"], ["max-height", "none"]];
+  var CHART_EL_SIZE = [["height", "auto"], ["min-height", "auto"], ["max-height", "none"]];
   function fitChartElement(el) {
     if (!styleOfHtml || !setStyleProperty) return;
     var style;

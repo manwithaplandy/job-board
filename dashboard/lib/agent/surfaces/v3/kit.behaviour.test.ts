@@ -1671,11 +1671,11 @@ describe("host.chart: drawn at the width it is given", () => {
       const check = () => {
         expect(el.style.getPropertyValue("height"), viz).toBe("auto");
         expect(el.style.getPropertyPriority("height"), viz).toBe("important");
-        expect(el.style.getPropertyValue("min-height"), viz).toBe("0px");
+        expect(el.style.getPropertyValue("min-height"), viz).toBe("auto");
         expect(el.style.getPropertyPriority("min-height"), viz).toBe("important");
         expect(el.style.getPropertyValue("max-height"), viz).toBe("none");
         expect(el.style.getPropertyPriority("max-height"), viz).toBe("important");
-        expect(getComputedStyle(el).minHeight, viz).toBe("0px");
+        expect(getComputedStyle(el).minHeight, viz).toBe("auto");
       };
       check();
       // A view that sets the height again between draws is overruled on the next one.

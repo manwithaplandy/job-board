@@ -878,6 +878,21 @@ export const KIT_JS: string = `(function () {
   var setStyleProperty = typeof CSSStyleDeclaration === "function" ? uncurry(CSSStyleDeclaration.prototype.setProperty) : null;
   var parentOf = getterOf(Node.prototype, "parentNode");
   var nextSiblingOf = getterOf(Node.prototype, "nextSibling");
+  /* The chart element is the kit's while a chart is drawn in it (host.chart empties it), so
+     its height is the chart's: drawChart sets height auto, min-height 0 and max-height none
+     on it, at important priority, so no height the view's own CSS gives that element (a
+     min-height left from a skeleton, a fixed height) can leave a blank gap under the chart
+     or cut it off. The width and the element's place in the layout stay the view's. */
+  var styleOfHtml = typeof HTMLElement === "function" ? getterOf(HTMLElement.prototype, "style") : null;
+  var CHART_EL_SIZE = [["height", "auto"], ["min-height", "0"], ["max-height", "none"]];
+  function fitChartElement(el) {
+    if (!styleOfHtml || !setStyleProperty) return;
+    var style;
+    try { style = styleOfHtml(el); } catch (err) { return; /* not an HTML element: left as it is */ }
+    for (var i = 0; i < CHART_EL_SIZE.length; i++) {
+      try { setStyleProperty(style, CHART_EL_SIZE[i][0], CHART_EL_SIZE[i][1], "important"); } catch (err) { /* left as the view set it */ }
+    }
+  }
   var chartsOn = typeof WeakMap === "function" ? new WeakMap() : null;
   var chartOnGet = chartsOn ? uncurry(WeakMap.prototype.get) : null;
   var chartOnSet = chartsOn ? uncurry(WeakMap.prototype.set) : null;
@@ -1508,6 +1523,7 @@ export const KIT_JS: string = `(function () {
     var fmt = formatterOf(spec.format);
     var onSelect = typeof spec.onSelect === "function" ? spec.onSelect : null;
     clearNode(el);
+    fitChartElement(el);
     var probe = chartProbe(el, null);
     var g = { W: chartWidthFor(probe.width), measure: probe.measure };
     var out;

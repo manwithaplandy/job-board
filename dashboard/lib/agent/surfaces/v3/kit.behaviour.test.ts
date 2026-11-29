@@ -1662,6 +1662,31 @@ describe("host.chart: drawn at the width it is given", () => {
     return rows;
   }
 
+  // PR #80: the chart element sizes to the chart whatever the view's CSS gives it, so a
+  // min-height the model left on it (seen live: .chartbox{min-height:260px}) leaves no gap.
+  test.each(KINDS)("%s: the chart element's height is the chart's, whatever the view's CSS says", (viz, rest) => {
+    document.head.innerHTML = `<style>#chart { height: 400px; min-height: 260px; max-height: 40px; }</style>`;
+    try {
+      const { el, handle } = drawAt(736, { viz, title: "Stages", ...rest });
+      const check = () => {
+        expect(el.style.getPropertyValue("height"), viz).toBe("auto");
+        expect(el.style.getPropertyPriority("height"), viz).toBe("important");
+        expect(el.style.getPropertyValue("min-height"), viz).toBe("0px");
+        expect(el.style.getPropertyPriority("min-height"), viz).toBe("important");
+        expect(el.style.getPropertyValue("max-height"), viz).toBe("none");
+        expect(el.style.getPropertyPriority("max-height"), viz).toBe("important");
+        expect(getComputedStyle(el).minHeight, viz).toBe("0px");
+      };
+      check();
+      // A view that sets the height again between draws is overruled on the next one.
+      el.style.setProperty("min-height", "300px", "important");
+      handle.update({ viz, title: "Stages", ...rest });
+      check();
+    } finally {
+      document.head.innerHTML = "";
+    }
+  });
+
   test.each(KINDS.flatMap(([viz, rest]) => [160, 200, ...WIDTHS].map((width) => [viz, width, rest] as const)))(
     "%s at %ipx: the viewBox is the element's width, so nothing is scaled, and its height does not depend on the width",
     (viz, width, rest) => {

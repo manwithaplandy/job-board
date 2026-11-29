@@ -134,8 +134,9 @@ export function variantGrammar(variant: Variant): string[] {
         "the shown tab's index) with <jb-tab> children (label), and <jb-button>. Helpers: host.el(tag, attrs, children) " +
         "builds an element (attrs: class, text, role, title, colspan, rowspan, hidden, aria-* and data-*; string " +
         "children become text). host.chart(element, { viz, title, points: [{ label, value, tone }], series: [{ name, " +
-        "tone, points }], xy: [{ x, y, label, tone }], format, xLabel, yLabel, onSelect }) draws an SVG chart and " +
-        "returns { update(spec), destroy() }: viz is bar, hbar, stacked, line, area, sparkline, scatter or donut; " +
+        "tone, points }], xy: [{ x, y, label, tone }], format, xLabel, yLabel, onSelect }) draws an SVG chart at its " +
+        "element's width and its own height (so give that element no height or min-height) and returns " +
+        "{ update(spec), destroy() }: viz is bar, hbar, stacked, line, area, sparkline, scatter or donut; " +
         "tone is stage, good, bad, amber, violet or muted; at most 8 series and 200 points. onSelect({ label, value, " +
         "series, index }) makes every mark a button with its own tab stop, so use onSelect only on a small chart (a " +
         "handful of marks); for a large set use a table or list with a filter. host.table(element, { caption, " +

@@ -106,6 +106,8 @@ describe("sandbox harness fixtures", () => {
     const html = sandboxCase("kit-chart-resize").frames[0].html;
     expect(html).toMatch(/host\.chart\(document\.getElementById\("stages"\)/);
     expect(html).toContain('viz: "bar"');
+    // PR #80: the view's CSS gives the chart element a min-height, as a model's view did live.
+    expect(html).toContain("#stages { min-height: 260px; }");
     for (const label of ["Preparing", "Ready", "Applied", "Interviewing", "Offer", "Closed"]) expect(html, label).toContain(`label: "${label}"`);
     expect(html).toContain('P("done")');
     expect(html, "no action, no ask").not.toMatch(/host\.action\(|host\.ask\(|action=/);

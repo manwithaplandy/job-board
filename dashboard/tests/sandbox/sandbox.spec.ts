@@ -1386,6 +1386,22 @@ async function expectFrameFits(run: CaseRun, at: string): Promise<void> {
     .toBeLessThanOrEqual(1);
 }
 
+/** PR #80: the chart element is as tall as the chart, though the view's CSS gives it a
+ *  min-height of 260px, so no blank gap is left under the chart. */
+async function expectChartFitsElement(run: CaseRun, at: string): Promise<void> {
+  const handle = await run.page.locator("[data-sandbox-surface] iframe").first().elementHandle({ timeout: 2_000 });
+  const frame = handle ? await handle.contentFrame() : null;
+  expect(frame, `${run.at}: the chart view has a document at ${at}`).not.toBeNull();
+  const got = await frame!.evaluate(() => {
+    const el = document.getElementById("stages");
+    const svg = el?.querySelector("svg.jb-chart:not(.jb-chart-probe)");
+    if (!el || !svg) return null;
+    return { element: el.getBoundingClientRect().height, chart: svg.getBoundingClientRect().height };
+  });
+  expect(got, `${run.at}: the chart is drawn at ${at}`).not.toBeNull();
+  expect(got!.element - got!.chart, `${run.at}: the chart element leaves no gap under the chart at ${at}: ${JSON.stringify(got)}`).toBeLessThanOrEqual(8);
+}
+
 async function readChart(run: CaseRun, at: string): Promise<ChartReading> {
   const handle = await run.page.locator("[data-sandbox-surface] iframe").first().elementHandle({ timeout: 2_000 });
   const frame = handle ? await handle.contentFrame() : null;
@@ -1458,6 +1474,7 @@ test.describe("kit chart resize (polish fix 1)", () => {
         await expectChartFrameLive(run, at);
         expectChartText(run, got, at);
         await expectFrameFits(run, at);
+        await expectChartFitsElement(run, at);
       }
       // Expanded, the frame takes the whole 1440px viewport; closed, it goes back.
       await page.setViewportSize({ width: 1440, height: CHART_PAGE_HEIGHT });

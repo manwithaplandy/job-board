@@ -955,8 +955,8 @@ host.onInit(function () {
   },
 
   "kit-chart-resize": {
-    title: "A view with a kit bar chart of the six stages, drawn again as the page is resized and the view expanded: the frame stays",
-    frames: [{ tag: "kit-chart-resize", html: doc("kit-chart-resize", `<style>#probe { display: none; }</style>
+    title: "A view with a kit bar chart of the six stages, drawn again as the page is resized and the view expanded: the frame stays, and the min-height the view's CSS gives the chart element leaves no gap",
+    frames: [{ tag: "kit-chart-resize", html: doc("kit-chart-resize", `<style>#probe { display: none; } #stages { min-height: 260px; }</style>
 <div class="jb-stack">
 <h2 class="jb-h2">Applications by stage</h2>
 <p>Where your applications stand this month, from the first draft to a closed role. Most are applied and waiting; seven are closed and one has an offer.</p>

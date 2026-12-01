@@ -46,7 +46,7 @@
 // JavaScript, get no nonce and no hash, so both policies refuse them; checkV3Static
 // rejects them too.
 import { z } from "zod";
-import { ActionIntentSchema, type ActionIntent } from "@/lib/agent/actions/intents";
+import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type {
   DocumentMeta, MemoDoc, MetricResult, MetricSpec, ReviewFacts, ShortlistRow, ApplicationRow, JobFacts,
@@ -64,6 +64,48 @@ export interface SurfacePayloadV3 {
   hostActions?: ActionIntent[];
 }
 
+const JOB_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*:[a-z0-9][a-z0-9_-]*:[A-Za-z0-9._-]+$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const hostJobId = z.string().regex(JOB_ID_PATTERN).max(300);
+
+// Pure-Zod mirror of the closed ActionIntent union for browser-safe schema validation
+// (avoids pulling server-only DB modules from lib/workspaces/* into the client bundle).
+const HostActionIntentSchema: z.ZodType<ActionIntent> = z.discriminatedUnion("name", [
+  z
+    .object({
+      name: z.literal("shortlist.set"),
+      jobId: hostJobId,
+      state: z.enum(["suggested", "shortlisted", "later", "skipped"]),
+      reasonCode: z.string().min(1).max(40).optional(),
+      reasonText: z.string().max(400).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("application.setStage"),
+      jobId: hostJobId,
+      stage: z.enum(["preparing", "ready", "applied", "interviewing", "offer", "closed"]),
+      closedReason: z.enum(["rejected", "withdrew", "ghosted", "accepted", "other"]).optional(),
+    })
+    .strict(),
+  z.object({ name: z.literal("application.prep"), jobId: hostJobId }).strict(),
+  z
+    .object({
+      name: z.literal("memo.resolve"),
+      proposalId: z.string().regex(UUID_PATTERN),
+      decision: z.enum(["approve", "decline"]),
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("open"),
+      target: z.enum(["posting", "shortlist", "applications", "looking-for", "documents", "analytics"]),
+      jobId: hostJobId.optional(),
+    })
+    .strict(),
+  z.object({ name: z.literal("compare"), jobIds: z.array(hostJobId).min(2).max(2) }).strict(),
+]) as unknown as z.ZodType<ActionIntent>;
+
 export const SurfacePayloadV3Schema: z.ZodType<SurfacePayloadV3> = z
   .object({
     variant: z.literal(3),
@@ -75,7 +117,7 @@ export const SurfacePayloadV3Schema: z.ZodType<SurfacePayloadV3> = z
     displayMode: z.enum(["inline", "canvas"]).optional(),
     // Characters here; the byte cap is checked by checkV3Static.
     html: z.string().min(1).max(V3_LIMITS.maxBytes),
-    hostActions: z.array(ActionIntentSchema).max(V3_LIMITS.maxHostActions).optional(),
+    hostActions: z.array(HostActionIntentSchema).max(V3_LIMITS.maxHostActions).optional(),
   })
   .strict();
 

@@ -4,13 +4,40 @@
 // `version` and continue to parse through SurfacePayloadV1Schema).
 import { z } from "zod";
 import { JOB_ID_RE } from "@/lib/jobIdValidator";
-import { IntakeQuestionsShape, V1_TITLE_MAX } from "@/lib/agent/surfaces/v1/blocks";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const QUESTION_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const V1_TITLE_MAX = 80;
 const jobId = z.string().regex(JOB_ID_RE).max(300);
 const text = (max: number) =>
   z.string().min(1).max(max).refine((s) => s.trim().length > 0, { message: "must not be blank" });
 const metricRef = z.number().int().min(0).max(49);
+
+const IntakeQuestion = z
+  .object({
+    id: z.string().regex(QUESTION_ID_RE),
+    label: text(120),
+    kind: z.enum(["choice", "multi", "text", "locations"]),
+    options: z
+      .array(text(60))
+      .min(2)
+      .max(10)
+      .refine((opts) => new Set(opts.map((o) => o.trim())).size === opts.length, { message: "options must be unique" })
+      .optional(),
+  })
+  .strict()
+  .refine((q) => (q.kind === "choice" || q.kind === "multi") === (q.options !== undefined), {
+    message: "choice and multi questions need options; text and locations take none",
+    path: ["options"],
+  });
+
+const IntakeQuestionsShape = {
+  questions: z
+    .array(IntakeQuestion)
+    .min(1)
+    .max(6)
+    .refine((qs) => new Set(qs.map((q) => q.id)).size === qs.length, { message: "question ids must be unique" }),
+};
 
 export const DISPLAY_MODES = ["inline", "canvas"] as const;
 export type DisplayMode = (typeof DISPLAY_MODES)[number];

@@ -8,7 +8,8 @@ import { metricValue } from "@/components/agent/blocks/metricLabels";
 import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
-import { STAGES } from "@/lib/workspaces/applications";
+
+const STAGES = ["preparing", "ready", "applied", "interviewing", "offer", "closed"] as const;
 
 type ApplicationStage = (typeof STAGES)[number];
 

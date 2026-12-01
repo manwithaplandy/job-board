@@ -111,6 +111,7 @@ export function StreamingSurfacePreview({
           <div className="rf-stream-skel rf-stream-skel--generic">
             <div className="rf-stream-skel__bar rf-stream-skel__bar--wide" />
             <div className="rf-stream-skel__bar rf-stream-skel__bar--mid" />
+            <div className="rf-stream-skel__bar rf-stream-skel__bar--short" />
           </div>
         )}
       </div>

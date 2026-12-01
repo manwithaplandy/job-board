@@ -76,8 +76,11 @@
 .rf-native-memo-bridge__text { margin: 0; flex: 1 1 16rem; color: var(--text-primary); font-size: var(--font-size-caption); }
 
 /* ApplicationWorkspace */
-.rf-native-prep__head { display: grid; gap: var(--space-3); }
-.rf-native-prep__toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.rf-native-prep__head { display: grid; gap: var(--space-3); min-width: 0; }
+.rf-native-prep__toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.rf-native-prep__tabs { max-width: 100%; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+.rf-native-prep__tabs .rf-segmented { width: max-content; }
+.rf-native-prep__tabs .rf-segmented__option { white-space: nowrap; }
 .rf-native-prep__panel { display: grid; gap: var(--space-3); min-width: 0; }
 .rf-native-prep__footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .rf-native-steer-row { display: flex; flex-wrap: wrap; gap: var(--space-1); }
@@ -103,7 +106,7 @@
 .rf-native-funnel__seg--ready { background: var(--chart-amber); }
 .rf-native-funnel__seg--applied { background: var(--chart-stage); }
 .rf-native-funnel__seg--interviewing { background: var(--chart-good); }
-.rf-native-funnel__seg--offer { background: var(--success); }
+.rf-native-funnel__seg--offer { background: var(--accent-solid); }
 .rf-native-funnel__seg--closed { background: var(--chart-muted); }
 .rf-native-funnel__list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
 .rf-native-funnel__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }

@@ -86,17 +86,19 @@ export function ApplicationWorkspaceSection({
       <div className="rf-native-prep__head">
         <JobHeadline job={job} review={review} />
         <div className="rf-native-prep__toolbar">
-          <SegmentedControl
-            label="Application workspace sections"
-            value={activeTab}
-            onChange={(v) => onStateChange({ activePrepTab: v as PrepTab })}
-            items={[
-              { value: "resume", label: "Tailored résumé" },
-              { value: "evidence", label: reqs.length > 0 ? `Evidence (${metCount}/${reqs.length})` : "Evidence" },
-              { value: "cover", label: "Cover letter" },
-              { value: "answers", label: "ATS answers" },
-            ]}
-          />
+          <div className="rf-native-prep__tabs">
+            <SegmentedControl
+              label="Application workspace sections"
+              value={activeTab}
+              onChange={(v) => onStateChange({ activePrepTab: v as PrepTab })}
+              items={[
+                { value: "resume", label: "Tailored résumé" },
+                { value: "evidence", label: reqs.length > 0 ? `Evidence (${metCount}/${reqs.length})` : "Evidence" },
+                { value: "cover", label: "Cover letter" },
+                { value: "answers", label: "ATS answers" },
+              ]}
+            />
+          </div>
           <div className="rf-native-actions">
             {!fields.resume && (
               <Button size="sm" onClick={() => onIntent({ name: "application.prepare", jobId: section.jobId })}>

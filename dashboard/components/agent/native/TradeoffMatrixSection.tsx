@@ -183,7 +183,10 @@ export function TradeoffMatrixSection({
                       <p className="rf-native-job-row__meta">
                         <span>{row.job.company}</span>
                         {row.job.location && <span>{row.job.location}</span>}
-                        {review?.workArrangement && <span>{review.workArrangement}</span>}
+                        {review?.workArrangement &&
+                          review.workArrangement.trim().toLowerCase() !== (row.job.location ?? "").trim().toLowerCase() && (
+                            <span>{review.workArrangement}</span>
+                          )}
                         <span>{ageLabel(row.job.ageDays)}</span>
                         {row.totalReqs > 0 && <span>{`${row.metCount}/${row.totalReqs} requirements`}</span>}
                       </p>

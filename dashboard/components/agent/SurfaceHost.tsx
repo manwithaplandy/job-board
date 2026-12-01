@@ -3,8 +3,10 @@
 import { Component, useCallback, type ReactNode } from "react";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
+import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { BlockList } from "./blocks/BlockList";
+import { NativeSurfaceRenderer } from "./native/NativeSurfaceRenderer";
 import { TreeRenderer } from "./tree/TreeRenderer";
 import { SandboxFrame, type SandboxSurface } from "./sandbox/SandboxFrame";
 
@@ -130,6 +132,9 @@ export function SurfaceHost({
   onIntent,
   onPrepSettled,
   onFallback,
+  onSteer,
+  liftedState,
+  onLiftedStateChange,
   initialRequest,
 }: {
   surface: HostSurface;
@@ -137,6 +142,11 @@ export function SurfaceHost({
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   /** A frame fell back (the server stored the failure): show this surface as blocks from now on. */
   onFallback?: (surfaceId: string) => void;
+  /** Quick steering or contextual memo prompt from a Reactive Native surface. */
+  onSteer?: (text: string) => void;
+  /** Lifted reactive state so Split Canvas and inline stay synced. */
+  liftedState?: ReactiveSurfaceState;
+  onLiftedStateChange?: (next: ReactiveSurfaceState) => void;
   /** Fixture seam (PR 6): a sandbox view's pending ask at mount (SandboxFrame's initialRequest). */
   initialRequest?: { kind: "ask"; text: string };
 }) {
@@ -148,7 +158,18 @@ export function SurfaceHost({
   return (
     <div className="rf-agent-surface" data-surface-id={id} data-surface-view={view.kind}>
       <SurfaceBoundary key={id}>
-        {view.kind === "tree" ? (
+        {view.kind === "reactive" ? (
+          <NativeSurfaceRenderer
+            payload={view.reactive}
+            gathered={surface.gathered}
+            rows={surface.rows}
+            surfaceKey={id}
+            onIntent={intent}
+            onSteer={onSteer}
+            liftedState={liftedState}
+            onLiftedStateChange={onLiftedStateChange}
+          />
+        ) : view.kind === "tree" ? (
           <TreeRenderer payload={view.tree} gathered={surface.gathered} onIntent={intent} />
         ) : view.kind === "sandbox" ? (
           <SandboxFrame

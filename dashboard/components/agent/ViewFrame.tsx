@@ -67,7 +67,13 @@ function prefersReducedMotion(): boolean {
 /** The heading of a view: its payload's title when it has one, else "View". */
 export function viewTitle(surface: HostSurface): string {
   const title =
-    surface.view.kind === "tree" ? surface.view.tree.title : surface.view.kind === "sandbox" ? surface.view.document.title : surface.payload.title;
+    surface.view.kind === "reactive"
+      ? surface.view.reactive.title
+      : surface.view.kind === "tree"
+        ? surface.view.tree.title
+        : surface.view.kind === "sandbox"
+          ? surface.view.document.title
+          : surface.payload.title;
   return typeof title === "string" && title.trim() !== "" ? title : "View";
 }
 

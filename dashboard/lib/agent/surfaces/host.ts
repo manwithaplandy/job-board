@@ -30,6 +30,7 @@ import { parseGathered } from "@/lib/agent/gatheredSchema";
 import { getSurface, listThreadSurfaces, type StoredSurface, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
 import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
+import { ReactiveSurfacePayloadSchema, type ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import { validateSurfaceV2, type SurfacePayloadV2 } from "@/lib/agent/surfaces/v2/tree";
 import { SurfacePayloadV3Schema, type SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { canMountSandbox } from "@/lib/agent/surfaces/v3/mount";
@@ -43,6 +44,7 @@ import type { MemoProposal } from "@/lib/workspaces/types";
  */
 export type SurfaceView =
   | { kind: "blocks" }
+  | { kind: "reactive"; reactive: ReactiveSurfacePayload }
   | { kind: "tree"; tree: SurfacePayloadV2 }
   | { kind: "sandbox"; document: SurfacePayloadV3 };
 
@@ -89,8 +91,8 @@ export interface HostChain {
   rerenders?: HostSurface[];
 }
 
-/** The ids the payload's blocks name, for the row reads. */
-function payloadKeys(payload: SurfacePayloadV1): { jobIds: string[]; memo: boolean; clock: boolean } {
+/** The ids the payload's blocks or reactive sections name, for the row reads. */
+function payloadKeys(payload: SurfacePayloadV1, reactive?: ReactiveSurfacePayload): { jobIds: string[]; memo: boolean; clock: boolean } {
   const jobIds = new Set<string>();
   let memo = false;
   let clock = false;
@@ -99,6 +101,13 @@ function payloadKeys(payload: SurfacePayloadV1): { jobIds: string[]; memo: boole
       jobIds.add(block.jobId);
     } else if (block.type === "MemoDiff") memo = true;
     else if (block.type === "StaleList") clock = true;
+  }
+  if (reactive) {
+    for (const section of reactive.sections) {
+      if (section.type === "ApplicationWorkspace") jobIds.add(section.jobId);
+      else if (section.type === "MemoProposal") memo = true;
+      else if (section.type === "FunnelDiagnostic") clock = true;
+    }
   }
   return { jobIds: [...jobIds], memo, clock };
 }
@@ -124,6 +133,8 @@ export function parseStoredSurface(s: StoredSurface, options: HostOptions = { va
   const gathered = parseGathered(s.gathered);
   if (!gathered) return { view: { kind: "blocks" }, payload: fallbackSurface(emptyGathered()), gathered: emptyGathered(), degraded: true };
   if (s.variant === 1) {
+    const reactive = parseOrNull(ReactiveSurfacePayloadSchema, s.payload);
+    if (reactive) return { view: { kind: "reactive", reactive }, payload: blocksFallback(s, gathered), gathered, degraded: false };
     const payload = parseOrNull(SurfacePayloadV1Schema, s.payload);
     if (payload) return { view: { kind: "blocks" }, payload, gathered, degraded: false };
     return { view: { kind: "blocks" }, payload: blocksFallback(s, gathered), gathered, degraded: true };
@@ -202,9 +213,9 @@ export async function loadPackageRows(
   return { packages, questions };
 }
 
-/** The rows a parsed payload's blocks bind to. A failed read leaves that field out (the block shows its fixed line). */
-export async function loadBlockRows(userId: string, payload: SurfacePayloadV1): Promise<BlockRows> {
-  const keys = payloadKeys(payload);
+/** The rows a parsed payload's blocks or reactive sections bind to. A failed read leaves that field out (the block shows its fixed line). */
+export async function loadBlockRows(userId: string, payload: SurfacePayloadV1, reactive?: ReactiveSurfacePayload): Promise<BlockRows> {
+  const keys = payloadKeys(payload, reactive);
   const rows: BlockRows = {};
   const reads: Promise<void>[] = [];
   if (keys.jobIds.length > 0) {
@@ -250,7 +261,7 @@ async function toHostSurface(userId: string, s: StoredSurface, options: HostOpti
     outcome: s.outcome,
     ...parsed,
     // The rows of the variant 1 payload: BlockList's, for blocks and for a browser fallback.
-    rows: await loadBlockRows(userId, parsed.payload),
+    rows: await loadBlockRows(userId, parsed.payload, parsed.view.kind === "reactive" ? parsed.view.reactive : undefined),
   };
 }
 

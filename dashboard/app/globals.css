@@ -5,6 +5,7 @@
 @import "../components/agent/agent.css";
 @import "../components/workspaces/workspaces.css";
 @import "../components/agent/blocks/blocks.css";
+@import "../components/agent/native/native.css";
 @import "../components/agent/tree/tree.css";
 @import "../components/agent/sandbox/sandbox.css";
 

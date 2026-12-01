@@ -42,6 +42,11 @@ const LABELS: Record<string, ToolLabels> = {
     failed: "Could not check your shortlist",
   },
   present: { done: "Built a view", doing: "Building a view", failed: "Could not build a view" },
+  present_visual: {
+    done: "Built an interactive visual",
+    doing: "Building an interactive visual",
+    failed: "Could not build an interactive visual",
+  },
   propose_memo_change: {
     done: "Suggested a change to what you're looking for",
     doing: "Suggesting a change to what you're looking for",

@@ -52,7 +52,8 @@ import type { RepairAttempt, ToolCtx } from "@/lib/agent/tools";
 import { withUserSql } from "@/lib/db";
 import { parseOrNull } from "@/lib/zodParse";
 import { saveSurface, setSurfaceFailure, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
-import { SurfacePayloadV1Schema, V1_TITLE_MAX, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
+import { V1_TITLE_MAX, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
+import { ReactiveSurfacePayloadSchema } from "@/lib/agent/surfaces/native/schema";
 import { SurfacePayloadV2Schema } from "@/lib/agent/surfaces/v2/tree";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { validateSurface, type SurfacePayload } from "@/lib/agent/surfaces/v1/validate";
@@ -115,11 +116,11 @@ export function presentToolOutput(result: PresentResult): PresentToolOutput {
   };
 }
 
-/** The payload schema of one variant (plan Task 2.8): the grammar the model is shown. */
+/** The payload schema of one variant (spec 09 S3.1: variant 1 uses Reactive Native v2). */
 export function presentSchemaFor(variant: Variant): z.ZodType {
   if (variant === 2) return SurfacePayloadV2Schema;
   if (variant === 3) return SurfacePayloadV3Schema;
-  return SurfacePayloadV1Schema;
+  return ReactiveSurfacePayloadSchema;
 }
 
 /**
@@ -177,16 +178,18 @@ export function presentJsonSchema(variant: Variant = 1): JSONSchema7 {
 /** The first sentences of the tool description per variant. Exported for its test. */
 export const PRESENT_GRAMMAR: Record<Variant, string> = {
   1:
-    "Show the user a surface: an ordered list of 1 to 8 blocks from the fixed catalog. Blocks name jobs, metrics " +
-    "and proposals by the ids your tools returned this turn; the app fills in the data.",
+    "Show the user a Reactive Native surface: { variant: 1, version: 2, title?, displayMode?, state?, sections } " +
+    "with 1 to 6 interactive domain sections (TradeoffMatrix, ApplicationWorkspace, FunnelDiagnostic, JobSpotlight, " +
+    "MemoProposal, IntakeForm, ProfileSummary, Callout). Sections bind to jobIds, metricRefs and proposalIds your " +
+    "tools returned this turn; the app fills in grounded DB values and runs client-side sliders/filters at 60fps.",
   2:
     "Show the user a surface: a tree of layout, content, input and bound nodes styled only by token enums. Bound " +
     "nodes name jobs your tools returned this turn and binds point into the data read this turn; the app fills in " +
     "the values.",
   3:
-    "Show the user a surface: one self-contained HTML document written against the injected kit, shown in a " +
-    "sandboxed frame with no network. The data read this turn reaches it through host.onInit. Prefer an interactive " +
-    "view over a list of rows.",
+    "Show the user a bespoke interactive visual: one self-contained HTML document written against the injected " +
+    "utility CSS, ui.mount/ui.h/ui.icon helpers, and host.chart, shown in a sandboxed frame with no network. Put " +
+    "mutations in hostActions so they render as 1-click host buttons.",
 };
 
 /**

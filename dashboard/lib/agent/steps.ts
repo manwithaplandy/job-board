@@ -45,15 +45,15 @@ function isStep(part: ToolPart): boolean {
 /** The group a finished or running (not failed, not declined) step joins, or null when it is not counted. */
 function groupOf(part: ToolPart): { key: string; label: string } | null {
   const name = getToolName(part);
-  if (name !== "present") return { key: name, label: toolActivityLabel(name) };
-  let label = BUILT;
+  if (name !== "present" && name !== "present_visual") return { key: name, label: toolActivityLabel(name) };
+  let label = name === "present_visual" ? toolActivityLabel("present_visual") : BUILT;
   if (part.state === "output-available") {
     const outcome = presentOutcomeSchema.safeParse(part.output).data?.outcome;
     if (outcome === "limit") return null;
     if (outcome === "invalid") label = REWORKED;
     else if (outcome === "fallback") label = SIMPLER;
   }
-  return { key: `present:${label}`, label };
+  return { key: `${name}:${label}`, label };
 }
 
 function lowerFirst(s: string): string {

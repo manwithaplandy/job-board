@@ -9,6 +9,7 @@ import { workspaceReadTools } from "@/lib/agent/tools/workspaceRead";
 import { writeTools } from "@/lib/agent/tools/write";
 import { approvalTools } from "@/lib/agent/tools/approval";
 import { presentTool } from "@/lib/agent/tools/present";
+import { presentVisualTool } from "@/lib/agent/tools/presentVisual";
 import { askUserTool } from "@/lib/agent/tools/askUser";
 
 export interface ToolCtx {
@@ -17,6 +18,8 @@ export interface ToolCtx {
   threadId: string | null;
   runId: string;
   variant: Variant;
+  /** Spec 09 S3.1: when true, attended turns also expose `present_visual` (sandboxed visualizer). */
+  variant3Enabled?: boolean;
   unattended: boolean;
   gathered: GatheredData;
   /** The turn's variant 2 or 3 repair state: one object per turn (lib/agent/tools/present.ts). */
@@ -85,5 +88,9 @@ function interactiveTools(ctx: ToolCtx): Partial<ReturnType<typeof attendedInter
 }
 
 function attendedInteractiveTools(ctx: ToolCtx) {
-  return { present: presentTool(ctx), ask_user: askUserTool(ctx) };
+  return {
+    present: presentTool(ctx),
+    ...(ctx.variant3Enabled ? { present_visual: presentVisualTool(ctx) } : {}),
+    ask_user: askUserTool(ctx),
+  };
 }

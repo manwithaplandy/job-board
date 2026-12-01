@@ -15,11 +15,13 @@ import { withUserSql } from "@/lib/db";
 import { parseOrNull } from "@/lib/zodParse";
 import { VIZ_FOR_KIND } from "@/lib/workspaces/analyticsTiles";
 import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
+import { validateNativeSurface } from "@/lib/agent/surfaces/native/validate";
+import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import { validateSurfaceV2, type SurfacePayloadV2 } from "@/lib/agent/surfaces/v2/tree";
 import { validateSurfaceV3, type SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 
-/** A validated payload of any variant. */
-export type SurfacePayload = SurfacePayloadV1 | SurfacePayloadV2 | SurfacePayloadV3;
+/** A validated payload of any variant (including Reactive Native v2 stored under variant 1). */
+export type SurfacePayload = SurfacePayloadV1 | ReactiveSurfacePayload | SurfacePayloadV2 | SurfacePayloadV3;
 
 export type SurfaceValidation = { ok: true; payload: SurfacePayload } | { ok: false; errors: string[] };
 
@@ -100,6 +102,14 @@ export async function validateSurface(
   if (variant === 2) return validateSurfaceV2(payload, ctx.gathered);
   if (variant === 3) return validateSurfaceV3(payload, ctx.gathered);
   if (variant !== 1) return { ok: false, errors: [`variant ${String(variant)} is unknown`] };
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    !Array.isArray(payload) &&
+    ((payload as Record<string, unknown>).version === 2 || Array.isArray((payload as Record<string, unknown>).sections))
+  ) {
+    return validateNativeSurface(payload, ctx);
+  }
   const parsed = SurfacePayloadV1Schema.safeParse(payload);
   if (!parsed.success) {
     return {

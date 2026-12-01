@@ -61,6 +61,7 @@ export function NativeSurfaceRenderer({
               section={section}
               gathered={gathered}
               state={state}
+              initialWeights={payload.state?.weights}
               onStateChange={updateState}
               onIntent={onIntent}
               onSteer={onSteer}

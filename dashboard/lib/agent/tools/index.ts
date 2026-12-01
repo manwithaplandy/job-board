@@ -57,6 +57,8 @@ export interface RepairState {
 }
 
 export interface RepairAttempt {
+  /** Which repairable variant opened this attempt (2 or 3). */
+  variant: 2 | 3;
   /** The step that sent the invalid payload (its input message count), null if unknown. */
   step: number | null;
   /** True until a later payload is stored or the turn's end stores the fallback. */

@@ -440,8 +440,8 @@ const CHAT_FIXTURE_OF: Partial<Record<AgentPageFixtureState, AgentChatFixture>> 
   "agent-page-code-expanded": { expandedChainId: SURFACE_CODE },
   // PR 6: the code view's ask, pending on host chrome (armed at once: a fixture has no arm wait).
   "agent-page-ask-pending": { askFor: { surfaceId: SURFACE_CODE, text: ASK_PENDING_TEXT } },
-  // Spec 09: desktop Split-Pane Canvas open for ApplicationWorkspace.
-  "agent-page-canvas-prep": { canvasChainId: SURFACE_CANVAS_PREP, splitViewport: true },
+  // Spec 09: Split-Pane Canvas open for ApplicationWorkspace at desktop (>= 1100px); renders inline on mobile.
+  "agent-page-canvas-prep": { canvasChainId: SURFACE_CANVAS_PREP },
 };
 
 /** The messages a state's chat starts with (exported for its test). */

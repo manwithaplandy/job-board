@@ -115,3 +115,40 @@
 /* JobSpotlight */
 .rf-native-spotlight__pitch { margin: 0; color: var(--text-primary); font-size: var(--font-size-help); }
 .rf-native-spotlight__watchout { margin: 0; color: var(--warning); font-size: var(--font-size-caption); }
+
+/* Spec 09 polish: #1 rank accent pill, funnel filter bar, sleek hover lift */
+.rf-native-rank[data-rank="1"] {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 700;
+}
+.rf-native-job-row {
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+.rf-native-job-row:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--elevation-card);
+}
+.rf-native-funnel__filterbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-control);
+  background: var(--accent-bg);
+}
+.rf-native-funnel__filter-label {
+  color: var(--accent);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rf-native-job-row { transition: none; }
+}

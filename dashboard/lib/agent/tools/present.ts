@@ -310,6 +310,7 @@ async function presentWithRepair(
       state.n -= 1;
       const title = fallbackText(input.payload);
       state.attempt = {
+        variant,
         step,
         open: true,
         started,
@@ -350,12 +351,12 @@ export async function finishPendingRepair(ctx: ToolCtx): Promise<string | null> 
   const attempt = ctx.repairsLeft.attempt;
   if (attempt === undefined || !attempt.open) return null;
   attempt.open = false;
-  if (ctx.threadId === null || (ctx.variant !== 2 && ctx.variant !== 3)) return null;
+  if (ctx.threadId === null) return null;
   const fallback = fallbackSurface(ctx.gathered, attempt.title);
   return storeSurface(ctx, {
     threadId: ctx.threadId,
     surfaceId: attempt.surfaceId,
-    variant: ctx.variant,
+    variant: attempt.variant,
     payload: fallback,
     fallback,
     outcome: "fallback",
@@ -411,7 +412,7 @@ export async function runPresent(ctx: ToolCtx, input: PresentInput, options?: Pr
   const started = Date.now();
   const step = stepOf(options);
   const attempt = ctx.repairsLeft.attempt;
-  const isRepair = attempt !== undefined && attempt.open && !sameStep(attempt.step, step) && !claimedRepairs.has(attempt);
+  const isRepair = attempt !== undefined && attempt.open && attempt.variant === ctx.variant && !sameStep(attempt.step, step) && !claimedRepairs.has(attempt);
   if (isRepair) {
     claimedRepairs.add(attempt);
   } else {

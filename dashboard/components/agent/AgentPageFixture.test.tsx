@@ -200,11 +200,28 @@ describe("Spec 09 adaptive hybrid fixtures", () => {
     expect(container.querySelectorAll('input[type="range"]').length).toBeGreaterThanOrEqual(3);
   });
 
-  test("agent-page-canvas-prep opens ApplicationWorkspace in desktop Split-Pane Canvas", () => {
-    const { container } = render(<AgentPageFixture state="agent-page-canvas-prep" />);
-    expect(container.querySelector('.rf-agent-conversation[data-canvas-open="true"]')).not.toBeNull();
-    expect(container.querySelector("aside.rf-agent-canvas")).not.toBeNull();
-    expect(container.querySelector(".rf-canvas-anchor")).not.toBeNull();
+  test("agent-page-canvas-prep opens ApplicationWorkspace in Split-Pane Canvas at >= 1100px and renders inline below 1100px", () => {
+    // Narrow viewport (< 1100px): renders inline, no Split Canvas.
+    const narrow = render(<AgentPageFixture state="agent-page-canvas-prep" />);
+    expect(narrow.container.querySelector("aside.rf-agent-canvas")).toBeNull();
+    expect(narrow.container.querySelector("[data-surface-view='reactive']")).not.toBeNull();
+    narrow.unmount();
+
+    // Desktop viewport (>= 1100px): opens Split-Pane Canvas.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(min-width: 1100px)",
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    try {
+      const desktop = render(<AgentPageFixture state="agent-page-canvas-prep" />);
+      expect(desktop.container.querySelector('.rf-agent-conversation[data-canvas-open="true"]')).not.toBeNull();
+      expect(desktop.container.querySelector("aside.rf-agent-canvas")).not.toBeNull();
+      expect(desktop.container.querySelector(".rf-canvas-anchor")).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   test("agent-page-funnel-diagnostic renders Reactive Native FunnelDiagnostic", () => {

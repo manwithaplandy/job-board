@@ -134,98 +134,112 @@ for (const viewport of VIEWPORTS) {
       await expect(title).toBeInViewport();
     });
 
-    test(`Expand fills the viewport and keeps Tab in the view and the dock w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
-      await expect(page.locator("[inert]")).toHaveCount(0);
-      await page.getByRole("button", { name: /^Expand view:/ }).click();
-      const view = page.locator(EXPANDED);
-      await expect(view).toHaveCount(1);
-      const box = await view.boundingBox();
-      expect(box, "the expanded view is laid out").not.toBeNull();
-      for (const [got, want, what] of [
-        [box!.x, 0, "x"],
-        [box!.y, 0, "y"],
-        [box!.width, viewport.width, "width"],
-        [box!.height, viewport.height, "height"],
-      ] as const) {
-        expect(Math.abs(got - want), `the expanded view's ${what} is ${got}, the viewport's ${want}`).toBeLessThanOrEqual(1);
-      }
-      await expect(page.getByRole("button", { name: "Close expanded view" })).toBeFocused();
-      await expect(page.locator("html")).toHaveClass(/\brf-view-expanded\b/);
-      // Tab until focus reaches the dock: it only ever lands in the view or the dock ("page"
-      // is the step past the last control, after which Tab comes back to the first one, in
-      // the view). The fixture's view holds about 35 controls (three job cards, a compare
-      // table, an approval and a form) before the dock, so the bound is generous.
-      const TAB_BOUND = 120;
-      const places: string[] = [];
-      while (places.length < TAB_BOUND && places.at(-1) !== "dock") {
-        await page.keyboard.press("Tab");
-        places.push(await focusPlace(page));
-      }
-      expect(places.filter((p) => p !== "view" && p !== "dock" && p !== "page"), `focus left the view and the dock: ${JSON.stringify(places)}`).toEqual([]);
-      expect(places, `Tab reached the dock within ${TAB_BOUND} presses`).toContain("dock");
-      // Shift+Tab from the view's first control (Close): everything before it is inert, so
-      // focus goes past the start of the page and comes in at the dock, its last controls.
-      await page.getByRole("button", { name: "Close expanded view" }).focus();
-      const back: string[] = [];
-      while (back.length < 4 && back.at(-1) !== "dock") {
-        await page.keyboard.press("Shift+Tab");
-        back.push(await focusPlace(page));
-      }
-      expect(back.filter((p) => p !== "dock" && p !== "page"), `Shift+Tab from Close went elsewhere: ${JSON.stringify(back)}`).toEqual([]);
-      expect(back, "Shift+Tab from Close reached the dock").toContain("dock");
-    });
+    if (viewport.width < 1100) {
+      test(`Expand fills the viewport and keeps Tab in the view and the dock w${viewport.width}`, async ({ page }) => {
+        await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
+        await expect(page.locator("[inert]")).toHaveCount(0);
+        await page.getByRole("button", { name: /^Expand view:/ }).click();
+        const view = page.locator(EXPANDED);
+        await expect(view).toHaveCount(1);
+        const box = await view.boundingBox();
+        expect(box, "the expanded view is laid out").not.toBeNull();
+        for (const [got, want, what] of [
+          [box!.x, 0, "x"],
+          [box!.y, 0, "y"],
+          [box!.width, viewport.width, "width"],
+          [box!.height, viewport.height, "height"],
+        ] as const) {
+          expect(Math.abs(got - want), `the expanded view's ${what} is ${got}, the viewport's ${want}`).toBeLessThanOrEqual(1);
+        }
+        await expect(page.getByRole("button", { name: "Close expanded view" })).toBeFocused();
+        await expect(page.locator("html")).toHaveClass(/\brf-view-expanded\b/);
+        const TAB_BOUND = 120;
+        const places: string[] = [];
+        while (places.length < TAB_BOUND && places.at(-1) !== "dock") {
+          await page.keyboard.press("Tab");
+          places.push(await focusPlace(page));
+        }
+        expect(places.filter((p) => p !== "view" && p !== "dock" && p !== "page"), `focus left the view and the dock: ${JSON.stringify(places)}`).toEqual([]);
+        expect(places, `Tab reached the dock within ${TAB_BOUND} presses`).toContain("dock");
+        await page.getByRole("button", { name: "Close expanded view" }).focus();
+        const back: string[] = [];
+        while (back.length < 4 && back.at(-1) !== "dock") {
+          await page.keyboard.press("Shift+Tab");
+          back.push(await focusPlace(page));
+        }
+        expect(back.filter((p) => p !== "dock" && p !== "page"), `Shift+Tab from Close went elsewhere: ${JSON.stringify(back)}`).toEqual([]);
+        expect(back, "Shift+Tab from Close reached the dock").toContain("dock");
+      });
 
-    test(`the composer takes text while a view is expanded w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: /^Expand view:/ }).click();
-      await expect(page.locator(EXPANDED)).toHaveCount(1);
-      const composer = page.getByLabel(/^Message/);
-      await expect(composer).toBeInViewport();
-      await composer.click();
-      await composer.pressSequentially("A draft typed over the view");
-      await expect(composer).toHaveValue("A draft typed over the view");
-      await expect(page.locator(EXPANDED), "typing did not close the view").toHaveCount(1);
-    });
-
-    test(`Escape closes the expanded view and focus returns to Expand w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
-      const expand = page.getByRole("button", { name: /^Expand view:/ });
-      await expand.click();
-      await expect(page.getByRole("button", { name: "Close expanded view" })).toBeFocused();
-      await page.keyboard.press("Escape");
-      await expect(page.locator(EXPANDED)).toHaveCount(0);
-      await expect(expand).toBeFocused();
-      await expect(expand).toHaveAttribute("aria-expanded", "false");
-      await expect(page.locator("[inert]")).toHaveCount(0);
-      await expect(page.locator("html")).not.toHaveClass(/\brf-view-expanded\b/);
-    });
-
-    test(`Back closes the expanded view and the URL is unchanged w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
-      const url = page.url();
-      await page.getByRole("button", { name: /^Expand view:/ }).click();
-      await expect(page.locator(EXPANDED)).toHaveCount(1);
-      expect(page.url(), "expanding does not change the URL").toBe(url);
-      await page.goBack();
-      await expect(page.locator(EXPANDED)).toHaveCount(0);
-      expect(page.url(), "Back closed the view and stayed on the page").toBe(url);
-      await expect(page.locator("[inert]")).toHaveCount(0);
-    });
-
-    test(`Expand and Close leave at most one history entry per cycle w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
-      const start = await page.evaluate(() => history.length);
-      for (let i = 0; i < 3; i++) {
+      test(`the composer takes text while a view is expanded w${viewport.width}`, async ({ page }) => {
+        await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
         await page.getByRole("button", { name: /^Expand view:/ }).click();
         await expect(page.locator(EXPANDED)).toHaveCount(1);
-        await page.getByRole("button", { name: "Close expanded view" }).click();
+        const composer = page.getByLabel(/^Message/);
+        await expect(composer).toBeInViewport();
+        await composer.click();
+        await composer.pressSequentially("A draft typed over the view");
+        await expect(composer).toHaveValue("A draft typed over the view");
+        await expect(page.locator(EXPANDED), "typing did not close the view").toHaveCount(1);
+      });
+
+      test(`Escape closes the expanded view and focus returns to Expand w${viewport.width}`, async ({ page }) => {
+        await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
+        const expand = page.getByRole("button", { name: /^Expand view:/ });
+        await expand.click();
+        await expect(page.getByRole("button", { name: "Close expanded view" })).toBeFocused();
+        await page.keyboard.press("Escape");
         await expect(page.locator(EXPANDED)).toHaveCount(0);
-        await waitForViewEntryGone(page);
-        const now = await page.evaluate(() => history.length);
-        expect(now - start, `history grew by ${now - start} after ${i + 1} cycle(s)`).toBeLessThanOrEqual(1);
-      }
-    });
+        await expect(expand).toBeFocused();
+        await expect(expand).toHaveAttribute("aria-expanded", "false");
+        await expect(page.locator("[inert]")).toHaveCount(0);
+        await expect(page.locator("html")).not.toHaveClass(/\brf-view-expanded\b/);
+      });
+
+      test(`Back closes the expanded view and the URL is unchanged w${viewport.width}`, async ({ page }) => {
+        await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
+        const url = page.url();
+        await page.getByRole("button", { name: /^Expand view:/ }).click();
+        await expect(page.locator(EXPANDED)).toHaveCount(1);
+        expect(page.url(), "expanding does not change the URL").toBe(url);
+        await page.goBack();
+        await expect(page.locator(EXPANDED)).toHaveCount(0);
+        expect(page.url(), "Back closed the view and stayed on the page").toBe(url);
+        await expect(page.locator("[inert]")).toHaveCount(0);
+      });
+
+      test(`Expand and Close leave at most one history entry per cycle w${viewport.width}`, async ({ page }) => {
+        await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
+        const start = await page.evaluate(() => history.length);
+        for (let i = 0; i < 3; i++) {
+          await page.getByRole("button", { name: /^Expand view:/ }).click();
+          await expect(page.locator(EXPANDED)).toHaveCount(1);
+          await page.getByRole("button", { name: "Close expanded view" }).click();
+          await expect(page.locator(EXPANDED)).toHaveCount(0);
+          await waitForViewEntryGone(page);
+          const now = await page.evaluate(() => history.length);
+          expect(now - start, `history grew by ${now - start} after ${i + 1} cycle(s)`).toBeLessThanOrEqual(1);
+        }
+      });
+    } else {
+      test(`Split-Pane Canvas opens beside chat, keeps composer live, and Escape closes with focus return w${viewport.width}`, async ({ page }) => {
+        await page.goto(routePath("agent-page-surface"), { waitUntil: "networkidle" });
+        const expand = page.getByRole("button", { name: /^Expand view:/ });
+        await expand.click();
+        const canvas = page.locator("aside.rf-agent-canvas");
+        await expect(canvas).toBeVisible();
+        await expect(page.locator(".rf-canvas-anchor")).toBeVisible();
+        await expect(canvas.getByRole("button", { name: "Close canvas" })).toBeFocused();
+        const composer = page.getByLabel(/^Message/);
+        await composer.click();
+        await composer.pressSequentially("Draft beside canvas");
+        await expect(composer).toHaveValue("Draft beside canvas");
+        await expect(canvas).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(canvas).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /^Expand view:/ })).toBeFocused();
+      });
+    }
 
     test(`the pending ask shows its whole text and Dismiss clears it w${viewport.width}`, async ({ page }) => {
       await page.goto(routePath("agent-page-ask-pending"), { waitUntil: "networkidle" });

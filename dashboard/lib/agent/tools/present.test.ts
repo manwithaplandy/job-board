@@ -282,7 +282,7 @@ describe("present, variant 2", () => {
     const turnA = ctx({ variant: 2 });
     const turnB = ctx({ variant: 2 });
     await runPresent(turnA, { payload: { ...broken, title: "Matches" }, surfaceId: OLD });
-    expect(turnA.repairsLeft).toEqual({ n: 0, attempt: { step: null, open: true, title: "Matches", surfaceId: OLD, started: expect.any(Number) } });
+    expect(turnA.repairsLeft).toEqual({ n: 0, attempt: { variant: 2, step: null, open: true, title: "Matches", surfaceId: OLD, started: expect.any(Number) } });
     // Another turn's context is untouched: its first valid payload is plain valid.
     expect(await runPresent(turnB, { payload: tree() })).toMatchObject({ outcome: "valid" });
     expect(turnB.repairsLeft).toEqual({ n: 1 });

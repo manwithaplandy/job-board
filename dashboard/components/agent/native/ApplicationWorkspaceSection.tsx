@@ -190,9 +190,9 @@ export function ApplicationWorkspaceSection({
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => onSteer(`Lead with my strongest distributed systems achievements on the ${job.company} résumé.`)}
+                  onClick={() => onSteer(`Lead with my strongest quantified impact and most relevant achievements for ${job.company}.`)}
                 >
-                  Lead with systems impact
+                  Lead with top impact
                 </Button>
               </div>
             )}

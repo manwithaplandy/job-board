@@ -82,13 +82,13 @@ const HostActionIntentSchema: z.ZodType<ActionIntent> = z.discriminatedUnion("na
     .strict(),
   z
     .object({
-      name: z.literal("application.setStage"),
+      name: z.literal("application.set_stage"),
       jobId: hostJobId,
       stage: z.enum(["preparing", "ready", "applied", "interviewing", "offer", "closed"]),
       closedReason: z.enum(["rejected", "withdrew", "ghosted", "accepted", "other"]).optional(),
     })
     .strict(),
-  z.object({ name: z.literal("application.prep"), jobId: hostJobId }).strict(),
+  z.object({ name: z.literal("application.prepare"), jobId: hostJobId }).strict(),
   z
     .object({
       name: z.literal("memo.resolve"),
@@ -102,8 +102,12 @@ const HostActionIntentSchema: z.ZodType<ActionIntent> = z.discriminatedUnion("na
       target: z.enum(["posting", "shortlist", "applications", "looking-for", "documents", "analytics"]),
       jobId: hostJobId.optional(),
     })
-    .strict(),
-  z.object({ name: z.literal("compare"), jobIds: z.array(hostJobId).min(2).max(2) }).strict(),
+    .strict()
+    .refine((i) => i.target !== "posting" || i.jobId !== undefined, { message: "open posting requires jobId" }),
+  z
+    .object({ name: z.literal("compare"), jobIds: z.array(hostJobId).min(2).max(2) })
+    .strict()
+    .refine((i) => i.jobIds[0] !== i.jobIds[1], { message: "compare requires two distinct jobIds" }),
 ]) as unknown as z.ZodType<ActionIntent>;
 
 export const SurfacePayloadV3Schema: z.ZodType<SurfacePayloadV3> = z
@@ -311,7 +315,7 @@ const FORBIDDEN_TAG_RE = new RegExp(`<(${V3_FORBIDDEN_TAGS.join("|")})(?=[\\t\\n
 const URL_PATTERNS: Array<[RegExp, string]> = [
   [/https?:/i, "an http: or https: URL"],
   [/\b(?:ftp|ws|wss|vbscript|blob|file):/i, "a URL scheme"],
-  [/(?:^|[\s"'(=,`])\/\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/i, "a protocol-relative URL"],
+  [/(?:^|[\s"'(=,`])\/\/(?:localhost\b|\[|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)/i, "a protocol-relative URL"],
   [/javascript:/i, "a javascript: URL"],
   [/data:\s*(?:text\/html|application\/xhtml|image\/svg)/i, "a data: URL for a document"],
   [/@import/i, "a CSS @import"],

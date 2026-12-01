@@ -2130,10 +2130,13 @@ export const KIT_JS: string = `(function () {
       var out = renderFn(Object.assign({}, current), setState);
       appendUiChild(root, out);
       if (focusKey) {
-        var match = root.querySelector('[data-key="' + focusKey.replace(/"/g, "") + '"]') ||
-          root.querySelector('[id="' + focusKey.replace(/"/g, "") + '"]') ||
-          root.querySelector('[name="' + focusKey.replace(/"/g, "") + '"]');
-        if (match) focusOn(match);
+        var safeKey = String(focusKey).replace(/["\\\]]/g, "");
+        try {
+          var match = root.querySelector('[data-key="' + safeKey + '"]') ||
+            root.querySelector('[id="' + safeKey + '"]') ||
+            root.querySelector('[name="' + safeKey + '"]');
+          if (match) focusOn(match);
+        } catch (_err) { /* ignore malformed focus keys */ }
       }
       measure();
     }

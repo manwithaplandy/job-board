@@ -112,11 +112,25 @@ export function computeWeightedRank(
     present.push({ jobId: id, job, review, idx });
   });
 
-  // Compute pay scale bounds across the listed jobs (and optional payFloor) for visual bars.
+  // Compute pay scale bounds across the listed jobs (and optional payFloor) using annualized values.
+  const annualBounds = (review: ReviewFacts | null | undefined): { lo: number; hi: number } | null => {
+    if (!review) return null;
+    const rawLo = review.payMin ?? review.payMax;
+    const rawHi = review.payMax ?? review.payMin;
+    if (rawLo === null && rawHi === null) return null;
+    const period = (review.payPeriod ?? "year").toLowerCase();
+    const factor = period === "hour" ? 2080 : period === "month" ? 12 : 1;
+    const lo = (rawLo ?? rawHi ?? 0) * factor;
+    const hi = (rawHi ?? rawLo ?? 0) * factor;
+    return lo > 0 || hi > 0 ? { lo, hi } : null;
+  };
   const allPayPoints: number[] = [];
   for (const item of present) {
-    if (item.review?.payMin && item.review.payMin > 0) allPayPoints.push(item.review.payMin);
-    if (item.review?.payMax && item.review.payMax > 0) allPayPoints.push(item.review.payMax);
+    const b = annualBounds(item.review);
+    if (b) {
+      if (b.lo > 0) allPayPoints.push(b.lo);
+      if (b.hi > 0) allPayPoints.push(b.hi);
+    }
   }
   if (options.payFloor && options.payFloor > 0) allPayPoints.push(options.payFloor);
   const minPay = allPayPoints.length > 0 ? Math.min(...allPayPoints) * 0.9 : 0;
@@ -138,11 +152,10 @@ export function computeWeightedRank(
     );
 
     let salaryBand: SalaryBandGeometry | null = null;
-    if (review && (review.payMin !== null || review.payMax !== null) && maxPay > minPay) {
-      const lo = review.payMin ?? review.payMax ?? minPay;
-      const hi = review.payMax ?? review.payMin ?? lo;
-      const startPct = clampPct(((lo - minPay) / paySpan) * 100);
-      const endPct = clampPct(((hi - minPay) / paySpan) * 100);
+    const bounds = annualBounds(review);
+    if (bounds && maxPay > minPay) {
+      const startPct = clampPct(((bounds.lo - minPay) / paySpan) * 100);
+      const endPct = clampPct(((bounds.hi - minPay) / paySpan) * 100);
       const widthPct = Math.max(8, Math.min(100 - startPct, endPct - startPct));
       const floorPct =
         options.payFloor && options.payFloor > 0 ? clampPct(((options.payFloor - minPay) / paySpan) * 100) : null;

@@ -59,6 +59,7 @@ export function FunnelDiagnosticSection({
   const [mountNow] = useState(() => Date.now());
   const stageMetric = section.stageMetricRef !== undefined ? gathered.metrics[section.stageMetricRef] : undefined;
   const responseMetric = section.responseRateMetricRef !== undefined ? gathered.metrics[section.responseRateMetricRef] : undefined;
+  const trendMetric = section.trendMetricRef !== undefined ? gathered.metrics[section.trendMetricRef] : undefined;
   const nowMs = rows.now ? Date.parse(rows.now) : mountNow;
 
   const counts = new Map<ApplicationStage, number>();
@@ -107,6 +108,12 @@ export function FunnelDiagnosticSection({
             <span className="rf-native-funnel__kpi-val">{metricValue(responseMetric)}</span>
           </div>
         )}
+        {trendMetric && (
+          <div className="rf-native-funnel__rate">
+            <span className="rf-native-funnel__kpi-label">Recent activity</span>
+            <span className="rf-native-funnel__kpi-val">{metricValue(trendMetric)}</span>
+          </div>
+        )}
       </div>
 
       {totalCount > 0 && (
@@ -125,6 +132,17 @@ export function FunnelDiagnosticSection({
               />
             );
           })}
+        </div>
+      )}
+
+      {activeStage !== "all" && (
+        <div className="rf-native-funnel__filterbar">
+          <span className="rf-native-funnel__filter-label">
+            Filtered: {STAGE_LABELS[activeStage as ApplicationStage] ?? activeStage} ({visibleApps.length})
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => onStateChange({ activeStage: "all" })}>
+            Clear
+          </Button>
         </div>
       )}
 

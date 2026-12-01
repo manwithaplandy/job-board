@@ -943,10 +943,44 @@ export function AgentChat({
   const sandboxDockedInCanvas = splitCanvasChain !== null && splitCanvasChain.surface.view.kind === "sandbox";
   useSandboxCanvasDock(sandboxDockedInCanvas, sandboxSlotRef, rootRef);
 
+  // Escape closes Split-Pane Canvas when no confirmation card is open.
+  const canvasOpenId = splitCanvasChain?.chainId ?? null;
+  const hasConfirm = shownConfirm !== null;
+  useEffect(() => {
+    if (canvasOpenId === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || hasConfirm) return;
+      e.preventDefault();
+      setCanvasChainId(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [canvasOpenId, hasConfirm]);
+
+  // Move focus into CanvasPane on user-triggered open, and back to Expand on close.
+  const prevCanvasOpenId = useRef<string | null>(canvasOpenId);
+  useEffect(() => {
+    const prev = prevCanvasOpenId.current;
+    prevCanvasOpenId.current = canvasOpenId;
+    if (prev === canvasOpenId) return;
+    if (canvasOpenId !== null) {
+      const closeBtn = rootRef.current?.querySelector<HTMLElement>(
+        'aside.rf-agent-canvas button[aria-label="Close canvas"], .rf-view[data-canvas-docked="true"] .rf-view__expand',
+      );
+      if (closeBtn) focusInPage(closeBtn);
+    } else if (prev !== null) {
+      const frame = frameOfChain(chatRef.current, prev);
+      const expandBtn = frame?.querySelector<HTMLElement>(".rf-view__expand");
+      if (expandBtn) focusInPage(expandBtn);
+    }
+  }, [canvasOpenId]);
+
   const openView = (chainId: string) => {
     if (isSplitViewport) {
+      if (expandedChainId !== null) collapse();
       setCanvasChainId(chainId);
     } else {
+      if (canvasChainId !== null) setCanvasChainId(null);
       expand(chainId);
     }
   };
@@ -999,8 +1033,12 @@ export function AgentChat({
   const askDisabledReason = busy ? ASK_WAIT_REPLY : blocking ? agentNoticeTitle(blocking) : shownConfirm !== null ? ASK_ANSWER_CONFIRM : null;
   const askSink = useMemo(() => ({ send: sendFromView, disabledReason: askDisabledReason }), [sendFromView, askDisabledReason]);
   const askFor = fixture?.askFor;
+  // Native steering prompts send a normal user turn without wiping the composer's in-progress draft/attachments.
   const onSteer = (prompt: string) => {
-    if (!busy && !blocking) send(prompt);
+    if (busy || blocking) return;
+    setProblem(null);
+    startTurn();
+    void sendMessage({ text: prompt });
   };
   const setChainReactiveState = (chainId: string, next: ReactiveSurfaceState) => {
     setReactiveStates((prev) => ({ ...prev, [chainId]: next }));

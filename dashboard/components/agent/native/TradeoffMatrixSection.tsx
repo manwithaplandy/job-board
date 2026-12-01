@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Panel";
@@ -43,6 +43,7 @@ export function TradeoffMatrixSection({
   section,
   gathered,
   state,
+  initialWeights: payloadInitialWeights,
   onStateChange,
   onIntent,
   onSteer,
@@ -50,11 +51,13 @@ export function TradeoffMatrixSection({
   section: TradeoffMatrix;
   gathered: GatheredData;
   state: ReactiveSurfaceState;
+  initialWeights?: ReactiveSurfaceState["weights"];
   onStateChange: (patch: Partial<ReactiveSurfaceState>) => void;
   onIntent: OnIntent;
   onSteer?: (text: string) => void;
 }) {
-  const [initialWeights] = useState<ResolvedWeights>(() => resolveWeights(state.weights));
+  const sliderIdPrefix = useId();
+  const initialWeights = useMemo<ResolvedWeights>(() => resolveWeights(payloadInitialWeights), [payloadInitialWeights]);
   const [optimisticShortlist, setOptimisticShortlist] = useState<Record<string, "shortlisted" | "later" | "skipped">>({});
   const [pickingSkipFor, setPickingSkipFor] = useState<string | null>(null);
   const [memoPromptDismissed, setMemoPromptDismissed] = useState(false);
@@ -116,19 +119,28 @@ export function TradeoffMatrixSection({
               >
                 Hide red flags
               </Button>
+              {shifted && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onStateChange({ weights: { ...initialWeights } })}
+                >
+                  Reset weights
+                </Button>
+              )}
             </div>
           </div>
           <div className="rf-native-sliders">
             {WEIGHT_FIELDS.map(({ key, label }) => (
               <div key={key} className="rf-native-slider" data-ui-contract-composite="true">
                 <div className="rf-native-slider__top">
-                  <label htmlFor={`rf-w-${key}`} className="rf-native-slider__label">
+                  <label htmlFor={`${sliderIdPrefix}-${key}`} className="rf-native-slider__label">
                     {label}
                   </label>
                   <span className="rf-native-slider__val">{`${weights[key]}%`}</span>
                 </div>
                 <input
-                  id={`rf-w-${key}`}
+                  id={`${sliderIdPrefix}-${key}`}
                   type="range"
                   min={0}
                   max={100}
@@ -164,7 +176,7 @@ export function TradeoffMatrixSection({
                     </span>
                     <div className="rf-native-job-row__meta-wrap">
                       <div className="rf-native-job-row__title-line">
-                        <span className="rf-native-rank">{`#${idx + 1}`}</span>
+                        <span className="rf-native-rank" data-rank={idx + 1}>{`#${idx + 1}`}</span>
                         <JobLink url={row.job.url}>{row.job.title}</JobLink>
                         {row.job.closed && <Badge tone="warning">Closed</Badge>}
                       </div>

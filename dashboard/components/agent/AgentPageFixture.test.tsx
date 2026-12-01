@@ -46,14 +46,6 @@ test.each(AGENT_PAGE_FIXTURE_STATES)("%s renders the agent page with its compose
   expect(screen.getByLabelText(/^Message/)).toBeTruthy();
 });
 
-test("the variant states select Blocks, Layout and Code", () => {
-  for (const [state, label] of [["agent-page-blocks", "Blocks"], ["agent-page-layout", "Layout"], ["agent-page-code", "Code"]] as const) {
-    render(<AgentPageFixture state={state} />);
-    expect(screen.getByRole("radio", { name: label }).getAttribute("aria-checked")).toBe("true");
-    cleanup();
-  }
-});
-
 test("agent-page-steps-working shows the working row with its frozen timer", () => {
   const { container } = render(<AgentPageFixture state="agent-page-steps-working" />);
   const toggle = screen.getByRole("button", { name: /Searching your reviewed jobs/ });
@@ -80,13 +72,13 @@ test("agent-page-steps-open shows the same steps expanded, with a grouped count 
 });
 
 // PR 2 (spec 08 S14.2): the inline-view states.
-test("agent-page-view-building shows the placeholder between two paragraphs while the turn works", () => {
+test("agent-page-view-building shows the streaming preview between two paragraphs while the turn works", () => {
   const { container } = render(<AgentPageFixture state="agent-page-view-building" />);
   const reply = [...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)!;
-  const order = [...reply.querySelectorAll(".rf-md, .rf-view-placeholder")].map((el) => (el.classList.contains("rf-view-placeholder") ? "placeholder" : "text"));
-  expect(order).toEqual(["text", "placeholder", "text"]);
-  expect(reply.querySelector(".rf-view-placeholder")?.getAttribute("role")).toBe("status");
-  expect(reply.querySelector(".rf-view-placeholder")?.textContent).toBe("Building a view…");
+  const order = [...reply.querySelectorAll(".rf-md, .rf-view--streaming")].map((el) => (el.classList.contains("rf-view--streaming") ? "preview" : "text"));
+  expect(order).toEqual(["text", "preview", "text"]);
+  expect(reply.querySelector(".rf-view--streaming")?.getAttribute("role")).toBe("status");
+  expect(reply.querySelector(".rf-view--streaming")?.textContent).toContain("Building view…");
   expect(screen.getByRole("button", { name: /Building a view/ }).closest(".rf-steps--working")).not.toBeNull();
   expect(screen.queryByText("This reply was interrupted")).toBeNull();
 });
@@ -100,13 +92,11 @@ test("agent-page-view-updated shows the updated-below stub at the older part and
   expect([...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)?.contains(views[0])).toBe(true);
 });
 
-test("agent-page-view-degraded shows a layout view stored as blocks, solid-framed, with the caption", () => {
+test("agent-page-view-degraded shows a layout view stored as blocks with the caption", () => {
   const { container } = render(<AgentPageFixture state="agent-page-view-degraded" />);
   const view = container.querySelector(".rf-view")!;
   expect(view.getAttribute("data-variant")).toBe("2");
-  expect(view.getAttribute("data-frame")).toBe("solid");
   expect(screen.getByText("Shown as blocks because the view could not be built.")).toBeTruthy();
-  expect(screen.getByRole("radio", { name: "Layout" }).getAttribute("aria-checked")).toBe("true");
 });
 
 // PR 3 (spec 08 S6, S14.2): the expanded states, through the chat's fixture seam.
@@ -132,14 +122,12 @@ describe("the expanded states", () => {
     expect(document.documentElement.classList.contains("rf-view-expanded")).toBe(true);
   });
 
-  test("agent-page-code-expanded shows a variant 3 view expanded in its generated-view frame, with Code selected", () => {
+  test("agent-page-code-expanded shows a variant 3 view expanded", () => {
     const { container } = render(<AgentPageFixture state="agent-page-code-expanded" />);
     const view = container.querySelector<HTMLElement>(".rf-view")!;
     expect(view.dataset.expanded).toBe("true");
     expect(view.dataset.variant).toBe("3");
-    expect(view.dataset.frame).toBe("dashed");
     expect(view.querySelector("iframe.rf-sandbox__frame")).not.toBeNull();
-    expect(screen.getByRole("radio", { name: "Code" }).getAttribute("aria-checked")).toBe("true");
   });
 
   test("the code view's document passes the variant 3 checks and is static: no script, action or request", () => {

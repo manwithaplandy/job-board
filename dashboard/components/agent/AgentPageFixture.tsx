@@ -283,16 +283,6 @@ const MULTI_CHAINS: HostChain[] = [
 
 const DEGRADED_CHAINS: HostChain[] = [{ chainId: SURFACE, memberIds: [SURFACE], surface: { ...FIXTURE_SURFACE, variant: 2, outcome: "fallback" } }];
 
-const VARIANT_OF: Partial<Record<AgentPageFixtureState, Variant>> = {
-  "agent-page-blocks": 1,
-  "agent-page-layout": 2,
-  "agent-page-code": 3,
-  "agent-page-view-degraded": 2,
-  "agent-page-code-expanded": 3,
-  "agent-page-ask-pending": 3,
-  "agent-page-code-chart": 3,
-};
-
 const MESSAGES_OF: Partial<Record<AgentPageFixtureState, UIMessage[]>> = {
   "agent-page-surface": WITH_SURFACE,
   "agent-page-failed": FAILED,
@@ -359,7 +349,6 @@ export function AgentPageFixture({ state }: { state: AgentPageFixtureState }) {
             notice={null}
             surfaces={CHAINS_OF[state] ?? []}
             hasProfile
-            variants={{ thread: VARIANT_OF[state] ?? 1, default: 1, variant3Enabled: true }}
             fixture={CHAT_FIXTURE_OF[state]}
           />
         ) : (

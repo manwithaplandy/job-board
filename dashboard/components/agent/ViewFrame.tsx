@@ -1,39 +1,18 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
+import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { Button } from "@/components/ui/Button";
-import { RERENDER_LABEL, RerenderControls, VersionTabs, useRerender } from "./RerenderTabs";
 import { DEGRADED_CAPTION, showsDegradedCaption, SurfaceHost } from "./SurfaceHost";
-import { GENERATED_VIEW_LABEL } from "./sandbox/SandboxFrame";
 import { ViewHostContext, type ViewHost } from "./ViewHostContext";
 
-// The view frame (spec 08 S5): the one wrapper every chain renders in, in every variant,
-// inline at the present part that made it. It owns the title, the version tabs, the
-// "Re-render as" buttons (spec 08 S8) and, for a sandbox view, the region its chip goes to
-// (ViewHostContext). The page keys it by chain id, never by row id, so an update or a
-// version switch keeps this <section> and swaps only the SurfaceHost inside it, which is
-// keyed by row id.
-//
-// A variant 3 view that mounts a frame keeps the dashed border and the "Generated view"
-// label (spec 05 S10 item 5), moved here from SandboxFrame; every other view, a variant 3
-// row showing its fallback blocks included, has the solid frame.
-//
-// Expand (spec 08 S6) restyles this same <section> to fill the viewport
-// (`data-expanded="true"`, agent.css); it is never moved, portalled or re-created, because a
-// browser reloads an iframe that is re-parented and SandboxFrame stores a second load as a
-// self-navigation. The page holds which chain is expanded (useExpandedView) and passes it in,
-// so a frame that remounts in a newer message (its chain was updated there) comes back
-// expanded. The header button is Expand, or Close while expanded; focus moves to it on each
-// change. Expanded, the frame is a non-modal dialog (the composer stays reachable in the
-// dock), and below 900px the "Re-render as" buttons sit behind one disclosure.
-//
-// The change fades over 120ms both ways (spec 08 S6.1), and not at all under
-// prefers-reduced-motion. Opening fades the expanded frame in (`data-fade="open"`).
-// Closing keeps the fixed layout for the fade out (`data-fade="close"`, agent.css), while
-// everything else (the dialog role, focus, the page's inert and scroll) is restored at once.
-// A frame mounted already expanded has no fade, so a remount does not replay the open one.
+// The view frame (spec 08 S5, updated in Spec 09): the one wrapper every chain renders in,
+// inline at the present / present_visual part that made it. It owns the title, the Expand/Close
+// (or Canvas) toggle, the host-rendered action bar, and for a sandbox view the region its
+// ask chip portals into (ViewHostContext). Keyed by chain id so updates keep this <section>
+// and swap only the SurfaceHost inside it.
 
 export const EXPAND_TEXT = "Expand";
 export const CLOSE_TEXT = "Close";
@@ -79,15 +58,17 @@ export function viewTitle(surface: HostSurface): string {
 
 export interface ViewFrameProps {
   chain: HostChain;
-  threadId: string;
-  /** The operator switch; null hides the re-render buttons (no plan). */
-  variant3Enabled: boolean | null;
   onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   onFallback?: (surfaceId: string) => void;
-  onRerendered: (surface: HostSurface) => void;
+  onSteer?: (prompt: string) => void;
+  /** Optional controlled state for Reactive Native surfaces (shared with Split Canvas). */
+  reactiveState?: ReactiveSurfaceState;
+  onReactiveStateChange?: (next: ReactiveSurfaceState) => void;
   /** This frame is the expanded one (spec 08 S6). */
   expanded: boolean;
+  /** Desktop split-pane canvas dock mode (Spec 09 S6): keeps the iframe mounted without reparenting. */
+  canvasDocked?: boolean;
   onExpand: () => void;
   onCollapse: () => void;
   /**
@@ -112,13 +93,14 @@ export interface ViewFrameProps {
 
 export function ViewFrame({
   chain,
-  threadId,
-  variant3Enabled,
   onIntent,
   onPrepSettled,
   onFallback,
-  onRerendered,
+  onSteer,
+  reactiveState,
+  onReactiveStateChange,
   expanded,
+  canvasDocked = false,
   onExpand,
   onCollapse,
   onEscape,
@@ -127,38 +109,34 @@ export function ViewFrame({
   initialRequest,
   children,
 }: ViewFrameProps) {
-  const { versions, shown, selected, select, busy, message, rerender } = useRerender(chain, onRerendered, threadId);
+  const shown = chain.surface;
   // The requests element goes to the renderer through state, so a sandbox frame portals its
   // chip there once the element exists.
   const [requestsEl, setRequestsEl] = useState<HTMLDivElement | null>(null);
   const escape = onEscape ?? onCollapse;
   const askSink = ask ?? null;
+  const isOpen = expanded || canvasDocked;
   const host = useMemo<ViewHost>(
-    () => ({ requestsEl, expanded, onEscape: expanded ? escape : () => {}, ask: askSink }),
-    [requestsEl, expanded, escape, askSink],
+    () => ({ requestsEl, expanded: isOpen, onEscape: isOpen ? escape : () => {}, ask: askSink }),
+    [requestsEl, isOpen, escape, askSink],
   );
-  const [rerenderOpen, setRerenderOpen] = useState(false);
-  // The fade, and the disclosure closed again on collapse. State adjusted during render.
+  // The fade. State adjusted during render.
   const [prevExpanded, setPrevExpanded] = useState(expanded);
   const [fade, setFade] = useState<Fade>(null);
   if (prevExpanded !== expanded) {
     setPrevExpanded(expanded);
     setFade(expanded ? "open" : prefersReducedMotion() ? null : "close");
-    if (!expanded) setRerenderOpen(false);
   }
   useEffect(() => {
     if (fade !== "close") return;
     const timer = window.setTimeout(() => setFade(null), CLOSE_FADE_MS);
     return () => window.clearTimeout(timer);
   }, [fade]);
-  const actionsId = useId();
   const sectionRef = useRef<HTMLElement>(null);
   const title = viewTitle(shown);
-  const generated = shown.variant === 3 && shown.view.kind === "sandbox";
 
   // Focus follows the change (spec 08 S6.3): Close on expand, the same button (now Expand)
-  // on collapse. A frame mounted already expanded (its chain was updated in a newer message,
-  // which mounts a new section) takes focus only when the old one's removal left it nowhere.
+  // on collapse.
   const wasExpanded = useRef<boolean | null>(null);
   useEffect(() => {
     const before = wasExpanded.current;
@@ -179,8 +157,8 @@ export function ViewFrame({
       className="rf-view"
       data-chain-id={chain.chainId}
       data-variant={shown.variant}
-      data-frame={generated ? "dashed" : "solid"}
       data-expanded={expanded ? "true" : undefined}
+      data-canvas-docked={canvasDocked ? "true" : undefined}
       data-fade={fade ?? undefined}
       role={expanded ? "dialog" : undefined}
       aria-modal={expanded ? "false" : undefined}
@@ -188,24 +166,20 @@ export function ViewFrame({
     >
       <header className="rf-view__header">
         <div className="rf-view__heading">
-          {generated && <span className="rf-view__kind">{GENERATED_VIEW_LABEL}</span>}
           <h3 ref={headerRef} className="rf-view__title" tabIndex={-1}>
             {title}
           </h3>
           {showsDegradedCaption(shown) && <p className="rf-view__caption">{DEGRADED_CAPTION}</p>}
         </div>
-        <div className="rf-view__versions">
-          <VersionTabs versions={versions} selected={selected} onSelect={select} />
-        </div>
         <Button
           variant="ghost"
           size="sm"
           className="rf-view__expand"
-          aria-expanded={expanded}
-          aria-label={expanded ? CLOSE_LABEL : `Expand view: ${title}`}
-          onClick={expanded ? onCollapse : onExpand}
+          aria-expanded={isOpen}
+          aria-label={isOpen ? CLOSE_LABEL : `Expand view: ${title}`}
+          onClick={isOpen ? onCollapse : onExpand}
         >
-          {expanded ? CLOSE_TEXT : EXPAND_TEXT}
+          {isOpen ? CLOSE_TEXT : EXPAND_TEXT}
         </Button>
       </header>
       <div className="rf-view__body">
@@ -217,6 +191,9 @@ export function ViewFrame({
               onIntent={onIntent}
               onPrepSettled={onPrepSettled}
               onFallback={onFallback}
+              onSteer={onSteer}
+              liftedState={reactiveState}
+              onLiftedStateChange={onReactiveStateChange}
               initialRequest={initialRequest?.surfaceId === shown.id ? initialRequest.request : undefined}
             />
           )}
@@ -236,32 +213,6 @@ export function ViewFrame({
             </Button>
           ))}
         </div>
-      )}
-      {/* Without a plan there is nothing to re-render, so no footer (busy and message stay unset). */}
-      {variant3Enabled !== null && (
-        <footer className="rf-view__footer" data-rerender-open={expanded ? String(rerenderOpen) : undefined}>
-          {/* Expanded below 900px the buttons sit behind this disclosure (agent.css hides it from 900px). */}
-          {expanded && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="rf-view__rerender-toggle"
-              aria-expanded={rerenderOpen}
-              aria-controls={actionsId}
-              onClick={() => setRerenderOpen((open) => !open)}
-            >
-              {RERENDER_LABEL}
-            </Button>
-          )}
-          <RerenderControls
-            shownVariant={shown.variant}
-            variant3Enabled={variant3Enabled}
-            busy={busy}
-            message={message}
-            onRerender={rerender}
-            actionsId={actionsId}
-          />
-        </footer>
       )}
     </section>
   );

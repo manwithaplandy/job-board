@@ -51,7 +51,6 @@ const HARNESS_CHIPS: Record<string, FrameChip> = {
 // The view frame's own callbacks: its body is the harness's frame, and it has no re-render.
 const NO_INTENT = () => {};
 const NO_PREP = () => {};
-const NO_RERENDER = () => {};
 
 interface LogEntry {
   surface: string;
@@ -129,11 +128,8 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
           <div key={s.id} data-sandbox-surface={s.id}>
             <ViewFrame
               chain={sandboxChain(s)}
-              threadId={THREAD_ID}
-              variant3Enabled={null}
               onIntent={NO_INTENT}
               onPrepSettled={NO_PREP}
-              onRerendered={NO_RERENDER}
               expanded={expanded === s.id}
               onExpand={() => setExpanded(s.id)}
               onCollapse={collapse}

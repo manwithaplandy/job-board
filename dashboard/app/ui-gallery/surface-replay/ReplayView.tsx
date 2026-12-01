@@ -94,7 +94,6 @@ export function ReplayView({
 }
 
 const NO_PREP = () => {};
-const NO_RERENDER = () => {};
 
 /** The view frame around the replayed renderer, through its body seam: the stub server and the logged reasons stay the replay's. */
 function ReplayFrame({
@@ -115,11 +114,8 @@ function ReplayFrame({
   return (
     <ViewFrame
       chain={chain}
-      threadId={chain.surface.threadId}
-      variant3Enabled={null}
       onIntent={(_id, intent) => onIntent(intent)}
       onPrepSettled={NO_PREP}
-      onRerendered={NO_RERENDER}
       expanded={expanded}
       onExpand={onExpand}
       onCollapse={onCollapse}

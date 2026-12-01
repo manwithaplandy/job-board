@@ -8,8 +8,6 @@ import { JOB_ID_RE } from "@/lib/jobIdValidator";
 import { approvalSecret } from "@/lib/agent/approvalSecret";
 import { checkBudget, type BudgetState } from "@/lib/agent/budget";
 import { loadAppSettings } from "@/lib/appSettings";
-import { getDefaultVariant } from "@/lib/agent/settings";
-import type { Variant } from "@/lib/agent/config";
 import { loadThreadSurfaces, type HostChain, type HostOptions } from "@/lib/agent/surfaces/host";
 import { getThread, listThreads, loadMessages } from "@/lib/agent/threads";
 import { DEFAULT_THREAD_TITLE } from "@/lib/agent/titles";
@@ -38,15 +36,6 @@ async function readBudget(userId: string): Promise<BudgetState> {
   } catch {
     // A failed spend read fails closed, like the route.
     return { ok: false, reason: "agent_disabled" };
-  }
-}
-
-async function readDefaultVariant(userId: string): Promise<Variant> {
-  try {
-    return await getDefaultVariant(userId);
-  } catch {
-    // The switcher then shows the column default; a new thread starts in variant 1 too.
-    return 1;
   }
 }
 
@@ -82,7 +71,7 @@ export default async function AgentPage({
   const compare = parseCompare(sp.compare);
   const admin = isAdmin(claims);
 
-  const [plan, budget, threads, thread, profile, clock, activity, settings, defaultVariant] = await Promise.all([
+  const [plan, budget, threads, thread, profile, clock, activity, settings] = await Promise.all([
     getViewerPlan(userId, claims?.email ?? null),
     readBudget(userId),
     listThreads(userId),
@@ -92,7 +81,6 @@ export default async function AgentPage({
     readActivity(userId),
     // loadAppSettings never throws.
     loadAppSettings(),
-    readDefaultVariant(userId),
   ]);
   // A variant 3 surface mounts its frame only while the operator switch is on (R15).
   const variant3Enabled = settings.agentVariant3Enabled;
@@ -113,7 +101,6 @@ export default async function AgentPage({
       approvalsEnabled={approvalSecret() !== null}
       compare={compare}
       hasProfile={profile !== null}
-      variants={plan ? { thread: thread.variant, default: defaultVariant, variant3Enabled } : null}
     />
   ) : compare && notice === null ? (
     <CompareStarter compare={compare} />

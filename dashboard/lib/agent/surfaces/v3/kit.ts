@@ -89,7 +89,7 @@ html { color-scheme: light; }
 html, body { margin: 0; padding: 0; }
 body {
   padding: var(--space-4);
-  background: transparent;
+  background: var(--bg-surface);
   color: var(--text-primary);
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: var(--font-size-body);

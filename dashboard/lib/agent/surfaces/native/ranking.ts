@@ -55,6 +55,13 @@ export function resolveWeights(partial?: ReactiveWeights): ResolvedWeights {
   };
 }
 
+function payPeriodFactor(payPeriod: string | null | undefined): number {
+  const p = (payPeriod ?? "").toLowerCase();
+  if (p.startsWith("hour")) return 2080;
+  if (p.startsWith("month")) return 12;
+  return 1;
+}
+
 /** Annualized pay midpoint in USD-equivalent units for relative ranking only (never displayed). */
 function annualMidpoint(r: ReviewFacts | null): number | null {
   if (!r) return null;
@@ -63,9 +70,7 @@ function annualMidpoint(r: ReviewFacts | null): number | null {
   if (lo === null && hi === null) return null;
   const raw = lo !== null && hi !== null ? (lo + hi) / 2 : (lo ?? hi ?? 0);
   if (!Number.isFinite(raw) || raw <= 0) return null;
-  if (r.payPeriod === "hourly") return raw * 2080;
-  if (r.payPeriod === "monthly") return raw * 12;
-  return raw;
+  return raw * payPeriodFactor(r.payPeriod);
 }
 
 function remoteSubscore(job: JobFacts, review: ReviewFacts | null): number {
@@ -118,8 +123,7 @@ export function computeWeightedRank(
     const rawLo = review.payMin ?? review.payMax;
     const rawHi = review.payMax ?? review.payMin;
     if (rawLo === null && rawHi === null) return null;
-    const period = (review.payPeriod ?? "year").toLowerCase();
-    const factor = period === "hour" ? 2080 : period === "month" ? 12 : 1;
+    const factor = payPeriodFactor(review.payPeriod);
     const lo = (rawLo ?? rawHi ?? 0) * factor;
     const hi = (rawHi ?? rawLo ?? 0) * factor;
     return lo > 0 || hi > 0 ? { lo, hi } : null;

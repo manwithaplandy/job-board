@@ -3,7 +3,7 @@
 // and its fallback are real, and so is stepCostMicros.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
-import type { LanguageModelV4Content } from "@ai-sdk/provider";
+import { APICallError, type LanguageModelV4Content } from "@ai-sdk/provider";
 
 const m = vi.hoisted(() => ({
   runModel: [] as unknown[],
@@ -126,14 +126,16 @@ beforeEach(() => {
 });
 
 describe("rerenderSurface", () => {
-  test("the call has exactly one tool, present in the target variant, and the tool choice forces it", async () => {
+  test("the call has exactly one tool, present in the target variant, and the tool choice leaves it to the model", async () => {
     const model = scripted([[presentCall(V2)]]);
     const { out } = run(model, 2);
     expect(await out).toMatchObject({ ok: true, surface: { id: NEW } });
     expect(model.doGenerateCalls).toHaveLength(1);
     const call = model.doGenerateCalls[0];
     expect((call.tools ?? []).map((t) => t.name)).toEqual(["present"]);
-    expect(call.toolChoice).toEqual({ type: "tool", toolName: "present" });
+    // Claude Sonnet 5.5 (the default model) answers a forced tool choice ("tool" or
+    // "required") with a 400, so the instructions name the tool and the choice is auto.
+    expect(call.toolChoice).toEqual({ type: "auto" });
     expect(JSON.stringify(call.tools)).toContain('"root"');
     expect(JSON.stringify(call.prompt)).toContain("Layout variant: 2.");
   });
@@ -349,6 +351,56 @@ describe("rerenderSurface", () => {
     await run(model, 1).out;
     expect(saves()).toHaveLength(1);
     expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  test("regression: a model that refuses a forced tool choice, as Claude Sonnet 5.5 does, still re-renders", async () => {
+    // The production failure (Dec 1): every re-render to Layout or Blocks ended no_surface,
+    // because the provider rejected tool_choice {type: "tool"} with a 400.
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        const choice = options.toolChoice?.type;
+        if (choice === "tool" || choice === "required") {
+          throw new APICallError({
+            message: "Forced tool use is not supported for this model.",
+            url: "https://openrouter.ai/api/v1/chat/completions",
+            requestBodyValues: {},
+            statusCode: 400,
+            isRetryable: false,
+          });
+        }
+        return {
+          content: [presentCall(V2)],
+          finishReason: { unified: "tool-calls", raw: "tool_calls" },
+          usage,
+          providerMetadata: { openrouter: { usage: { cost: 0.002 } } },
+          warnings: [],
+        };
+      },
+    });
+    expect(await run(model, 2).out).toMatchObject({ ok: true, surface: { id: NEW } });
+    expect(saves()).toHaveLength(1);
+    expect(finishRun).toHaveBeenCalledWith(USER, RUN, { status: "done" });
+  });
+
+  test("a failed model call logs the provider's status and message, not only the error's name", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new APICallError({
+          message: "Bad request",
+          url: "https://openrouter.ai/api/v1/chat/completions",
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message: "Forced tool use is not supported for this model.", code: 400 } }),
+          isRetryable: false,
+        });
+      },
+    });
+    expect(await run(model, 1).out).toEqual({ ok: false, reason: "failed" });
+    const line = warn.mock.calls.map((c) => String(c[0])).find((l) => l.includes("rerender model call failed"));
+    expect(line).toContain("status=400");
+    expect(line).toContain("Forced tool use is not supported");
+    warn.mockRestore();
   });
 
   test("a model error stores nothing and closes the run failed", async () => {

@@ -1,6 +1,7 @@
 // "Re-render as" (plan Task 2.9, spec 7.2): the same data a surface was built from, shown
-// in another variant. One model call with exactly one tool, present in the target variant,
-// forced; the gathered data is the original row's, never read again, so the new row holds
+// in another variant. One model call with exactly one tool, present in the target variant;
+// the instructions name it and the tool choice is auto, because Claude Sonnet 5.5 (the
+// default model) rejects a forced tool choice with a 400. The gathered data is the original row's, never read again, so the new row holds
 // the same facts. The run is kind `rerender`, refused when checkBudget is not ok, and every
 // step is charged with chargeStep, so it counts against the same ceilings as a turn.
 //
@@ -31,6 +32,7 @@ import { checkBudget, stepCostMicros, type BudgetState } from "@/lib/agent/budge
 import { variantGrammar } from "@/lib/agent/context";
 import type { GatheredData } from "@/lib/agent/gathered";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
+import { describeModelError, modelErrorLogLine } from "@/lib/agent/modelError";
 import { agentModel } from "@/lib/agent/provider";
 import { withPromptCaching } from "@/lib/agent/cache";
 import { chargeStep, finishRun, RerenderInProgressError, startRun } from "@/lib/agent/runs";
@@ -238,7 +240,9 @@ export async function rerenderSurface(userId: string, a: RerenderArgs, deps: Rer
           },
         ],
         tools: { present: oneSurfacePresent(ctx, stored) },
-        toolChoice: { type: "tool", toolName: "present" },
+        // Not forced: Claude Sonnet 5.5 answers tool_choice "tool" or "required" with a 400,
+        // which left every re-render without a surface. The instructions name the tool.
+        toolChoice: "auto",
         stopWhen: [isStepCount(RERENDER_MAX_STEPS), settled],
         // PR 7 (spec 08 S9.6): the target variant's limit, 8000 for variant 3.
         maxOutputTokens: outputTokensFor(a.variant),
@@ -259,7 +263,7 @@ export async function rerenderSurface(userId: string, a: RerenderArgs, deps: Rer
         },
       });
     } catch (e) {
-      console.warn("agent: rerender model call failed", errorName(e));
+      console.warn(modelErrorLogLine("rerender model call failed", describeModelError(e)));
     } finally {
       clearTimeout(timer);
     }

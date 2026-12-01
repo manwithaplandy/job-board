@@ -98,7 +98,7 @@ export async function validateSurface(
   ctx: { userId: string; gathered: GatheredData },
 ): Promise<SurfaceValidation> {
   if (variant === 2) return validateSurfaceV2(payload, ctx.gathered);
-  if (variant === 3) return validateSurfaceV3(payload);
+  if (variant === 3) return validateSurfaceV3(payload, ctx.gathered);
   if (variant !== 1) return { ok: false, errors: [`variant ${String(variant)} is unknown`] };
   const parsed = SurfacePayloadV1Schema.safeParse(payload);
   if (!parsed.success) {

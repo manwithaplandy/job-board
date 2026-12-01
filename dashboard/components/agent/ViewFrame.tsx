@@ -223,6 +223,20 @@ export function ViewFrame({
         </ViewHostContext.Provider>
       </div>
       <div ref={setRequestsEl} className="rf-view__requests" />
+      {shown.hostActions && shown.hostActions.length > 0 && (
+        <div className="rf-view__host-actions" role="group" aria-label={`Actions for ${title}`}>
+          {shown.hostActions.map((a, idx) => (
+            <Button
+              key={`${shown.id}:ha:${idx}`}
+              variant="outline"
+              size="sm"
+              onClick={() => onIntent(shown.id, a.intent, "host")}
+            >
+              {a.label}
+            </Button>
+          ))}
+        </div>
+      )}
       {/* Without a plan there is nothing to re-render, so no footer (busy and message stay unset). */}
       {variant3Enabled !== null && (
         <footer className="rf-view__footer" data-rerender-open={expanded ? String(rerenderOpen) : undefined}>

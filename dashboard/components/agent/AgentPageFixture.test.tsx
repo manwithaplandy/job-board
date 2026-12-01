@@ -192,3 +192,30 @@ test("agent-page-ask-pending shows the code view's 280-character ask pending und
   expect(send.hasAttribute("disabled")).toBe(false);
   expect(screen.getByRole("button", { name: `Dismiss: ${ASK_PENDING_TEXT}` })).toBeTruthy();
 });
+
+describe("Spec 09 adaptive hybrid fixtures", () => {
+  test("agent-page-tradeoff-matrix renders Reactive Native TradeoffMatrix with sliders", () => {
+    const { container } = render(<AgentPageFixture state="agent-page-tradeoff-matrix" />);
+    expect(container.querySelector("[data-surface-view='reactive']")).not.toBeNull();
+    expect(container.querySelectorAll('input[type="range"]').length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("agent-page-canvas-prep opens ApplicationWorkspace in desktop Split-Pane Canvas", () => {
+    const { container } = render(<AgentPageFixture state="agent-page-canvas-prep" />);
+    expect(container.querySelector('.rf-agent-conversation[data-canvas-open="true"]')).not.toBeNull();
+    expect(container.querySelector("aside.rf-agent-canvas")).not.toBeNull();
+    expect(container.querySelector(".rf-canvas-anchor")).not.toBeNull();
+  });
+
+  test("agent-page-funnel-diagnostic renders Reactive Native FunnelDiagnostic", () => {
+    const { container } = render(<AgentPageFixture state="agent-page-funnel-diagnostic" />);
+    expect(container.querySelector("[data-surface-view='reactive']")).not.toBeNull();
+    expect(screen.getByText("Search funnel diagnostic")).toBeTruthy();
+  });
+
+  test("agent-page-visual-pivot renders present_visual sandbox with hostActions", () => {
+    const { container } = render(<AgentPageFixture state="agent-page-visual-pivot" />);
+    expect(container.querySelector("iframe.rf-sandbox__frame")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Open shortlist" })).toBeTruthy();
+  });
+});

@@ -20,6 +20,11 @@ export const AGENT_PAGE_FIXTURE_STATES = [
   "agent-page-views-multi",
   "agent-page-ask-pending",
   "agent-page-code-chart",
+  // Spec 09: Reactive Native composites, Contextual Split-Pane Canvas, and present_visual with hostActions.
+  "agent-page-tradeoff-matrix",
+  "agent-page-canvas-prep",
+  "agent-page-funnel-diagnostic",
+  "agent-page-visual-pivot",
 ] as const;
 
 export type AgentPageFixtureState = (typeof AGENT_PAGE_FIXTURE_STATES)[number];

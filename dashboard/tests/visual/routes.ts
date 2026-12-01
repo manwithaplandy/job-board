@@ -120,6 +120,8 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // Kit chart text (polish wave, item A): a code view's bar chart of the six application
   // stages, whose labels must stay at their CSS size and keep apart at every width.
   fixture("agent", "page-code-chart"),
+  // Spec 09: Reactive Native composites, Contextual Split-Pane Canvas, and present_visual with hostActions.
+  ...["tradeoff-matrix", "canvas-prep", "funnel-diagnostic", "visual-pivot"].map((state) => fixture("agent", `page-${state}`)),
   fixture("workspaces", "empty"), fixture("workspaces", "agent-marker"), fixture("workspaces", "memo-diff"),
   fixture("system-states", "focus"), fixture("system-states", "destructive"),
 ];

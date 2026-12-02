@@ -22,12 +22,15 @@ export function CanvasAnchorCard({ title, chainId, active, onFocusCanvas, onClos
         <Icon name="panel-right" size={16} />
         <div className="rf-canvas-anchor__copy">
           <span className="rf-canvas-anchor__title">{title}</span>
-          <span className="rf-canvas-anchor__status">{active ? "Open in canvas" : "View in canvas"}</span>
+          <span className="rf-canvas-anchor__status">
+            {active && <span className="rf-canvas-anchor__dot" aria-hidden="true" />}
+            <span>{active ? "Viewing in canvas" : "Open in canvas"}</span>
+          </span>
         </div>
       </div>
       <div className="rf-canvas-anchor__actions">
         {active ? (
-          <Button variant="ghost" size="sm" onClick={onCloseCanvas}>
+          <Button variant="ghost" size="sm" aria-label={`Close ${title} canvas`} onClick={onCloseCanvas}>
             Close canvas
           </Button>
         ) : (

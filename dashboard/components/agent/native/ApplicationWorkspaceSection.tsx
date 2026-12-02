@@ -183,18 +183,22 @@ export function ApplicationWorkspaceSection({
             {onSteer && fields.resume && (
               <div className="rf-native-steer-row">
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
+                  className="rf-native-steer-chip"
                   onClick={() => onSteer(`Tighten the tailored résumé summary for ${job.company} to be more concise.`)}
                 >
-                  Tighten summary
+                  <Icon name="sparkles" size={16} />
+                  <span>Tighten summary</span>
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
+                  className="rf-native-steer-chip"
                   onClick={() => onSteer(`Lead with my strongest quantified impact and most relevant achievements for ${job.company}.`)}
                 >
-                  Lead with top impact
+                  <Icon name="sparkles" size={16} />
+                  <span>Lead with top impact</span>
                 </Button>
               </div>
             )}
@@ -243,11 +247,35 @@ export function ApplicationWorkspaceSection({
               <div className="rf-block-doc__page">
                 <p className="rf-block-doc__text">{fields.coverText}</p>
               </div>
-              <div className="rf-native-actions">
-                <Button variant="outline" size="sm" onClick={() => void copyString("cover", fields.coverText!)}>
-                  <Icon name="copy" size={16} />
-                  <span>{copiedKey === "cover" ? "Copied" : "Copy cover letter"}</span>
-                </Button>
+              <div className="rf-native-prep__footer">
+                <div className="rf-native-actions">
+                  <Button variant="outline" size="sm" onClick={() => void copyString("cover", fields.coverText!)}>
+                    <Icon name="copy" size={16} />
+                    <span>{copiedKey === "cover" ? "Copied" : "Copy cover letter"}</span>
+                  </Button>
+                </div>
+                {onSteer && (
+                  <div className="rf-native-steer-row">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="rf-native-steer-chip"
+                      onClick={() => onSteer(`Make the cover letter for ${job.company} shorter and punchier.`)}
+                    >
+                      <Icon name="sparkles" size={16} />
+                      <span>Shorter</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="rf-native-steer-chip"
+                      onClick={() => onSteer(`Make the cover letter for ${job.company} more specific to the role requirements.`)}
+                    >
+                      <Icon name="sparkles" size={16} />
+                      <span>More specific</span>
+                    </Button>
+                  </div>
+                )}
               </div>
             </>
           ) : (
@@ -261,7 +289,7 @@ export function ApplicationWorkspaceSection({
           {prefilled && prefilled.length > 0 ? (
             <ul className="rf-native-evidence-list">
               {prefilled.map((a, i) => (
-                <li key={i} className="rf-native-evidence-row">
+                <li key={i} className="rf-native-answer-row">
                   <div className="rf-native-evidence-row__head">
                     <span className="rf-native-evidence-row__req">{a.question}</span>
                     <Button variant="ghost" size="sm" onClick={() => void copyString(`ans-${i}`, a.answer)}>

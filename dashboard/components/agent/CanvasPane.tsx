@@ -56,7 +56,7 @@ export function CanvasPane({
                 {showsDegradedCaption(shown) && <p className="rf-view__caption">{DEGRADED_CAPTION}</p>}
               </div>
             </div>
-            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close canvas">
+            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Hide canvas pane">
               Close
             </Button>
           </header>

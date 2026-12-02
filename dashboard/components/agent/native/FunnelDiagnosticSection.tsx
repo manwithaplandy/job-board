@@ -97,7 +97,10 @@ export function FunnelDiagnosticSection({
               aria-pressed={selected}
               onClick={() => onStateChange({ activeStage: selected ? "all" : stage })}
             >
-              <span className="rf-native-funnel__kpi-label">{STAGE_LABELS[stage]}</span>
+              <span className="rf-native-funnel__kpi-label">
+                <span className={`rf-native-funnel__dot rf-native-funnel__dot--${stage}`} aria-hidden="true" />
+                <span>{STAGE_LABELS[stage]}</span>
+              </span>
               <span className="rf-native-funnel__kpi-val">{count}</span>
             </Button>
           );
@@ -146,7 +149,7 @@ export function FunnelDiagnosticSection({
         </div>
       )}
 
-      {visibleApps.length > 0 && (
+      {visibleApps.length > 0 ? (
         <ul className="rf-native-funnel__list">
           {visibleApps.slice(0, 10).map((app) => {
             const days = daysSince(app.updatedAt, nowMs);
@@ -167,7 +170,9 @@ export function FunnelDiagnosticSection({
             );
           })}
         </ul>
-      )}
+      ) : activeStage !== "all" ? (
+        <p className="rf-native-empty">{`No tracked applications currently in ${STAGE_LABELS[activeStage as ApplicationStage] ?? activeStage}.`}</p>
+      ) : null}
 
       <div className="rf-native-funnel__footer">
         {section.takeaway && <p className="rf-native-verdict">{section.takeaway}</p>}

@@ -152,7 +152,7 @@ describe("Contextual Split-Pane Canvas", () => {
     expect(canvasSlider.value).toBe("90");
 
     // Closing Canvas returns inline with the same lifted state.
-    fireEvent.click(screen.getAllByRole("button", { name: "Close canvas" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Hide canvas pane" }));
     expect(container.querySelector("aside.rf-agent-canvas")).toBeNull();
     expect(container.querySelector<HTMLInputElement>('input[type="range"]')!.value).toBe("90");
   });
@@ -181,7 +181,7 @@ describe("Contextual Split-Pane Canvas", () => {
     expect(container.querySelector("iframe.rf-sandbox__frame")).toBe(iframeBefore);
 
     // Close Canvas: still the exact same iframe.
-    fireEvent.click(screen.getByRole("button", { name: "Close canvas" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close Career Pivot Map canvas" }));
     expect(container.querySelector('.rf-view[data-canvas-docked="true"]')).toBeNull();
     expect(container.querySelector("iframe.rf-sandbox__frame")).toBe(iframeBefore);
   });

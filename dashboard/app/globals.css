@@ -315,6 +315,9 @@ input, textarea, select { background: var(--bg-surface); color: var(--text-prima
    app-wide light-gray placeholder + opacity:1 for Firefox parity. */
 input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
 
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+
 @keyframes rf-spin { to { transform: rotate(360deg); } }
 
 .rf-scroll::-webkit-scrollbar { width: 11px; }

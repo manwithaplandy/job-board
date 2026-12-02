@@ -229,7 +229,7 @@ for (const viewport of VIEWPORTS) {
         const canvas = page.locator("aside.rf-agent-canvas");
         await expect(canvas).toBeVisible();
         await expect(page.locator(".rf-canvas-anchor")).toBeVisible();
-        await expect(canvas.getByRole("button", { name: "Close canvas" })).toBeFocused();
+        await expect(canvas.getByRole("button", { name: "Hide canvas pane" })).toBeFocused();
         const composer = page.getByLabel(/^Message/);
         await composer.click();
         await composer.pressSequentially("Draft beside canvas");

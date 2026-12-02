@@ -965,7 +965,7 @@ export function AgentChat({
     if (prev === canvasOpenId) return;
     if (canvasOpenId !== null) {
       const closeBtn = rootRef.current?.querySelector<HTMLElement>(
-        'aside.rf-agent-canvas button[aria-label="Close canvas"], .rf-view[data-canvas-docked="true"] .rf-view__expand',
+        'aside.rf-agent-canvas button[aria-label="Hide canvas pane"], .rf-view[data-canvas-docked="true"] .rf-view__expand',
       );
       if (closeBtn) focusInPage(closeBtn);
     } else if (prev !== null) {

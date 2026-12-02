@@ -353,7 +353,7 @@ const VISUAL_PIVOT_CHAINS: HostChain[] = [
         document: {
           variant: 3,
           title: "Career pivot map",
-          html: '<div class="stack gap-3"><div class="card"><p class="text-sm font-semibold">Platform to Developer Tooling</p><p class="text-xs text-muted">High skill overlap across distributed systems and API design.</p></div></div>',
+          html: '<div class="stack gap-2"><p class="text-sm font-semibold">Platform to Developer Tooling</p><p class="text-xs text-muted">High skill overlap across distributed systems, API ergonomics, and developer workflows.</p></div>',
         },
       },
       hostActions: [{ label: "Open shortlist", intent: { name: "open", target: "shortlist" } }],

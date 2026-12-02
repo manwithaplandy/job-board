@@ -117,7 +117,7 @@ export function TradeoffMatrixSection({
                 aria-pressed={hideFlagged}
                 onClick={() => onStateChange({ hideFlagged: !hideFlagged })}
               >
-                Hide red flags
+                Exclude red flags
               </Button>
               {shifted && (
                 <Button
@@ -278,11 +278,11 @@ export function TradeoffMatrixSection({
                     >
                       {currentState === "later" ? "Saved for later" : "Later"}
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setPickingSkipFor(row.jobId)}>
+                    <Button variant="ghost" size="sm" className="rf-native-skip-btn" onClick={() => setPickingSkipFor(row.jobId)}>
                       Skip
                     </Button>
                     <Button
-                      variant="outline"
+                      variant="secondary"
                       size="sm"
                       onClick={() => onIntent({ name: "application.prepare", jobId: row.jobId })}
                     >

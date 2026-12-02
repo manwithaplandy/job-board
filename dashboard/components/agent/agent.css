@@ -301,7 +301,8 @@ html.rf-view-expanded { overflow: hidden; }
 .rf-canvas-anchor__meta { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .rf-canvas-anchor__copy { display: grid; gap: 2px; min-width: 0; }
 .rf-canvas-anchor__title { color: var(--text-primary); font-size: var(--font-size-body); font-weight: 600; overflow-wrap: anywhere; }
-.rf-canvas-anchor__status { color: var(--text-secondary); font-size: var(--font-size-caption); }
+.rf-canvas-anchor__status { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: var(--font-size-caption); }
+.rf-canvas-anchor__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-solid); flex: none; }
 .rf-canvas-anchor__actions { flex: none; }
 
 .rf-agent-canvas { min-width: 0; }
@@ -336,6 +337,11 @@ html.rf-view-expanded { overflow: hidden; }
     grid-template-columns: minmax(380px, 5fr) minmax(480px, 7fr);
     gap: var(--space-6);
     align-items: start;
+  }
+  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-chat {
+    min-height: min(76dvh, 720px);
+    grid-template-rows: minmax(0, 1fr) auto;
+    align-content: space-between;
   }
   .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas {
     position: sticky;

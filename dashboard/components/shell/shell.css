@@ -9,6 +9,19 @@
 
 .app-shell__content { min-width: 0; flex: 1; }
 
+@media (min-width: 900px) {
+  .app-shell--agent {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .app-shell--agent > .app-shell__content {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
+  }
+}
+
 .app-header {
   position: relative;
   z-index: 20;

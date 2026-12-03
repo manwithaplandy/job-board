@@ -241,13 +241,10 @@ describe("the variant switcher's actions", () => {
     expect(variants.setThreadVariant).not.toHaveBeenCalled();
   });
 
-  test("a new thread starts in the user's default variant, or in variant 1 when the read fails", async () => {
+  test("a new thread always starts in unified Adaptive Hybrid mode (variant 1)", async () => {
     variants.createThread.mockResolvedValue({ id: THREAD });
     variants.getDefaultVariant.mockResolvedValue(2);
     expect(await newThread()).toEqual({ id: THREAD });
-    expect(variants.createThread).toHaveBeenLastCalledWith(USER, 2);
-    variants.getDefaultVariant.mockRejectedValue(new Error("down"));
-    await newThread();
     expect(variants.createThread).toHaveBeenLastCalledWith(USER, 1);
   });
 });

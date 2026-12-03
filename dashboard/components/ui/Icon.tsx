@@ -2,7 +2,7 @@ import type { SVGAttributes } from "react";
 
 export type IconName =
   | "alert-triangle" | "arrow-left" | "arrow-right" | "check" | "check-circle" | "chevron-down" | "chevron-right" | "chevron-up" | "close"
-  | "copy" | "download" | "edit" | "git-branch" | "layers" | "menu" | "panel-right" | "refresh" | "search" | "sliders" | "sparkle" | "sparkles" | "star" | "upload" | "warning";
+  | "copy" | "download" | "edit" | "git-branch" | "layers" | "menu" | "panel-right" | "plus" | "refresh" | "search" | "sliders" | "sparkle" | "sparkles" | "star" | "upload" | "warning";
 export type IconSize = 16 | 18 | 20;
 
 const paths: Record<IconName, React.ReactNode> = {
@@ -22,6 +22,7 @@ const paths: Record<IconName, React.ReactNode> = {
   layers: <><path d="M10 3 2.5 7 10 11 17.5 7 10 3Z" /><path d="M2.5 10.5 10 14.5 17.5 10.5" /><path d="M2.5 14 10 18 17.5 14" /></>,
   menu: <><path d="M3 5h14" /><path d="M3 10h14" /><path d="M3 15h14" /></>,
   "panel-right": <><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12 3.5v13" /></>,
+  plus: <><path d="M10 4v12" /><path d="M4 10h12" /></>,
   refresh: <><path d="M16 7V3l-2 2a7 7 0 1 0 2.2 7" /><path d="M16 3h-4" /></>,
   search: <><circle cx="9" cy="9" r="5.5" /><path d="m13 13 4 4" /></>,
   sliders: <><path d="M3 5h14" /><path d="M3 10h14" /><path d="M3 15h14" /><circle cx="7" cy="5" r="1.75" /><circle cx="13" cy="10" r="1.75" /><circle cx="8" cy="15" r="1.75" /></>,

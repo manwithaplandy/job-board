@@ -60,7 +60,7 @@ export function CanvasPane({
               Close
             </Button>
           </header>
-          <div className="rf-agent-canvas__body">
+          <div className="rf-agent-canvas__body rf-scroll">
             <SurfaceHost
               key={shown.id}
               surface={shown}

@@ -6,7 +6,7 @@ import { assertNotDeleted } from "@/lib/tombstone";
 import { getViewerPlan } from "@/lib/subscriptions";
 import { loadAppSettings } from "@/lib/appSettings";
 import { createThread, getThread, renameThread, setThreadVariant } from "@/lib/agent/threads";
-import { getDefaultVariant, setDefaultVariant } from "@/lib/agent/settings";
+import { setDefaultVariant } from "@/lib/agent/settings";
 import { isVariant } from "@/lib/agent/variants";
 import { undoAction, type UndoResult } from "@/lib/agent/actions/audit";
 import { confirmIntent, executeIntent } from "@/lib/agent/actions/handlers";
@@ -55,8 +55,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function newThread(): Promise<{ id: string }> {
   const userId = await requireUserId();
   await assertNotDeleted(userId);
-  const variant = await getDefaultVariant(userId).catch(() => 1 as const);
-  const thread = await createThread(userId, variant);
+  // Spec 09: all new conversations start in unified Adaptive Hybrid mode (variant 1 + present_visual).
+  const thread = await createThread(userId, 1);
   revalidatePath("/agent");
   return { id: thread.id };
 }

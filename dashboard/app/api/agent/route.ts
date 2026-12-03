@@ -115,12 +115,12 @@ export async function POST(req: Request): Promise<Response> {
   if (!thread) return json({ error: "not_found" }, 404);
 
   try {
-    // The operator's variant 3 switch goes with the turn: a variant 3 thread presents as
-    // variant 1 while it is off (plan Task 2.8).
+    // Spec 09: interactive user turns always run in unified Adaptive Hybrid mode
+    // (variant 1 Reactive Native + present_visual when variant3Enabled is on).
     return await streamAgentTurn({
       userId,
       email: claims.email,
-      thread,
+      thread: { ...thread, variant: 1 },
       input: toTurnInput(body),
       variant3Enabled: settings.agentVariant3Enabled,
     });

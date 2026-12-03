@@ -927,7 +927,16 @@ export function AgentChat({
   const [reactiveStates, setReactiveStates] = useState<Record<string, ReactiveSurfaceState>>({});
   const [seenChainIds, setSeenChainIds] = useState<string[]>(() => surfaces.map((c) => c.chainId));
   const sandboxSlotRef = useRef<HTMLDivElement | null>(null);
+  const transcriptRef = useRef<HTMLOListElement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // Keep the latest reply visible above the bottom-pinned composer inside the desktop scroll pane.
+  const messageCount = messages.length;
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || messageCount === 0) return;
+    el.scrollTop = el.scrollHeight;
+  }, [messageCount]);
 
   // Auto-open newly arrived canvas-worthy surfaces on desktop split viewports (state adjusted during render).
   const unseenChains = chains.filter((c) => !seenChainIds.includes(c.chainId));
@@ -1160,7 +1169,7 @@ export function AgentChat({
         {messages.length > 0 && (
           // aria-busy holds the live region's announcement while a reply streams, so a
           // screen reader reads the finished reply once, not every token.
-          <ol className="rf-agent-transcript" aria-live="polite" aria-busy={busy}>
+          <ol ref={transcriptRef} className="rf-agent-transcript rf-scroll" aria-live="polite" aria-busy={busy}>
             {messages.map((m, i) => (
               <MessageView
                 key={m.id}
@@ -1179,18 +1188,22 @@ export function AgentChat({
             )}
           </ol>
         )}
-        {/* One failure line, where the answer would have been: a failed send, or else a
-            stored reply that never finished. */}
-        {problem && !blocking ? (
-          <TurnError text={problem.text} onRetry={problem.retry ? retry : null} />
-        ) : (
-          interrupted && !blocking && <TurnError title={INTERRUPTED_TITLE} text={INTERRUPTED_TEXT} onRetry={retry} />
+        {(Boolean(problem && !blocking) || Boolean(interrupted && !blocking) || orphans.length > 0 || reviewWatch > 0 || Boolean(blocking)) && (
+          <div className="rf-agent-chat__notices">
+            {/* One failure line, where the answer would have been: a failed send, or else a
+                stored reply that never finished. */}
+            {problem && !blocking ? (
+              <TurnError text={problem.text} onRetry={problem.retry ? retry : null} />
+            ) : (
+              interrupted && !blocking && <TurnError title={INTERRUPTED_TITLE} text={INTERRUPTED_TEXT} onRetry={retry} />
+            )}
+            {orphans.map((c) => (
+              <Fragment key={c.chainId}>{chainView(c)}</Fragment>
+            ))}
+            <ReviewProgress watch={reviewWatch} />
+            {blocking && <AgentNotice kind={blocking} />}
+          </div>
         )}
-        {orphans.map((c) => (
-          <Fragment key={c.chainId}>{chainView(c)}</Fragment>
-        ))}
-        <ReviewProgress watch={reviewWatch} />
-        {blocking && <AgentNotice kind={blocking} />}
         {messages.length === 0 ? (
           <>
             {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}

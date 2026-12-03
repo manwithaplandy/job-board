@@ -1,44 +1,137 @@
-/* The agent page (plan Tasks 0.14, 1.20; PR K1 layout). Tokens only; every control is a
-   shared primitive. Layout at a glance:
-   - below 900px: one column; the conversation list (short, scrolls) sits above the chat.
-   - 900px and up: the conversation list on the left (240px), the chat beside it.
-   Views render inline in the reply at every width (spec 08 S4.1, S12): there is no
-   second column. */
+/* The agent workspace (Spec 09 + full-viewport locked-sidebar paradigm):
+   - below 900px: single-column document flow; compact thread list above the chat.
+   - 900px and up: edge-to-edge 100vw × calc(100dvh - AppHeader) viewport-locked workspace
+     with a flush-left collapsible sidebar (268px expanded / 56px icon rail), independently
+     scrollable centered chat spine (780px prose / 1040px inline card breakout), bottom-pinned
+     composer, and full-height edge-to-edge 42% / 58% Split-Pane Canvas (>= 1100px). */
 
-/* A chat page uses more width than the 1040px secondary wrap. */
-.rf-secondary-wrap.rf-agent-page { width: min(100%, 1440px); }
-
-/* A compact page header: the title and one line, the test-data badge at the right. */
-.rf-agent-header h1 { font-size: 24px; }
-.rf-agent-header p { margin-top: var(--space-1); font-size: var(--font-size-help); }
-
-.rf-agent-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); align-items: start; min-width: 0; }
-.rf-agent-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
-@media (min-width: 900px) {
-  .rf-agent-layout { grid-template-columns: 240px minmax(0, 1fr); gap: var(--space-6); }
+.rf-agent-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-4);
 }
+.rf-agent-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 
-/* The conversation list. Every track is minmax(0, 1fr), so a long title can never widen
-   the column: it truncates inside its own link (the overflow came from auto-sized tracks
-   taking the nowrap title's full width). */
-.rf-agent-threads { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-content: start; min-width: 0; }
-.rf-agent-threads__new { justify-self: start; }
-.rf-agent-threads__heading { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--font-size-caption); font-weight: 700; }
-.rf-agent-threads__list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); min-width: 0; margin: 0; padding: 0; list-style: none; }
+/* The left sidebar (conversations + activity footer). */
+.rf-agent-threads { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.rf-agent-threads__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.rf-agent-threads__brand { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.25; color: var(--text-primary); }
+.rf-agent-threads__toggle.rf-button { flex: none; min-width: var(--target-size); min-height: var(--target-size); padding-inline: var(--space-2); }
+.rf-agent-threads__new.rf-button { justify-content: flex-start; gap: var(--space-2); width: 100%; }
+.rf-agent-threads__heading { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--font-size-small); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.rf-agent-threads__list { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .rf-agent-threads__list > li { min-width: 0; }
 .rf-agent-threads__item { display: flex; width: 100%; min-width: 0; justify-content: flex-start; padding-inline: var(--space-3); color: var(--text-secondary); font-weight: 600; }
 .rf-agent-threads__item[aria-current="page"] { color: var(--accent); background: var(--accent-bg); }
 .rf-agent-threads__title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
 .rf-agent-threads__error { margin: 0; color: var(--danger); font-size: var(--font-size-caption); }
-/* One column: keep the list short so the chat stays near the top. */
+.rf-agent-threads__footer { display: grid; gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--border); min-width: 0; }
+.rf-agent-threads__footer .rf-ws-activity { border: 0; border-radius: 0; padding: 0; background: transparent; }
+.rf-agent-threads__footer .rf-ws-disclosure[open] .rf-ws-activity__list { max-height: 30dvh; overflow-y: auto; }
+
+/* Mobile (< 900px): compact list above the chat; hide desktop rail toggle. */
 @media (max-width: 899px) {
+  .rf-agent-threads__toggle { display: none; }
   .rf-agent-threads__list { max-height: 148px; overflow-y: auto; }
 }
 
-/* The conversation: a toolbar row, then the chat. */
+/* Desktop (>= 900px): full-viewport edge-to-edge workspace with locked flush-left sidebar. */
+@media (min-width: 900px) {
+  .rf-agent-shell {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    padding: 0;
+    gap: 0;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .rf-agent-threads {
+    width: 268px;
+    height: 100%;
+    min-height: 0;
+    padding: var(--space-3);
+    border-right: 1px solid var(--border);
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+  .rf-agent-threads__list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .rf-agent-threads__footer {
+    margin-top: auto;
+  }
+  /* Collapsed 56px icon rail (manual toggle or auto-collapsed when Split Canvas opens). */
+  .rf-agent-threads[data-collapsed="true"],
+  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) {
+    width: 56px;
+    padding: var(--space-2);
+    align-items: center;
+  }
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__brand,
+  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__brand {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__new.rf-button,
+  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__new.rf-button {
+    width: var(--target-size);
+    min-width: var(--target-size);
+    padding-inline: 0;
+    justify-content: center;
+  }
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__new-label,
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__heading,
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__list,
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__footer,
+  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__new-label,
+  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__heading,
+  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__list,
+  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__footer {
+    display: none;
+  }
+  .rf-agent-main {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow: hidden;
+  }
+}
+
+/* The conversation: slim toolbar row, then full-height workspace. */
 .rf-agent-conversation { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 .rf-agent-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); min-width: 0; padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
 .rf-agent-toolbar__title { flex: 1 1 14rem; min-width: 0; margin: 0; overflow: hidden; color: var(--text-primary); font-size: var(--font-size-body); font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (min-width: 900px) {
+  .rf-agent-conversation {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 0;
+  }
+  .rf-agent-conversation:not(:has(> .rf-agent-toolbar)) {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .rf-agent-toolbar {
+    min-height: 48px;
+    padding: var(--space-2) var(--space-5);
+    background: var(--bg-surface);
+  }
+}
 
 .rf-agent-surface { min-width: 0; }
 .rf-agent-surface__failed { margin: 0; color: var(--text-secondary); }
@@ -146,10 +239,82 @@ html.rf-view-expanded { overflow: hidden; }
 
 .rf-agent-chat { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 .rf-agent-chat__empty { margin: 0; color: var(--text-secondary); }
+.rf-agent-chat__notices { display: grid; gap: var(--space-3); min-width: 0; }
 
 /* The transcript: chat bubbles, the user's on the right, the assistant's on the left. The
    role is read out from a visually hidden label. */
-.rf-agent-transcript { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.rf-agent-transcript { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+
+@media (min-width: 900px) {
+  .rf-agent-chat {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 0;
+  }
+  .rf-agent-chat:has(> .rf-agent-chat__notices) {
+    grid-template-rows: minmax(0, 1fr) auto auto;
+  }
+  .rf-agent-chat:has(> .rf-agent-empty) {
+    grid-template-rows: minmax(0, 1fr);
+    align-content: center;
+    padding: var(--space-6);
+  }
+  .rf-agent-chat:has(> .rf-agent-empty) > * {
+    width: min(100%, 780px);
+    margin-inline: auto;
+  }
+  .rf-agent-transcript {
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-5) var(--space-5) var(--space-6);
+    grid-template-columns:
+      [wide-start] clamp(0px, (100% - 780px) / 2, 130px)
+      [prose-start] minmax(0, 780px)
+      [prose-end] clamp(0px, (100% - 780px) / 2, 130px)
+      [wide-end];
+    justify-content: center;
+    row-gap: var(--space-4);
+    column-gap: 0;
+  }
+  .rf-agent-transcript > .rf-agent-message--user {
+    grid-column: prose;
+  }
+  .rf-agent-transcript > .rf-agent-message--assistant {
+    grid-column: wide;
+    display: grid;
+    grid-template-columns: subgrid;
+    row-gap: var(--space-4);
+  }
+  .rf-agent-transcript > .rf-agent-message--assistant > * {
+    grid-column: prose;
+  }
+  .rf-agent-transcript > .rf-agent-message--assistant > :is(.rf-view, .rf-view-placeholder, .rf-view-failed, .rf-canvas-anchor) {
+    grid-column: wide;
+  }
+  .rf-agent-chat__notices {
+    width: min(100%, 780px);
+    margin-inline: auto;
+    padding: var(--space-2) var(--space-5) 0;
+  }
+  .rf-agent-dock:not([data-expanded="true"]) {
+    position: relative;
+    width: min(100%, 780px);
+    margin-inline: auto;
+    padding: var(--space-2) var(--space-5) var(--space-4);
+    background: var(--bg-page);
+  }
+  .rf-agent-dock:not([data-expanded="true"])::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: var(--space-6);
+    background: linear-gradient(to bottom, transparent, var(--bg-page));
+    pointer-events: none;
+  }
+}
 .rf-agent-message { display: grid; gap: var(--space-2); min-width: 0; max-width: 100%; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--bg-surface); }
 .rf-agent-message--user { justify-self: end; max-width: min(85%, 640px); border-color: var(--accent-border); border-bottom-right-radius: var(--space-1); background: var(--accent-bg); }
 /* An assistant reply has no bubble (spec 08 section 4.2): views sit inside it, and a box in a
@@ -320,47 +485,73 @@ html.rf-view-expanded { overflow: hidden; }
 .rf-agent-canvas__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); min-width: 0; }
 .rf-agent-canvas__heading { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .rf-agent-canvas__title { margin: 0; color: var(--text-primary); font-size: var(--font-size-body); font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
-.rf-agent-canvas__body { min-width: 0; max-height: calc(100dvh - 200px); overflow: auto; }
-.rf-agent-canvas__sandbox-slot { min-height: min(76dvh, 720px); border-radius: var(--radius-card); }
+.rf-agent-canvas__body { min-width: 0; overflow: auto; }
+.rf-agent-canvas__sandbox-slot { width: 100%; height: 100%; min-height: min(76dvh, 720px); }
+
+@media (min-width: 900px) {
+  .rf-agent-workspace {
+    height: 100%;
+    min-height: 0;
+    gap: 0;
+    align-items: stretch;
+  }
+}
 
 @media (min-width: 1100px) {
-  .rf-secondary-wrap.rf-agent-page:has(.rf-agent-conversation[data-canvas-open="true"]) {
-    width: min(100%, var(--content-workspace, 1600px));
-  }
-  .rf-agent-layout:has(.rf-agent-conversation[data-canvas-open="true"]) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .rf-agent-layout:has(.rf-agent-conversation[data-canvas-open="true"]) > .rf-agent-threads {
-    display: none;
-  }
   .rf-agent-conversation[data-canvas-open="true"] > .rf-agent-workspace {
-    grid-template-columns: minmax(380px, 5fr) minmax(480px, 7fr);
-    gap: var(--space-6);
-    align-items: start;
-  }
-  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-chat {
-    min-height: min(76dvh, 720px);
-    grid-template-rows: minmax(0, 1fr) auto;
-    align-content: space-between;
+    grid-template-columns: minmax(380px, 42%) minmax(520px, 58%);
+    gap: 0;
+    align-items: stretch;
   }
   .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas {
-    position: sticky;
-    top: var(--space-4);
-    max-height: calc(100dvh - var(--space-8));
+    height: 100%;
+    min-height: 0;
+    border-left: 1px solid var(--border);
+    background: var(--bg-surface);
+    overflow: hidden;
   }
-  /* Non-reparenting sandbox dock: overlays the CanvasPane slot via measured viewport coordinates. */
+  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__card {
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+    gap: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__header {
+    align-items: center;
+    min-height: 48px;
+    padding: var(--space-2) var(--space-5);
+    border-bottom: 1px solid var(--border);
+  }
+  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__body {
+    min-height: 0;
+    padding: var(--space-5);
+    overflow-y: auto;
+  }
+  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__card > .rf-view__host-actions {
+    padding: var(--space-3) var(--space-5);
+  }
+  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__sandbox-slot {
+    min-height: 0;
+    height: 100%;
+  }
+  /* Non-reparenting sandbox dock: overlays the full-height CanvasPane slot via measured viewport coordinates. */
   .rf-view[data-canvas-docked="true"] {
     position: fixed;
     left: var(--rf-canvas-left, 50vw);
     top: var(--rf-canvas-top, 96px);
     width: var(--rf-canvas-w, 46vw);
-    height: auto;
+    height: var(--rf-canvas-h, 76dvh);
     max-height: var(--rf-canvas-h, 76dvh);
     z-index: 30;
     grid-template-rows: auto minmax(0, auto) auto auto;
     align-content: start;
     margin: 0;
-    box-shadow: var(--shadow-popover);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
   }
   .rf-view[data-canvas-docked="true"] > .rf-view__body { min-height: 0; overflow: auto; }
   .rf-view[data-canvas-docked="true"] > .rf-view__body > .rf-agent-surface[data-surface-view="sandbox"] { height: 100%; }

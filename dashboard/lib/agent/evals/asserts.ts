@@ -18,6 +18,7 @@
 //
 // Pure: no database import. The database values come from the recording's snapshots.
 import { V1_BLOCK_TYPES, SurfacePayloadV1Schema, type V1Block, type V1BlockType } from "@/lib/agent/surfaces/v1/blocks";
+import { ReactiveSurfacePayloadSchema } from "@/lib/agent/surfaces/native/schema";
 import { SurfacePayloadV2Schema, type V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
@@ -241,7 +242,7 @@ function checkGathered(g: GatheredData, db: Db, path: string, out: AssertFailure
   for (const [i, row] of g.applications.entries()) checkJob(row.job, `${path}.applications[${i}].job`);
 }
 
-/** A variant 1 payload: its blocks, their actions and the jobs and metrics they reference. */
+/** A variant 1 payload (legacy v1 blocks or Spec 09 Reactive Native v2 sections). */
 function checkV1Payload(
   raw: Record<string, unknown>,
   g: GatheredData | null,
@@ -250,6 +251,35 @@ function checkV1Payload(
   out: AssertFailure[],
   shownMetrics: MetricResult[],
 ): void {
+  if (raw.version === 2) {
+    const reactive = ReactiveSurfacePayloadSchema.safeParse(raw);
+    if (!reactive.success) {
+      out.push({ code: "surface_invalid", message: "the payload fails the reactive native v2 grammar", path });
+      return;
+    }
+    for (const [i, section] of reactive.data.sections.entries()) {
+      const at = `${path}.sections[${i}]`;
+      const jobIds =
+        section.type === "TradeoffMatrix"
+          ? section.jobIds
+          : section.type === "ApplicationWorkspace" || section.type === "JobSpotlight"
+            ? [section.jobId]
+            : [];
+      for (const jobId of jobIds) {
+        if (!db.jobs.has(jobId)) out.push({ code: "job_not_in_database", message: `${section.type} shows ${jobId}, which is not stored`, path: at });
+        else if (g && !g.jobs[jobId]) out.push({ code: "job_not_gathered", message: `${section.type} shows ${jobId}, which this turn did not read`, path: at });
+      }
+      if (section.type === "FunnelDiagnostic" && g) {
+        const refs = [section.stageMetricRef, section.trendMetricRef, section.responseRateMetricRef].filter((r): r is number => typeof r === "number");
+        for (const ref of refs) {
+          const m = g.metrics[ref];
+          if (m) shownMetrics.push(m);
+          else out.push({ code: "metric_not_gathered", message: `${section.type} refers to metric ${ref}, which was not read`, path: at });
+        }
+      }
+    }
+    return;
+  }
   const parsed = SurfacePayloadV1Schema.safeParse(raw);
   if (!parsed.success) {
     const types = Array.isArray(raw.blocks) ? raw.blocks.map((b) => (isObject(b) ? b.type : undefined)) : [];

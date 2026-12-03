@@ -20,6 +20,8 @@ export interface InstructionsInput {
   /** The compiled memo (compileMemo); null when there is none or the read failed. */
   memoText: string | null;
   variant: Variant;
+  /** Spec 09 S3.2: true when `present_visual` is available alongside `present`. */
+  variant3Enabled?: boolean;
   clock: { frozen: boolean };
   unattended: boolean;
 }
@@ -164,15 +166,37 @@ export function variantGrammar(variant: Variant): string[] {
         "dynamic styles from script with element.style.setProperty; style attributes in markup are refused.",
     ];
   }
+  if (variant === 1) {
+    const rules = [
+      "Primary UI tool `present`: emit { variant: 1, version: 2, title?, displayMode?, state?, sections } with 1 to 6 " +
+        "Reactive Native sections (TradeoffMatrix, ApplicationWorkspace, FunnelDiagnostic, JobSpotlight, MemoProposal, " +
+        "IntakeForm, ProfileSummary, Callout). Use `present` for all job comparisons, shortlist triage, application prep, " +
+        "memo proposals, intake questions, and search pipeline diagnostics. Set displayMode: \"canvas\" for " +
+        "ApplicationWorkspace or 4+ job TradeoffMatrix comparisons so they open beside the chat in the Split Canvas; " +
+        "keep focused views displayMode: \"inline\". Do not repeat the surface title inside the view or restate table " +
+        "rows/figures in prose.",
+    ];
+    return rules;
+  }
+  return [];
+}
+
+/** Spec 09 S3.2: rules for the secondary bespoke visualizer tool (`present_visual`). */
+export function visualToolRules(): string[] {
   return [
-    "Present payloads in this thread are { variant: 1, title?, blocks }: 1 to 8 blocks from the fixed catalog in " +
-      "the present tool's schema. Blocks name jobs, metrics and proposals by the ids your tools returned this turn; " +
-      "the app draws them from its own data.",
+    "Secondary bespoke visualizer `present_visual`: use ONLY when the user asks an open-ended visual, conceptual, " +
+      "or simulation question that `present` does not cover (career-pivot skill bridges, comp/equity calculators, " +
+      "custom roadmaps, interactive diagrams). Payload: { variant: 3, title, displayMode?, html, hostActions? }. " +
+      "Use the injected utility classes (flex, grid, sm-cols-2, gap-3, card, pill-success, pill-warning, tabular-nums, " +
+      "text-sm, font-semibold), reactive ui.mount(root, state, render), ui.h, ui.icon, and host.chart. Never repeat " +
+      "the title as an h1. Put mutations (shortlist.set, application.prepare, open, compare) in `hostActions` so they " +
+      "render as 1-click host buttons. Use host.ask(text) only for short follow-up questions in the user's voice. " +
+      "No inline style=\"...\" attributes, no on...= attributes, no links/href/target, no external URLs.",
   ];
 }
 
 /** The fixed rules, in order. Exported so tests can pin the order. */
-export function fixedRules(a: { frozen: boolean; variant: Variant; unattended: boolean }): string[] {
+export function fixedRules(a: { frozen: boolean; variant: Variant; variant3Enabled?: boolean; unattended: boolean }): string[] {
   return [
     // 1. Role.
     "You are the user's job-search assistant inside their job board. You help them understand " +
@@ -211,8 +235,9 @@ export function fixedRules(a: { frozen: boolean; variant: Variant; unattended: b
     // 9. Run kind and layout: fixed per thread, so they stay inside the stable prefix.
     ...(a.unattended ? ["This run is unattended: the user is not watching. Read and summarise only."] : []),
     `Layout variant: ${a.variant}.`,
-    // 10. The variant's grammar (Task 2.8). An unattended run has no present tool.
+    // 10. The variant's grammar (Task 2.8; spec 09 S3.2 adds present_visual rules when enabled).
     ...(a.unattended ? [] : variantGrammar(a.variant)),
+    ...(a.unattended || !a.variant3Enabled || a.variant === 3 ? [] : visualToolRules()),
   ];
 }
 
@@ -226,7 +251,14 @@ function dataBlock(tag: string, value: unknown): string {
 }
 
 export function buildInstructions(a: InstructionsInput): string {
-  const parts = [...fixedRules({ frozen: a.clock.frozen, variant: a.variant, unattended: a.unattended })];
+  const parts = [
+    ...fixedRules({
+      frozen: a.clock.frozen,
+      variant: a.variant,
+      variant3Enabled: a.variant3Enabled,
+      unattended: a.unattended,
+    }),
+  ];
   // getProfileSummary returns an empty summary for a user with no profile, so a null
   // here means the read failed, not that there is no profile (PR C batch 3 review M1).
   parts.push(

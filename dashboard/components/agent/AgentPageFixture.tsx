@@ -3,6 +3,7 @@
 import type { UIMessage } from "ai";
 import type { Variant } from "@/lib/agent/config";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
+import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import type { PresentToolOutput } from "@/lib/agent/tools/present";
 import { AppShell } from "@/components/shell/AppShell";
@@ -34,6 +35,10 @@ const SURFACE_CODE = "00000000-0000-4000-8000-0000000000b3";
 const SURFACE_SECOND = "00000000-0000-4000-8000-0000000000b4";
 // The variant 3 (code) chart view of agent-page-code-chart.
 const SURFACE_CODE_CHART = "00000000-0000-4000-8000-0000000000b5";
+const SURFACE_MATRIX = "00000000-0000-4000-8000-0000000000b6";
+const SURFACE_CANVAS_PREP = "00000000-0000-4000-8000-0000000000b7";
+const SURFACE_FUNNEL = "00000000-0000-4000-8000-0000000000b8";
+const SURFACE_VISUAL_PIVOT = "00000000-0000-4000-8000-0000000000b9";
 const CLOCK = { now: new Date("2026-10-12T00:00:00.000Z"), frozen: true };
 
 const LONG_TITLE = "What are some jobs that would be interesting as a slight career pivot for me, given my platform background?";
@@ -283,15 +288,110 @@ const MULTI_CHAINS: HostChain[] = [
 
 const DEGRADED_CHAINS: HostChain[] = [{ chainId: SURFACE, memberIds: [SURFACE], surface: { ...FIXTURE_SURFACE, variant: 2, outcome: "fallback" } }];
 
-const VARIANT_OF: Partial<Record<AgentPageFixtureState, Variant>> = {
-  "agent-page-blocks": 1,
-  "agent-page-layout": 2,
-  "agent-page-code": 3,
-  "agent-page-view-degraded": 2,
-  "agent-page-code-expanded": 3,
-  "agent-page-ask-pending": 3,
-  "agent-page-code-chart": 3,
-};
+const FIXTURE_JOB_IDS = Object.keys(FIXTURE_GATHERED.jobs);
+
+function reactiveChain(id: string, reactive: ReactiveSurfacePayload, gathered = FIXTURE_GATHERED, rows = JOBS_FIXTURE_ROWS): HostChain[] {
+  return [
+    {
+      chainId: id,
+      memberIds: [id],
+      surface: {
+        ...FIXTURE_SURFACE,
+        id,
+        variant: 1,
+        view: { kind: "reactive", reactive },
+        payload: { variant: 1, title: reactive.title, blocks: [] },
+        gathered,
+        rows,
+      },
+    },
+  ];
+}
+
+const MATRIX_CHAINS = reactiveChain(SURFACE_MATRIX, {
+  variant: 1,
+  version: 2,
+  title: "Top matches tradeoff",
+  sections: [{ type: "TradeoffMatrix", jobIds: FIXTURE_JOB_IDS.slice(0, 2) }],
+});
+
+const CANVAS_PREP_CHAINS = reactiveChain(
+  SURFACE_CANVAS_PREP,
+  {
+    variant: 1,
+    version: 2,
+    title: "Application workspace",
+    displayMode: "canvas",
+    sections: [{ type: "ApplicationWorkspace", jobId: FIXTURE_JOB_IDS[0] }],
+  },
+  PREP_FIXTURE_GATHERED,
+  PREP_FIXTURE_ROWS,
+);
+
+const FUNNEL_CHAINS = reactiveChain(
+  SURFACE_FUNNEL,
+  {
+    variant: 1,
+    version: 2,
+    title: "Search funnel diagnostic",
+    sections: [{ type: "FunnelDiagnostic", stageMetricRef: 3, responseRateMetricRef: 0 }],
+  },
+  PREP_FIXTURE_GATHERED,
+  PREP_FIXTURE_ROWS,
+);
+
+const VISUAL_PIVOT_CHAINS: HostChain[] = [
+  {
+    chainId: SURFACE_VISUAL_PIVOT,
+    memberIds: [SURFACE_VISUAL_PIVOT],
+    surface: {
+      ...FIXTURE_SURFACE,
+      id: SURFACE_VISUAL_PIVOT,
+      variant: 3,
+      view: {
+        kind: "sandbox",
+        document: {
+          variant: 3,
+          title: "Career pivot map",
+          html: '<div class="stack gap-2"><p class="text-sm font-semibold">Platform to Developer Tooling</p><p class="text-xs text-muted">High skill overlap across distributed systems, API ergonomics, and developer workflows.</p></div>',
+        },
+      },
+      hostActions: [{ label: "Open shortlist", intent: { name: "open", target: "shortlist" } }],
+    },
+  },
+];
+
+const MATRIX_REPLY: UIMessage[] = [
+  user("u1", "Compare my top matches by pay, fit, and remote flexibility."),
+  assistant("a1", [
+    { type: "text", text: "Adjust the priority weights below to re-rank your top matches live." },
+    { type: "tool-present", toolCallId: "m1", state: "output-available", input: {}, output: { surfaceId: SURFACE_MATRIX, variant: 1, outcome: "valid" } as PresentToolOutput } as never,
+  ]),
+];
+
+const CANVAS_PREP_REPLY: UIMessage[] = [
+  user("u1", "Help me prep my application for Acme Systems."),
+  assistant("a1", [
+    { type: "text", text: "I opened your application workspace in the canvas so we can tailor requirements side by side." },
+    { type: "tool-present", toolCallId: "cp1", state: "output-available", input: {}, output: { surfaceId: SURFACE_CANVAS_PREP, variant: 1, outcome: "valid" } as PresentToolOutput } as never,
+  ]),
+];
+
+const FUNNEL_REPLY: UIMessage[] = [
+  user("u1", "How has my search funnel been performing lately?"),
+  assistant("a1", [
+    { type: "text", text: "Here is your funnel diagnostic with stale follow-up detection." },
+    { type: "tool-present", toolCallId: "f1", state: "output-available", input: {}, output: { surfaceId: SURFACE_FUNNEL, variant: 1, outcome: "valid" } as PresentToolOutput } as never,
+  ]),
+];
+
+const VISUAL_PIVOT_REPLY: UIMessage[] = [
+  user("u1", "Map out a career pivot from platform engineering into developer tooling."),
+  assistant("a1", [
+    { type: "text", text: "Here is a visual map of your strongest pivot paths." },
+    { type: "tool-present_visual", toolCallId: "vp1", state: "output-available", input: {}, output: { surfaceId: SURFACE_VISUAL_PIVOT, variant: 3, outcome: "valid" } as PresentToolOutput } as never,
+  ]),
+];
 
 const MESSAGES_OF: Partial<Record<AgentPageFixtureState, UIMessage[]>> = {
   "agent-page-surface": WITH_SURFACE,
@@ -307,6 +407,10 @@ const MESSAGES_OF: Partial<Record<AgentPageFixtureState, UIMessage[]>> = {
   "agent-page-views-multi": VIEWS_MULTI,
   "agent-page-ask-pending": CODE_REPLY,
   "agent-page-code-chart": CODE_CHART_REPLY,
+  "agent-page-tradeoff-matrix": MATRIX_REPLY,
+  "agent-page-canvas-prep": CANVAS_PREP_REPLY,
+  "agent-page-funnel-diagnostic": FUNNEL_REPLY,
+  "agent-page-visual-pivot": VISUAL_PIVOT_REPLY,
 };
 
 const CHAINS_OF: Partial<Record<AgentPageFixtureState, HostChain[]>> = {
@@ -320,6 +424,10 @@ const CHAINS_OF: Partial<Record<AgentPageFixtureState, HostChain[]>> = {
   "agent-page-views-multi": MULTI_CHAINS,
   "agent-page-ask-pending": CODE_CHAINS,
   "agent-page-code-chart": CODE_CHART_CHAINS,
+  "agent-page-tradeoff-matrix": MATRIX_CHAINS,
+  "agent-page-canvas-prep": CANVAS_PREP_CHAINS,
+  "agent-page-funnel-diagnostic": FUNNEL_CHAINS,
+  "agent-page-visual-pivot": VISUAL_PIVOT_CHAINS,
 };
 
 // The chat's gallery seam: a frozen working timer, one message's steps open, a view
@@ -332,6 +440,8 @@ const CHAT_FIXTURE_OF: Partial<Record<AgentPageFixtureState, AgentChatFixture>> 
   "agent-page-code-expanded": { expandedChainId: SURFACE_CODE },
   // PR 6: the code view's ask, pending on host chrome (armed at once: a fixture has no arm wait).
   "agent-page-ask-pending": { askFor: { surfaceId: SURFACE_CODE, text: ASK_PENDING_TEXT } },
+  // Spec 09: Split-Pane Canvas open for ApplicationWorkspace at desktop (>= 1100px); renders inline on mobile.
+  "agent-page-canvas-prep": { canvasChainId: SURFACE_CANVAS_PREP },
 };
 
 /** The messages a state's chat starts with (exported for its test). */
@@ -359,7 +469,6 @@ export function AgentPageFixture({ state }: { state: AgentPageFixtureState }) {
             notice={null}
             surfaces={CHAINS_OF[state] ?? []}
             hasProfile
-            variants={{ thread: VARIANT_OF[state] ?? 1, default: 1, variant3Enabled: true }}
             fixture={CHAT_FIXTURE_OF[state]}
           />
         ) : (

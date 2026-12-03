@@ -24,12 +24,15 @@ import { z } from "zod";
 import { withUserSql } from "@/lib/db";
 import { parseOrNull } from "@/lib/zodParse";
 import { catalogNow } from "@/lib/catalogClock";
+import { describeIntent } from "@/lib/agent/actions/describe";
+import type { ActionIntent } from "@/lib/agent/actions/intents";
 import { getMemo } from "@/lib/workspaces/memo";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import { getSurface, listThreadSurfaces, type StoredSurface, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
 import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
+import { ReactiveSurfacePayloadSchema, type ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import { validateSurfaceV2, type SurfacePayloadV2 } from "@/lib/agent/surfaces/v2/tree";
 import { SurfacePayloadV3Schema, type SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { canMountSandbox } from "@/lib/agent/surfaces/v3/mount";
@@ -43,6 +46,7 @@ import type { MemoProposal } from "@/lib/workspaces/types";
  */
 export type SurfaceView =
   | { kind: "blocks" }
+  | { kind: "reactive"; reactive: ReactiveSurfacePayload }
   | { kind: "tree"; tree: SurfacePayloadV2 }
   | { kind: "sandbox"; document: SurfacePayloadV3 };
 
@@ -50,6 +54,13 @@ export type SurfaceView =
 export interface HostOptions {
   /** The operator switch agentVariant3Enabled: while false no sandbox frame is mounted. */
   variant3Enabled: boolean;
+}
+
+/** One host-rendered action button attached to a sandboxed visual (spec 09 S5.3). */
+export interface ResolvedHostAction {
+  label: string;
+  detail?: string;
+  intent: ActionIntent;
 }
 
 /** One surface row, parsed and ready for its renderer. */
@@ -69,6 +80,8 @@ export interface HostSurface {
   payload: SurfacePayloadV1;
   gathered: GatheredData;
   rows: BlockRows;
+  /** Server-described host footer actions for a sandboxed visual (0ms direct execution). */
+  hostActions?: ResolvedHostAction[];
   /** True when the stored payload or gathered data did not parse and a fallback is shown. */
   degraded: boolean;
   /**
@@ -89,8 +102,8 @@ export interface HostChain {
   rerenders?: HostSurface[];
 }
 
-/** The ids the payload's blocks name, for the row reads. */
-function payloadKeys(payload: SurfacePayloadV1): { jobIds: string[]; memo: boolean; clock: boolean } {
+/** The ids the payload's blocks or reactive sections name, for the row reads. */
+function payloadKeys(payload: SurfacePayloadV1, reactive?: ReactiveSurfacePayload): { jobIds: string[]; memo: boolean; clock: boolean } {
   const jobIds = new Set<string>();
   let memo = false;
   let clock = false;
@@ -99,6 +112,13 @@ function payloadKeys(payload: SurfacePayloadV1): { jobIds: string[]; memo: boole
       jobIds.add(block.jobId);
     } else if (block.type === "MemoDiff") memo = true;
     else if (block.type === "StaleList") clock = true;
+  }
+  if (reactive) {
+    for (const section of reactive.sections) {
+      if (section.type === "ApplicationWorkspace") jobIds.add(section.jobId);
+      else if (section.type === "MemoProposal") memo = true;
+      else if (section.type === "FunnelDiagnostic") clock = true;
+    }
   }
   return { jobIds: [...jobIds], memo, clock };
 }
@@ -124,6 +144,8 @@ export function parseStoredSurface(s: StoredSurface, options: HostOptions = { va
   const gathered = parseGathered(s.gathered);
   if (!gathered) return { view: { kind: "blocks" }, payload: fallbackSurface(emptyGathered()), gathered: emptyGathered(), degraded: true };
   if (s.variant === 1) {
+    const reactive = parseOrNull(ReactiveSurfacePayloadSchema, s.payload);
+    if (reactive) return { view: { kind: "reactive", reactive }, payload: blocksFallback(s, gathered), gathered, degraded: false };
     const payload = parseOrNull(SurfacePayloadV1Schema, s.payload);
     if (payload) return { view: { kind: "blocks" }, payload, gathered, degraded: false };
     return { view: { kind: "blocks" }, payload: blocksFallback(s, gathered), gathered, degraded: true };
@@ -202,9 +224,9 @@ export async function loadPackageRows(
   return { packages, questions };
 }
 
-/** The rows a parsed payload's blocks bind to. A failed read leaves that field out (the block shows its fixed line). */
-export async function loadBlockRows(userId: string, payload: SurfacePayloadV1): Promise<BlockRows> {
-  const keys = payloadKeys(payload);
+/** The rows a parsed payload's blocks or reactive sections bind to. A failed read leaves that field out (the block shows its fixed line). */
+export async function loadBlockRows(userId: string, payload: SurfacePayloadV1, reactive?: ReactiveSurfacePayload): Promise<BlockRows> {
+  const keys = payloadKeys(payload, reactive);
   const rows: BlockRows = {};
   const reads: Promise<void>[] = [];
   if (keys.jobIds.length > 0) {
@@ -238,8 +260,29 @@ export async function loadBlockRows(userId: string, payload: SurfacePayloadV1): 
   return rows;
 }
 
+async function resolveHostActions(userId: string, view: SurfaceView): Promise<ResolvedHostAction[] | undefined> {
+  if (view.kind !== "sandbox" || !view.document.hostActions || view.document.hostActions.length === 0) return undefined;
+  const resolved = await Promise.all(
+    view.document.hostActions.map(async (intent): Promise<ResolvedHostAction | null> => {
+      try {
+        const desc = await describeIntent(userId, intent);
+        if (!desc) return null;
+        return { label: desc.label, intent };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const valid = resolved.filter((x): x is ResolvedHostAction => x !== null);
+  return valid.length > 0 ? valid : undefined;
+}
+
 async function toHostSurface(userId: string, s: StoredSurface, options: HostOptions): Promise<HostSurface> {
   const parsed = parseStoredSurface(s, options);
+  const [rows, hostActions] = await Promise.all([
+    loadBlockRows(userId, parsed.payload, parsed.view.kind === "reactive" ? parsed.view.reactive : undefined),
+    resolveHostActions(userId, parsed.view),
+  ]);
   return {
     id: s.id,
     threadId: s.threadId,
@@ -250,7 +293,8 @@ async function toHostSurface(userId: string, s: StoredSurface, options: HostOpti
     outcome: s.outcome,
     ...parsed,
     // The rows of the variant 1 payload: BlockList's, for blocks and for a browser fallback.
-    rows: await loadBlockRows(userId, parsed.payload),
+    rows,
+    ...(hostActions ? { hostActions } : {}),
   };
 }
 

@@ -7,8 +7,8 @@ import { parseThemeTokens } from "@/lib/agent/surfaces/v3/themeTokens";
 import { buildSandboxDocument, checkV3Static } from "@/lib/agent/surfaces/v3/document";
 import { ASK_INVISIBLE_SOURCE, ASK_TEXT_MAX } from "@/lib/agent/surfaces/v3/bridge";
 
-/** The kit's own cap: it is not counted against the model's 60,000 bytes (spec 08 S9). */
-const KIT_BYTES_BUDGET = 120_000;
+/** The kit's own cap: it is not counted against the model's 60,000 bytes (spec 08 S9, spec 09 S5.3 utility CSS + ui runtime). */
+const KIT_BYTES_BUDGET = 140_000;
 
 const GLOBALS_CSS = readFileSync(join(__dirname, "../../../../app/globals.css"), "utf8");
 
@@ -142,6 +142,16 @@ describe("variant 3 kit script", () => {
     const errors = checkV3Static(`<style>${KIT_CSS}</style><script>${KIT_JS}</script>`);
     expect(errors.filter((e) => !/^html: \d+ bytes is over the \d+ byte cap$/.test(e))).toEqual([]);
     expect(() => buildSandboxDocument({ html: "<p>x</p>", nonce: "AAAAAAAAAAAAAAAAAAAAAAAA", kitJs: KIT_JS, kitCss: KIT_CSS })).not.toThrow();
+  });
+
+  test("KIT_CSS defines token-backed utility classes and KIT_JS exposes frozen window.ui (spec 09 S5.3)", () => {
+    expect(KIT_CSS).toContain("background: transparent;");
+    for (const cls of [".flex", ".grid", ".rounded-xl", ".pill-success", ".tabular-nums", ".sm-cols-2"]) {
+      expect(KIT_CSS).toContain(cls);
+    }
+    expect(KIT_JS).toContain('Object.defineProperty(window, "ui"');
+    expect(KIT_JS).toContain("uiMount");
+    expect(KIT_JS).toContain("uiIcon");
   });
 
   test("the kit stays within its own size budget (PR 5)", () => {

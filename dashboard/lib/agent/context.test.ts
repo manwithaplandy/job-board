@@ -188,13 +188,8 @@ describe("buildInstructions: a view's ask", () => {
   });
 });
 
-// PR 7 (inline-UI spec S9.7): the variant 3 grammar describes a good view, the kit and ask.
-// Snapshots of variants 1 and 2 taken before PR 7 (sha256 of the JSON of the string list):
-// PR 7 must leave them byte for byte as they were.
-const GRAMMAR_SHA256: Record<1 | 2, string> = {
-  1: "209f1f6cbffdae3bcf048431b7945198cad97731e66d4f8995ad39d56e3e2796",
-  2: "ec33acc9a105d22b1eb04928228f3e14cb3537888857d9e7de0ae41381bb154d",
-};
+// Variant 2 snapshot (unchanged); variant 1 upgraded to Reactive Native v2 in Spec 09.
+const GRAMMAR_SHA256_V2 = "ec33acc9a105d22b1eb04928228f3e14cb3537888857d9e7de0ae41381bb154d";
 
 // S9.3, S9.4 and S9.5: every class, element and helper the grammar must name.
 const KIT_CLASSES = [
@@ -212,10 +207,12 @@ const KIT_HELPERS = [
 describe("variantGrammar(3): code mode (PR 7, spec 08 S9.7)", () => {
   const g = variantGrammar(3);
 
-  test("variants 1 and 2 are byte-identical to before PR 7", async () => {
+  test("variant 2 is byte-identical and variant 1 describes Reactive Native v2 sections (Spec 09)", async () => {
     const { createHash } = await import("node:crypto");
-    for (const v of [1, 2] as const) {
-      expect(createHash("sha256").update(JSON.stringify(variantGrammar(v))).digest("hex"), `variant ${v}`).toBe(GRAMMAR_SHA256[v]);
+    expect(createHash("sha256").update(JSON.stringify(variantGrammar(2))).digest("hex")).toBe(GRAMMAR_SHA256_V2);
+    const v1 = variantGrammar(1).join("\n");
+    for (const s of ["TradeoffMatrix", "ApplicationWorkspace", "FunnelDiagnostic", "JobSpotlight", "version: 2"]) {
+      expect(v1, s).toContain(s);
     }
   });
 

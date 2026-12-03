@@ -46,20 +46,69 @@
 // JavaScript, get no nonce and no hash, so both policies refuse them; checkV3Static
 // rejects them too.
 import { z } from "zod";
+import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type {
   DocumentMeta, MemoDoc, MetricResult, MetricSpec, ReviewFacts, ShortlistRow, ApplicationRow, JobFacts,
 } from "@/lib/workspaces/types";
 import { sha256Base64 } from "@/lib/agent/surfaces/v3/sha256";
 
-export const V3_LIMITS = { maxBytes: 60_000, handshakeMs: 3000, maxHeightPx: 1200 } as const;
+export const V3_LIMITS = { maxBytes: 60_000, handshakeMs: 3000, maxHeightPx: 1200, maxHostActions: 4 } as const;
 export const V3_TITLE_MAX = 80;
 
 export interface SurfacePayloadV3 {
   variant: 3;
   title: string;
+  displayMode?: "inline" | "canvas";
   html: string;
+  hostActions?: ActionIntent[];
 }
+
+const JOB_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*:[a-z0-9][a-z0-9_-]*:[A-Za-z0-9._-]+$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const hostJobId = z.string().regex(JOB_ID_PATTERN).max(300);
+
+// Pure-Zod mirror of the closed ActionIntent union for browser-safe schema validation
+// (avoids pulling server-only DB modules from lib/workspaces/* into the client bundle).
+const HostActionIntentSchema: z.ZodType<ActionIntent> = z.discriminatedUnion("name", [
+  z
+    .object({
+      name: z.literal("shortlist.set"),
+      jobId: hostJobId,
+      state: z.enum(["suggested", "shortlisted", "later", "skipped"]),
+      reasonCode: z.string().min(1).max(40).optional(),
+      reasonText: z.string().max(400).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("application.set_stage"),
+      jobId: hostJobId,
+      stage: z.enum(["preparing", "ready", "applied", "interviewing", "offer", "closed"]),
+      closedReason: z.enum(["rejected", "withdrew", "ghosted", "accepted", "other"]).optional(),
+    })
+    .strict(),
+  z.object({ name: z.literal("application.prepare"), jobId: hostJobId }).strict(),
+  z
+    .object({
+      name: z.literal("memo.resolve"),
+      proposalId: z.string().regex(UUID_PATTERN),
+      decision: z.enum(["approve", "decline"]),
+    })
+    .strict(),
+  z
+    .object({
+      name: z.literal("open"),
+      target: z.enum(["posting", "shortlist", "applications", "looking-for", "documents", "analytics"]),
+      jobId: hostJobId.optional(),
+    })
+    .strict()
+    .refine((i) => i.target !== "posting" || i.jobId !== undefined, { message: "open posting requires jobId" }),
+  z
+    .object({ name: z.literal("compare"), jobIds: z.array(hostJobId).min(2).max(2) })
+    .strict()
+    .refine((i) => i.jobIds[0] !== i.jobIds[1], { message: "compare requires two distinct jobIds" }),
+]) as unknown as z.ZodType<ActionIntent>;
 
 export const SurfacePayloadV3Schema: z.ZodType<SurfacePayloadV3> = z
   .object({
@@ -69,8 +118,10 @@ export const SurfacePayloadV3Schema: z.ZodType<SurfacePayloadV3> = z
       .min(1)
       .max(V3_TITLE_MAX)
       .refine((s) => s.trim().length > 0, { message: "must not be blank" }),
+    displayMode: z.enum(["inline", "canvas"]).optional(),
     // Characters here; the byte cap is checked by checkV3Static.
     html: z.string().min(1).max(V3_LIMITS.maxBytes),
+    hostActions: z.array(HostActionIntentSchema).max(V3_LIMITS.maxHostActions).optional(),
   })
   .strict();
 
@@ -259,9 +310,12 @@ const FORBIDDEN_TAG_RE = new RegExp(`<(${V3_FORBIDDEN_TAGS.join("|")})(?=[\\t\\n
 
 // URL-like strings, matched case-insensitively on the raw text and on a copy with
 // character references decoded and tabs and newlines removed (as URL parsing does).
+// Spec 09 S5.2: allow normal JS single-line "// comment" text while blocking scheme URLs
+// and protocol-relative hostnames ("//evil.test/x").
 const URL_PATTERNS: Array<[RegExp, string]> = [
   [/https?:/i, "an http: or https: URL"],
-  [/\/\//, '"//" (a URL, or a // comment: use /* */ comments)'],
+  [/\b(?:ftp|ws|wss|vbscript|blob|file):/i, "a URL scheme"],
+  [/(?:^|[\s"'(=,`])\/\/(?:localhost\b|\[|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)/i, "a protocol-relative URL"],
   [/javascript:/i, "a javascript: URL"],
   [/data:\s*(?:text\/html|application\/xhtml|image\/svg)/i, "a data: URL for a document"],
   [/@import/i, "a CSS @import"],
@@ -363,8 +417,24 @@ export function checkV3Static(html: string): string[] {
   return errors.slice(0, ERRORS_MAX).map(line);
 }
 
-/** The variant 3 gate: the payload schema, then the static checks. */
-export function validateSurfaceV3(payload: unknown): SurfaceValidationV3 {
+function hostActionErrors(actions: readonly ActionIntent[] | undefined, gathered: GatheredData | undefined): string[] {
+  if (!actions || actions.length === 0 || !gathered) return [];
+  const errors: string[] = [];
+  const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+  actions.forEach((action, idx) => {
+    if (action.name === "compare") {
+      action.jobIds.forEach((id, k) => {
+        if (!hasOwn(gathered.jobs, id)) errors.push(`hostActions.${idx}.jobIds.${k}: job ${id} was not read this turn`);
+      });
+    } else if ("jobId" in action && typeof action.jobId === "string" && !hasOwn(gathered.jobs, action.jobId)) {
+      errors.push(`hostActions.${idx}.jobId: job ${action.jobId} was not read this turn`);
+    }
+  });
+  return errors;
+}
+
+/** The variant 3 gate: the payload schema, static checks, and optional hostActions job grounding. */
+export function validateSurfaceV3(payload: unknown, gathered?: GatheredData): SurfaceValidationV3 {
   const parsed = SurfacePayloadV3Schema.safeParse(payload);
   if (!parsed.success) {
     return {
@@ -372,7 +442,7 @@ export function validateSurfaceV3(payload: unknown): SurfaceValidationV3 {
       errors: parsed.error.issues.slice(0, ERRORS_MAX).map((i) => line(`${i.path.join(".") || "payload"}: ${i.message}`)),
     };
   }
-  const errors = checkV3Static(parsed.data.html);
+  const errors = [...checkV3Static(parsed.data.html), ...hostActionErrors(parsed.data.hostActions, gathered)].slice(0, ERRORS_MAX).map(line);
   return errors.length > 0 ? { ok: false, errors } : { ok: true, payload: parsed.data };
 }
 

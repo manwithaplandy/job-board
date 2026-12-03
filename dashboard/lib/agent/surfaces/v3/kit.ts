@@ -365,8 +365,89 @@ jb-tab[hidden] { display: none; }
 }
 `;
 
+/* Spec 09 S5.3: token-backed utility classes aligned with modern Tailwind-style layouts. */
+const UTILITY_CSS = `
+.flex { display: flex; }
+.inline-flex { display: inline-flex; }
+.flex-col { flex-direction: column; }
+.flex-wrap { flex-wrap: wrap; }
+.items-start { align-items: flex-start; }
+.items-center { align-items: center; }
+.items-baseline { align-items: baseline; }
+.justify-between { justify-content: space-between; }
+.justify-end { justify-content: flex-end; }
+.grid { display: grid; }
+.grid-cols-1 { grid-template-columns: minmax(0, 1fr); }
+.grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.gap-1 { gap: var(--space-1); }
+.gap-2 { gap: var(--space-2); }
+.gap-3 { gap: var(--space-3); }
+.gap-4 { gap: var(--space-4); }
+.gap-5 { gap: var(--space-5); }
+.gap-6 { gap: var(--space-6); }
+.space-y-2 > * + * { margin-top: var(--space-2); }
+.space-y-3 > * + * { margin-top: var(--space-3); }
+.space-y-4 > * + * { margin-top: var(--space-4); }
+.w-full { width: 100%; }
+.min-w-0 { min-width: 0; }
+.shrink-0 { flex-shrink: 0; }
+.flex-1 { flex: 1 1 0%; }
+.card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: var(--space-4); }
+.card-muted { background: var(--bg-muted); border: 1px solid var(--border); border-radius: var(--radius-card); padding: var(--space-4); }
+.border { border: 1px solid var(--border); }
+.border-t { border-top: 1px solid var(--border); }
+.border-b { border-bottom: 1px solid var(--border); }
+.rounded-md { border-radius: 8px; }
+.rounded-lg { border-radius: var(--radius-control); }
+.rounded-xl { border-radius: var(--radius-card); }
+.rounded-full { border-radius: var(--radius-badge); }
+.p-2 { padding: var(--space-2); }
+.p-3 { padding: var(--space-3); }
+.p-4 { padding: var(--space-4); }
+.p-5 { padding: var(--space-5); }
+.px-2 { padding-inline: var(--space-2); }
+.px-3 { padding-inline: var(--space-3); }
+.px-4 { padding-inline: var(--space-4); }
+.py-1 { padding-block: var(--space-1); }
+.py-2 { padding-block: var(--space-2); }
+.py-3 { padding-block: var(--space-3); }
+.pill { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border-radius: var(--radius-badge); border: 1px solid var(--border); background: var(--bg-muted); color: var(--text-secondary); font-size: var(--font-size-small); font-weight: 600; }
+.pill-accent { color: var(--accent); background: var(--accent-bg); border-color: var(--accent-border); }
+.pill-success { color: var(--success); background: var(--success-bg); border-color: var(--success-border); }
+.pill-warning { color: var(--warning); background: var(--warning-bg); border-color: var(--warning-border); }
+.pill-danger { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-border); }
+.text-xs { font-size: var(--font-size-small); }
+.text-sm { font-size: var(--font-size-caption); }
+.text-base { font-size: var(--font-size-body); }
+.text-lg { font-size: 18px; }
+.text-xl { font-size: 22px; }
+.font-medium { font-weight: 500; }
+.font-semibold { font-weight: 600; }
+.font-bold { font-weight: 700; }
+.font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.uppercase { text-transform: uppercase; }
+.tracking-wide { letter-spacing: .04em; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-primary { color: var(--text-primary); }
+.text-secondary { color: var(--text-secondary); }
+.text-muted { color: var(--text-muted); }
+.text-accent { color: var(--accent); }
+.text-success { color: var(--success); }
+.text-warning { color: var(--warning); }
+.text-danger { color: var(--danger); }
+.ui-icon { display: inline-block; flex: none; vertical-align: middle; }
+@media (min-width: 521px) {
+  .sm-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sm-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sm-row { flex-direction: row; }
+}
+`;
+
 export const KIT_CSS: string =
-  tokenBlock(":root", KIT_TOKENS.light) + tokenBlock(':root[data-theme="dark"]', KIT_TOKENS.dark) + BASE_CSS + CHART_CSS + LAYOUT_CSS + CONTROLS_CSS;
+  tokenBlock(":root", KIT_TOKENS.light) + tokenBlock(':root[data-theme="dark"]', KIT_TOKENS.dark) + BASE_CSS + CHART_CSS + LAYOUT_CSS + CONTROLS_CSS + UTILITY_CSS;
 
 // Plain ES2017 in a string: it is never bundled, it runs inside the frame. No "//"
 // anywhere in it (the static check reads "//" as a URL), so comments are /* */.
@@ -1941,6 +2022,136 @@ export const KIT_JS: string = `(function () {
     });
   }
 
+  /* Spec 09 S5.3: declarative reactive UI helper (ui.h, ui.icon, ui.mount) so bespoke visuals
+     never need imperative document.createElement boilerplate. All DOM primitives are captured
+     and dangerous tags/attributes are refused. */
+  var UI_BLOCKED_TAGS = { script: 1, style: 1, iframe: 1, frame: 1, object: 1, embed: 1, form: 1, link: 1, meta: 1, base: 1, portal: 1, fencedframe: 1 };
+  var UI_ICON_PATHS = {
+    check: "m4 10 4 4 8-8",
+    alert: "M10 3 18 17H2ZM10 8v4M10 15h.01",
+    sparkles: "M9 3c.5 3.5 2 5 5.5 5.5-3.5.5-5 2-5.5 5.5-.5-3.5-2-5-5.5-5.5 3.5-.5 5-2 5.5-5.5ZM15.5 11.5v4M13.5 13.5h4",
+    "arrow-right": "m10 4 6 6-6 6M16 10H4",
+    sliders: "M3 5h14M3 10h14M3 15h14",
+    briefcase: "M3 7h14v10H3ZM7 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2",
+    "map-pin": "M10 17s5.5-4.5 5.5-8.5a5.5 5.5 0 1 0-11 0C4.5 12.5 10 17 10 17Z",
+    dollar: "M10 2.5v15M13.5 6.5c0-1.4-1.6-2.5-3.5-2.5s-3.5 1.1-3.5 2.5S8 9 10 9.5s3.5 1.1 3.5 2.5-1.6 2.5-3.5 2.5-3.5-1.1-3.5-2.5",
+    clock: "M10 5v5l3 2",
+    layers: "M10 3 2.5 7 10 11 17.5 7 10 3ZM2.5 10.5 10 14.5 17.5 10.5M2.5 14 10 18 17.5 14",
+    "git-branch": "M6 6.5v7M14.5 9.5c0 3-2 4-8.5 4",
+    target: "M10 10h.01",
+    "trending-up": "m3 14 5-5 3.5 3.5L17 7M13 7h4v4",
+    "file-text": "M5 3h7l3 3v11H5ZM8 10h4M8 13h4",
+    shield: "M10 2.5 16.5 5v4.5c0 4-2.8 6.8-6.5 8-3.7-1.2-6.5-4-6.5-8V5Z",
+    star: "m10 2.5 2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7Z",
+    filter: "M3 4h14l-5.5 6.5v5l-3-1.5v-3.5Z",
+    search: "m13 13 4 4",
+    "chevron-right": "m7.5 5 5 5-5 5",
+    info: "M10 9v5M10 6h.01"
+  };
+
+  function uiIcon(name, size) {
+    var key = textOf(name);
+    var d = Object.prototype.hasOwnProperty.call(UI_ICON_PATHS, key) ? UI_ICON_PATHS[key] : null;
+    if (!d) return makeEl(document, "span");
+    var px = finite(toNumber(size)) && toNumber(size) >= 12 && toNumber(size) <= 32 ? M.round(toNumber(size)) : 16;
+    var svg = svgNode("svg", {
+      viewBox: "0 0 20 20",
+      width: textOf(px),
+      height: textOf(px),
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.75",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+      "class": "ui-icon"
+    });
+    if (key === "clock" || key === "info" || key === "target") appendTo(svg, svgNode("circle", { cx: "10", cy: "10", r: "7.5" }));
+    if (key === "search") appendTo(svg, svgNode("circle", { cx: "9", cy: "9", r: "5.5" }));
+    appendTo(svg, svgNode("path", { d: d }));
+    return svg;
+  }
+
+  function appendUiChild(parentEl, child) {
+    if (child === null || child === undefined || child === false || child === true) return;
+    if (Array.isArray(child)) {
+      for (var i = 0; i < child.length; i++) appendUiChild(parentEl, child[i]);
+      return;
+    }
+    if (typeof child === "string" || typeof child === "number") {
+      appendTo(parentEl, makeText(document, textOf(child)));
+      return;
+    }
+    if (child && typeof child === "object" && child.nodeType) appendTo(parentEl, child);
+  }
+
+  var UI_EVENTS = { onClick: "click", onChange: "change", onInput: "input", onKeyDown: "keydown" };
+  var UI_SAFE_ATTRS = {
+    "class": 1, id: 1, name: 1, role: 1, title: 1, type: 1, value: 1, min: 1, max: 1, step: 1,
+    placeholder: 1, label: 1, variant: 1, format: 1, action: 1, ask: 1, colspan: 1, rowspan: 1,
+    hidden: 1, disabled: 1, checked: 1, tabindex: 1
+  };
+
+  function uiH(tag, attrs) {
+    var name = textOf(tag).toLowerCase();
+    if (!name || Object.prototype.hasOwnProperty.call(UI_BLOCKED_TAGS, name)) name = "div";
+    var el = makeEl(document, name);
+    if (attrs && typeof attrs === "object" && !Array.isArray(attrs)) {
+      var keys = Object.keys(attrs);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var v = attrs[k];
+        if (v === null || v === undefined || v === false) continue;
+        if (Object.prototype.hasOwnProperty.call(UI_EVENTS, k) && typeof v === "function") {
+          listen(el, UI_EVENTS[k], v);
+          continue;
+        }
+        if (k === "text") { setText(el, textOf(v)); continue; }
+        if (k === "className") { setAttr(el, "class", textOf(v)); continue; }
+        if (Object.prototype.hasOwnProperty.call(UI_SAFE_ATTRS, k) || k.indexOf("aria-") === 0 || k.indexOf("data-") === 0) {
+          setAttr(el, k, v === true ? "" : textOf(v));
+        }
+      }
+    }
+    for (var c = 2; c < arguments.length; c++) appendUiChild(el, arguments[c]);
+    return el;
+  }
+
+  function uiMount(target, initialState, renderFn) {
+    var root = typeof target === "string" ? document.querySelector(target) : target;
+    if (!root || typeof renderFn !== "function") return null;
+    var current = initialState && typeof initialState === "object" ? Object.assign({}, initialState) : {};
+    function paint() {
+      var active = document.activeElement;
+      var focusKey = active && root.contains(active)
+        ? (getAttr(active, "data-key") || getAttr(active, "id") || getAttr(active, "name"))
+        : null;
+      while (root.firstChild) root.removeChild(root.firstChild);
+      var out = renderFn(Object.assign({}, current), setState);
+      appendUiChild(root, out);
+      if (focusKey) {
+        var safeKey = String(focusKey).replace(/["\\\]]/g, "");
+        try {
+          var match = root.querySelector('[data-key="' + safeKey + '"]') ||
+            root.querySelector('[id="' + safeKey + '"]') ||
+            root.querySelector('[name="' + safeKey + '"]');
+          if (match) focusOn(match);
+        } catch (_err) { /* ignore malformed focus keys */ }
+      }
+      measure();
+    }
+    function setState(patch) {
+      var next = typeof patch === "function" ? patch(Object.assign({}, current)) : patch;
+      if (!next || typeof next !== "object") return;
+      current = Object.assign({}, current, next);
+      paint();
+    }
+    paint();
+    return freeze({ getState: function () { return Object.assign({}, current); }, setState: setState });
+  }
+
+  var uiApi = freeze({ h: uiH, icon: uiIcon, mount: uiMount });
+
   var host = {
     get data() { return state.data; },
     get theme() { return state.theme; },
@@ -1956,9 +2167,11 @@ export const KIT_JS: string = `(function () {
     el: buildEl,
     format: format,
     job: jobOf,
-    table: table
+    table: table,
+    ui: uiApi
   };
   Object.defineProperty(window, "host", { value: Object.freeze(host), writable: false, configurable: false });
+  Object.defineProperty(window, "ui", { value: uiApi, writable: false, configurable: false });
 
   function parseAction(text) {
     var a;

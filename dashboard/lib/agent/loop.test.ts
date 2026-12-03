@@ -895,16 +895,17 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
     return { system: JSON.stringify(call.prompt[0].content), present: JSON.stringify(present?.inputSchema ?? null) };
   }
 
-  test("PR 7: a variant 3 turn may emit 8000 output tokens a step; a variant 1 turn 4000", async () => {
-    const outputFor = async (variant: 1 | 3) => {
+  test("Spec 09: turns with present_visual enabled (or variant 3) get 8000 output tokens; variant 1 without variant3Enabled gets 4000", async () => {
+    const outputFor = async (variant: 1 | 3, variant3Enabled: boolean) => {
       const model = scripted([textStep(["ok"], 0.0001)]);
-      const res = await streamAgentTurn({ userId: USER, email: null, thread: { ...thread, variant }, input: message("hi"), model, variant3Enabled: true });
+      const res = await streamAgentTurn({ userId: USER, email: null, thread: { ...thread, variant }, input: message("hi"), model, variant3Enabled });
       await drain(res);
       await Promise.all(h.afterTasks);
       return model.doStreamCalls[0].maxOutputTokens;
     };
-    expect(await outputFor(3)).toBe(8000);
-    expect(await outputFor(1)).toBe(4000);
+    expect(await outputFor(3, true)).toBe(8000);
+    expect(await outputFor(1, true)).toBe(8000);
+    expect(await outputFor(1, false)).toBe(4000);
   });
 
   test("PR 7 polish: a variant 3 thread with variant 3 switched off sends 4000 output tokens (it presents as variant 1)", async () => {
@@ -921,7 +922,7 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 1 });
     expect(off.system).toContain("Layout variant: 1.");
     expect(off.system).not.toContain("host.onInit");
-    expect(off.present).toContain('"blocks"');
+    expect(off.present).toContain('"sections"');
     expect(off.present).not.toContain('"html"');
 
     const on = await variantTurn(3, true);

@@ -384,23 +384,18 @@ type TurnArgs = {
  * once at the start of the turn, so a switch made during the turn applies to the next
  * one; a variant 3 thread presents as variant 1 while variant 3 is switched off.
  */
-async function turnVariant(a: TurnArgs): Promise<Variant> {
-  if (a.thread.variant !== 3) return a.thread.variant;
-  const enabled = a.variant3Enabled ?? (await loadAppSettings()).agentVariant3Enabled;
-  return presentVariant(a.thread.variant, enabled);
-}
-
 export async function streamAgentTurn(a: TurnArgs): Promise<Response> {
-  const variant = await turnVariant(a);
+  const variant3Enabled = a.variant3Enabled ?? (await loadAppSettings()).agentVariant3Enabled;
+  const variant = a.thread.variant === 3 ? presentVariant(a.thread.variant, variant3Enabled) : a.thread.variant;
   // The whole turn runs inside the trace context, so the model, tool and step spans
   // (including those that end after this returns) carry the thread and variant.
   return withAgentTrace(
     { userId: a.userId, threadId: a.thread.id, variant, runKind: "interactive" },
-    () => runTurn(a, variant),
+    () => runTurn(a, variant, variant3Enabled),
   );
 }
 
-async function runTurn(a: TurnArgs, variant: Variant): Promise<Response> {
+async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean): Promise<Response> {
   const { userId, thread } = a;
   const model = a.model ?? agentModel();
   const modelId = typeof model === "string" ? model : (model.modelId ?? AGENT_MODEL_DEFAULT);
@@ -493,6 +488,7 @@ async function runTurn(a: TurnArgs, variant: Variant): Promise<Response> {
     threadId: thread.id,
     runId,
     variant,
+    variant3Enabled,
     unattended: false,
   };
   // The turn's tool context: one gathered store, one repair state and one view counter
@@ -541,6 +537,7 @@ async function runTurn(a: TurnArgs, variant: Variant): Promise<Response> {
       profile,
       memoText,
       variant,
+      variant3Enabled,
       clock: { frozen: clock.frozen },
       unattended: false,
     });
@@ -607,8 +604,8 @@ async function runTurn(a: TurnArgs, variant: Variant): Promise<Response> {
       // charge, the wall clock), so no further step starts even before the abort lands.
       // The third: the turn ends at an ask_user call, whose answers come next turn.
       stopWhen: [isStepCount(AGENT_LIMITS.maxSteps), () => stopReason !== null, hasToolCall("ask_user")],
-      // PR 7 (spec 08 S9.6): 8000 for a variant 3 turn, 4000 otherwise.
-      maxOutputTokens: outputTokensFor(ctx.variant),
+      // Spec 09 S3.1: allow 8000 output tokens whenever present_visual is available.
+      maxOutputTokens: variant3Enabled || ctx.variant === 3 ? AGENT_LIMITS.maxOutputTokensV3 : outputTokensFor(ctx.variant),
       abortSignal: controller.signal,
       telemetry: { functionId: "agent-turn" },
       onEnd: async () => {

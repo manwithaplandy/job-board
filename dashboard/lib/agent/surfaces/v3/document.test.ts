@@ -65,6 +65,60 @@ describe("checkV3Static", () => {
     });
   });
 
+  test("allows ordinary JS single-line comments while still rejecting protocol-relative URLs and un-gathered hostActions (spec 09 S5.2)", () => {
+    const withComment = "<script>\n// compute skill overlap cleanly\nvar x = 1;\n</script>";
+    expect(checkV3Static(withComment)).toEqual([]);
+    expect(checkV3Static('<img src="//evil.test/leak.png">').length).toBeGreaterThan(0);
+    expect(checkV3Static("var u = '//evil.test/x';").length).toBeGreaterThan(0);
+    expect(checkV3Static("var u = '//localhost/x';").length).toBeGreaterThan(0);
+    expect(checkV3Static("var u = '//[::1]/x';").length).toBeGreaterThan(0);
+    const g = gatheredFixture();
+    const okHost = validateSurfaceV3(
+      {
+        variant: 3,
+        title: "Pivot",
+        displayMode: "canvas",
+        html: withComment,
+        hostActions: [
+          { name: "shortlist.set", jobId: JOB_A, state: "shortlisted" },
+          { name: "application.prepare", jobId: JOB_A },
+          { name: "application.set_stage", jobId: JOB_A, stage: "applied" },
+        ],
+      },
+      g,
+    );
+    expect(okHost.ok).toBe(true);
+    // Misnamed / unrefined intents are rejected cleanly.
+    expect(
+      validateSurfaceV3(
+        { variant: 3, title: "Pivot", html: withComment, hostActions: [{ name: "application.prep", jobId: JOB_A }] as never },
+        g,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateSurfaceV3(
+        { variant: 3, title: "Pivot", html: withComment, hostActions: [{ name: "open", target: "posting" }] },
+        g,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateSurfaceV3(
+        { variant: 3, title: "Pivot", html: withComment, hostActions: [{ name: "compare", jobIds: [JOB_A, JOB_A] }] },
+        g,
+      ).ok,
+    ).toBe(false);
+    const badHost = validateSurfaceV3(
+      {
+        variant: 3,
+        title: "Pivot",
+        html: withComment,
+        hostActions: [{ name: "shortlist.set", jobId: "greenhouse:unknown:999", state: "shortlisted" }],
+      },
+      g,
+    );
+    expect(badHost.ok).toBe(false);
+  });
+
   test("stricter additions: script URLs, module and import map scripts, dynamic import, entity-hidden URLs", () => {
     for (const bad of [
       '<script src="x.js"></script>',

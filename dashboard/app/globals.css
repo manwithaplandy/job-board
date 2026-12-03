@@ -5,6 +5,7 @@
 @import "../components/agent/agent.css";
 @import "../components/workspaces/workspaces.css";
 @import "../components/agent/blocks/blocks.css";
+@import "../components/agent/native/native.css";
 @import "../components/agent/tree/tree.css";
 @import "../components/agent/sandbox/sandbox.css";
 
@@ -313,6 +314,9 @@ input, textarea, select { background: var(--bg-surface); color: var(--text-prima
 /* Restores Tailwind preflight's placeholder normalization (dropped with @tailwind base):
    app-wide light-gray placeholder + opacity:1 for Firefox parity. */
 input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
+
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
 
 @keyframes rf-spin { to { transform: rotate(360deg); } }
 

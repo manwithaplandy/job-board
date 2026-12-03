@@ -31,7 +31,7 @@ describe("visual regression route inventory", () => {
     expect(statesFor("companies").has("empty")).toBe(true);
     expect(statesFor("analytics").has("data-viz")).toBe(true);
     for (const state of ["default", "empty", "budget", "disabled", "blocks-jobs", "blocks-prep", "tree-sample"]) expect(statesFor("agent").has(state)).toBe(true);
-    for (const state of ["page-empty", "page-conversation", "page-surface", "page-failed", "page-blocks", "page-layout", "page-code", "page-view-building", "page-view-updated", "page-view-degraded", "page-views-multi", "page-ask-pending"]) expect(statesFor("agent").has(state)).toBe(true);
+    for (const state of ["page-empty", "page-conversation", "page-surface", "page-failed", "page-blocks", "page-layout", "page-code", "page-view-building", "page-view-updated", "page-view-degraded", "page-views-multi", "page-ask-pending", "page-tradeoff-matrix", "page-canvas-prep", "page-funnel-diagnostic", "page-visual-pivot"]) expect(statesFor("agent").has(state)).toBe(true);
     for (const state of ["default", "applications", "looking-for", "documents", "empty", "agent-marker", "memo-diff"]) expect(statesFor("workspaces").has(state)).toBe(true);
   });
 

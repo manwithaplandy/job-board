@@ -127,16 +127,15 @@ describe("present", () => {
     expect(text).not.toContain("prefixItems");
     const dialects = [...text.matchAll(/"\$schema":"([^"]*)"/g)].map((x) => x[1]);
     for (const d of dialects) expect(d).toBe("http://json-schema.org/draft-07/schema#");
-    // The JobComparison tuple is a fixed-length array of two job ids: valid in draft 7 and
-    // in draft 2020-12, which Anthropic checks every tool schema against.
-    const blocks = (schema as { properties: { payload: { properties: { blocks: { items: { oneOf: unknown[] } } } } } })
-      .properties.payload.properties.blocks.items.oneOf;
-    const comparison = blocks.find((b) => JSON.stringify(b).includes('"const":"JobComparison"')) as {
+    // TradeoffMatrix jobIds array is valid in draft 7 and draft 2020-12 (no tuple items).
+    const sections = (schema as { properties: { payload: { properties: { sections: { items: { oneOf: unknown[] } } } } } })
+      .properties.payload.properties.sections.items.oneOf;
+    const matrix = sections.find((b) => JSON.stringify(b).includes('"const":"TradeoffMatrix"')) as {
       properties: { jobIds: { items: unknown; additionalItems?: unknown; minItems: number; maxItems: number } };
     };
-    expect(Array.isArray(comparison.properties.jobIds.items)).toBe(false);
-    expect(comparison.properties.jobIds.additionalItems).toBeUndefined();
-    expect(comparison.properties.jobIds).toMatchObject({ type: "array", minItems: 2, maxItems: 2 });
+    expect(Array.isArray(matrix.properties.jobIds.items)).toBe(false);
+    expect(matrix.properties.jobIds.additionalItems).toBeUndefined();
+    expect(matrix.properties.jobIds).toMatchObject({ type: "array", minItems: 2, maxItems: 8 });
   });
 
   // Anthropic refused the whole call with "tools.21.custom.input_schema: JSON schema is
@@ -178,11 +177,11 @@ describe("present's schema per variant", () => {
     const one = await schemaOf(1);
     const two = await schemaOf(2);
     const three = await schemaOf(3);
-    expect(Object.keys(one.schema.properties.payload.properties).sort()).toEqual(["blocks", "title", "variant"]);
+    expect(Object.keys(one.schema.properties.payload.properties).sort()).toEqual(["displayMode", "sections", "state", "title", "variant", "version"]);
     expect(Object.keys(two.schema.properties.payload.properties).sort()).toEqual(["root", "title", "variant"]);
-    expect(Object.keys(three.schema.properties.payload.properties).sort()).toEqual(["html", "title", "variant"]);
+    expect(Object.keys(three.schema.properties.payload.properties).sort()).toEqual(["displayMode", "hostActions", "html", "title", "variant"]);
     expect(JSON.stringify((await schemaOf(1)).schema)).toBe(JSON.stringify(one.schema));
-    expect(one.description).toMatch(/blocks from the fixed catalog/);
+    expect(one.description).toMatch(/Reactive Native surface/);
     expect(two.description).toMatch(/tree of layout/);
     expect(three.description).toMatch(/sandboxed frame/);
     for (const d of [one, two, three]) expect(d.description).toMatch(/outcome is invalid/);
@@ -283,7 +282,7 @@ describe("present, variant 2", () => {
     const turnA = ctx({ variant: 2 });
     const turnB = ctx({ variant: 2 });
     await runPresent(turnA, { payload: { ...broken, title: "Matches" }, surfaceId: OLD });
-    expect(turnA.repairsLeft).toEqual({ n: 0, attempt: { step: null, open: true, title: "Matches", surfaceId: OLD, started: expect.any(Number) } });
+    expect(turnA.repairsLeft).toEqual({ n: 0, attempt: { variant: 2, step: null, open: true, title: "Matches", surfaceId: OLD, started: expect.any(Number) } });
     // Another turn's context is untouched: its first valid payload is plain valid.
     expect(await runPresent(turnB, { payload: tree() })).toMatchObject({ outcome: "valid" });
     expect(turnB.repairsLeft).toEqual({ n: 1 });
@@ -631,17 +630,14 @@ test.each([1, 2, 3] as const)("variant %i: present's description allows up to 3 
   expect(description).toContain("outcome limit");
 });
 
-// PR 7 (inline-UI spec S9.7): the variant 3 tool description prefers an interactive view.
-describe("PRESENT_GRAMMAR (PR 7)", () => {
-  test("variant 3 prefers an interactive view over a list of rows; variants 1 and 2 are unchanged", () => {
-    expect(PRESENT_GRAMMAR[3]).toContain("Prefer an interactive view over a list of rows.");
-    expect(presentDescription(3)).toContain("Prefer an interactive view over a list of rows.");
-    expect(singlePresentDescription(3)).toContain("Prefer an interactive view over a list of rows.");
-    for (const v of [1, 2] as const) expect(PRESENT_GRAMMAR[v]).not.toContain("Prefer an interactive view");
-    expect(PRESENT_GRAMMAR[1]).toBe(
-      "Show the user a surface: an ordered list of 1 to 8 blocks from the fixed catalog. Blocks name jobs, metrics " +
-        "and proposals by the ids your tools returned this turn; the app fills in the data.",
-    );
+// Spec 09: reactive native v2 grammar for variant 1 and bespoke visual grammar for variant 3.
+describe("PRESENT_GRAMMAR (Spec 09)", () => {
+  test("variant 1 describes reactive native sections, variant 3 describes bespoke visual, variant 2 is unchanged", () => {
+    expect(PRESENT_GRAMMAR[3]).toContain("bespoke interactive visual");
+    expect(presentDescription(3)).toContain("bespoke interactive visual");
+    expect(singlePresentDescription(3)).toContain("bespoke interactive visual");
+    expect(PRESENT_GRAMMAR[1]).toContain("Reactive Native surface");
+    expect(PRESENT_GRAMMAR[1]).toContain("TradeoffMatrix");
     expect(PRESENT_GRAMMAR[2]).toBe(
       "Show the user a surface: a tree of layout, content, input and bound nodes styled only by token enums. Bound " +
         "nodes name jobs your tools returned this turn and binds point into the data read this turn; the app fills in " +

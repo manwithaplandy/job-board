@@ -769,16 +769,16 @@ describe("inline views", () => {
     expect(order).toEqual(["text:First paragraph.", `view:${V1}`, "text:Second paragraph.", `view:${V2}`]);
   });
 
-  test("a present part still being written in the working turn shows the placeholder", () => {
+  test("a present part still being written in the working turn shows the streaming preview", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [text("Before."), presentPart(null, "input-available"), text("After.")])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />);
     const li = container.querySelectorAll(".rf-agent-transcript > li")[1];
-    const placeholder = li.querySelector(".rf-view-placeholder");
-    expect(placeholder?.getAttribute("role")).toBe("status");
-    expect(placeholder?.textContent).toContain("Building a view…");
+    const preview = li.querySelector(".rf-view--streaming");
+    expect(preview?.getAttribute("role")).toBe("status");
+    expect(preview?.textContent).toContain("Building view…");
     // Between the two paragraphs.
-    const order = [...li.querySelectorAll(".rf-md, .rf-view-placeholder")].map((el) => (el.className.includes("placeholder") ? "placeholder" : el.textContent));
-    expect(order).toEqual(["Before.", "placeholder", "After."]);
+    const order = [...li.querySelectorAll(".rf-md, .rf-view--streaming")].map((el) => (el.classList.contains("rf-view--streaming") ? "preview" : el.textContent));
+    expect(order).toEqual(["Before.", "preview", "After."]);
     expect(actions.loadSurfaceAction).not.toHaveBeenCalled();
   });
 
@@ -797,13 +797,19 @@ describe("inline views", () => {
     expect(actions.loadSurfaceAction).not.toHaveBeenCalled();
   });
 
-  test("the placeholder is sized for the thread's variant", () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(null, "input-streaming")])];
-    const variants = { thread: 3 as const, default: 3 as const, variant3Enabled: true };
+  test("streaming present_visual shows the visual preview skeleton with streamed title", () => {
+    const visualPart = {
+      type: "tool-present_visual" as const,
+      toolCallId: "pv-1",
+      state: "input-streaming" as const,
+      input: { payload: { variant: 3, title: "Career Pivot Map" } },
+    };
+    const messages = [ask("u1", "Show me"), reply("a1", [visualPart as never])];
     const { container } = render(
-      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} variants={variants} fixture={{ working: { elapsedMs: 0 } }} />,
+      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />,
     );
-    expect(container.querySelector(".rf-view-placeholder--code")).not.toBeNull();
+    expect(container.querySelector("[data-preview-kind='visual']")).not.toBeNull();
+    expect(screen.getByText("Career Pivot Map")).toBeTruthy();
   });
 
   test("a building part in a reply that is not working (an older reply, or a finished one) shows nothing", () => {
@@ -1138,17 +1144,6 @@ describe("an expanded view", () => {
     act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(container.querySelector('.rf-view[data-expanded="true"]')).toBeNull();
     expect(document.activeElement).toBe(composer());
-  });
-
-  test("the variant switcher is disabled while a view is expanded", () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
-    const variants = { thread: 1 as const, default: 1 as const, variant3Enabled: true };
-    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} variants={variants} surfaces={[chainOf(hostSurface(V1, "View A"))]} />);
-    expect(screen.getAllByRole("radio").every((r) => !(r as HTMLInputElement).disabled)).toBe(true);
-    fireEvent.click(expandButton("View A"));
-    const radios = screen.getAllByRole("radio");
-    expect(radios.length).toBeGreaterThan(0);
-    expect(radios.every((r) => (r as HTMLInputElement).disabled)).toBe(true);
   });
 
   test('a turn that adds a new view while one is expanded says "New view ready."; Show it expands it in place of the first, with one history entry', async () => {

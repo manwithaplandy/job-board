@@ -1,0 +1,326 @@
+"use client";
+
+import { useId, useMemo, useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
+import { Badge } from "@/components/ui/Panel";
+import { JobLink } from "@/components/workspaces/JobLink";
+import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
+import { ageLabel, fitLabel } from "@/components/workspaces/ShortlistRowCard";
+import { own, payLabel } from "@/components/agent/blocks/shared";
+import type { OnIntent } from "@/components/agent/blocks/types";
+import type { GatheredData } from "@/lib/agent/gathered";
+import {
+  computeWeightedRank,
+  hasSignificantWeightShift,
+  resolveWeights,
+  type ResolvedWeights,
+} from "@/lib/agent/surfaces/native/ranking";
+import type { ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
+
+type TradeoffMatrix = Extract<ReactiveSection, { type: "TradeoffMatrix" }>;
+
+const WEIGHT_FIELDS: ReadonlyArray<{ key: keyof ResolvedWeights; label: string }> = [
+  { key: "fit", label: "Overall fit" },
+  { key: "remote", label: "Remote flexibility" },
+  { key: "pay", label: "Compensation" },
+  { key: "requirements", label: "Requirements met" },
+];
+
+function companyMonogram(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase() || "JB";
+}
+
+function logoClass(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return `rf-native-logo--${(h % 16) + 1}`;
+}
+
+export function TradeoffMatrixSection({
+  section,
+  gathered,
+  state,
+  initialWeights: payloadInitialWeights,
+  onStateChange,
+  onIntent,
+  onSteer,
+}: {
+  section: TradeoffMatrix;
+  gathered: GatheredData;
+  state: ReactiveSurfaceState;
+  initialWeights?: ReactiveSurfaceState["weights"];
+  onStateChange: (patch: Partial<ReactiveSurfaceState>) => void;
+  onIntent: OnIntent;
+  onSteer?: (text: string) => void;
+}) {
+  const sliderIdPrefix = useId();
+  const initialWeights = useMemo<ResolvedWeights>(() => resolveWeights(payloadInitialWeights), [payloadInitialWeights]);
+  const [optimisticShortlist, setOptimisticShortlist] = useState<Record<string, "shortlisted" | "later" | "skipped">>({});
+  const [pickingSkipFor, setPickingSkipFor] = useState<string | null>(null);
+  const [memoPromptDismissed, setMemoPromptDismissed] = useState(false);
+
+  const weights = useMemo(() => resolveWeights(state.weights), [state.weights]);
+  const remoteOnly = state.remoteOnly ?? false;
+  const hideFlagged = state.hideFlagged ?? false;
+
+  const ranked = useMemo(
+    () =>
+      computeWeightedRank(section.jobIds, gathered, weights, {
+        remoteOnly,
+        hideFlagged,
+        payFloor: section.payFloor,
+      }),
+    [section.jobIds, section.payFloor, gathered, weights, remoteOnly, hideFlagged],
+  );
+
+  const shifted = hasSignificantWeightShift(initialWeights, weights);
+  const showSliders = section.showWeightSliders !== false;
+
+  const setWeight = (key: keyof ResolvedWeights, value: number) => {
+    onStateChange({ weights: { ...weights, [key]: value } });
+  };
+
+  const shortlistStateFor = (jobId: string): string | null => {
+    if (optimisticShortlist[jobId]) return optimisticShortlist[jobId];
+    return gathered.shortlist.find((s) => s.jobId === jobId)?.state ?? null;
+  };
+
+  const handleShortlist = (jobId: string, nextState: "shortlisted" | "later") => {
+    setOptimisticShortlist((prev) => ({ ...prev, [jobId]: nextState }));
+    onIntent({ name: "shortlist.set", jobId, state: nextState });
+  };
+
+  return (
+    <section className="rf-native-section rf-native-matrix" aria-label="Job comparison matrix">
+      {showSliders && (
+        <div className="rf-native-controls">
+          <div className="rf-native-controls__head">
+            <span className="rf-native-controls__title">
+              <Icon name="sliders" size={16} />
+              <span>Priority weights</span>
+            </span>
+            <div className="rf-native-controls__toggles">
+              <Button
+                variant={remoteOnly ? "primary" : "outline"}
+                size="sm"
+                aria-pressed={remoteOnly}
+                onClick={() => onStateChange({ remoteOnly: !remoteOnly })}
+              >
+                Remote only
+              </Button>
+              <Button
+                variant={hideFlagged ? "primary" : "outline"}
+                size="sm"
+                aria-pressed={hideFlagged}
+                onClick={() => onStateChange({ hideFlagged: !hideFlagged })}
+              >
+                Exclude red flags
+              </Button>
+              {shifted && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onStateChange({ weights: { ...initialWeights } })}
+                >
+                  Reset weights
+                </Button>
+              )}
+            </div>
+          </div>
+          <div className="rf-native-sliders">
+            {WEIGHT_FIELDS.map(({ key, label }) => (
+              <div key={key} className="rf-native-slider" data-ui-contract-composite="true">
+                <div className="rf-native-slider__top">
+                  <label htmlFor={`${sliderIdPrefix}-${key}`} className="rf-native-slider__label">
+                    {label}
+                  </label>
+                  <span className="rf-native-slider__val">{`${weights[key]}%`}</span>
+                </div>
+                <input
+                  id={`${sliderIdPrefix}-${key}`}
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={weights[key]}
+                  aria-valuetext={`${weights[key]} percent`}
+                  className="rf-native-slider__input"
+                  onChange={(e) => setWeight(key, Number(e.target.value))}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {ranked.length === 0 ? (
+        <p className="rf-native-empty">No jobs match the active filters. Turn off a filter to see all compared roles.</p>
+      ) : (
+        <ol className="rf-native-matrix__list">
+          {ranked.map((row, idx) => {
+            const pay = payLabel(row.review);
+            const baseFit = fitLabel(row.review?.fitScore ?? null);
+            const currentState = shortlistStateFor(row.jobId);
+            const isShortlisted = currentState === "shortlisted";
+            const review = own(gathered.reviews, row.jobId);
+            const reqs = review?.requirements ?? [];
+            return (
+              <li key={row.jobId} className="rf-native-job-row" data-job-id={row.jobId}>
+                <div className="rf-native-job-row__top">
+                  <div className="rf-native-job-row__id">
+                    <span className={`rf-native-logo ${logoClass(row.job.company)}`} aria-hidden="true">
+                      {companyMonogram(row.job.company)}
+                    </span>
+                    <div className="rf-native-job-row__meta-wrap">
+                      <div className="rf-native-job-row__title-line">
+                        <span className="rf-native-rank" data-rank={idx + 1}>{`#${idx + 1}`}</span>
+                        <JobLink url={row.job.url}>{row.job.title}</JobLink>
+                        {row.job.closed && <Badge tone="warning">Closed</Badge>}
+                      </div>
+                      <p className="rf-native-job-row__meta">
+                        <span>{row.job.company}</span>
+                        {row.job.location && <span>{row.job.location}</span>}
+                        {review?.workArrangement &&
+                          review.workArrangement.trim().toLowerCase() !== (row.job.location ?? "").trim().toLowerCase() && (
+                            <span>{review.workArrangement}</span>
+                          )}
+                        <span>{ageLabel(row.job.ageDays)}</span>
+                        {row.totalReqs > 0 && <span>{`${row.metCount}/${row.totalReqs} requirements`}</span>}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="rf-native-job-row__right">
+                    <div className="rf-native-score-cluster">
+                      <span className="rf-native-score-cluster__composite">{`${row.compositeScore} score`}</span>
+                      {baseFit && <span className="rf-native-score-cluster__base">{`Base ${baseFit}`}</span>}
+                    </div>
+                  </div>
+                </div>
+
+                {(pay || row.salaryBand) && (
+                  <div className="rf-native-pay-band">
+                    <div className="rf-native-pay-band__labels">
+                      <span className="rf-native-pay-band__caption">
+                        {section.payFloor ? `Compensation vs $${Math.round(section.payFloor / 1000)}k floor` : "Listed compensation"}
+                      </span>
+                      <span className="rf-native-pay-band__val">{pay ?? "Not listed"}</span>
+                    </div>
+                    {row.salaryBand && (
+                      <div className="rf-native-pay-band__track" aria-hidden="true">
+                        {row.salaryBand.floorPct !== null && (
+                          <span
+                            className="rf-native-pay-band__floor"
+                            data-ui-contract-geometry="data-viz"
+                            style={{ left: `${row.salaryBand.floorPct}%` }}
+                          />
+                        )}
+                        <span
+                          className="rf-native-pay-band__fill"
+                          data-ui-contract-geometry="data-viz"
+                          style={{ left: `${row.salaryBand.startPct}%`, width: `${row.salaryBand.widthPct}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {reqs.length > 0 && (
+                  <ul className="rf-native-pills" aria-label={`Requirements for ${row.job.title}`}>
+                    {reqs.slice(0, 5).map((q, k) => (
+                      <li key={k} className={`rf-native-pill ${q.met ? "rf-native-pill--met" : "rf-native-pill--gap"}`}>
+                        <Icon name={q.met ? "check" : "warning"} size={16} />
+                        <span>{q.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {review && review.redFlags.length > 0 && (
+                  <p className="rf-native-flags">
+                    <Icon name="alert-triangle" size={16} />
+                    <span>{review.redFlags.join(" · ")}</span>
+                  </p>
+                )}
+
+                {pickingSkipFor === row.jobId ? (
+                  <SkipReasonPicker
+                    onCancel={() => setPickingSkipFor(null)}
+                    onPick={(reasonCode, reasonText) => {
+                      setPickingSkipFor(null);
+                      setOptimisticShortlist((prev) => ({ ...prev, [row.jobId]: "skipped" }));
+                      onIntent({
+                        name: "shortlist.set",
+                        jobId: row.jobId,
+                        state: "skipped",
+                        reasonCode,
+                        ...(reasonText ? { reasonText } : {}),
+                      });
+                    }}
+                  />
+                ) : (
+                  <div className="rf-native-actions" role="group" aria-label={`Actions for ${row.job.title}`}>
+                    <Button
+                      variant={isShortlisted ? "primary" : "outline"}
+                      size="sm"
+                      aria-pressed={isShortlisted}
+                      onClick={() => handleShortlist(row.jobId, "shortlisted")}
+                    >
+                      <Icon name="star" size={16} />
+                      <span>{isShortlisted ? "Shortlisted" : "Shortlist"}</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleShortlist(row.jobId, "later")}
+                    >
+                      {currentState === "later" ? "Saved for later" : "Later"}
+                    </Button>
+                    <Button variant="ghost" size="sm" className="rf-native-skip-btn" onClick={() => setPickingSkipFor(row.jobId)}>
+                      Skip
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => onIntent({ name: "application.prepare", jobId: row.jobId })}
+                    >
+                      Prepare application
+                    </Button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {section.verdict && <p className="rf-native-verdict">{section.verdict}</p>}
+
+      {shifted && !memoPromptDismissed && onSteer && (
+        <div className="rf-native-memo-bridge" role="status">
+          <p className="rf-native-memo-bridge__text">
+            You adjusted your priority weights. Ask the assistant to propose saving these priorities to your Search Memo?
+          </p>
+          <div className="rf-native-actions">
+            <Button
+              size="sm"
+              onClick={() => {
+                setMemoPromptDismissed(true);
+                onSteer(
+                  `Update what I'm looking for to reflect these priorities: fit ${weights.fit}%, remote ${weights.remote}%, compensation ${weights.pay}%, requirements ${weights.requirements}%.`,
+                );
+              }}
+            >
+              Ask agent to save priorities
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setMemoPromptDismissed(true)}>
+              Keep temporary
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

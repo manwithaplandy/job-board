@@ -18,13 +18,14 @@ import {
 import { useGenerationTracker } from "@/components/generation/GenerationToastProvider";
 import { Alert } from "@/components/ui/SystemStates";
 import { Button } from "@/components/ui/Button";
-import { AGENT_LIMITS, type Variant } from "@/lib/agent/config";
+import { AGENT_LIMITS } from "@/lib/agent/config";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { compareMessage } from "@/lib/agent/actions/compareText";
 import type { PendingApproval } from "@/lib/agent/actions/approvalCard";
 import type { ActionIntent, ConfirmDescriptor, IntentOutcome } from "@/lib/agent/actions/intents";
 import { isViewMessageId, ViewSourceSchema, type AgentRequest } from "@/lib/agent/request";
-import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
+import type { HostChain } from "@/lib/agent/surfaces/host";
+import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { titleFromFirstMessage } from "@/lib/agent/titles";
 import { parseGenerationJob } from "@/lib/generationJobCodec";
 import { AgentNotice, agentNoticeTitle, type AgentBlockingNotice } from "./AgentNotice";
@@ -35,16 +36,19 @@ import { EmptyState } from "./EmptyState";
 import { stashFirstMessage, takeFirstMessage } from "./firstMessage";
 import { ReviewProgress } from "./ReviewProgress";
 import { mergeSurface, withBlocksView } from "./SurfaceHost";
-import { VariantSwitcher, type VariantsState } from "./VariantSwitcher";
+import { StreamingSurfacePreview } from "./StreamingSurfacePreview";
 import { showUndoToast, writeToastText } from "./UndoToast";
 import { currentStepLabel, summarizeSteps, type StepsState } from "@/lib/agent/steps";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { StepsRow } from "./StepsRow";
 import { ExpandedStatus, turnOutcome, type ExpandedOutcome } from "./ExpandedStatus";
 import { frameOfChain, useExpandedDock } from "./useExpandedDock";
-import { focusInPage, ViewFrame } from "./ViewFrame";
+import { focusInPage, ViewFrame, viewTitle } from "./ViewFrame";
 import { ViewLoadFailed, ViewPlaceholder, ViewUpdatedStub } from "./ViewPlaceholder";
 import { useExpandedView } from "./useExpandedView";
+import { CanvasAnchorCard } from "./CanvasAnchorCard";
+import { CanvasPane } from "./CanvasPane";
+import { defaultDisplayMode, useIsSplitViewport, useSandboxCanvasDock } from "./useCanvasLayout";
 
 // The agent chat (plan Tasks 0.14 and 1.20). The server owns history (D7): every request
 // carries only the thread id and either the new message's id, text and attached document
@@ -267,9 +271,13 @@ export function presentView(part: ToolPart): PresentView {
   return { kind: "surface", surfaceId: out.data.surfaceId };
 }
 
-/** The surface a present part produced, or null. */
+function isPresentToolName(name: string): name is "present" | "present_visual" {
+  return name === "present" || name === "present_visual";
+}
+
+/** The surface a present or present_visual part produced, or null. */
 function presentedSurfaceId(part: ToolPart): string | null {
-  if (getToolName(part) !== "present") return null;
+  if (!isPresentToolName(getToolName(part))) return null;
   const view = presentView(part);
   return view.kind === "surface" ? view.surfaceId : null;
 }
@@ -341,7 +349,7 @@ function MessageView({
     }
     if (!isToolUIPart(part)) return [];
     const name = getToolName(part);
-    if (name === "present") {
+    if (isPresentToolName(name)) {
       const view = renderPresent(part, steps?.state ?? null);
       return view ? [<Fragment key={i}>{view}</Fragment>] : [];
     }
@@ -424,6 +432,10 @@ export type AgentChatFixture = {
   working?: { elapsedMs: number };
   openStepsFor?: string;
   expandedChainId?: string;
+  /** Spec 09: open this chain in the desktop Split-Pane Canvas at mount. */
+  canvasChainId?: string;
+  /** Spec 09: force split-viewport mode in tests/fixtures without stubbing matchMedia. */
+  splitViewport?: boolean;
   /** PR 6 (agent-page-ask-pending): the sandbox view of this surface id shows this ask pending at mount. */
   askFor?: { surfaceId: string; text: string };
 };
@@ -440,7 +452,6 @@ export function AgentChat({
   approvalsEnabled = false,
   compare = null,
   hasProfile = true,
-  variants = null,
   title = null,
   fixture,
 }: {
@@ -450,8 +461,6 @@ export function AgentChat({
   initialMessages: UIMessage[];
   notice: AgentBlockingNotice | null;
   autoTitle?: boolean;
-  /** The variant switcher's state (plan Task 2.8); null hides it (no plan). */
-  variants?: VariantsState | null;
   /** The thread's surface chains, parsed on the server (lib/agent/surfaces/host.ts). */
   surfaces?: HostChain[];
   /** False without AGENT_TOOL_APPROVAL_SECRET: no confirm card is ever shown for an approval. */
@@ -865,9 +874,6 @@ export function AgentChat({
   );
   // A frame fell back: the surface shows its blocks for the rest of the session (R15).
   const onFallback = useCallback((surfaceId: string) => setChains((prev) => withBlocksView(prev, surfaceId)), []);
-  // A re-render joins its original's chain as another version (Task 2.9).
-  const onRerendered = useCallback((surface: HostSurface) => setChains((prev) => mergeSurface(prev, surface)), []);
-  const rerenderSwitch = variants ? variants.variant3Enabled : null;
   // "Go to it": the latest frame of a chain, found in this chat when pressed, scrolled into
   // view with its title focused.
   const chatRef = useRef<HTMLElement>(null);
@@ -915,7 +921,74 @@ export function AgentChat({
     blocked: () => shownConfirm !== null,
     initial: fixture?.expandedChainId,
   });
+  // Spec 09 S6: Contextual Split-Pane Canvas (>= 1100px).
+  const isSplitViewport = useIsSplitViewport(fixture?.splitViewport);
+  const [canvasChainId, setCanvasChainId] = useState<string | null>(() => fixture?.canvasChainId ?? null);
+  const [reactiveStates, setReactiveStates] = useState<Record<string, ReactiveSurfaceState>>({});
+  const [seenChainIds, setSeenChainIds] = useState<string[]>(() => surfaces.map((c) => c.chainId));
+  const sandboxSlotRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // Auto-open newly arrived canvas-worthy surfaces on desktop split viewports (state adjusted during render).
+  const unseenChains = chains.filter((c) => !seenChainIds.includes(c.chainId));
+  if (unseenChains.length > 0) {
+    setSeenChainIds((prev) => [...prev, ...unseenChains.map((c) => c.chainId)]);
+    if (isSplitViewport) {
+      const autoOpen = [...unseenChains].reverse().find((c) => defaultDisplayMode(c.surface) === "canvas");
+      if (autoOpen) setCanvasChainId(autoOpen.chainId);
+    }
+  }
+
+  const splitCanvasChain = isSplitViewport && canvasChainId !== null ? (chains.find((c) => c.chainId === canvasChainId) ?? null) : null;
+  const sandboxDockedInCanvas = splitCanvasChain !== null && splitCanvasChain.surface.view.kind === "sandbox";
+  useSandboxCanvasDock(sandboxDockedInCanvas, sandboxSlotRef, rootRef);
+
+  // Escape closes Split-Pane Canvas when no confirmation card is open.
+  const canvasOpenId = splitCanvasChain?.chainId ?? null;
+  const hasConfirm = shownConfirm !== null;
+  useEffect(() => {
+    if (canvasOpenId === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || hasConfirm) return;
+      e.preventDefault();
+      setCanvasChainId(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [canvasOpenId, hasConfirm]);
+
+  // Move focus into CanvasPane on user-triggered open, and back to Expand on close.
+  const prevCanvasOpenId = useRef<string | null>(canvasOpenId);
+  useEffect(() => {
+    const prev = prevCanvasOpenId.current;
+    prevCanvasOpenId.current = canvasOpenId;
+    if (prev === canvasOpenId) return;
+    if (canvasOpenId !== null) {
+      const closeBtn = rootRef.current?.querySelector<HTMLElement>(
+        'aside.rf-agent-canvas button[aria-label="Hide canvas pane"], .rf-view[data-canvas-docked="true"] .rf-view__expand',
+      );
+      if (closeBtn) focusInPage(closeBtn);
+    } else if (prev !== null) {
+      const frame = frameOfChain(chatRef.current, prev);
+      const expandBtn = frame?.querySelector<HTMLElement>(".rf-view__expand");
+      if (expandBtn) focusInPage(expandBtn);
+    }
+  }, [canvasOpenId]);
+
+  const openView = (chainId: string) => {
+    if (isSplitViewport) {
+      if (expandedChainId !== null) collapse();
+      setCanvasChainId(chainId);
+    } else {
+      if (canvasChainId !== null) setCanvasChainId(null);
+      expand(chainId);
+    }
+  };
+  const closeView = () => {
+    if (canvasChainId !== null) setCanvasChainId(null);
+    if (expandedChainId !== null) collapse();
+  };
+
   const dockRef = useExpandedDock({ expandedChainId, rootRef, chatRef });
   // The chain that was expanded when the last turn ended, for the status line; cleared when
   // the next turn starts or another view (or none) is expanded. A turn's end is counted by
@@ -960,49 +1033,90 @@ export function AgentChat({
   const askDisabledReason = busy ? ASK_WAIT_REPLY : blocking ? agentNoticeTitle(blocking) : shownConfirm !== null ? ASK_ANSWER_CONFIRM : null;
   const askSink = useMemo(() => ({ send: sendFromView, disabledReason: askDisabledReason }), [sendFromView, askDisabledReason]);
   const askFor = fixture?.askFor;
-  // Keyed by chain, never by row: an update or a version switch keeps the frame (spec 08 S5).
-  const chainView = (chain: HostChain) => (
-    <ViewFrame
-      key={chain.chainId}
-      chain={chain}
-      threadId={threadId}
-      variant3Enabled={rerenderSwitch}
-      onIntent={onIntent}
-      onPrepSettled={onPrepSettled}
-      onFallback={onFallback}
-      onRerendered={onRerendered}
-      expanded={expandedChainId === chain.chainId}
-      onExpand={() => expand(chain.chainId)}
-      onCollapse={collapse}
-      onEscape={requestEscape}
-      ask={askSink}
-      initialRequest={askFor ? { surfaceId: askFor.surfaceId, request: { kind: "ask", text: askFor.text } } : undefined}
-    />
-  );
+  // Native steering prompts send a normal user turn without wiping the composer's in-progress draft/attachments.
+  const onSteer = (prompt: string) => {
+    if (busy || blocking) return;
+    setProblem(null);
+    startTurn();
+    void sendMessage({ text: prompt });
+  };
+  const setChainReactiveState = (chainId: string, next: ReactiveSurfaceState) => {
+    setReactiveStates((prev) => ({ ...prev, [chainId]: next }));
+  };
+  // Keyed by chain, never by row: an update keeps the frame (spec 08 S5).
+  const chainView = (chain: HostChain) => {
+    const inSplitCanvas = splitCanvasChain?.chainId === chain.chainId;
+    const isSandbox = chain.surface.view.kind === "sandbox";
+    const title = viewTitle(chain.surface);
+    if (inSplitCanvas && !isSandbox) {
+      return (
+        <CanvasAnchorCard
+          key={chain.chainId}
+          chainId={chain.chainId}
+          title={title}
+          active
+          onFocusCanvas={() => setCanvasChainId(chain.chainId)}
+          onCloseCanvas={() => setCanvasChainId(null)}
+        />
+      );
+    }
+    const frame = (
+      <ViewFrame
+        key={chain.chainId}
+        chain={chain}
+        onIntent={onIntent}
+        onPrepSettled={onPrepSettled}
+        onFallback={onFallback}
+        onSteer={onSteer}
+        reactiveState={reactiveStates[chain.chainId]}
+        onReactiveStateChange={(next) => setChainReactiveState(chain.chainId, next)}
+        expanded={expandedChainId === chain.chainId}
+        canvasDocked={inSplitCanvas && isSandbox}
+        onExpand={() => openView(chain.chainId)}
+        onCollapse={closeView}
+        onEscape={inSplitCanvas ? closeView : requestEscape}
+        ask={askSink}
+        initialRequest={askFor ? { surfaceId: askFor.surfaceId, request: { kind: "ask", text: askFor.text } } : undefined}
+      />
+    );
+    if (isSandbox) {
+      // Keep the exact same Fragment + child slots across inline <-> canvas-docked so React
+      // never unmounts or reparents the ViewFrame / sandbox iframe.
+      return (
+        <Fragment key={chain.chainId}>
+          {inSplitCanvas ? (
+            <CanvasAnchorCard
+              chainId={chain.chainId}
+              title={title}
+              active
+              onFocusCanvas={() => setCanvasChainId(chain.chainId)}
+              onCloseCanvas={() => setCanvasChainId(null)}
+            />
+          ) : null}
+          {frame}
+        </Fragment>
+      );
+    }
+    return frame;
+  };
 
-  // Placement (spec 08 S4.1): one column at every width. Each chain renders once, inline
-  // at the present call that produced its latest row; an earlier row's call shows the
-  // "updated below" stub; a chain no call in the loaded history names renders after the
-  // transcript. A call whose row has not loaded shows the placeholder sized for the
-  // thread's variant, or the load failure with Try again.
-  const placeholderVariant: Variant = variants?.thread ?? 1;
+  // Placement (spec 08 S4.1): each chain renders once, inline at the present / present_visual
+  // call that produced its latest row; an earlier row's call shows the "updated below" stub;
+  // a chain no call in the loaded history names renders after the transcript.
   const presentedIds = presentedIdsOf(messages);
   const orphans = chains.filter((c) => !presentedIds.has(c.surface.id));
   const renderPresent = (part: ToolPart, state: StepsState | null): ReactNode => {
+    const toolName = getToolName(part) === "present_visual" ? "present_visual" : "present";
     const view = presentView(part);
     if (view.kind === "none") return null;
-    // A part left half-written by a turn that stopped (a stored failed reply, a stream
-    // error after present's input arrived) never resolves, so it draws nothing; the steps
-    // row and the turn error say what happened.
-    if (view.kind === "building") return state === "working" ? <ViewPlaceholder variant={placeholderVariant} /> : null;
+    if (view.kind === "building") return state === "working" ? <StreamingSurfacePreview toolName={toolName} input={part.input} /> : null;
     const id = view.surfaceId;
     const latestOf = chains.find((c) => c.surface.id === id);
     if (latestOf) return chainView(latestOf);
-    // Every known chain renders (here or as an orphan), so its latest frame is on the page.
     const memberOf = chains.find((c) => c.memberIds.includes(id));
     if (memberOf) return <ViewUpdatedStub onGo={() => goToChain(memberOf.chainId)} />;
     if (failedLoads.has(id)) return <ViewLoadFailed onRetry={() => retryLoad(id)} />;
-    return <ViewPlaceholder variant={placeholderVariant} />;
+    return <ViewPlaceholder variant={toolName === "present_visual" ? 3 : 1} />;
   };
 
   const reviewWatch = messages.reduce(
@@ -1033,21 +1147,16 @@ export function AgentChat({
   );
 
   return (
-    <div ref={rootRef} className="rf-agent-conversation">
-      {(shownTitle || variants) && (
-        // The fixed chrome above the conversation (spec 6.1): the thread's title and the
-        // switcher for how answers are drawn. It wraps; nothing in it overlaps.
+    <div ref={rootRef} className="rf-agent-conversation" data-canvas-open={splitCanvasChain ? "true" : undefined}>
+      {shownTitle && (
         <div className="rf-agent-toolbar">
-          {shownTitle && (
-            <h2 className="rf-agent-toolbar__title" title={shownTitle}>
-              {shownTitle}
-            </h2>
-          )}
-          {/* A change during a turn applies to the next one: the loop read the variant when the turn started. */}
-          {variants && <VariantSwitcher threadId={threadId} state={variants} disabled={expandedChainId !== null} />}
+          <h2 className="rf-agent-toolbar__title" title={shownTitle}>
+            {shownTitle}
+          </h2>
         </div>
       )}
-      <section ref={chatRef} className="rf-agent-chat" aria-label="Conversation">
+      <div className="rf-agent-workspace">
+        <section ref={chatRef} className="rf-agent-chat" aria-label="Conversation">
         {messages.length > 0 && (
           // aria-busy holds the live region's announcement while a reply streams, so a
           // screen reader reads the finished reply once, not every token.
@@ -1106,7 +1215,21 @@ export function AgentChat({
             {composer}
           </div>
         )}
-      </section>
+        </section>
+        {splitCanvasChain && (
+          <CanvasPane
+            chain={splitCanvasChain}
+            onClose={() => setCanvasChainId(null)}
+            onIntent={onIntent}
+            onPrepSettled={onPrepSettled}
+            onFallback={onFallback}
+            onSteer={onSteer}
+            reactiveState={reactiveStates[splitCanvasChain.chainId]}
+            onReactiveStateChange={(next) => setChainReactiveState(splitCanvasChain.chainId, next)}
+            sandboxSlotRef={sandboxSlotRef}
+          />
+        )}
+      </div>
     </div>
   );
 }

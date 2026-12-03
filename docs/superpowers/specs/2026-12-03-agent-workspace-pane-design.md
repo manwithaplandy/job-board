@@ -31,6 +31,8 @@ A second cost: when the user asks for a small change, the agent resends the whol
 - **G7 (Decided).** Every stored view works on phone and desktop from the same stored copy, with no rebuild.
 - **G8 (Decided).** Code views (model-written HTML and JavaScript) get find-and-replace edits, and the whole code view feature can be turned on and off with a flag, without a deploy.
 - **G9 (Decided).** Every accepted edit saves a full copy of the workspace in the existing `agent_surfaces` table. Storage growth is documented and tracked.
+- **G10 (Decided).** Every view shows live data. Jobs, scores, pay, metrics, shortlist state and application rows are read from the database each time a workspace is loaded. A stored workspace holds what to show (ids and metric definitions), never the values.
+- **G11 (Decided).** Each conversation has its own workspace and nothing else's. A new conversation starts with no workspace. A workspace never shows, copies or refers to anything made in another conversation.
 
 ### Non-goals
 
@@ -49,6 +51,8 @@ A second cost: when the user asks for a small change, the agent resends the whol
 - An agent edit resets what the user set by hand (slider positions, the tab they were on, where they had scrolled to).
 - A failed edit wipes or replaces the workspace.
 - A view that works on desktop overflows sideways or becomes unusable on a phone.
+- A tab shows a score, a pay figure, a count or a status that the database no longer holds.
+- Anything from one conversation appears in another's workspace.
 
 ---
 
@@ -64,6 +68,7 @@ A second cost: when the user asks for a small change, the agent resends the whol
 | Spec 08 section 4.4: `maxViewsPerTurn = 3` | 3 accepted `edit_workspace` calls per run (section 6.4). |
 | Spec 09 section 3.1: an invalid `present` payload stores `fallbackSurface` | An invalid edit stores nothing and leaves the workspace as it was (section 7.4). |
 | Spec 09 section 4.2: `IntakeForm` and `MemoProposal` are view sections | They are no longer workspace elements. `ask_user` and `propose_memo_change` draw their cards in the chat (section 9.2). |
+| Spec 05 and spec 09 section 3.1: a view is drawn from the `gathered` snapshot stored on its row | A view is drawn from data read live when it is loaded (section 8). The stored snapshot is a record of what the agent read, and is never shown. |
 
 Everything else in specs 05, 08 and 09 stands: turn persistence, `StepsRow`, the `ask` bridge and its rate limits, `view-` message write-stripping, RLS, `ConfirmCard`, `UndoToast`, the reactive native sections and their client-side state, the sandbox kit.
 
@@ -76,8 +81,9 @@ Everything else in specs 05, 08 and 09 stands: turn persistence, `StepsRow`, the
 | A view is a row in `agent_surfaces`; an update is a new row whose `supersedes` names the old one. Rows are grouped into chains. | `lib/agent/surfaces/store.ts`, `groupChains` in `lib/agent/surfaces/host.ts` |
 | An update resends the whole payload. A `surfaceId` that names no row of this thread is ignored and a new chain is started silently. | `storeSurface` in `lib/agent/tools/present.ts` |
 | A native view is 1 to 6 typed sections drawn by host React components, sharing one client-side state object per view. | `lib/agent/surfaces/native/schema.ts`, `components/agent/native/NativeSurfaceRenderer.tsx` |
-| Facts are bound by id to the row's own `gathered` snapshot. Only ids read this turn validate. | `validateNativeSurface` in `lib/agent/surfaces/native/validate.ts`; `ctx.gathered` starts empty each turn (`lib/agent/loop.ts`) |
-| Application package rows, memo proposals and the catalog clock are read live when a row is shown, not from the snapshot. | `loadBlockRows` in `lib/agent/surfaces/host.ts` |
+| Facts are bound by id to the row's own `gathered` snapshot, taken when the view was made. A view keeps showing those values however the database changes. Only ids read this turn validate. | `validateNativeSurface` in `lib/agent/surfaces/native/validate.ts`; `hostSurface` in `lib/agent/surfaces/host.ts`; `ctx.gathered` starts empty each turn (`lib/agent/loop.ts`) |
+| Application package rows, memo proposals and the catalog clock are the exception: they are read live when a row is shown. | `loadBlockRows` in `lib/agent/surfaces/host.ts` |
+| A stored metric carries the definition it was run from, so it can be run again. | `MetricResult.spec` in `lib/workspaces/types.ts`; `runMetric` |
 | A code view is a variant 3 row holding one HTML document of at most 60,000 bytes, mounted in a sandboxed iframe keyed by the row id. A new row id builds a new frame. | `lib/agent/surfaces/v3/document.ts` (`V3_LIMITS`), `components/agent/sandbox/SandboxFrame.tsx` (the effect keyed on `surface.id`) |
 | Code views are already behind an operator switch: `agent_variant3_enabled` in `app_settings`, set from the admin page, read with a 60 second cache. Off means the tool is not offered and no frame is mounted. | `lib/appSettings.ts`, `components/admin/AgentSettings.tsx`, `attendedInteractiveTools` in `lib/agent/tools/index.ts`, `canMountSandbox` in `lib/agent/surfaces/v3/mount.ts` |
 | Views render inline in stream order. A canvas view opens in `CanvasPane` at 1100px and wider. | `MessageView`, `chainView` and `splitCanvasChain` in `components/agent/AgentChat.tsx`; `components/agent/useCanvasLayout.ts` |
@@ -105,7 +111,9 @@ On the tool shape, Andrew floated an `add_tab` tool plus a way to fill the tab. 
 
 ### 6.1 Shape
 
-A conversation has at most one workspace. A workspace is an ordered list of tabs; a tab is a named, ordered list of elements; an element is one typed component with a stable id.
+A conversation has at most one workspace, and a workspace belongs to exactly one conversation (G11). A new conversation has none until the agent's first edit in it. Every row a workspace refers to (a code view, a legacy view, an earlier version) is checked to be a row of the same conversation and the same user; a reference to any other row is refused. What is shared between conversations is the user's own account data (their jobs, reviews, shortlist, applications), which every workspace reads live, not anything a conversation made.
+
+A workspace is an ordered list of tabs; a tab is a named, ordered list of elements; an element is one typed component with a stable id.
 
 ```ts
 // lib/agent/workspace/schema.ts (new). One zod schema, used for the tool result and the storage read.
@@ -140,13 +148,14 @@ type WorkspaceElement = { id: Slug } & ( // id unique in the whole workspace
 - **Call:** element ids are unique across the whole workspace, so an edit names an element without naming its tab.
 - **Call:** reactive state is per tab, not per workspace, so two comparison tabs do not share one set of sliders.
 - `IntakeForm` and `MemoProposal` are not element types (G5).
+- **A stored element holds bindings, not values** (G10): job ids, and for `FunnelDiagnostic` the metric **definitions** (`MetricSpec`) in place of today's `metricRef` indexes into a snapshot. The model still writes a `metricRef` for a metric it ran this turn; the server swaps it for that metric's definition before storing (7.1).
 - A `CodeView` element holds no HTML. The document stays in its own variant 3 row, so a native edit never copies up to 60 kB of HTML, and the sandbox's row-keyed rules (`ownsVariant3Surface`, `markSurfaceFailed`, `canMountSandbox`) keep working unchanged.
 - `CodeView` and `LegacyView` are always part of the **stored** schema, whatever the code view flag says. The flag gates making, editing, reading and mounting them (section 12), never whether a stored workspace parses.
 - A workspace may have no tabs (the agent removed the last one). The pane then hides. A stored empty workspace is still the conversation's workspace: it is not replaced by the projection of 6.3.
 
 ### 6.2 Storage and versions
 
-- Each accepted `edit_workspace` call stores one new `agent_surfaces` row: `variant = 1`, `payload` = the whole `WorkspacePayload`, `supersedes` = the previous workspace row (null for the first), `gathered` = the merged and pruned data of section 8, `outcome = 'valid'` or `'repaired'`.
+- Each accepted `edit_workspace` call stores one new `agent_surfaces` row: `variant = 1`, `payload` = the whole `WorkspacePayload`, `supersedes` = the previous workspace row (null for the first), `gathered` = what this turn's tools read (`ctx.gathered`, exactly as a view row stores it today), `outcome = 'valid'` or `'repaired'`. The stored `gathered` is a record for audit and evals of what the agent saw when it made the edit. The page never draws from it (section 8).
 - **The head.** The conversation's workspace is the row with the highest `rev` among its rows whose payload parses as `WorkspacePayload`. It is never picked by `created_at`: that column is the transaction's start time, so it can disagree with the order in which edits were accepted, and a code view row stored in the same transaction shares it.
 - **One transaction per edit.** It (1) takes the per-conversation lock (`FOR UPDATE` on the `agent_threads` row, as `startRun` does); (2) checks that the calling run is still the conversation's live interactive run, so a late tool call from a run that was aborted as stale writes nothing; (3) reads the head; (4) applies and validates the ops; (5) stores any code view rows and then the workspace row with `rev = head.rev + 1`. It opens no second connection while holding the lock (the pool has three). Two `edit_workspace` calls in one model step therefore run one after the other, the second on the first's result.
 - **Referenced rows.** A `CodeView` or `LegacyView` row is loaded by its id, checked for owner and conversation, in one batched read. It is never found through `listThreadSurfaces`, whose 50-row window fills with workspace versions.
@@ -161,6 +170,8 @@ Rows made before this spec are untouched and still parse through `parseStoredSur
 - A conversation with no workspace row gets a **projected** workspace, built in memory on read: each legacy chain's latest row becomes one tab holding one `LegacyView` element. The label is the row's title cut to 40 characters, or "View 1", "View 2" when it has none. Nothing is written.
 - The projection takes the newest 10 chains. It selects chain heads first and limits second, so a chain with many updates cannot push the others out of the 50-row window.
 - A `LegacyView` renders its row through the existing `SurfaceHost`, whole, including any `IntakeForm` or `MemoProposal` section the row holds. **Call:** old rows are not split; there are 13 conversations today.
+- A `LegacyView` shows live data too (section 8.3). Its row's stored snapshot says which jobs and metrics it shows; the values are read again.
+- The projection stays inside its conversation: it is built only from that conversation's own rows.
 - The agent's first edit in such a conversation starts from the projected workspace, so the saved version keeps the old tabs. The agent may move, rename or remove a `LegacyView` tab or element; it cannot change the element's fields.
 
 ### 6.4 Limits
@@ -172,7 +183,7 @@ Rows made before this spec are untouched and still parse through `parseStoredSur
 | Operations per `edit_workspace` call | 12 |
 | Accepted `edit_workspace` calls per run | 3 |
 | Code edits per `edit_code` operation | 8 |
-| Distinct metrics a workspace references | 50 (the existing metric ref range, 0 to 49) |
+| Metric definitions a workspace holds | 30 (each is a query run when the workspace loads) |
 | Workspace payload | 256 kB (the existing database cap) |
 | Gathered data per row | 1 MiB (the existing database cap) |
 
@@ -211,6 +222,7 @@ type NewElement = NativeElement | { id: Slug; type: "CodeView"; title: string; h
 - "Hide the weight sliders" is `{ op: "set_element", elementId: "matrix", set: { showWeightSliders: false } }`.
 - `after` names the tab or element to insert after. Left out, the new thing goes last.
 - Removing a tab's last element is an error that tells the model to use `remove_tab`. Removing the last tab is allowed and leaves an empty workspace (6.1).
+- A `metricRef` in an op names a metric the agent ran this turn. The server swaps it for that metric's definition before applying the op (8.4).
 - A new `CodeView` carries its `html`. The server validates it (`validateSurfaceV3`, with this turn's gathered data for host action grounding), stores it as a variant 3 row, and puts the row's id in the element. The model never writes a `surfaceId`.
 - Tab labels and titles are model text. They pass the same character filter as confirm card text (`UNSAFE_CHARS` in `lib/agent/actions/confirm.ts`) before they are stored.
 - Moving a code view to another tab rebuilds its frame, because a frame cannot change its parent in the page without reloading.
@@ -224,12 +236,12 @@ type NewElement = NativeElement | { id: Slug; type: "CodeView"; title: string; h
 - The server rebuilds the document, then validates **the whole result** through `validateSurfaceV3` (the schema, `checkV3Static`, the 60,000 byte cap, host action grounding). An edit is never trusted as a fragment.
 - A passing result is stored as a new variant 3 row that supersedes the old one, and the element's `surfaceId` moves to it. The frame for that element is rebuilt; no other frame reloads. State inside the rebuilt frame is lost. **Call:** accepted for now (section 16).
 - **A failed code view stays failed.** `edit_code` is refused on a row that `canMountSandbox` refuses (a recorded runtime failure, a fallen-back row). Otherwise an edit would mint a fresh, mountable row from a document the sandbox had already rejected. The agent replaces such a view with a new one instead.
-- The new row keeps the old row's gathered snapshot unchanged. `edit_code` does not change host actions, so it needs no new data, and the data a frame can see (`sandboxSnapshot`) never grows through edits.
+- The new row keeps the old row's bindings unchanged (the job ids and metric definitions its stored `gathered` names). `edit_code` does not change host actions, so it needs no new data, and the set of things a frame can see (`sandboxSnapshot`) never grows through edits.
 - The model needs the current text to quote from. `read_workspace` (7.3) returns it.
 
 ### 7.3 How the agent knows what is there
 
-- **An index, kept in the history.** The index lists each tab's id and label, and each element's id, type and bound ids (job ids, metric refs, flags that are set). For a code view: its title and size in bytes. No prose, no HTML. It is built from the stored head.
+- **An index, kept in the history.** The index lists each tab's id and label, and each element's id, type and bindings (job ids, each metric's name, flags that are set). For a code view: its title and size in bytes. No prose, no HTML. It is built from the stored head.
 - **Where it goes.** It is stored with the turn's **user message**, as a part the page does not draw, and replayed from there on every later turn. It is added only when the head's `rev` differs from the last stored index, or when that index has fallen outside the messages sent (`summarizeIfLong`). It is never a loose block appended after the history: that would change on every turn, and since the cache breakpoint sits on the last message (`withCacheBreakpoints` in `lib/agent/cache.ts`), every turn would miss the cached history. A turn that continues after an approval adds no index; it uses the one already in the history. A retried message gets its index refreshed.
 - The index is wrapped as untrusted data (fixed rule 2 in `lib/agent/context.ts`): its labels were written by an earlier model turn.
 - **`read_workspace({ elementIds })`**, a read tool: returns the full fields of the named elements, and for a code view its HTML, wrapped as untrusted data (`lib/agent/untrusted.ts`). It returns no HTML for a row that `canMountSandbox` refuses. The agent calls it before `edit_code` when the document is no longer in its context.
@@ -239,7 +251,7 @@ type NewElement = NativeElement | { id: Slug; type: "CodeView"; title: string; h
 
 ### 7.4 Validation and repair
 
-- The ops are applied in order to a copy of the newest workspace. The **result** is validated: the schema, the limits, id uniqueness, and the grounding rules of section 8. Then it is stored. Any failure stores nothing.
+- The ops are applied in order to a copy of the newest workspace. The **result** is validated: the schema, the limits, id uniqueness, and the binding rule of section 8.4. Then it is stored. Any failure stores nothing.
 - A failure returns `{ outcome: "invalid", errors }` with at most 20 lines, each naming the op by index and the field.
 - The turn has one repair (`ctx.repairsLeft`, as today). A second invalid call returns `{ outcome: "limit" }` and the agent finishes in text.
 - **A failed edit leaves the workspace exactly as it was.** No fallback view is stored. When there was no workspace yet, there is still none, and the text answer stands.
@@ -262,7 +274,8 @@ type NewElement = NativeElement | { id: Slug; type: "CodeView"; title: string; h
 - Change what is there before adding. Use `set_element` for a small change. Add a tab only for a new subject.
 - Ask questions with `ask_user` and propose memo changes with `propose_memo_change`. Neither goes in the workspace.
 - Do not restate the workspace's rows or figures in the reply. One or two sentences of takeaway.
-- With code views on: the existing kit rules, plus "use `edit_code` for a small change to a code view; write the document to work from 320px to 900px wide".
+- Never write a score, a pay figure, a count or a date into an element's text (a verdict, a pitch, a takeaway, a callout). The element shows those live; text that repeats them goes out of date (8.5).
+- With code views on: the existing kit rules, plus "use `edit_code` for a small change to a code view; write the document to work from 320px to 900px wide; read every value from the data the document is handed, never type one in".
 
 ### 7.7 While the call streams
 
@@ -273,25 +286,56 @@ type NewElement = NativeElement | { id: Slug; type: "CodeView"; title: string; h
 
 ---
 
-## 8. Grounding across turns
+## 8. Live data (G10)
 
-Today a view may bind only to ids read in the same turn. A workspace lives across turns, so:
+Today a view is drawn from the `gathered` snapshot stored on its row, so it shows the values of the moment it was made. That stops here. A stored view says **what** to show; the values are read from the database every time it is loaded.
 
-- **Merged data.** On an accepted edit, `merged = mergeGathered(head row's gathered, this turn's ctx.gathered)`. Jobs and reviews are merged by job id, and this turn's read wins. Profile takes this turn's value when it read one. Metrics are appended after the kept ones.
-- **Two rules.** Every binding in the resulting workspace must exist in `merged`. Every binding **added or changed by this call** must exist in this turn's `ctx.gathered`. So "add Acme" needs Acme read this turn, and "hide the sliders" needs no read.
-- **Metric refs.** The model writes a metric ref as an index into this turn's metrics. The server rebases the refs **in the op's input, before the op is applied**, so a ref the model just wrote is never confused with one already stored. A second `edit_workspace` call in the same turn rebases the same way.
-- **Pruning.** Before saving, `merged` is cut down to what the resulting workspace needs, and metric refs are rewritten to match. What an element needs is stated per type, not guessed from its ids:
+### 8.1 What is stored and what is read
 
-  | Element | Keeps |
-  |---|---|
-  | `TradeoffMatrix`, `JobSpotlight`, `ApplicationWorkspace` | its jobs and their reviews |
-  | `FunnelDiagnostic` | its referenced metrics (its application list is read live, below) |
-  | `ProfileSummary` | the profile |
-  | `Callout`, `CodeView`, `LegacyView` | nothing (a code view and a legacy view carry their own row's snapshot) |
+| Stored in the workspace | Read live when the workspace loads |
+|---|---|
+| Job ids (`TradeoffMatrix`, `JobSpotlight`, `ApplicationWorkspace`) | The job's facts and the user's review of it: title, company, location, pay, scores, requirements, closed or not |
+| Metric definitions (`FunnelDiagnostic`) | The metric's result, by running the definition again (`runMetric`) |
+| Nothing (`ProfileSummary`) | The profile |
+| Nothing | Shortlist state and application rows for the jobs shown, and the application list a funnel draws |
+| Nothing | Application package rows, memo proposals, the catalog clock (already live today, `loadBlockRows`) |
+| The agent's own words: a verdict, a pitch, a takeaway, evidence notes, a callout | Not applicable: this is text, shown as written |
 
-  `payloadKeys` in `host.ts` does not cover this today and is not the rule. Each row stays self-contained and replayable, and its size is bounded by what the workspace shows rather than by how long the conversation is.
-- **The user's own state is read live.** Shortlist state and application rows change when the user acts in the workspace or elsewhere, so a persistent tab that showed a snapshot of them would contradict a write the user had just made. They are read when the workspace is shown, beside the package rows, memo proposals and clock that `loadBlockRows` already reads live, and they are not kept in a workspace row's gathered data. **Call:** this is new; today `TradeoffMatrix` and `FunnelDiagnostic` read them from the snapshot.
-- **Freshness of the rest.** Jobs, reviews and metrics stay as the turn that last read them, exactly as an inline view does today. When a later turn reads a job the workspace already shows, the merge updates it everywhere, including a posting that has since closed. **Call:** no refresh control in this spec.
+- One loader builds a workspace's data: it walks the elements, collects the job ids, metric definitions and whole-collection needs by element type, and reads them under the user's RLS in batched queries. It returns the same shape the section components take today (`GatheredData` and `BlockRows`), so the components do not change how they read. **Builder:** whether data for tabs not yet opened is read up front or when the tab is first shown.
+- **Something that is gone is shown as gone.** A job that no longer exists or that the user can no longer read shows "This posting is no longer available" in its place in the element. A closed posting shows as closed. A metric that fails to run shows an error line in its chart's place. Nothing falls back to an old value.
+- **Evidence notes are tied to their review.** `ApplicationWorkspace` evidence rows point at a review's requirements by position. When the live review is not the one the notes were written against, the notes are not shown, and a line says the review has changed. **Builder:** how a review's identity is recorded with the element.
+
+### 8.2 When "live" is
+
+The data is read from the database, never from a stored copy, at each of these moments:
+
+- the page loads;
+- a turn ends;
+- the window regains focus;
+- the user acts in the workspace (shortlist, skip, stage change, undo), after the write returns;
+- on the existing polling while an application prep is running.
+
+It is not a push subscription: a change made elsewhere shows at the next of those moments, not the instant it happens. **Call:** that is what "live" means in this spec; a pushed update is in section 16.
+
+### 8.3 Code views and old views
+
+- **Code views.** A frame is handed its data once, when it is built (`sandboxSnapshot`). That data is now read live at that moment, for the jobs and metric definitions its row names, instead of being the row's stored values. A frame that stays open keeps what it was handed until it is rebuilt (a reload, or an `edit_code`). **Call:** refreshing an open frame's data without rebuilding it needs a new message on the sandbox bridge and is left for later (section 16). Numbers the model typed into the document itself are text and do not change; the prompt tells it to read values from the data it is handed, never to type them.
+- **Old views** (`LegacyView`, and every row made before this spec). The row's stored snapshot is used only as the list of what it shows: its job ids and its metrics' definitions. The values are read live through the same loader.
+
+### 8.4 What the agent may bind
+
+- Every binding **added or changed by an edit** must be something the agent's tools read in this turn (`ctx.gathered`): a job id it read, a metric it ran. That keeps today's rule that the agent cannot show what it has not looked at, and RLS has already checked the user may read it. So "add Acme" needs Acme read this turn, and "hide the sliders" needs no read.
+- A binding the edit does not touch is not re-checked at edit time. It is read live at display, and shows as gone if it is.
+- **Metric refs.** The model names a metric it ran this turn by its `metricRef`. The server swaps the ref for that metric's definition in the op's input, before the op is applied, and the definition is what is stored. No index is ever stored, so there is nothing to rebase.
+
+### 8.5 The agent's words
+
+Text the agent writes into an element is written from what it read at the time, and it cannot be made live. To keep it from contradicting the live numbers beside it:
+
+- the prompt forbids scores, pay figures, counts and dates in element text (a verdict says "Acme leads on pay", not "$190k");
+- the reply in the chat is a message in a conversation, dated by its place in it, and is not affected.
+
+**Call:** this is a prompt rule with an eval assert, not a hard check; a hard check on digits would reject legitimate text.
 
 ---
 
@@ -383,8 +427,10 @@ A workspace element is drawn in a box from 320px to about 900px wide, and that w
 
 - **Loading.** The page reads the conversation's workspace on the server (stored or projected), with its referenced code view and legacy rows, and passes it to `AgentChat`. When an `edit_workspace` part reaches `output-available`, the client loads that version (in the pattern of `loadSurfaceAction`).
 - **Never backwards.** The client replaces its workspace only with a higher `rev`. A slow load of an older receipt cannot overwrite a newer workspace.
-- **Catching up.** When any turn ends, and when the window regains focus, the client loads the head. This is how a second browser tab on the same conversation catches up, and how a page learns that the code view flag went off (section 12).
+- **Catching up.** When any turn ends, and when the window regains focus, the client loads the head and its live data (8.2). This is how a tab picks up a change made elsewhere, how a second browser tab on the same conversation catches up, and how a page learns that the code view flag went off (section 12).
+- **After the user acts.** A shortlist, skip, stage change or undo made in the workspace reloads its live data once the write returns, so every tab that shows that job agrees.
 - **Prep status.** `reloadSurfaceRowsAction` (the polling that updates a running application prep) reads the live rows for a workspace as it does for a view today.
+- A reload of live data changes values in place. It keeps the same keys, so it does not reset controls, scroll or the selected tab.
 - **Keys.** A tab panel is keyed by tab id and an element by its element id, never by row id, so an edit keeps the DOM, the scroll position and React state of everything it did not change. (`SurfaceHost` is keyed by row id today; that is what makes an update remount.)
 - **Tabs stay mounted.** A tab is mounted the first time it is shown and then only hidden, so its scroll, its controls and any code view frame survive a tab switch.
 - **User state wins.** Each tab's reactive state starts from `tab.state`. A value the user changed by hand is kept when a later edit arrives, unless that edit's ops set that tab's state (`set_tab_state`), in which case the keys it set take the agent's values.
@@ -418,12 +464,12 @@ Code views are already gated, and this spec keeps that gate and puts every new c
 
 **Measured on 2026-12-03** (production, read-only): `agent_surfaces` holds 25 rows across 13 conversations in 528 kB, about 14.5 kB stored per row (1.5 kB payload, 13 kB gathered data after compression). The database is 3.6 GB.
 
-**How it grows.** One row per accepted edit. Each row is bounded by the caps in 6.4 and, in practice, by pruning (section 8): its size follows what the workspace shows, not how long the conversation is. Growth is therefore linear in the number of edits. It would turn worse than linear only if pruning failed and each version carried every earlier turn's data forward; the size test in section 14 guards that.
+**How it grows.** One row per accepted edit. A row holds the workspace (ids and definitions, a few kB) and the record of what that one turn read, which is what a view row holds today. Nothing is carried forward from earlier turns, so a row's size does not depend on how long the conversation is, and growth is linear in the number of edits. The size test in section 14 holds that.
 
 **Tracking.** A new runbook, `docs/runbooks/agent-workspace-storage.md`, holds:
 
 - the size query (table size, rows, versions per conversation, average and largest row);
-- when to look: monthly, and after any change to `mergeGathered` or pruning;
+- when to look: monthly, and after any change to what a workspace row stores;
 - thresholds that mean "act": the table over 500 MB, an average row over 100 kB, or the average versions per conversation over 50;
 - the measured baseline above.
 
@@ -438,11 +484,13 @@ Code views are already gated, and this spec keeps that gate and puts every new c
 
 ## 14. Testing
 
-- **Unit:** the op reducer (every op, order, all-or-nothing, each error message, each type's allowlist, `surfaceId` never writable); `mergeGathered` and pruning per element type, including metric ref rebasing across two calls in one turn and the 50-metric limit; the receipt text and its character filter; the index; `edit_code` (exactly-once matching, whole-document validation, the 60,000 byte cap, refusal on a failed row); the legacy projection, including a conversation with 51 updates to one chain.
+- **Unit:** the op reducer (every op, order, all-or-nothing, each error message, each type's allowlist, `surfaceId` never writable); the binding rule (an added or changed binding must have been read this turn; an untouched one is not re-checked); a `metricRef` swapped for its definition, including across two calls in one turn, and the 30-definition limit; the receipt text and its character filter; the index; `edit_code` (exactly-once matching, whole-document validation, the 60,000 byte cap, refusal on a failed row); the legacy projection, including a conversation with 51 updates to one chain.
 - **Database tests** (`*.db.test.ts`): an accepted edit stores one row superseding the last with the next `rev`; an invalid edit stores none; the head is the highest `rev` even when `created_at` disagrees; two edits in one step apply in order; a call from a run that is no longer live stores nothing; a code view edit stores a variant 3 row and a workspace row in one transaction.
 - **Prompt cache test:** across two turns, the second turn's prompt begins with the first turn's whole prompt, so the cached history is reused. Covers a turn that changes the workspace, one that does not, a retry, and an approval continuation.
 - **Turn lifecycle tests:** an accepted edit survives a later failed step and a retry; a `fromView` turn cannot remove a tab or element; an unattended run has no workspace tools.
-- **Size test:** a scripted 30-edit conversation keeps every row's gathered data within a fixed multiple of what its workspace references.
+- **Live data tests:** with a job's pay, a review's score, a metric's result, a shortlist state and an application stage each changed in the database after the workspace was stored, a reload shows the new value in every element type, in a code view's handed data, and in a legacy view; a deleted job and a closed job show as such; a failing metric shows its error line; evidence notes are hidden when the review is a different one; no element reads a value from a stored snapshot (asserted by storing a snapshot that disagrees with the database).
+- **Isolation tests:** a new conversation has no workspace; a workspace refuses a code view, legacy view or version id that belongs to another conversation or another user.
+- **Size test:** over a scripted 30-edit conversation, the last row is no larger than the first plus what its own turn read.
 - **Token test (G3):** for a fixed one-field change, the `edit_workspace` input is under 200 bytes. For "add one job", under 600. No model call is needed; these assert on the op encoding.
 - **Flag tests:** the five in section 12, and the flag going off during an open session.
 - **Component tests:** an edit keeps slider values, the selected tab and scroll; a failed edit changes nothing; the tab switches only on first open and on an added tab; a lower `rev` never replaces a higher one; `ask_user` sends one message for all answers; a memo card approves by proposal id with no view.
@@ -459,8 +507,9 @@ Code views are already gated, and this spec keeps that gate and puts every new c
 **Call:** no rollout flag for the workspace itself. Two UI paths in parallel would double the fixtures and the review surface for an app with one active user; each PR below leaves `main` working instead.
 
 1. **Layout.** The persistent split, the tab bar, the small-screen panes, receipts, container-query CSS, the `ask_user` and `propose_memo_change` chat cards. Views are still made by `present` and `present_visual`; every chain shows as a projected tab. `IntakeForm` and `MemoProposal` leave the schema the model is shown for `present`, so a question or a memo card is not drawn twice. Removes inline placement, the expand sheet, the anchor card and the sandbox dock.
-2. **Editing.** The workspace schema and storage, `edit_workspace` including making a code view, `read_workspace` for native elements, the index, merged grounding, live shortlist and application state, the prompt rules, the flag wiring and label, the storage runbook. `present` **and** `present_visual` leave the tool set together: once a conversation has a workspace row its projection stops, so a view made by either old tool after that would be stored and never shown.
-3. **Code view edits.** `edit_code`, `read_workspace` returning HTML, and the redaction of documents from stored tool parts.
+2. **Live data.** The loader of section 8 for every view that exists at that point (native, legacy and code views made by the old tools): values read from the database, snapshots no longer drawn, gone things shown as gone, the reload moments of 8.2.
+3. **Editing.** The workspace schema and storage, `edit_workspace` including making a code view, `read_workspace` for native elements, the index, the binding rule and metric definitions, the prompt rules, the flag wiring and label, the storage runbook. `present` **and** `present_visual` leave the tool set together: once a conversation has a workspace row its projection stops, so a view made by either old tool after that would be stored and never shown.
+4. **Code view edits.** `edit_code`, `read_workspace` returning HTML, and the redaction of documents from stored tool parts.
 
 **Builder:** the split of each into reviewable PRs, and what is deleted versus kept as a legacy reader.
 
@@ -468,7 +517,8 @@ Code views are already gated, and this spec keeps that gate and puts every new c
 
 - A version browser, restore, and an undo button (the versions are already stored, and the index block is rebuilt from the stored workspace every turn, so an undo cannot leave the agent out of step).
 - Keeping state inside a code view across an edit (passing parameters to a live frame instead of rebuilding it).
-- A refresh control for facts in an untouched element.
+- Pushed updates: a change made elsewhere showing the instant it happens, instead of at the next load, turn end, focus or action (8.2).
+- Refreshing the data of a code view frame that is already open, without rebuilding it (8.3).
 - Retention or blob storage for old versions (section 13).
 - Dragging tabs or elements by hand.
 
@@ -479,16 +529,19 @@ Code views are already gated, and this spec keeps that gate and puts every new c
 3. One tool; a code view is made by `add_tab`/`add_element` carrying `html`, and `present_visual` is retired (7.1).
 4. A code view edit rebuilds that view's frame and loses its inner state (7.2).
 5. A failed edit stores nothing, even when there is no workspace yet (7.4).
-6. Jobs, reviews and metrics in an untouched element keep the facts from the turn that last read them; shortlist state and application rows are read live (8).
+6. "Live" means read from the database at page load, turn end, window focus and after each action in the workspace, not pushed the instant something changes (8.2).
 7. The pane appears with the first tab; a text-only conversation has none; the user can hide it (10.1).
 8. Small screens: a shared docked composer, and no automatic pane switch (10.2).
 9. The workspace changes tab by itself only on first open and when a tab is added (11).
 10. The existing admin switch is the code view flag; Flagship is not adopted; an open page drops its frames at its next load of the head, not at 60 seconds (12).
 11. No blob storage now; trimming old versions comes first if size ever matters (13).
-12. No rollout flag; three stages that each leave `main` working (15).
+12. No rollout flag; four stages that each leave `main` working (15).
 13. A turn started from a code view may add to and change the workspace but not remove from it (7.4).
 14. An accepted edit is kept when the rest of its turn fails or is retried (7.4).
 15. At 10 tabs the agent must remove one to add one; nothing is evicted automatically (6.4).
+16. A code view frame that stays open keeps the data it was handed until it is rebuilt (8.3).
+17. Text the agent writes into an element is kept free of figures by a prompt rule and an eval assert, not a hard check (8.5).
+18. Something that no longer exists is shown as gone in its place; evidence notes are hidden when their review has changed (8.1).
 
 ## 18. What the reviews changed
 
@@ -498,7 +551,7 @@ Astra and Carbon each reviewed the first draft against the code. Both found the 
 |---|---|
 | "Newest row by `created_at`" picks the wrong version: the column is the transaction's start time, and a code view row saved in the same transaction ties with it. One live turn is not one writer (parallel tool calls, a stale run's late call). | `rev` in the payload, the head is the highest `rev`, and one locked transaction per edit that checks the run is live (6.2). |
 | An index appended after the history changes every turn, so every turn would miss the cached history; it also breaks an approval continuation. | The index is stored with the user message and replayed from the history (7.3), with a two-turn cache test (14). |
-| Pruning by referenced ids would drop data the funnel and the comparison read without naming it; metric refs could be confused or exceed the 0 to 49 range. | Per-element rules, rebasing on the op's input, a 50-metric limit (8, 6.4). |
+| Pruning a merged snapshot by referenced ids would drop data the funnel and the comparison read without naming it; metric refs could be confused or exceed the 0 to 49 range. | Superseded by Andrew's decision below: no snapshot is merged or pruned, and a metric is stored as its definition (8). |
 | Chat-hosted question and memo cards cannot act: actions need a stored view, and the question block sends one action per answer. | One message for all answers; a memo action keyed by proposal id (9.2). |
 | `set_element` could overwrite `surfaceId`; `edit_code` and `read_workspace` could revive a code view the sandbox had failed; documents would be stored again in the message history. | Per-type allowlists, refusal on a failed row, redaction (7.1 to 7.3). |
 | The 50-row read window cannot rebuild old chains or find a referenced row once versions pile up. | Chain heads first, referenced rows by id (6.2, 6.3). |
@@ -506,3 +559,12 @@ Astra and Carbon each reviewed the first draft against the code. Both found the 
 Each also raised points the other did not, all adopted: a code view moved between tabs must rebuild, and the flag needs a real path to an open page (Astra); the page must be one viewport tall on small screens with the composer outside the panes, `inline-size` containment, hiding without unmounting, live shortlist and application state, and the flag checked on the code view's `ask` and action endpoints (Carbon). Both overturned the first draft's tab-switching rule (call 9) and its staging of `present_visual` (section 15).
 
 One suggestion was not adopted: rolling the workspace back when a turn is retried (Carbon). The edit is kept instead (call 14), because the versions are immutable and the retried turn reads the head.
+
+### After Andrew's review (2026-12-03)
+
+Andrew read the reviewed draft and decided two things, now G10 and G11:
+
+- **All data is live.** The draft kept jobs, scores and metrics as of the turn that last read them. Andrew: "All data should be pulled from the database live in any of the views; nothing should ever be stale." Section 8 was rewritten: a workspace stores ids and metric definitions, and every value is read at load. This also removed the draft's merged and pruned snapshot, and with it the metric ref rebasing the reviewers had flagged.
+- **Each conversation is a walled garden.** One workspace per conversation, a new conversation starts with none, and no row of another conversation can be referenced (6.1). The draft already had one workspace per conversation; the isolation rule and its tests are now stated outright.
+
+The rewritten section 8 has not been through Astra and Carbon. It goes to them with the implementation plan.

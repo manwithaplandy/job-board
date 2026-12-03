@@ -256,7 +256,7 @@ html.rf-view-expanded { overflow: hidden; }
     grid-template-rows: minmax(0, 1fr) auto auto;
   }
   .rf-agent-chat:has(> .rf-agent-empty) {
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: auto;
     align-content: center;
     padding: var(--space-6);
   }
@@ -403,7 +403,7 @@ html.rf-view-expanded { overflow: hidden; }
 .rf-agent-attach__item { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .rf-agent-attach__name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--text-primary); font-size: var(--font-size-caption); }
 
-.rf-agent-empty { display: grid; gap: var(--space-4); min-width: 0; }
+.rf-agent-empty { display: grid; align-content: start; gap: var(--space-4); min-width: 0; }
 .rf-agent-empty__sentence { margin: 0; color: var(--text-secondary); }
 
 .rf-agent-confirm { display: grid; gap: var(--space-3); min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-card); padding: var(--space-4); background: var(--bg-surface); }

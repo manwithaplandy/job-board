@@ -453,7 +453,7 @@ export function AgentPageFixture({ state }: { state: AgentPageFixtureState }) {
   const open = state !== "agent-page-empty";
   const messages = agentPageFixtureMessages(state);
   return (
-    <AppShell header={<AppHeader current="agent" email="sam@example.com" isAdmin />}>
+    <AppShell className="app-shell--agent" header={<AppHeader current="agent" email="sam@example.com" isAdmin />}>
       <AgentPageView
         badge={<TestDataBadge admin clock={CLOCK} />}
         threads={open ? THREADS : THREADS.slice(1)}

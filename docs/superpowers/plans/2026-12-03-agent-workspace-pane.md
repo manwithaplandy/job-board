@@ -8,6 +8,8 @@
 
 **Tech Stack:** Next.js 16 (App Router), React 19, TypeScript 6, AI SDK 7 (`ai`, `@ai-sdk/react`), Zod 4, Vitest + jsdom, Playwright (`visual`, `sandbox`), Supabase Postgres through existing RPCs only.
 
+**Reviewed:** once by Astra (GPT-6.2), whose twelve findings are folded in. Carbon's (Gemini 4) review of this plan did not run: its usage quota was exhausted.
+
 **Spec:** `docs/superpowers/specs/2026-12-03-agent-workspace-pane-design.md` ("spec 10"). Read it first; section numbers below (S6.2 and so on) point into it. Paths are relative to `dashboard/` unless they start with `docs/` or `supabase/`.
 
 ## Global Constraints
@@ -49,7 +51,7 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
 |---|---|---|
 | 1. Layout | Views made by `present` and `present_visual` show as tabs in the pane; receipts in the chat; small-screen panes; question and memo cards in the chat | none |
 | 2. Live data | Every view draws from values read at load, never from a stored snapshot | 1 |
-| 3. Editing | `edit_workspace` and `read_workspace` replace `present` and `present_visual`; stored workspace versions; code view flag wiring | 2 |
+| 3. Editing | `edit_workspace` and `read_workspace` replace `present` and `present_visual`; stored workspace versions; code view flag wiring. Tasks 3.5 and 3.6 ship in the same PR, 3.5 first: the page must be able to draw a stored workspace before any turn can store one | 2 |
 | 4. Code view edits | `edit_code`, HTML in `read_workspace`, documents redacted from stored tool parts | 3 |
 
 ---
@@ -95,6 +97,8 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
   ```ts
   /** Every row of the newest `maxChains` legacy chains of a thread, oldest first. Heads are picked first, then their members. Workspace rows (variant 1 with payload.version 3) and re-renders are excluded from heads. */
   export async function listLegacyChainRows(userId: string, threadId: string, maxChains?: number): Promise<StoredSurface[]>
+  /** The same query inside a caller's transaction (Task 3.4 runs it under its lock and may open no second connection). */
+  export async function listLegacyChainRowsTx(tx: TransactionSql, userId: string, threadId: string, maxChains?: number): Promise<StoredSurface[]>
   ```
 - Produces in `workspace/host.ts`:
   ```ts
@@ -106,7 +110,7 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
     rev: number;                // 0 for a projection
     focusTabId: string | null;
     tabs: HostWorkspaceTab[];
-    gathered: GatheredData;     // for native elements (Task 3.7); emptyGathered() until then
+    gathered: GatheredData;     // for native elements (Task 3.5); emptyGathered() until then
     rows: BlockRows;
     codeViewsEnabled: boolean;
     /** Surface row id to tab id, for every row of every chain shown. Receipts of old present parts use it. */
@@ -128,7 +132,7 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
   - No chains returns `null`.
 - [ ] **Step 2: Write the failing database test:** a thread with one chain updated 51 times and nine single-row chains returns rows of 10 chains from `listLegacyChainRows`; a thread with 12 chains returns the newest 10; a row of another thread or another user is never returned; a row with `payload.version = 3` is not a head.
 - [ ] **Step 3: Run** both. Expected: FAIL, functions not defined.
-- [ ] **Step 4: Implement.** `listLegacyChainRows` is one query: heads are rows of the thread that no other row of the thread supersedes and whose `rerender_of` is null, newest `maxChains` by `created_at`; a recursive CTE walks `supersedes` back from each head (cap the depth at 200) and joins re-renders of members. Both `user_id` and `thread_id` are in every branch.
+- [ ] **Step 4: Implement.** `listLegacyChainRows` is one query: heads are rows of the thread that no other row of the thread supersedes and whose `rerender_of` is null, newest `maxChains` by `created_at`; a recursive CTE walks `supersedes` back from each head (cap the depth at 200) and joins re-renders of members. Both `user_id` and `thread_id` are in every branch. Rows come back predecessors first, which is the order `groupChains` needs. `listLegacyChainRows` is `withUserSql` around `listLegacyChainRowsTx`.
 - [ ] **Step 5: Run** both test files, then `npm test -- lib/agent/surfaces`. Expected: PASS.
 - [ ] **Step 6: Commit** `feat(agent): legacy chains by head and the projected workspace`.
 
@@ -191,7 +195,7 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
 
 **Files:**
 - Create: `components/agent/workspace/WorkspacePane.tsx`, `components/agent/workspace/WorkspaceElementView.tsx`, `components/agent/workspace/WorkspaceReceipt.tsx`, `components/agent/workspace/workspace.css`, `components/agent/workspace/WorkspacePane.test.tsx`
-- Modify: `components/agent/AgentChat.tsx`, `components/agent/agent.css`, `components/agent/ViewFrame.tsx`, `components/agent/StreamingSurfacePreview.tsx`, `components/agent/AgentPageView.tsx`, `app/globals.css` (import `workspace.css`), `components/ui/Icon.tsx` only if a needed icon is missing
+- Modify: `components/agent/AgentChat.tsx`, `components/agent/agent.css`, `components/agent/ViewFrame.tsx`, `components/agent/StreamingSurfacePreview.tsx`, `components/agent/AgentPageView.tsx`, `app/globals.css` (import `workspace.css`), `app/ui-gallery/surface-replay/ReplayView.tsx` and `app/ui-gallery/sandbox-harness/SandboxHarness.tsx` (both render `ViewFrame`; drop the props removed below so they build), `app/actions/agent.ts`, `components/ui/Icon.tsx` only if a needed icon is missing
 - Delete: `components/agent/CanvasPane.tsx`, `CanvasAnchorCard.tsx`, `useCanvasLayout.ts` (keep `SPLIT_CANVAS_MEDIA` and `useIsSplitViewport`, moved to `components/agent/workspace/useSplitViewport.ts`), `CanvasLayout.test.tsx`, `useExpandedView.ts` and its test (its history handling moves in Task 1.6), `ViewUpdatedStub` in `ViewPlaceholder.tsx`
 - Test: `components/agent/AgentChat.test.tsx`, `components/agent/AgentPage.test.tsx`
 
@@ -235,7 +239,11 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
 - When a `present` or `present_visual` part reaches `output-available`, call `state.refresh()` (this replaces the `loadSurface` effect and `mergeSurface`).
 - `loadError` shows `WORKSPACE_LOAD_FAILED` with a Retry button in the pane header; the last workspace stays.
 - Large screens: at `(min-width: 1100px)` the conversation is a grid with areas `"toolbar toolbar" / "chat workspace" / "dock workspace"`, columns `minmax(380px, 5fr) minmax(480px, 7fr)`. Without a workspace the layout is today's single centred column.
+- Large-screen CSS: at 1100px and wider `.rf-agent-panes` is `display: contents`, so the chat section and the workspace aside are themselves the grid's items beside the dock. Below 1100px it is the scroll track of Task 1.6.
+- `onPrepSettled` and `onFallback` in `AgentChat` call `state.refresh()` (they patched `chains` before). With no caller left, `loadSurfaceAction` and `reloadSurfaceRowsAction` are deleted from `app/actions/agent.ts` in this task.
+- What must keep working, each with an existing test that stays green: the `ask` bridge and its pending strip (`ViewHostContext` through `ViewFrame`), prep tracking (the tracker effect and `notifyPrep`), the undo toast, `reportSurfaceFailure` on a frame that fails.
 - Removed from `AgentChat`: `chains` state, `chainView`, `orphans`, `canvasChainId`, `seenChainIds`, `useSandboxCanvasDock`, `useExpandedView`, `openView`, `closeView`, the canvas Escape and focus effects, `goToChain`.
+- The sandbox harness loses its own `expanded` state here and renders its frames in place; its Expand cases are replaced in Task 1.9. Tasks 1.5 to 1.9 ship in one PR.
 
 - [ ] **Step 1: Write the failing component tests:**
   - `WorkspacePane` with one tab shows the label as a heading and no `tablist`; with three tabs shows three `role=tab` and one visible `tabpanel`.
@@ -281,7 +289,7 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
   - `usePanes`: `setPane("workspace")` calls `history.pushState` once; a second `setPane("workspace")` does not; `popstate` sets `pane` to `"chat"`; `setPane("chat")` after entering calls `history.back()` once (Review Focus 3).
   - Component: below 1100px (`fixture.splitViewport: false`) with a workspace, the switch renders, the workspace pane has `inert` while `pane` is `"chat"`, the dock does not; an agent refresh that adds a tab leaves `pane` at `"chat"` and marks the switch; a receipt's Show sets `data-pane="workspace"`.
   - No workspace: no switch renders.
-- [ ] **Step 2: Add to `agent-page-interactions.spec.ts`** (375 by 800): swipe from chat to workspace changes the switch; typing in the composer works on both panes; Back returns to the chat and the URL is unchanged; three round trips then one Back leaves the user on the chat pane of `/ui-gallery/states/…` (Review Focus 3). Remove the Expand and canvas cases.
+- [ ] **Step 2: Add to `agent-page-interactions.spec.ts`** (375 by 800): swipe from chat to workspace changes the switch; typing in the composer works on both panes; Back returns to the chat and the URL is unchanged; three round trips then one Back leaves the user on the chat pane of `/ui-gallery/states/…` (Review Focus 3). Assert what is on screen, not attributes: on the chat pane the workspace's bounding box lies outside the viewport and has `inert`, the composer is focusable and typeable, and `document.documentElement.scrollHeight` equals the viewport height; the same on the workspace pane with the roles swapped; then resize 375 to 1280 to 375 and assert both panes are visible side by side at 1280 and the pane shown before is shown again at 375. Remove the Expand and canvas cases.
 - [ ] **Step 3: Run** `npm test -- components/agent/workspace`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** unit tests, `npm run typecheck`, `npm run test:ui-contract`. Expected: PASS.
@@ -301,14 +309,17 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
   export function answerText(questionId: string, value: string | string[]): string   // the text describe.ts answerMessage builds today
   export function answersText(answers: { questionId: string; value: string | string[] }[]): string  // answerText lines joined with "\n"
   // IntakeQuestionsBlock gains: onSubmitAll?: (answers: { questionId: string; value: string | string[] }[]) => void; disabled?: boolean
-  // handlers.ts: IntentCtx.surfaceId becomes string | null
-  export async function executeThreadIntent(userId: string, a: { threadId: string; raw: unknown; email?: string | null }): Promise<IntentOutcome>
+  // handlers.ts: the bodies of the memo.review and memo.resolve handlers move into two exported functions that take no IntentCtx;
+  // the INTENT_HANDLERS entries call them. IntentCtx is unchanged (its surfaceId is signed into prep confirm tokens as a uuid).
+  export async function reviewMemoProposal(userId: string, i: IntentOf<"memo.review">): Promise<IntentOutcome>
+  export async function resolveMemoProposalIntent(userId: string, i: IntentOf<"memo.resolve">): Promise<IntentOutcome>
+  export async function executeMemoIntent(userId: string, a: { threadId: string; raw: unknown }): Promise<IntentOutcome>
   // app/actions/agent.ts
   export async function resolveMemoProposalAction(threadId: string, proposalId: string, decision: "approve" | "decline"): Promise<IntentOutcome>
   // native/schema.ts
   export const ModelReactiveSurfacePayloadSchema   // ReactiveSurfacePayloadSchema without the IntakeForm and MemoProposal section types
   ```
-- `executeThreadIntent` accepts only `memo.resolve` and `memo.review`, checks the thread is the caller's (`getThread`), and dispatches with `surfaceId: null`. Any other intent returns `{ kind: "dropped" }`.
+- `executeMemoIntent` parses `raw` with `ActionIntentSchema`, accepts only `memo.resolve` and `memo.review`, checks the thread is the caller's (`getThread`), and calls the matching function above. Any other intent, a parse failure, or another user's thread returns `{ kind: "dropped" }`. `resolveMemoProposalAction` calls it with a `memo.resolve` intent.
 
 **Behaviour (S9.2):**
 - `ask_user` parts render `AskUserCard` in place of `AskUserQuestions`. Submit calls `send(answersText(...))` once. The card is `disabled` when a turn is busy, when the part is not in the last assistant message, or after it has submitted.
@@ -320,7 +331,8 @@ Each stage leaves `main` deployable and may ship as more than one PR, split only
   - `answersText([{questionId:"q1",value:"Remote"},{questionId:"q2",value:["A","B"]}])` equals `answerText("q1","Remote") + "\n" + answerText("q2",["A","B"])`, and `answerMessage` in `describe.ts` returns `answerText` for the same input.
   - `AskUserCard`: answering two questions and pressing Send calls `onSend` once with `answersText`; a second press does nothing; with `disabled` the button is disabled (Review Focus 2).
   - `AgentChat`: with a stored `ask_user` part followed by a user message, the card is disabled; with a busy turn it is disabled.
-  - `executeThreadIntent` resolves a pending proposal with no surface row in the thread; returns dropped for `shortlist.set`; returns dropped for another user's thread.
+  - `executeMemoIntent` resolves a pending proposal with no surface row in the thread; returns dropped for `shortlist.set`; returns dropped for another user's thread; a proposal whose base version is no longer the memo's returns the existing `closed` toast.
+  - The existing `executeIntent` memo tests still pass unchanged (the handlers now delegate).
   - `presentSchemaFor(1)` rejects a payload with an `IntakeForm` section; `ReactiveSurfacePayloadSchema` still accepts it.
 - [ ] **Step 2: Run** the listed test files. Expected: FAIL.
 - [ ] **Step 3: Implement.**
@@ -387,9 +399,9 @@ Removed outright: `blocks`, `layout`.
   export async function readJobFactsByIds(userId: string, jobIds: readonly string[]): Promise<Record<string, JobFacts>>
   export async function readReviewFactsByIds(userId: string, jobIds: readonly string[]): Promise<Record<string, ReviewFacts>>
   ```
-- Both run under `withUserSql`, take at most 80 ids (10 tabs of 8 jobs), return only ids the caller may read, and use the catalog clock (`catalogNow`) for `ageDays` and `closed` exactly as `getJob` does.
+- Both run under `withUserSql` and read ids in chunks of 100. They keep `getJob`'s gates (`gateAnswer` in `read.ts`) with one difference: a job the caller's reviewer has not reviewed, or that their company filter excludes, is absent from the result; a **closed** job is returned with `closed: true` (`getJob` refuses it and passes a literal `false` to its mapper, so the closed flag must be mapped from the row's `closed` column here). `ageDays` uses the catalog clock (`catalogNow`), so the frozen test catalog reads as it does for the tools.
 
-- [ ] **Step 1: Write the failing database tests:** two existing jobs and one unknown id return two entries; a job's `closed` is true once its closing predicate holds; reviews of another user are not returned; the value for one id deep-equals what `getJob` / `getReview` put in `ctx.gathered` for it.
+- [ ] **Step 1: Write the failing database tests:** two existing jobs and one unknown id return two entries; a closed job is returned with `closed: true` although `getJob` answers `not_available`; an unreviewed job and an excluded job are absent; reviews of another user are not returned; for an open job the value deep-equals what `getJob` / `getReview` put in `ctx.gathered`; 250 ids are read in three queries.
 - [ ] **Step 2: Run** `npm run test:db -- lib/workspaces/liveFacts.db.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** with `= ANY(${ids}::text[])`, in the pattern of `loadPackageRows` (`lib/agent/surfaces/host.ts`).
 - [ ] **Step 4: Run** it and `npm test -- lib/agent/tools/read.test.ts`. Expected: PASS.
@@ -405,19 +417,32 @@ Removed outright: `blocks`, `layout`.
 - Consumes: Task 2.1 readers, `listShortlist`, `listApplications`, `listDocuments`, `getMemo`, `runMetric`, the profile reader behind `getProfileSummary`.
 - Produces:
   ```ts
-  export interface LiveBindings { jobIds: string[]; metricSpecs: MetricSpec[]; profile: boolean; documents: boolean; memo: boolean }
+  export interface LiveBindings {
+    jobIds: string[];                      // job facts to read
+    reviewJobIds: string[];                // reviews to read (a subset of or equal to jobIds)
+    metricSpecs: Array<MetricSpec | null>; // null: a stored definition that no longer validates
+    shortlistJobIds: string[] | "all";     // shortlist rows to keep, by job id
+    applicationJobIds: string[] | "all";   // application rows to keep, by job id
+    profile: boolean; documents: boolean; memo: boolean;
+  }
   export interface LiveData { gathered: GatheredData; missingJobIds: string[]; failedMetricRefs: number[] }
-  export function bindingsOfGathered(stored: GatheredData): LiveBindings
-  export function requirementsFingerprint(review: Pick<ReviewFacts, "requirements"> | undefined): string
-  export async function loadLiveData(userId: string, b: LiveBindings): Promise<LiveData>
+  /** Bindings of a stored record (a legacy row or a code view): exactly what it names, nothing more. */
+  export function bindingsOfGathered(stored: StoredBindings): LiveBindings
+  export interface StoredBindings { gathered: GatheredData; badMetricRefs: number[] }
+  /** A stored `gathered` parsed for its bindings: `metrics` is parsed slot by slot, so one retired metric does not fail the record. */
+  export function parseStoredBindings(raw: unknown): StoredBindings | null     // in lib/agent/gatheredSchema.ts
+  export function reviewFingerprint(review: ReviewFacts | undefined): string
+  /** One read for many views: the union is read once, then projected back per binding, in order. */
+  export async function loadLiveData(userId: string, bindings: readonly LiveBindings[]): Promise<LiveData[]>
   // blocks/types.ts BlockRows gains:
   //   missingJobs?: string[]; metricErrors?: number[]; staleEvidence?: string[]   (job ids whose review is not the one the notes were written against)
   ```
-- `bindingsOfGathered`: `jobIds` are the keys of `stored.jobs` and `stored.reviews`; `metricSpecs` are `stored.metrics.map(m => m.spec)` in order, so stored `metricRef` indexes stay valid; `profile`, `documents`, `memo` are true when the stored value was present.
-- `loadLiveData`: shortlist and application rows are always read. `gathered.metrics[i]` is the result of `runMetric(specs[i])`; a throw puts `{ spec, n: 0, kind: "value", value: null }` there and `i` in `failedMetricRefs`. Metrics run two at a time (the pool holds three connections). A job id with no row goes in `missingJobIds` and is absent from `gathered.jobs`.
-- `requirementsFingerprint` is the requirement texts joined with a newline and hashed with `sha256Hex` (`lib/agent/surfaces/v3/sha256.ts`), or `""` for no review.
+- **Membership is fixed for a stored record; values are live (S8.1, S8.3).** `bindingsOfGathered`: `jobIds` are the keys of `stored.jobs`; `reviewJobIds` the keys of `stored.reviews`; `shortlistJobIds` the job ids of `stored.shortlist`; `applicationJobIds` the job ids of `stored.applications`; `metricSpecs[i]` is `stored.metrics[i].spec`, or `null` for an index in `badMetricRefs`, so stored `metricRef` indexes stay valid. A list that was empty in the record stays empty. `"all"` is used only by native workspace elements (Task 3.5). This is also what keeps a code view's frame from being handed more of the account than the turn that built it read: its `sandboxSnapshot` is built from this projection.
+- The tools' caps still apply to what a projection returns: at most `LIST_ROWS_MAX` shortlist and application rows, each application's events cut to `EVENTS_PER_APPLICATION_MAX`, text capped as `listShortlistTool` and `listApplicationsTool` cap it (`lib/agent/tools/workspaceRead.ts`). Export those two mappers and reuse them.
+- `loadLiveData`: every distinct job id, review id and metric definition across all bindings is read once. Shortlist and application rows are read once (`listShortlist`, `listApplications`) when any binding needs them, then filtered per binding. Distinct metrics run two at a time for the whole call (the pool holds three connections). For a binding, `gathered.metrics[i]` is its result; a `null` definition or a throw puts `{ spec, n: 0, kind: "value", value: null }` there (with the stored spec, or an empty placeholder for `null`) and `i` in `failedMetricRefs`. A job id with no row goes in `missingJobIds` and is absent from `gathered.jobs`.
+- `reviewFingerprint` hashes, with `sha256Hex` (`lib/agent/surfaces/v3/sha256.ts`), the canonical JSON of the review's requirements (text and `met`), verdict, the four scores and reasoning; `""` for no review. Any re-run of a review that changes its assessment changes it.
 
-- [ ] **Step 1: Write the failing tests** with the readers mocked: bindings of a stored snapshot; two metrics where the second throws; a missing job; metrics never more than two in flight (count concurrent calls in the mock); the fingerprint changes when a requirement's text changes and not when `met` changes.
+- [ ] **Step 1: Write the failing tests** with the readers mocked: bindings of a stored record (a record with jobs and no shortlist yields `shortlistJobIds: []`); a record whose second metric no longer validates parses with `badMetricRefs: [1]` and its jobs intact; two bindings sharing a job read it once; a binding with `applicationJobIds: ["a"]` gets only that application though the account has three; two metrics where the second throws; a missing job; metrics never more than two in flight across five bindings (count concurrent calls in the mock); the fingerprint changes when a requirement's text, its `met`, or the fit score changes.
 - [ ] **Step 2: Run** `npm test -- lib/agent/workspace/liveData.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
@@ -430,12 +455,12 @@ Removed outright: `blocks`, `layout`.
 - Test: `lib/agent/surfaces/host.db.test.ts` (create in the pattern of `lib/agent/agentCore.db.test.ts`)
 
 **Behaviour (S8.1, S8.3):**
-- `toHostSurface` keeps `parseStoredSurface` for the view and payload, then replaces `gathered` with `loadLiveData(userId, bindingsOfGathered(parsed.gathered)).gathered` and adds `missingJobs`, `metricErrors` and `staleEvidence` to `rows`. `staleEvidence` holds each job id where `requirementsFingerprint(stored review) !== requirementsFingerprint(live review)`.
-- A degraded row (its stored snapshot did not parse) keeps `emptyGathered()` as today.
+- Hydration happens once per page load, not once per row: `loadThreadSurfaces`, `loadThreadWorkspace` and `loadHostSurface` collect `bindingsOfGathered(parseStoredBindings(row.gathered))` for every row they return (chain heads and their re-renders), make **one** `loadLiveData` call, and give each `HostSurface` its own projection as `gathered`, with `missingJobs`, `metricErrors` and `staleEvidence` added to its `rows`. `staleEvidence` holds each job id where `reviewFingerprint(stored review) !== reviewFingerprint(live review)`. `toHostSurface` takes the projection as an argument and no longer reads data itself.
+- A row whose stored record does not parse even slot by slot keeps `emptyGathered()` and `degraded: true`, as today.
 - `parseStoredSurface` itself is unchanged, so the surface replay gallery and the evals still read the stored record.
 - A code view's frame takes its data from `surface.gathered` (`toSandboxSurface`), so it is live at the moment the frame is built with no change to `SandboxFrame`.
 
-- [ ] **Step 1: Write the failing database test** (S14 "live data tests"): store a native row and a variant 3 row whose snapshot says job J pays 100,000 and has fit score 70, application A is at `applied`, and metric M counted 3. Change each in the database. `loadHostSurface` then returns the new pay, score, stage and count in `gathered`; delete job K and it is in `rows.missingJobs` and absent from `gathered.jobs`; change a requirement's text and J is in `rows.staleEvidence`. Assert no value equals the stored snapshot's.
+- [ ] **Step 1: Write the failing database test** (S14 "live data tests"): store a native row and a variant 3 row whose snapshot says job J pays 100,000 and has fit score 70, application A is at `applied`, and metric M counted 3. Change each in the database. `loadHostSurface` then returns the new pay, score, stage and count in `gathered`; delete job K and it is in `rows.missingJobs` and absent from `gathered.jobs`; change a requirement's `met` and J is in `rows.staleEvidence`. Assert no value equals the stored snapshot's. Frame access: a variant 3 row whose record names one job and no lists yields a `sandboxSnapshot` with empty `shortlist` and `applications` after three unrelated applications are added to the account; a row whose record lists two applications still lists exactly those two, at their new stages. A row with one retired metric id and one valid job renders the job (assert for a blocks row and a tree row) and reports the metric in `rows.metricErrors`. With five rows on one thread, the metric reader is never more than two calls in flight.
 - [ ] **Step 2: Run** `npm run test:db -- lib/agent/surfaces/host.db.test.ts`. Expected: FAIL (values equal the snapshot).
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** it and `npm test -- lib/agent/surfaces`. Expected: PASS.
@@ -469,9 +494,9 @@ Removed outright: `blocks`, `layout`.
 **Files:**
 - Modify: `components/agent/AgentChat.tsx`, `components/agent/workspace/useWorkspace.ts`, `components/agent/workspace/useWorkspace.test.tsx`, `app/actions/agent.ts`
 
-**Behaviour (S8.2, S11):** `state.refresh()` is called when a turn ends (the existing `turnsEnded` counter), when the window regains focus (`visibilitychange` to visible, at most once every 5 seconds), after `handleOutcome` receives `kind: "done"`, and from `onPrepSettled` in place of `reloadSurfaceRowsAction`, which is deleted. A refresh keeps every key, so no control, scroll position or selected tab resets. A mounted code view frame is not rebuilt by a refresh (its effect is keyed on `surface.id`).
+**Behaviour (S8.2, S11):** `state.refresh()` is called: when a turn ends (the existing `turnsEnded` counter); when the window regains focus (both `window` `focus` and `visibilitychange` to visible, since a tab that was visible but not focused fires only the first; at most once every 5 seconds between them); after `handleOutcome` receives `kind: "done"`; after an undo succeeds (`undoAgentAction` in the undo toast effect, beside the `router.refresh()` it does today); each time the prep tracker reports a change for a job the workspace shows, and when it settles (`onPrepSettled`). A refresh keeps every key, so no control, scroll position or selected tab resets. A mounted code view frame is not rebuilt by a refresh (its effect is keyed on `surface.id`).
 
-- [ ] **Step 1: Write the failing tests:** a turn ending calls `loadWorkspaceAction` once; two focus events within 5 seconds call it once; an intent outcome `done` calls it; after a refresh that changes a job's pay, a slider's value and the active tab are unchanged and the pay text is new.
+- [ ] **Step 1: Write the failing tests:** a turn ending calls `loadWorkspaceAction` once; a `focus` event then a `visibilitychange` within 5 seconds call it once; a `focus` event alone calls it; an intent outcome `done` calls it; a successful undo calls it; a prep tracker update for a shown job calls it; after a refresh that changes a job's pay, a slider's value and the active tab are unchanged and the pay text is new.
 - [ ] **Step 2: Run** `npm test -- components/agent`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `npm test`, `npm run typecheck`. Expected: PASS.
@@ -542,7 +567,7 @@ Removed outright: `blocks`, `layout`.
 **Rules (S7.1, S7.4, S8.4), each with a test:**
 - Ops apply in order to a copy; any error returns `ok: false` and the base is untouched.
 - `add_tab` and `add_element` take native elements in the **model-facing** shape (a `FunnelDiagnostic` carries `metricRef`s). A `metricRef` must index `env.turn.metrics`; the reducer stores that metric's `spec` in the matching `*Metric` field. The same swap applies to `set_element` on a funnel.
-- Binding rule: every job id in an added element, in `addJobIds`, or in a `set` of `jobIds` must be a key of `env.turn.jobs`. An `ApplicationWorkspace` with `evidenceRows` needs `env.turn.reviews[jobId]`, each `requirementIndex` in range, and gets `reviewFingerprint` set from that review. Bindings the call does not touch are not checked.
+- Binding rule: every job id in an added element, in `addJobIds`, or in a `set` of `jobIds` must be a key of `env.turn.jobs`. An `ApplicationWorkspace` with `evidenceRows` needs `env.turn.reviews[jobId]`, each `requirementIndex` in range, and gets `reviewFingerprint` set to `reviewFingerprint(env.turn.reviews[jobId])` (Task 2.2). A `set_element` that replaces `evidenceRows` or `highlights` sets it again. Bindings the call does not touch are not checked.
 - `set_element`: a field outside `SET_ALLOWLIST[type]` is an error naming the field. `unset` removes optional fields only. `addJobIds` / `removeJobIds` are for `TradeoffMatrix` and keep 2 to 8 distinct ids.
 - A new `CodeView` (`html`, `title`, optional `hostActions`) is an error when `!env.codeViewsEnabled`; otherwise it must pass `validateSurfaceV3({ variant: 3, title, html, hostActions }, env.turn)` and is returned in `codeViews`.
 - `remove_tab` and `remove_element` are errors when `env.fromView` (message: "A request sent from a view cannot remove workspace content."). Removing a tab's last element is an error telling the model to use `remove_tab`. Removing the last tab is allowed.
@@ -572,7 +597,7 @@ Removed outright: `blocks`, `layout`.
   export function workspaceIndex(w: WorkspacePayload): string
   ```
 - Receipt text, first rule that matches: one added tab: `Added tab ${label}`; several: `Added tabs ${labels joined ", "}`; only removals: `Removed tab ${label}`; one changed tab where the only change is jobs added to a matrix: `${label}: added ${company}` (several companies joined with ", "); one changed tab otherwise: `Updated ${label}`; several changed tabs: `Updated ${n} tabs`. Every label and company passes `clamp`. Total length at most 120 characters.
-- `workspaceIndex` returns a block wrapped as `<workspace_index rev="N">…</workspace_index>` (closing tag neutralised in the body with `neutralizeClosingTag`). One line per tab: `tab <id> "<label>"`, then one indented line per element: `<id> <type>` followed by its bindings (`jobs=<ids>`, `job=<id>`, `metrics=<metric names>`, set flags) and for a code view `"<title>" <bytes>b`. An empty workspace is `<workspace_index rev="N">empty</workspace_index>`.
+- `workspaceIndex` returns a block wrapped as `<workspace_index rev="N">…</workspace_index>` (closing tag neutralised in the body with `neutralizeClosingTag`). One line per tab: `tab <id> "<label>"`, then one indented line per element: `<id> <type>` followed by its bindings (`jobs=<ids>`, `job=<id>`, `metrics=<metric names>`, set flags) and for a code view `"<title>"`. An empty workspace is `<workspace_index rev="N">empty</workspace_index>`.
 
 - [ ] **Step 1: Write the failing tests:** each receipt rule; a company name containing U+202E is stripped; the index of a two-tab workspace matches an inline snapshot; a label containing `</workspace_index>` does not close the block.
 - [ ] **Step 2: Run.** Expected: FAIL.
@@ -603,7 +628,7 @@ Removed outright: `blocks`, `layout`.
 **Behaviour (S6.2):** one `withUserSql` transaction, in this order, opening no other connection:
 1. `SELECT pg_advisory_xact_lock(hashtextextended('agent-workspace:' || threadId, 0))`.
 2. The run is live: one row in `agent_runs` with `id = ctx.runId`, `thread_id`, `user_id`, `kind = 'interactive'`, `status = 'running'`. None: return `run_not_live`, store nothing.
-3. `readWorkspaceBase`. The head is the workspace row of the thread with the highest `(payload->>'rev')::int`. It is never chosen by `created_at`.
+3. `readWorkspaceBase`. The head is the thread's workspace row with the highest `rev` **that parses**: select the five candidates with the highest numeric `payload->'rev'` (order by the value only where `jsonb_typeof(payload->'rev') = 'number'`, so a malformed row cannot fail the query), run each through `parseWorkspacePayload`, and take the first that parses. It is never chosen by `created_at`. With no workspace row, the base is the projection, read with `listLegacyChainRowsTx(tx, …)` on the same transaction.
 4. `applyOps(base, rawOps, { turn: ctx.gathered, fromView: ctx.fromView, codeViewsEnabled })`. Invalid: return `invalid` with the errors and the index of the unchanged base.
 5. For each `PendingCodeView`: `saveSurface` a variant 3 row (`fallbackPayload: fallbackSurface(ctx.gathered)`, `gathered: ctx.gathered`) and put its id in the element.
 6. `saveSurface` the workspace row: `variant: 1`, `payload` with `rev = base.rev + 1`, `supersedes: headId`, `gathered: ctx.gathered`, `fallbackPayload: fallbackSurface(ctx.gathered)`, `outcome: repaired ? "repaired" : "valid"`.
@@ -613,7 +638,7 @@ Removed outright: `blocks`, `layout`.
 - [ ] **Step 1: Write the failing database tests:**
   - An accepted edit on an empty thread stores one row with `rev: 1`, `supersedes: null`; a second stores `rev: 2` superseding the first.
   - An invalid edit stores no row and returns the base's index.
-  - The head is the highest `rev` when its `created_at` is older than a lower `rev`'s (insert both directly).
+  - The head is the highest `rev` when its `created_at` is older than a lower `rev`'s (insert both directly); a row with `rev: "x"` or a payload that fails the schema, inserted with a higher number, is skipped and the next valid row is the head.
   - Two `commitWorkspaceEdit` calls started together both succeed, with `rev` 1 and 2, the second containing the first's tab.
   - A call whose `ctx.runId` is `aborted` returns `run_not_live` and stores nothing.
   - An edit with a new code view stores a variant 3 row and a workspace row, or neither when the document is invalid.
@@ -625,17 +650,58 @@ Removed outright: `blocks`, `layout`.
 - [ ] **Step 4: Run.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(agent): store workspace edits as numbered versions`.
 
-### Task 3.5: The tools
+### Task 3.5: Native elements on the page
+
+**Files:**
+- Create: `components/agent/workspace/NativeElement.tsx`, `components/agent/workspace/NativeElement.test.tsx`
+- Modify: `lib/agent/workspace/host.ts`, `lib/agent/workspace/liveData.ts`, `components/agent/workspace/WorkspaceElementView.tsx`, `components/agent/workspace/WorkspacePane.tsx`, `components/agent/workspace/diff.ts`, `components/agent/workspace/useWorkspace.ts`, `components/agent/AgentChat.tsx`, `components/agent/StreamingSurfacePreview.tsx`
+
+**Interfaces:**
+- `HostWorkspaceElement` gains `| { id: string; kind: "native"; section: ReactiveSection }`. The host turns a stored `FunnelDiagnostic` back into the shape the section component takes: its definitions are collected into the workspace's `gathered.metrics`, and the element gets the matching `*MetricRef` indexes.
+- Produces:
+  ```ts
+  export function bindingsOfWorkspace(w: WorkspacePayload): LiveBindings      // liveData.ts: job ids and metric definitions from native elements, by element type (S8.1 table); shortlistJobIds and applicationJobIds are "all" when any native element is present, since the app draws them and they show the user's current lists
+  export function NativeElement(p: { element: Extract<HostWorkspaceElement, { kind: "native" }>; gathered: GatheredData; rows: BlockRows; state: ReactiveSurfaceState; initialState?: ReactiveSurfaceState; onStateChange(patch: Partial<ReactiveSurfaceState>): void; onIntent: OnIntent; onSteer?: (t: string) => void }): JSX.Element
+  ```
+- `rows.staleEvidence` for a native `ApplicationWorkspace` compares the element's `reviewFingerprint` (set by the reducer from `reviewFingerprint(env.turn.reviews[jobId])`, Task 3.2) with the live review's. Two elements for the same job written against different reviews are judged separately: key `staleEvidence` for native elements by **element id**, in `rows.staleEvidenceElements?: string[]`.
+- The workspace's native bindings join the same single `loadLiveData` call as its stored rows' bindings (Task 2.3).
+
+**Behaviour (S7.7, S9.1, S11):**
+- `NativeElement` renders one section with the section components `NativeSurfaceRenderer` uses; `NativeSurfaceRenderer` stays for legacy rows.
+- Intents from a native element are sent with the workspace head's row id as `surfaceId` (`executeIntentAction(threadId, workspace.surfaceId, …)`).
+- `diffWorkspace` treats a native element as changed when its `section` differs by deep equality.
+- Receipts: an `edit_workspace` part with an accepted output renders `WorkspaceReceipt` with `receipt.text`; Show calls `showElement(receipt.tabId, receipt.elementIds)`, which selects the tab and scrolls the first listed element into view; `onShow` is null when `tabId` is null or the tab is gone. An `invalid` or `limit` output renders nothing.
+- On `output-available` of an `edit_workspace` part: `refresh()`.
+- While an `edit_workspace` part streams: the header shows `WORKSPACE_UPDATING`; each `add_tab` op whose `label` has arrived adds a pending `TabListItem`; with no workspace yet the pane opens with the skeleton. `parsePartialSurfacePreview` learns the `edit_workspace` input shape.
+- User state wins: a tab's reactive state starts from `tab.state`; a key the user changed keeps their value across refreshes, unless the accepted edit's ops contained `set_tab_state` for that tab, in which case the keys it set take the new values (compare `tab.state` before and after).
+- Updated elements carry `data-updated="true"` and the text `ELEMENT_UPDATED` until `startTurn()`; a polite live region in the pane announces `receipt.text`. Focus is never moved by an edit.
+
+- [ ] **Step 1: Write the failing tests:**
+  - A workspace with a native matrix renders it; an edit that sets `showWeightSliders: false` keeps the same DOM node for the element (compare node identity), keeps the user's slider value, and shows `ELEMENT_UPDATED`.
+  - An edit to tab B while tab A is active leaves A active and marks B; an edit that adds tab C shows C.
+  - `set_tab_state` for `weights.pay` overrides a user-set `weights.pay` and leaves a user-set `remoteOnly`.
+  - An accepted `edit_workspace` part renders its `receipt.text`; Show selects the tab; an `invalid` part renders nothing.
+  - A funnel element with two definitions renders both charts from live `gathered.metrics`.
+  - Two `ApplicationWorkspace` elements for one job, one written against the current review and one against an earlier one: only the second shows `EVIDENCE_STALE`.
+  - This task is tested from stored `WorkspacePayload` fixtures; no turn can store one until Task 3.6.
+  - A streaming `add_tab` with label "Compare" shows a pending tab with that label.
+- [ ] **Step 2: Run** `npm test -- components/agent`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `npm test`, `npm run typecheck`, `npm run test:ui-contract`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(agent): native workspace elements, receipts and in-place updates`.
+
+### Task 3.6: The tools
 
 **Files:**
 - Create: `lib/agent/tools/editWorkspace.ts`, `lib/agent/tools/readWorkspace.ts`, `lib/agent/tools/editWorkspace.test.ts`, `lib/agent/tools/readWorkspace.test.ts`
-- Modify: `lib/agent/tools/index.ts`, `lib/agent/config.ts`, `lib/agent/steps.ts`, `lib/agent/toolLabel.ts`, `lib/agent/loop.ts`, `lib/agent/tools/index.test.ts`, `lib/agent/steps.test.ts`
+- Modify: `lib/agent/tools/index.ts`, `lib/agent/config.ts`, `lib/agent/steps.ts`, `lib/agent/toolLabel.ts`, `lib/agent/loop.ts`, `lib/agent/messageCodec.ts`, `lib/agent/messageCodec.test.ts`, `lib/agent/runs.ts`, `lib/agent/tools/index.test.ts`, `lib/agent/steps.test.ts`
 
 **Interfaces:**
 - Produces:
   ```ts
-  // config.ts: AGENT_LIMITS.maxViewsPerTurn is removed; AGENT_LIMITS.maxWorkspaceEditsPerRun = 3 is added.
-  // tools/index.ts: ToolCtx.views is replaced by `edits: { accepted: number; invalid: number }`; ToolCtx.repairsLeft and RepairState stay for present.ts, which the eval harness still imports.
+  // config.ts: AGENT_LIMITS.maxWorkspaceEditsPerRun = 3 is added. maxViewsPerTurn stays: present.ts still reads it.
+  // tools/index.ts: ToolCtx gains `edits: { reserved: number; invalid: number }`. ToolCtx.views, repairsLeft and RepairState stay untouched:
+  // present.ts reads them and rerender.ts (used by the eval harness) builds a ctx with them.
   export type EditWorkspaceOutput =
     | { outcome: "valid" | "repaired"; surfaceId: string; rev: number; receipt: Receipt; index: string }
     | { outcome: "invalid"; errors: string[]; index: string }
@@ -649,21 +715,23 @@ Removed outright: `blocks`, `layout`.
 - `attendedInteractiveTools` becomes `{ edit_workspace, read_workspace, ask_user }`. `present` and `present_visual` leave the tool set. Unattended runs get none of them, as today.
 
 **Behaviour (S7.3 to S7.5):**
-- `edit_workspace`: if `ctx.edits.accepted >= 3` return `limit` with `EDIT_LIMIT_ERROR` before anything else. If `ctx.edits.invalid >= 2` return `limit` with `EDIT_REPAIR_SPENT`. Read the code view flag through `loadAppSettings()` (60 second cache) at call time, not from `ctx.variant3Enabled`. Call `commitWorkspaceEdit` with `repaired: ctx.edits.invalid > 0`. `run_not_live` returns `limit` with a fixed message. Counters change only after the awaited result, and calls are serialised by the lock, so two calls in one step see each other.
+- `edit_workspace`, in this order. **Before the first `await`:** if `ctx.edits.reserved >= 3` return `limit` with `EDIT_LIMIT_ERROR`; otherwise `ctx.edits.reserved += 1`. Reserving synchronously is what makes two calls in one step see each other (the pattern of `claimViewSlot` in `present.ts`); a check after the database lock would let both through. Then read the code view flag through `loadAppSettings()` (60 second cache), not from `ctx.variant3Enabled`, and call `commitWorkspaceEdit` with `repaired: ctx.edits.invalid > 0`. A result that is not accepted gives the slot back (`reserved -= 1`). An invalid result when `ctx.edits.invalid === 0` sets it to 1 and returns `invalid` (the one repair, S7.4); an invalid result when it is already 1 returns `limit` with `EDIT_REPAIR_SPENT`, and so does any later call. `run_not_live` returns `limit` with a fixed message.
 - `read_workspace`: reads the base through `readWorkspaceBase` and returns the stored elements (definitions and ids, never live values). No HTML in this stage.
 - `steps.ts` / `toolLabel.ts`: `edit_workspace` is "Updated the workspace" / "Updating the workspace" / "Could not update the workspace"; an `invalid` outcome is "Reworked a workspace edit that did not pass checks"; `limit` is not counted. `read_workspace` is "Read the workspace" / "Reading the workspace" / "Could not read the workspace".
 - `loop.ts`:
-  - `withWorkspaceIndex(messages, head)`: when no `edit_workspace` or `read_workspace` result in `messages` has `rev === head.rev` and the head has a tab, append the index as a text part to the first user message of `messages`, in memory. Applied beside `markViewMessages`, before `convertToModelMessages`. The head is read once per turn, before the model call.
+  - `withWorkspaceIndex(messages, head)`: when no `edit_workspace` or `read_workspace` result in `messages` has `rev === head.rev` and the head has a tab, append the index as a text part to the **newest** user message of `messages` (this turn's), in memory. Applied beside `markViewMessages`, before `convertToModelMessages`. The head is read once per turn, before the model call. The newest message is the choice because everything before it was sent last turn and must not change; a turn that continues after an approval has no new user message and gets no index.
   - `markRetiredViewTools(messages)` replaces `markEarlierStyleViews`: every completed `tool-present` and `tool-present_visual` part gets `output.note = RETIRED_VIEW_NOTE` ("This tool is retired. The view is now a tab in the workspace; use edit_workspace."), and a `present_visual` part's `input.payload.html` is replaced with `"[omitted]"`.
-  - `ctx` is built with `edits: { accepted: 0, invalid: 0 }`. The `finishPendingRepair` call is removed from the turn. `maxOutputTokens` uses `AGENT_LIMITS.maxOutputTokensV3` when the code view flag is on, as today.
+  - `ctx` is built with `edits: { reserved: 0, invalid: 0 }` beside the existing `views` and `repairsLeft`. The `finishPendingRepair` call is removed from the turn.
+- **Documents are kept out of stored messages from the first turn that can write one (S7.3).** `redactForStorage` (`lib/agent/messageCodec.ts`) replaces, in a `tool-edit_workspace` part in **any** state (`input-available`, `output-available`, `output-error`), the `html` of every `CodeView` element in an `add_tab` or `add_element` op of its input with `"[omitted]"`. Confirm with a test that `saveMessages` (`lib/agent/runs.ts`) applies `redactForStorage` on every save, including the failed-reply fallback save in `persistTurn`; add the call where it is missing. `maxOutputTokens` uses `AGENT_LIMITS.maxOutputTokensV3` when the code view flag is on, as today.
 
 - [ ] **Step 1: Write the failing tests:**
-  - A fourth accepted edit in a run returns `limit`; a second invalid call returns `invalid`, a third call returns `limit` with `EDIT_REPAIR_SPENT`.
+  - A fourth accepted edit in a run returns `limit`. Two calls started together with one slot left: exactly one is stored and the other returns `limit` (do not await the first before starting the second). A first invalid call returns `invalid`; a second invalid call returns `limit` with `EDIT_REPAIR_SPENT` and stores nothing; a valid call after one invalid is stored with `outcome: "repaired"`.
+  - A stored message holding an `edit_workspace` part with a new code view has no document in its input, in each of the three part states; a failed reply's fallback save is redacted too.
   - The output of an accepted edit carries the index of the new version.
   - `read_workspace` with no ids returns the index and no elements; with an unknown id returns it in no element and no error.
   - `buildTools` for an unattended `ctx` has none of the three; for an attended one has no `present`.
-  - `withWorkspaceIndex`: no injection when the newest result has the head's `rev`; injection into the first user message when none does; no injection for an empty or absent workspace.
-  - **Prompt cache test (S14):** with a scripted model and a recording `LanguageModel`, the model-message array of turn two starts with every message of turn one, compared with `toEqual`, for: a turn that edits the workspace; one that does not; a projected legacy workspace (the injected index sits in the same first user message both turns).
+  - `withWorkspaceIndex`: no injection when the newest result has the head's `rev`; injection into the newest user message when none does; no injection for an empty or absent workspace; none on an approval continuation.
+  - **Prompt cache tests (S14),** with a scripted model and a recording `LanguageModel`. Compare message **content** only: strip `providerOptions` first, because the cache breakpoint moves to the new tail every turn. (a) A turn that edits the workspace, then a turn that does not: turn two's messages start with all of turn one's. (b) A projected legacy workspace, never edited, over three turns: turn three starts with all of turn two's messages except turn two's own user message, which no longer carries the index. (c) Projection, then an accepted edit, then a replay: the turn after the edit carries no injected index and starts with every message before the edit turn's user message unchanged. (d) A retry after a failed reply that had edited: the retried user message carries the index. (e) A conversation long enough for `summarizeIfLong` to replace its head: the index is injected on the newest message and nowhere else.
   - `markRetiredViewTools` marks both tool names and strips the document.
   - **Turn lifecycle (S7.4, S14), in `lib/agent/loop.db.test.ts`:** a scripted turn whose first step makes an accepted edit and whose second step throws leaves the workspace at the new `rev`; a retry of that message starts from that `rev` and its first user message carries the index (the failed reply's result is gone from the history); a turn that continues after an approval adds no second index and its prompt still starts with the earlier prompt.
 - [ ] **Step 2: Run** `npm test -- lib/agent/tools lib/agent/loop.test.ts lib/agent/steps.test.ts`. Expected: FAIL.
@@ -671,7 +739,7 @@ Removed outright: `blocks`, `layout`.
 - [ ] **Step 4: Run** `npm test -- lib/agent`, `npm run test:db -- lib/agent/loop.db.test.ts`, `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(agent): edit_workspace and read_workspace replace present`.
 
-### Task 3.6: Prompt rules
+### Task 3.7: Prompt rules
 
 **Files:**
 - Modify: `lib/agent/context.ts`, `lib/agent/context.test.ts`
@@ -692,43 +760,6 @@ With code views on, add the kit rules that `variantGrammar(3)` holds today, rewo
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(agent): prompt rules for the workspace`.
-
-### Task 3.7: Native elements on the page
-
-**Files:**
-- Create: `components/agent/workspace/NativeElement.tsx`, `components/agent/workspace/NativeElement.test.tsx`
-- Modify: `lib/agent/workspace/host.ts`, `lib/agent/workspace/liveData.ts`, `components/agent/workspace/WorkspaceElementView.tsx`, `components/agent/workspace/WorkspacePane.tsx`, `components/agent/workspace/diff.ts`, `components/agent/workspace/useWorkspace.ts`, `components/agent/AgentChat.tsx`, `components/agent/StreamingSurfacePreview.tsx`
-
-**Interfaces:**
-- `HostWorkspaceElement` gains `| { id: string; kind: "native"; section: ReactiveSection }`. The host turns a stored `FunnelDiagnostic` back into the shape the section component takes: its definitions are collected into the workspace's `gathered.metrics`, and the element gets the matching `*MetricRef` indexes.
-- Produces:
-  ```ts
-  export function bindingsOfWorkspace(w: WorkspacePayload): LiveBindings      // liveData.ts: job ids and metric definitions from native elements, by element type (S8.1 table)
-  export function NativeElement(p: { element: Extract<HostWorkspaceElement, { kind: "native" }>; gathered: GatheredData; rows: BlockRows; state: ReactiveSurfaceState; initialState?: ReactiveSurfaceState; onStateChange(patch: Partial<ReactiveSurfaceState>): void; onIntent: OnIntent; onSteer?: (t: string) => void }): JSX.Element
-  ```
-- `rows.staleEvidence` for a native `ApplicationWorkspace` compares the element's `reviewFingerprint` with the live review's.
-
-**Behaviour (S7.7, S9.1, S11):**
-- `NativeElement` renders one section with the section components `NativeSurfaceRenderer` uses; `NativeSurfaceRenderer` stays for legacy rows.
-- Intents from a native element are sent with the workspace head's row id as `surfaceId` (`executeIntentAction(threadId, workspace.surfaceId, …)`).
-- `diffWorkspace` treats a native element as changed when its `section` differs by deep equality.
-- Receipts: an `edit_workspace` part with an accepted output renders `WorkspaceReceipt` with `receipt.text`; Show calls `showElement(receipt.tabId, receipt.elementIds)`, which selects the tab and scrolls the first listed element into view; `onShow` is null when `tabId` is null or the tab is gone. An `invalid` or `limit` output renders nothing.
-- On `output-available` of an `edit_workspace` part: `refresh()`.
-- While an `edit_workspace` part streams: the header shows `WORKSPACE_UPDATING`; each `add_tab` op whose `label` has arrived adds a pending `TabListItem`; with no workspace yet the pane opens with the skeleton. `parsePartialSurfacePreview` learns the `edit_workspace` input shape.
-- User state wins: a tab's reactive state starts from `tab.state`; a key the user changed keeps their value across refreshes, unless the accepted edit's ops contained `set_tab_state` for that tab, in which case the keys it set take the new values (compare `tab.state` before and after).
-- Updated elements carry `data-updated="true"` and the text `ELEMENT_UPDATED` until `startTurn()`; a polite live region in the pane announces `receipt.text`. Focus is never moved by an edit.
-
-- [ ] **Step 1: Write the failing tests:**
-  - A workspace with a native matrix renders it; an edit that sets `showWeightSliders: false` keeps the same DOM node for the element (compare node identity), keeps the user's slider value, and shows `ELEMENT_UPDATED`.
-  - An edit to tab B while tab A is active leaves A active and marks B; an edit that adds tab C shows C.
-  - `set_tab_state` for `weights.pay` overrides a user-set `weights.pay` and leaves a user-set `remoteOnly`.
-  - An accepted `edit_workspace` part renders its `receipt.text`; Show selects the tab; an `invalid` part renders nothing.
-  - A funnel element with two definitions renders both charts from live `gathered.metrics`.
-  - A streaming `add_tab` with label "Compare" shows a pending tab with that label.
-- [ ] **Step 2: Run** `npm test -- components/agent`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `npm test`, `npm run typecheck`, `npm run test:ui-contract`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(agent): native workspace elements, receipts and in-place updates`.
 
 ### Task 3.8: The code view flag
 
@@ -781,7 +812,7 @@ The switch label becomes "Code views", with the help line "Lets the assistant bu
 
 **Files:**
 - Create: `lib/agent/workspace/codeEdit.ts`, `lib/agent/workspace/codeEdit.test.ts`
-- Modify: `lib/agent/workspace/ops.ts`, `lib/agent/workspace/ops.test.ts`, `lib/agent/workspace/store.ts`, `lib/agent/workspace/store.db.test.ts`, `lib/agent/context.ts`
+- Modify: `lib/agent/workspace/ops.ts`, `lib/agent/workspace/ops.test.ts`, `lib/agent/workspace/store.ts`, `lib/agent/workspace/store.db.test.ts`, `lib/agent/context.ts`, `lib/agent/messageCodec.ts`, `lib/agent/messageCodec.test.ts`
 
 **Interfaces:**
 - Produces:
@@ -798,9 +829,10 @@ The switch label becomes "Code views", with the help line "Lets the assistant bu
 - The whole result goes through `validateSurfaceV3` with the old row's `title` and `hostActions`; a failure returns its lines prefixed with the op index.
 - Refused when `!env.codeViewsEnabled`, when the element is not a `CodeView`, or when `codeRows[surfaceId].mountable` is false (message: "This code view failed and cannot be edited. Replace it with a new one.").
 - `commitWorkspaceEdit` loads `codeRows` for the base's `CodeView` elements inside the transaction (`mountable` from `canMountSandbox`), and for each code edit stores a variant 3 row with `supersedes: fromSurfaceId`, the **old row's** `gathered` and fallback, then points the element at it.
+- `redactForStorage` also replaces every `find` and `replace` string of an `edit_code` op in a stored `tool-edit_workspace` input with `"[omitted]"`: either can hold a whole document.
 - Prompt: "Use edit_code for a small change to a code view: each find must match exactly once. Call read_workspace first if the document is not in the conversation."
 
-- [ ] **Step 1: Write the failing tests:** one match replaces; zero and two matches fail with the count; the second edit sees the first's result; a result over 60,000 bytes fails; a result containing `https://` fails the static check; `edit_code` on a non-mountable row fails; with the flag off it fails; the database test stores a superseding variant 3 row carrying the old row's `gathered` byte for byte.
+- [ ] **Step 1: Write the failing tests:** one match replaces; zero and two matches fail with the count; the second edit sees the first's result; a result over 60,000 bytes fails; a result containing `https://` fails the static check; `edit_code` on a non-mountable row fails; with the flag off it fails; the database test stores a superseding variant 3 row carrying the old row's `gathered` byte for byte; a stored message with an `edit_code` op holds `"[omitted]"` for every `find` and `replace`.
 - [ ] **Step 2: Run** `npm test -- lib/agent/workspace` and `npm run test:db -- lib/agent/workspace/store.db.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
@@ -813,9 +845,9 @@ The switch label becomes "Code views", with the help line "Lets the assistant bu
 
 **Behaviour (S7.3):**
 - For a requested `CodeView` element, `read_workspace` adds `html: untrustedBlock("code_view", document)` (`UntrustedKind` gains `"code_view"`), only when the flag (read at call time) is on and `canMountSandbox(row)`. Otherwise it adds `htmlOmitted: true`.
-- `redactForStorage` also: sets `html` to `null` with `htmlOmitted: true` on each element of a stored `tool-read_workspace` output; and in a stored `tool-edit_workspace` **input**, replaces the `html` of any `CodeView` element in an `add_tab` or `add_element` op with `"[omitted]"`. `saveMessages` already applies `redactForStorage`; confirm that with a test, and add the call there if it does not.
+- `redactForStorage` also sets `html` to `null` with `htmlOmitted: true` on each element of a stored `tool-read_workspace` output. (Inputs of `edit_workspace` are already redacted: Tasks 3.6 and 4.1.)
 
-- [ ] **Step 1: Write the failing tests:** HTML returned wrapped; none with the flag off; none for a failed row; a stored message's `read_workspace` output and `edit_workspace` input hold no document; a round trip through `parseStoredMessage` still parses.
+- [ ] **Step 1: Write the failing tests:** HTML returned wrapped; none with the flag off; none for a failed row; a stored message's `read_workspace` output holds no document; a round trip through `parseStoredMessage` still parses.
 - [ ] **Step 2: Run** `npm test -- lib/agent/tools/readWorkspace.test.ts lib/agent/messageCodec.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
@@ -840,15 +872,15 @@ The switch label becomes "Code views", with the help line "Lets the assistant bu
 |---|---|
 | G1, S9.1, S10.1 | 1.4, 1.5 |
 | G2, G3, S6, S7 | 3.1 to 3.7 |
-| G4 | 1.5, 3.7 |
+| G4 | 1.5, 3.5 |
 | G5, S9.2 | 1.7 |
 | G6, S10.2 | 1.6 |
 | G7, S10.3 | 1.8, 1.9 |
 | G8, S7.2, S12 | 3.8, 4.1 to 4.3 |
 | G9, S13 | 3.4 (size test), 3.9 (runbook) |
-| G10, S8 | 2.1 to 2.5, 3.7 |
+| G10, S8 | 2.1 to 2.5, 3.5 |
 | G11, S6.1 | 1.2, 3.4 |
 | S6.3 old conversations | 1.2, 3.4 |
-| S7.3 index, cache | 3.3, 3.5 |
-| S11 client behaviour | 1.4, 2.5, 3.7 |
+| S7.3 index, cache | 3.3, 3.6 |
+| S11 client behaviour | 1.4, 2.5, 3.5 |
 | S14 testing | each task; contracts in 1.9 and 3.9 |

@@ -241,8 +241,8 @@ type NewElement = NativeElement | { id: Slug; type: "CodeView"; title: string; h
 
 ### 7.3 How the agent knows what is there
 
-- **An index, kept in the history.** The index lists each tab's id and label, and each element's id, type and bindings (job ids, each metric's name, flags that are set). For a code view: its title and size in bytes. No prose, no HTML. It is built from the stored head.
-- **Where it goes.** Every `edit_workspace` result carries the index of the workspace as that edit left it, and every `read_workspace` result carries the current one. Tool results are stored with the reply and replayed, so the newest index is normally already in the history, at a fixed place. When the messages sent hold no result at the head's `rev` (an old conversation whose workspace is projected, a long conversation whose results were summarized away, a retry after a failed reply), the server adds the index to the **first user message of the messages sent**, in memory, the way `markViewMessages` adds its marker. Nothing new is stored: a stored user message can hold only text and file parts (`StoredMessageSchema`). The index is never a loose block appended after the history: that would change on every turn, and since the cache breakpoint sits on the last message (`withCacheBreakpoints` in `lib/agent/cache.ts`), every turn would miss the cached history.
+- **An index, kept in the history.** The index lists each tab's id and label, and each element's id, type and bindings (job ids, each metric's name, flags that are set). For a code view: its title. No prose, no HTML. It is built from the stored head.
+- **Where it goes.** Every `edit_workspace` result carries the index of the workspace as that edit left it, and every `read_workspace` result carries the current one. Tool results are stored with the reply and replayed, so the newest index is normally already in the history, at a fixed place. When the messages sent hold no result at the head's `rev` (an old conversation whose workspace is projected, a long conversation whose results were summarized away, a retry after a failed reply), the server adds the index to the **newest user message** (this turn's own), in memory, the way `markViewMessages` adds its marker. That message is new this turn, so nothing sent before changes; on the next turn only that one message differs from what was cached. Nothing new is stored: a stored user message can hold only text and file parts (`StoredMessageSchema`). The index is never a loose block appended after the history: that would change on every turn, and since the cache breakpoint sits on the last message (`withCacheBreakpoints` in `lib/agent/cache.ts`), every turn would miss the cached history.
 - The index is wrapped as untrusted data (fixed rule 2 in `lib/agent/context.ts`): its labels were written by an earlier model turn.
 - **`read_workspace({ elementIds })`**, a read tool: returns the full fields of the named elements, and for a code view its HTML, wrapped as untrusted data (`lib/agent/untrusted.ts`). It returns no HTML for a row that `canMountSandbox` refuses. The agent calls it before `edit_code` when the document is no longer in its context.
 - **Documents are not stored twice.** `redactForStorage` (`lib/agent/messageCodec.ts`) drops the HTML from a stored `read_workspace` result and from a stored `edit_workspace` input, as it drops job descriptions today. The document lives in its variant 3 row only.
@@ -302,8 +302,9 @@ Today a view is drawn from the `gathered` snapshot stored on its row, so it show
 | The agent's own words: a verdict, a pitch, a takeaway, evidence notes, a callout | Not applicable: this is text, shown as written |
 
 - One loader builds a workspace's data: it walks the elements, collects the job ids, metric definitions and whole-collection needs by element type, and reads them under the user's RLS in batched queries. It returns the same shape the section components take today (`GatheredData` and `BlockRows`), so the components do not change how they read. **Builder:** whether data for tabs not yet opened is read up front or when the tab is first shown.
-- **Something that is gone is shown as gone.** A job that no longer exists or that the user can no longer read shows "This posting is no longer available" in its place in the element. A closed posting shows as closed. A metric that fails to run shows an error line in its chart's place. Nothing falls back to an old value.
-- **Evidence notes are tied to their review.** `ApplicationWorkspace` evidence rows point at a review's requirements by position. When the live review is not the one the notes were written against, the notes are not shown, and a line says the review has changed. **Builder:** how a review's identity is recorded with the element.
+- **An old view or a code view keeps its membership.** A row made before this spec, and every code view, re-reads values for exactly the things its stored record names: those jobs, those reviews, those shortlist rows, those applications, those metrics. It never gains a member. Two reasons: the record does not say which filter produced a list, so the list cannot be run again; and a code view's frame must not be handed more of the account than the turn that built it read (spec 05 section 10). A native workspace element is drawn by the app, so it reads the user's current lists in full.
+- **Something that is gone is shown as gone.** A job that no longer exists, that the user's reviewer has not reviewed, or that their company filter now excludes (the same gates `get_job` applies) shows "This posting is no longer available" in its place in the element. A closed posting shows as closed. A metric that fails to run shows an error line in its chart's place. Nothing falls back to an old value.
+- **Evidence notes are tied to their review.** `ApplicationWorkspace` evidence rows point at a review's requirements by position. When the live review is not the one the notes were written against, the notes are not shown, and a line says the review has changed. "Not the same" means any change to its requirements, its verdict, its scores or its reasoning, recorded as a fingerprint with the element.
 
 ### 8.2 When "live" is
 
@@ -312,8 +313,9 @@ The data is read from the database, never from a stored copy, at each of these m
 - the page loads;
 - a turn ends;
 - the window regains focus;
-- the user acts in the workspace (shortlist, skip, stage change, undo), after the write returns;
-- on the existing polling while an application prep is running.
+- the user acts in the workspace (shortlist, skip, stage change), after the write returns;
+- an undo succeeds;
+- an application prep that is running reports progress, and when it settles.
 
 It is not a push subscription: a change made elsewhere shows at the next of those moments, not the instant it happens. **Call:** that is what "live" means in this spec; a pushed update is in section 16.
 
@@ -568,3 +570,13 @@ Andrew read the reviewed draft and decided two things, now G10 and G11:
 - **Each conversation is a walled garden.** One workspace per conversation, a new conversation starts with none, and no row of another conversation can be referenced (6.1). The draft already had one workspace per conversation; the isolation rule and its tests are now stated outright.
 
 The rewritten section 8 has not been through Astra and Carbon. It goes to them with the implementation plan.
+
+### After the plan review (2026-12-03)
+
+Astra reviewed the implementation plan and the rewritten section 8. Three of its findings changed this spec:
+
+- **Old views and code views keep their membership (8.1).** The first rewrite read the user's full shortlist and application lists for every view. For a code view that would hand its frame more of the account than the turn that built it had read. Stored records now re-read values for exactly what they name.
+- **The index goes on the newest user message, not the first (7.3).** Putting it on the first would change an already-sent message the moment an edit made it unnecessary.
+- **A review counts as changed on any change to its assessment (8.1),** not only to the wording of its requirements.
+
+Carbon's review of the plan did not run: its usage quota was exhausted.

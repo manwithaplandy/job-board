@@ -220,6 +220,24 @@ describe("reload moments", () => {
     await screen.findByText("Showed View 2");
   });
 
+  test("when the covering reload's answer is discarded (a lower rev), the turn end reads once more, not in a loop", async () => {
+    // The page holds rev 5; every read answers a projection (rev 0), which the hook discards.
+    actions.loadWorkspaceAction.mockResolvedValue(wsOf(surface(S1, jobsA()), surface(S2, jobsA())));
+    const start = wsOf(surface(S1, jobsA()));
+    const reply = openReply();
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={{ ...start, workspace: { ...start.workspace!, rev: 5 } }} />);
+    sendText("Show me");
+    await reply.ready();
+    for (const c of presentDone) await reply.send(c);
+    await waitFor(() => expect(loads()).toBe(1));
+    await settle();
+    await reply.send({ type: "finish" });
+    await reply.end();
+    await waitFor(() => expect(loads()).toBe(2));
+    for (let i = 0; i < 5; i++) await settle();
+    expect(loads()).toBe(2);
+  });
+
   test("the turn end waits for a covering reload still in flight and does not add one of its own", async () => {
     let resolveLoad: (v: WorkspaceLoad) => void = () => {};
     actions.loadWorkspaceAction.mockImplementationOnce(() => new Promise<WorkspaceLoad>((res) => (resolveLoad = res)));

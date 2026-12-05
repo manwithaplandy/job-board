@@ -184,6 +184,27 @@ describe("refresh", () => {
     expect(result.current.workspace?.tabs).toHaveLength(2);
   });
 
+  test("refresh resolves false when its answer is discarded (a lower rev, or no workspace over one) and true when applied", async () => {
+    const { result } = mount(load(ws([tab("a")], 3)));
+    loadWorkspaceAction.mockResolvedValueOnce(load(ws([tab("a"), tab("old")], 2)));
+    let answer: boolean | undefined;
+    await act(async () => void (answer = await result.current.refresh()));
+    expect(answer).toBe(false);
+    expect(result.current.loadError).toBe(false);
+    loadWorkspaceAction.mockResolvedValueOnce(load(null));
+    await act(async () => void (answer = await result.current.refresh()));
+    expect(answer).toBe(false);
+    expect(result.current.workspace?.rev).toBe(3);
+    loadWorkspaceAction.mockResolvedValueOnce(load(ws([tab("a"), tab("new")], 4)));
+    await act(async () => void (answer = await result.current.refresh()));
+    expect(answer).toBe(true);
+    // No workspace read while there is none is an answer that agrees with the page: applied.
+    const empty = mount(load(null));
+    loadWorkspaceAction.mockResolvedValueOnce(load(null));
+    await act(async () => void (answer = await empty.result.current.refresh()));
+    expect(answer).toBe(true);
+  });
+
   test("a rejected action sets loadError and keeps the workspace; the next success clears it", async () => {
     const initial = ws([tab("a")]);
     const { result } = mount(load(initial));

@@ -32,7 +32,7 @@ export interface WorkspaceState {
    * Reads the workspace again. Single flight with one trailing run: while a load is in flight,
    * every further call shares one queued load that starts when it ends (so it reads after the
    * write that prompted the call), and resolves with that load's answer. Resolves true when the
-   * answer was applied, false when it failed. Never rejects.
+   * answer was applied, false when it failed or was discarded (a lower rev). Never rejects.
    */
   refresh(): Promise<boolean>;
 }
@@ -60,10 +60,19 @@ function initialCore({ workspace, memo }: WorkspaceLoad): Core {
   return { workspace, memo, activeTabId: focus, markedTabIds: [], updatedElementIds: [], shown: null };
 }
 
+/**
+ * Whether a load's answer is applied over the workspace the page holds: the one rule, used by the
+ * reducer and by refresh's answer. A load never moves the workspace backwards (a lower rev; a
+ * projection has rev 0, so an equal rev is allowed) and never empties it. No workspace read while
+ * there is none agrees with the page, so it counts as applied.
+ */
+export function loadApplies(current: HostWorkspace | null, next: HostWorkspace | null): boolean {
+  if (next === null) return current === null;
+  return current === null || next.rev >= current.rev;
+}
+
 function applyLoad(core: Core, { workspace: next, memo }: WorkspaceLoad): Core {
-  // A load never moves the workspace backwards, and never empties it. A projection has rev 0, so an
-  // equal rev is allowed.
-  if (!next || (core.workspace && next.rev < core.workspace.rev)) return { ...core, memo: next ? core.memo : memo };
+  if (!next || !loadApplies(core.workspace, next)) return { ...core, memo: next ? core.memo : memo };
   const diff = diffWorkspace(core.workspace, next);
   const tabIds = next.tabs.map((t) => t.id);
 
@@ -122,6 +131,9 @@ export function useWorkspace({
   const [busy, setBusy] = useState(false);
   const issued = useRef(0);
   const applied = useRef(0);
+  // The workspace the reducer holds, as the loads have left it: refresh's answer is decided by
+  // loadApplies against it, the same rule and the same sequence of loads the reducer sees.
+  const held = useRef<HostWorkspace | null>(initial.workspace);
   // Single flight with one trailing run: the load in flight, and the one load queued behind it
   // that every call made meanwhile shares.
   const running = useRef<Promise<boolean> | null>(null);
@@ -147,7 +159,10 @@ export function useWorkspace({
       }
       setLoadError(false);
       dispatch({ type: "loaded", load });
-      return true;
+      // True only when the reducer applies this answer; a discarded lower rev is false.
+      const ok = loadApplies(held.current, load.workspace);
+      if (ok && load.workspace !== null) held.current = load.workspace;
+      return ok;
     };
     /** Starts a load; when it ends, the queued load (if any) starts at once, in the same step. */
     const launch = (): Promise<boolean> => {

@@ -39,6 +39,11 @@ export function viewTitle(surface: HostSurface): string {
 
 export interface ViewFrameProps {
   surface: HostSurface;
+  /**
+   * The heading, when the caller holds one: a workspace element's own title, which a rename changes
+   * without touching the row (spec S7.1). Left out or empty, the row's title (`viewTitle`).
+   */
+  title?: string;
   onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   onFallback?: (surfaceId: string) => void;
@@ -64,6 +69,7 @@ const NOOP = () => {};
 
 export function ViewFrame({
   surface: shown,
+  title: givenTitle,
   onIntent,
   onPrepSettled,
   onFallback,
@@ -81,7 +87,7 @@ export function ViewFrame({
   const askSink = ask ?? null;
   // A frame is never expanded now, so a sandbox frame's in-frame Escape does nothing.
   const host = useMemo<ViewHost>(() => ({ requestsEl, expanded: false, onEscape: NOOP, ask: askSink }), [requestsEl, askSink]);
-  const title = viewTitle(shown);
+  const title = givenTitle || viewTitle(shown);
 
   return (
     <section className="rf-view" data-variant={shown.variant} aria-label={`View: ${title}`}>

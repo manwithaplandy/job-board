@@ -1,5 +1,5 @@
 // What changed between two workspaces, by ids (spec 10 S11). A stored element counts as changed
-// when its surface id differs; a native element when its section or its metric definitions differ
+// when its surface id or its title differs (a rename, spec S7.1); a native element when its section or its metric definitions differ
 // (plan Task 3.5); a tab when its label, its element order or any element changed.
 import { canonicalJson } from "@/lib/agent/canonicalJson";
 import type { HostWorkspace, HostWorkspaceElement, HostWorkspaceTab } from "@/lib/agent/workspace/host";
@@ -24,7 +24,7 @@ const METRIC_REFS = ["stageMetricRef", "trendMetricRef", "responseRateMetricRef"
  * compared by which slot it fills and the definitions by value (in slot order, `metricSpecs`).
  */
 function contentKey(e: HostWorkspaceElement): string {
-  if (e.kind === "stored") return `stored:${e.surface.id}`;
+  if (e.kind === "stored") return `stored:${JSON.stringify([e.surface.id, e.title])}`;
   const section: Record<string, unknown> = { ...e.section };
   for (const ref of METRIC_REFS) if (section[ref] !== undefined) section[ref] = true;
   return `native:${JSON.stringify(canonicalJson({ section, metricSpecs: e.metricSpecs }))}`;

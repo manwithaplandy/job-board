@@ -56,6 +56,7 @@ export function WorkspaceElementView({
       ) : (
         <ViewFrame
           surface={element.surface}
+          title={element.title}
           onIntent={onIntent}
           onPrepSettled={onPrepSettled}
           onFallback={onFallback}

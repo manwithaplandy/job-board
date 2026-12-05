@@ -46,6 +46,13 @@ describe("diffWorkspace", () => {
     expect(d).toEqual({ ...none, changedTabIds: ["a"], changedElementIds: ["a1"] });
   });
 
+  // Stage 3 review F5: a code view's title is the one field an edit can set on it.
+  test("a stored element whose title differs is changed, and so is its tab", () => {
+    const renamed: HostWorkspaceElement = { ...el("a1", "s1"), type: "CodeView", title: "New name" };
+    const d = diffWorkspace(ws([tab("a", [{ ...el("a1", "s1"), type: "CodeView" }, el("a2")])]), ws([tab("a", [renamed, el("a2")])]));
+    expect(d).toEqual({ ...none, changedTabIds: ["a"], changedElementIds: ["a1"] });
+  });
+
   test("a new element in an existing tab is a changed element and a changed tab", () => {
     const d = diffWorkspace(ws([tab("a", [el("a1")])]), ws([tab("a", [el("a1"), el("a2")])]));
     expect(d).toEqual({ ...none, changedTabIds: ["a"], changedElementIds: ["a2"] });

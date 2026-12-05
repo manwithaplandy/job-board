@@ -450,7 +450,7 @@ describe("the code view flag in the pane (Task 3.8)", () => {
   };
 
   /** What loadWorkspaceAction answers for a stored workspace holding one code view, for each flag value. */
-  function codeViewLoad(codeViewsEnabled: boolean, rev = 1): WorkspaceLoad {
+  function codeViewLoad(codeViewsEnabled: boolean, rev = 1, title = "Picks"): WorkspaceLoad {
     const parsed = parseStoredSurface(stored, { variant3Enabled: codeViewsEnabled });
     const view: HostSurface = {
       id: CV_SURFACE,
@@ -467,7 +467,7 @@ describe("the code view flag in the pane (Task 3.8)", () => {
       id: "cv",
       kind: "stored",
       type: "CodeView",
-      title: "Picks",
+      title,
       surface: view,
     };
     return {
@@ -519,6 +519,26 @@ describe("the code view flag in the pane (Task 3.8)", () => {
     // Teardown of the removed frame (port closed, handler cleared, nothing sent to the server after) is
     // covered by SandboxFrame.test.tsx "unmounting removes the frame and stops listening". A frame never
     // finishes its handshake in jsdom, so a count taken here would observe nothing.
+  });
+
+  // Stage 3 review F5 (spec S7.1): a code view's title is the one field an edit can set on it. The
+  // heading is the element's title; the row (and its frame, keyed by row id) is untouched.
+  test("a rename shows the new title as the heading, marks the element updated, keeps the same frame node and the tab label", async () => {
+    actions.loadWorkspaceAction.mockResolvedValue(codeViewLoad(true, 2, "Pay calculator"));
+    const handle: Handle = { refresh: async () => false };
+    const { container } = render(<Harness initial={codeViewLoad(true)} onState={handleOf(handle)} />);
+    const heading = () => container.querySelector(".rf-workspace__element h3.rf-view__title")?.textContent;
+    expect(heading()).toBe("Picks");
+    const frame = container.querySelector("iframe")!;
+    expect(frame).not.toBeNull();
+
+    await act(async () => void (await handle.refresh()));
+
+    expect(heading()).toBe("Pay calculator");
+    expect(container.querySelector("iframe")).toBe(frame);
+    expect(frame.isConnected).toBe(true);
+    expect(container.querySelector<HTMLElement>(".rf-workspace__element")!.dataset.updated).toBe("true");
+    expect(container.querySelector("header.rf-workspace__header h3.rf-workspace__title")?.textContent).toBe("Picks");
   });
 
   test("the round trip: switched off then on again, the same stored row shows its frame again, and nothing was rewritten", async () => {

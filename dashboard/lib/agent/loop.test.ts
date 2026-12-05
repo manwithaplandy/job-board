@@ -1793,12 +1793,25 @@ describe("withWorkspaceIndex", () => {
     expect(withWorkspaceIndex(messages, head(2))[2].parts).toHaveLength(2);
   });
 
-  test("no injection for an empty or absent workspace, or with no user message", () => {
+  test("no injection for an absent workspace, a projection with no tabs, or with no user message", () => {
     const messages = [user("u1", "first")];
     expect(withWorkspaceIndex(messages, null)).toBe(messages);
-    expect(withWorkspaceIndex(messages, head(3, 0))).toBe(messages);
+    expect(withWorkspaceIndex(messages, head(0, 0))).toBe(messages);
     const onlyAssistant = [editResult(1)];
     expect(withWorkspaceIndex(onlyAssistant, head(2))).toBe(onlyAssistant);
+  });
+
+  // Stage 3 review F8 (spec S7.4): a retry discards the failed reply that removed the last tab; the
+  // newest index left in the history is an older rev's, so the empty head's index is sent.
+  test("a stored head with no tabs and no result at its rev gets its index, which says empty", () => {
+    const messages = [user("u1", "first"), editResult(1), user("u2", "retry this")];
+    const empty = head(2, 0);
+    const out = withWorkspaceIndex(messages, empty);
+    expect(out[2].parts).toEqual([{ type: "text", text: "retry this" }, { type: "text", text: workspaceIndex(empty) }]);
+    expect(workspaceIndex(empty)).toContain("empty");
+    // Once a result at that rev is in the window, nothing is added.
+    const seen = [user("u1", "first"), editResult(2), user("u2", "next")];
+    expect(withWorkspaceIndex(seen, empty)).toBe(seen);
   });
 
   test("accepted (review ruling): a first half that injected and then edited leaves the second half with no index", () => {

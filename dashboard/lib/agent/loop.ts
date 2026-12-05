@@ -350,8 +350,9 @@ function resultRev(part: UIMessage["parts"][number]): number | null {
 
 /**
  * Plan Task 3.6 (spec 10 S7.3): `messages` with the workspace index appended, as a text part, to
- * the last user message, when the head has a tab and no edit_workspace or read_workspace result in
- * `messages` carries the head's rev. Otherwise `messages` itself. In memory only: nothing stored
+ * the last user message, when the head is a stored workspace (rev 1 or higher, tabs or none: a
+ * stored empty workspace's index says so, stage 3 review F8) or a projection with a tab, and no
+ * edit_workspace or read_workspace result in `messages` carries the head's rev. Otherwise `messages` itself. In memory only: nothing stored
  * changes (a stored user message holds only text and file parts).
  *
  * Why the last user message, not a block after the history: the cache breakpoint sits on the last
@@ -363,7 +364,7 @@ function resultRev(part: UIMessage["parts"][number]): number | null {
  * result at the head's rev and adds no index, so the continuation misses the cache from that message.
  */
 export function withWorkspaceIndex<M extends UIMessage>(messages: M[], head: WorkspacePayload | null): M[] {
-  if (head === null || head.tabs.length === 0) return messages;
+  if (head === null || (head.rev === 0 && head.tabs.length === 0)) return messages;
   if (messages.some((m) => m.role === "assistant" && m.parts.some((p) => resultRev(p) === head.rev))) return messages;
   let last = -1;
   messages.forEach((m, i) => {

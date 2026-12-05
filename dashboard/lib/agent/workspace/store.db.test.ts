@@ -46,6 +46,8 @@ import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { parseOrNull } from "@/lib/zodParse";
 import { commitWorkspaceEdit, loadWorkspaceBase, readWorkspaceHead, type CommitResult } from "@/lib/agent/workspace/store";
 import { startRun as startTurn } from "@/lib/agent/runs";
+import { STORED_PAYLOAD_MAX_BYTES, storedJsonBytes, workspaceTooLargeLine } from "@/lib/agent/workspace/storedSize";
+import type { JobFacts, ReviewFacts } from "@/lib/workspaces/types";
 
 const THREAD_A = "11111111-1111-4111-8111-111111111111";
 const THREAD_A2 = "11111111-1111-4111-8111-222222222222";
@@ -299,6 +301,56 @@ test("a replacement starting while an edit of another thread holds its lock does
   await startTurn(USER_A, { threadId: THREAD_A2, kind: "interactive", model: "test-model", variant: 1 });
   expect(Date.now() - started).toBeLessThan(1000);
   accepted(await edit);
+});
+
+// Stage 3 review F4 (spec S6.4, S7.4): a workspace the schema accepts can still be over the
+// database's payload cap. It is refused in code, with a line the model can act on, and nothing is stored.
+const BIG_JOB = "greenhouse:acme:1";
+function bigTurn(): GatheredData {
+  const job: JobFacts = {
+    jobId: BIG_JOB, title: "Engineer", company: "Acme", location: null, remote: true,
+    url: "https://example.com", firstSeenAt: "2026-11-01", ageDays: 3, closed: false,
+  };
+  const review: ReviewFacts = {
+    jobId: BIG_JOB, verdict: "approve", fitScore: 80, skillsScore: 70, experienceScore: 60, compScore: 50,
+    payMin: null, payMax: null, payCurrency: null, payPeriod: null, workArrangement: null, seniority: null,
+    redFlags: [], skillGaps: [], requirements: [{ text: "TypeScript", met: true }], reasoning: "Strong match", stale: false,
+  };
+  return { ...emptyGathered(), jobs: { [BIG_JOB]: job }, reviews: { [BIG_JOB]: review } };
+}
+/** Eight tabs of six application elements, each with 20 evidence notes of 300 characters. */
+function bigOps(tabs = 8): object[] {
+  const evidenceRows = Array.from({ length: 20 }, (_, k) => ({ requirementIndex: 0, evidence: `${k} ${"x".repeat(296)}`.slice(0, 300), gap: false }));
+  return Array.from({ length: tabs }, (_, t) => ({
+    op: "add_tab",
+    tabId: `t${t}`,
+    label: `Tab ${t}`,
+    elements: Array.from({ length: 6 }, (_, e) => ({ id: `p${t}-${e}`, type: "ApplicationWorkspace", jobId: BIG_JOB, evidenceRows })),
+  }));
+}
+
+test("size: a workspace over the payload cap is refused with one fixed line, and nothing is stored", async () => {
+  const run = await startRun();
+  const r = await commitWorkspaceEdit(ctxFor(run, bigTurn()), { ops: bigOps() }, EDIT);
+  if (r.ok || r.reason !== "invalid") throw new Error(`expected invalid, got ${JSON.stringify(r).slice(0, 200)}`);
+  expect(r.errors).toHaveLength(1);
+  expect(r.errors[0]).toMatch(/^The workspace would be \d+ kB; the limit is 256 kB\. Remove a tab or shorten notes\.$/);
+  expect(await rowsOf()).toHaveLength(0);
+  // Under the cap, the same kind of edit is stored.
+  accepted(await commitWorkspaceEdit(ctxFor(run, bigTurn()), { ops: bigOps(4) }, EDIT));
+});
+
+test("size: the measure is the one Postgres applies, octet_length of the jsonb's text", async () => {
+  const run = await startRun();
+  const stored = accepted(await commitWorkspaceEdit(ctxFor(run, bigTurn()), { ops: bigOps(2) }, EDIT));
+  const [row] = await db.sql`
+    SELECT octet_length(payload::text) AS payload, octet_length(fallback_payload::text) AS fallback, octet_length(gathered::text) AS gathered
+    FROM agent_surfaces WHERE id = ${stored.surfaceId}`;
+  expect(Number(row?.payload)).toBe(storedJsonBytes(stored.payload));
+  expect(Number(row?.gathered)).toBe(storedJsonBytes(bigTurn()));
+  const [{ fallback_payload: fallback }] = await db.sql`SELECT fallback_payload FROM agent_surfaces WHERE id = ${stored.surfaceId}`;
+  expect(Number(row?.fallback)).toBe(storedJsonBytes(fallback));
+  expect(workspaceTooLargeLine(STORED_PAYLOAD_MAX_BYTES + 1)).toContain("257 kB");
 });
 
 test("a new code view stores a variant 3 row and the workspace row, or neither when the document is invalid", async () => {

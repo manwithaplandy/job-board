@@ -23,6 +23,15 @@ import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { legacyBasePayload } from "@/lib/agent/workspace/legacy";
 import { WORKSPACE_LOCK_PREFIX } from "@/lib/agent/workspace/lockKey";
 import { applyOps } from "@/lib/agent/workspace/ops";
+import {
+  STORED_GATHERED_MAX_BYTES,
+  STORED_PAYLOAD_MAX_BYTES,
+  codeViewTooLargeLine,
+  fallbackTooLargeLine,
+  gatheredTooLargeLine,
+  storedJsonBytes,
+  workspaceTooLargeLine,
+} from "@/lib/agent/workspace/storedSize";
 import { receiptFor, type Receipt } from "@/lib/agent/workspace/receipt";
 import { hasPendingSurface, parseWorkspacePayload, type WorkspacePayload } from "@/lib/agent/workspace/schema";
 
@@ -136,6 +145,26 @@ function withSurfaceIds(doc: Doc, ids: ReadonlyMap<string, string>): Doc {
 }
 
 /**
+ * The refusal line for the first of an edit's writes that `agent_save_surface` would refuse as too
+ * large, or null. Checked here, not in the reducer: the store builds the fallbacks and holds the
+ * turn's gathered data, and measures what it will actually send (stage 3 review F4).
+ */
+function overStoredCaps(w: { workspace: unknown; codeViews: unknown[]; fallbacks: unknown[]; gathered: unknown }): string | null {
+  const workspace = storedJsonBytes(w.workspace);
+  if (workspace > STORED_PAYLOAD_MAX_BYTES) return workspaceTooLargeLine(workspace);
+  for (const view of w.codeViews) {
+    const bytes = storedJsonBytes(view);
+    if (bytes > STORED_PAYLOAD_MAX_BYTES) return codeViewTooLargeLine(bytes);
+  }
+  for (const fallback of w.fallbacks) {
+    const bytes = storedJsonBytes(fallback);
+    if (bytes > STORED_PAYLOAD_MAX_BYTES) return fallbackTooLargeLine(bytes);
+  }
+  const gathered = storedJsonBytes(w.gathered);
+  return gathered > STORED_GATHERED_MAX_BYTES ? gatheredTooLargeLine(gathered) : null;
+}
+
+/**
  * Applies one `edit_workspace` call and stores the result as the thread's next version, in one
  * locked transaction (S6.2). Stores nothing when the run is not the thread's live interactive run
  * or the ops are invalid; a database error rolls everything back and is thrown.
@@ -171,6 +200,17 @@ export async function commitWorkspaceEdit(
     if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors, index: baseIndex(base) };
     const outcome = env.repaired ? "repaired" : "valid";
     const fallbackPayload = fallbackSurface(ctx.gathered);
+    const viewFallbacks = result.codeViews.map((view) => fallbackSurface(ctx.gathered, codeViewFallbackText(view.payload)));
+    // 4b. The database's byte caps, checked on exactly what each write will send (spec S6.4).
+    const rev = (base?.rev ?? 0) + 1;
+    const tooLarge = overStoredCaps({
+      // A pending code view id is a uuid's length, so the size is the stored row's.
+      workspace: { ...result.next, rev },
+      codeViews: result.codeViews.map((v) => v.payload),
+      fallbacks: [fallbackPayload, ...viewFallbacks],
+      gathered: ctx.gathered,
+    });
+    if (tooLarge !== null) return { ok: false, reason: "invalid", errors: [tooLarge], index: baseIndex(base) };
     const common = {
       threadId,
       runId: ctx.runId,
@@ -184,16 +224,14 @@ export async function commitWorkspaceEdit(
     } as const;
     // 5. Each new code view as its own variant 3 row.
     const ids = new Map<string, string>();
-    for (const view of result.codeViews) {
+    for (const [k, view] of result.codeViews.entries()) {
       // Its own fallback keeps the view's heading, as present_visual stored it (fallbackText there).
-      const viewFallback = fallbackSurface(ctx.gathered, codeViewFallbackText(view.payload));
       ids.set(
         view.elementId,
-        await saveSurface(tx, { ...common, variant: 3, payload: view.payload, fallbackPayload: viewFallback, supersedes: null }),
+        await saveSurface(tx, { ...common, variant: 3, payload: view.payload, fallbackPayload: viewFallbacks[k], supersedes: null }),
       );
     }
     // 6. The workspace row, numbered after the base.
-    const rev = (base?.rev ?? 0) + 1;
     const payload = parseWorkspacePayload({ ...withSurfaceIds(result.next, ids), rev });
     if (payload === null) throw new Error("workspace: the edited workspace does not parse");
     if (hasPendingSurface(payload)) throw new Error("workspace: a code view has no stored row");

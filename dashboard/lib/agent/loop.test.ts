@@ -1661,7 +1661,7 @@ describe("markRetiredViewTools", () => {
     const [marked] = markRetiredViewTools([assistant([{ type: "step-start" }, stored, { type: "text", text: "Done." }])], new Set([...TOOLS, "read_workspace"]));
     expect(marked.parts[1]).toBe(stored);
     const model = await convertToModelMessages([{ id: "u", role: "user", parts: [{ type: "text", text: "go" }] }, marked]);
-    const flat = model.flatMap((m) => (typeof m.content === "string" ? [] : m.content));
+    const flat = model.flatMap((m) => (typeof m.content === "string" ? [] : m.content.map((c) => ({ role: m.role, ...c }))));
     expect(flat.find((c) => c.type === "tool-call")).toMatchObject({ toolCallId: "r1", toolName: "read_workspace", input: { elementIds: ["cv"] } });
     expect(flat.find((c) => c.type === "tool-result")).toMatchObject({ toolCallId: "r1", output: { type: "text", value: "[omitted]" } });
   });

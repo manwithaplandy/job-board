@@ -8,6 +8,11 @@
 -- Column names are as in schema.sql: agent_threads, agent_messages, agent_runs,
 -- agent_surfaces, agent_actions, shortlist_items, applications, application_events.
 --
+-- A workspace version (spec 10 S6.2) is stored as an agent_surfaces row with variant 1 and
+-- payload version 3. It is the conversation's whole workspace, not a view, so every surface
+-- count below leaves it out, as the app does when it tells a workspace row apart
+-- (lib/agent/workspace/host.ts, isWorkspaceRow).
+--
 -- The last two signals are proxies, and say so in their comments: the app records no
 -- "opened a workspace" event, and a re-asked question is matched on normalized text.
 BEGIN READ ONLY;
@@ -26,6 +31,7 @@ LEFT JOIN public.agent_runs r ON r.id = s.run_id
 CROSS JOIN params p
 WHERE s.created_at >= p.since
   AND (r.id IS NULL OR r.kind <> 'eval')
+  AND (s.variant <> 1 OR s.payload ->> 'version' IS DISTINCT FROM '3')
 GROUP BY s.variant
 ORDER BY s.variant;
 
@@ -39,6 +45,7 @@ originals AS (
   CROSS JOIN params p
   WHERE s.created_at >= p.since AND s.rerender_of IS NULL
     AND (r.id IS NULL OR r.kind <> 'eval')
+    AND (s.variant <> 1 OR s.payload ->> 'version' IS DISTINCT FROM '3')
 )
 SELECT o.variant AS shown_in,
        count(DISTINCT o.id) AS surfaces,
@@ -122,6 +129,7 @@ surfaces AS (
   JOIN public.agent_runs r ON r.id = s.run_id
   CROSS JOIN params p
   WHERE s.created_at >= p.since AND r.kind = 'interactive'
+    AND (s.variant <> 1 OR s.payload ->> 'version' IS DISTINCT FROM '3')
 ),
 workspace_changes AS (
   SELECT si.user_id, si.job_id, si.updated_at AS at

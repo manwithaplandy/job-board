@@ -1,7 +1,7 @@
 // What a stored view names, and a fingerprint of a review. Pure: no database import, so a
 // reducer or client code can import it (liveData.ts re-exports it beside the loader).
 import type { GatheredData } from "@/lib/agent/gathered";
-import { canonicalJson } from "@/lib/agent/cache";
+import { canonicalJson } from "@/lib/agent/canonicalJson";
 import { sha256Base64 } from "@/lib/agent/surfaces/v3/sha256";
 import type { StoredBindings } from "@/lib/agent/gatheredSchema";
 import type { MetricSpec, ReviewFacts } from "@/lib/workspaces/types";

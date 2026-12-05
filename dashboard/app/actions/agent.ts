@@ -57,9 +57,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // (lib/agent/threads.ts puts both in every WHERE, under RLS).
 
 /**
- * Starts a new conversation in the user's default variant (agent_settings.default_variant,
- * plan Task 2.8). A failed settings read starts it in variant 1. A variant 3 default is
- * kept as recorded: while variant 3 is switched off the thread presents as variant 1.
+ * Starts a new conversation, always recorded as variant 1 (spec 09). The user's default
+ * variant (agent_settings.default_variant), which the actions below still record, is not
+ * read here any more.
  */
 export async function newThread(): Promise<{ id: string }> {
   const userId = await requireUserId();
@@ -86,9 +86,12 @@ async function variantAllowed(userId: string, variant: unknown): Promise<Variant
 }
 
 /**
- * Sets the variant of one of the caller's threads. It applies from the next turn on (the
- * loop reads the thread's variant when a turn starts); surfaces already shown keep the
- * variant recorded on their rows.
+ * Sets the variant recorded on one of the caller's threads, read when its next turn starts.
+ * It no longer changes what the agent builds: every turn edits the workspace (spec 10), and
+ * present and present_visual are retired, and the output token cap follows the code view
+ * switch, not the thread. All it still affects is the variant recorded on the turn's run
+ * (agent_runs.variant) and its trace, a variant 3 thread counting as variant 1 while code
+ * views are off (presentVariant). Rows already stored keep the variant recorded on them.
  */
 export async function setThreadVariantAction(threadId: string, variant: number): Promise<VariantChange> {
   const userId = await requireUserId();

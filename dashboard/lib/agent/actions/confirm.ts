@@ -229,8 +229,11 @@ const tokenPayloadSchema = z
     intent: z.unknown(),
     threadId: z.string().regex(UUID_RE),
     surfaceId: z.string().regex(UUID_RE),
-    /** Present only for a press that began in a code view's frame (Task 3.8). */
-    src: z.literal("frame").optional(),
+    /**
+     * Where the press began (Task 3.8). Every token issued now carries it; one issued before it did
+     * has none, and could have come from a frame (stage 3 review F7).
+     */
+    src: z.enum(["host", "frame"]).optional(),
     iat: z.number().int().positive(),
     exp: z.number().int().positive(),
   })
@@ -241,18 +244,20 @@ export interface ConfirmedIntent {
   threadId: string;
   surfaceId: string;
   /**
-   * "frame" when the press that earned the token began in a code view's frame, so redeeming it can be
-   * refused once code views are switched off (spec 12, G8). Absent for a press on host UI.
+   * Where the press that earned the token began: "frame" for a code view's frame, so redeeming it can
+   * be refused once code views are switched off (spec 12, G8), "host" for host UI. Always signed in.
    */
-  source?: "frame";
+  source: "host" | "frame";
 }
 
 /**
  * A verified token: the intent plus its issue time (epoch ms). confirmIntent refuses a
  * token whose job already has a prep created after `issuedAt`, so a token starts at most
- * one prep (a double press or a retried request cannot spend twice).
+ * one prep (a double press or a retried request cannot spend twice). `source` is "unknown" for a
+ * token signed before tokens carried one: it may have been a frame's.
  */
-export interface VerifiedConfirm extends ConfirmedIntent {
+export interface VerifiedConfirm extends Omit<ConfirmedIntent, "source"> {
+  source: ConfirmedIntent["source"] | "unknown";
   issuedAt: number;
 }
 
@@ -274,7 +279,7 @@ export function signConfirmToken(
       intent: c.intent,
       threadId: c.threadId,
       surfaceId: c.surfaceId,
-      ...(c.source === "frame" ? { src: "frame" } : {}),
+      src: c.source,
       iat: now,
       exp: now + CONFIRM_TTL_MS,
     }),
@@ -307,7 +312,7 @@ export function verifyConfirmToken(userId: string, token: unknown, now: number =
     intent: intent.data,
     threadId: payload.threadId,
     surfaceId: payload.surfaceId,
-    ...(payload.src === "frame" ? { source: "frame" as const } : {}),
+    source: payload.src ?? "unknown",
     issuedAt: payload.iat,
   };
 }

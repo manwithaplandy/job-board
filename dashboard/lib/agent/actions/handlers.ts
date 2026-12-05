@@ -193,7 +193,7 @@ export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
       intent: i,
       threadId: ctx.threadId,
       surfaceId: ctx.surfaceId,
-      ...(ctx.source === "frame" ? { source: "frame" as const } : {}),
+      source: ctx.source === "frame" ? "frame" : "host",
     });
     if (!token) return { kind: "done", toast: CONFIRMATIONS_UNAVAILABLE };
     return { kind: "confirm", confirm, token };
@@ -339,8 +339,9 @@ export async function confirmIntent(userId: string, email: string | null, token:
     logDropped("bad_confirm_token", null);
     return { kind: "dropped" };
   }
-  // A token earned by a frame's press is refused once code views are off, as the press would be.
-  if (confirmed.source === "frame" && !(await codeViewsOn())) {
+  // A token earned by a frame's press is refused once code views are off, as the press would be; so
+  // is one with no recorded source, signed before tokens carried one (stage 3 review F7).
+  if (confirmed.source !== "host" && !(await codeViewsOn())) {
     logDropped("code_views_off", confirmed.surfaceId);
     return { kind: "dropped" };
   }

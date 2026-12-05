@@ -1,5 +1,6 @@
 // The host-side intent handlers (plan Task 1.14). The database, the surface store and
 // the workspace writers are fakes; the schema, dispatch and confirm code are real.
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
@@ -472,6 +473,26 @@ describe("a frame chip press (source frame, Task 2.6)", () => {
     // Back on, the frame's token redeems.
     m.codeViews = true;
     expect(await confirmIntent(USER, null, fromFrame.token)).toMatchObject({ kind: "done", toast: "Preparing your application. It takes a minute or two." });
+  });
+
+  // Stage 3 review F7: a token issued before tokens carried their source (a frame's, possibly) is
+  // refused while code views are off and redeemed while they are on.
+  test("a token with no source is refused with code views off and redeemed with them on", async () => {
+    m.getViewerPlan.mockResolvedValue("pro");
+    m.monthlyGenerationSpend.mockResolvedValue(0);
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    const t0 = Date.now();
+    const body = Buffer.from(
+      JSON.stringify({ v: 1, intent: { name: "application.prepare", jobId: JOB }, threadId: THREAD, surfaceId: V3, iat: t0, exp: t0 + 60_000 }),
+      "utf8",
+    ).toString("base64url");
+    const legacy = `${body}.${createHmac("sha256", TEST_KEY).update(`agent-confirm:v1:${USER}:${body}`, "utf8").digest("base64url")}`;
+    m.codeViews = false;
+    expect(await confirmIntent(USER, null, legacy)).toEqual({ kind: "dropped" });
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("agent: intent dropped", { reason: "code_views_off", surfaceId: V3 });
+    m.codeViews = true;
+    expect(await confirmIntent(USER, null, legacy)).toMatchObject({ kind: "done", toast: "Preparing your application. It takes a minute or two." });
   });
 
   test("an unknown source is dropped", async () => {

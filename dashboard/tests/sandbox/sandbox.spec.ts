@@ -400,7 +400,7 @@ async function frameStates(page: Page): Promise<FrameState[]> {
  * the canary read with "Target page, context or browser has been closed". So: count first,
  * and never wait.
  */
-async function harnessLog(page: Page, kind: "intents" | "fallbacks" | "reports" | "loads" | "asks"): Promise<unknown[]> {
+async function harnessLog(page: Page, kind: "intents" | "fallbacks" | "reports" | "loads" | "asks" | "reloads"): Promise<unknown[]> {
   const output = page.locator(`output[data-sandbox-log="${kind}"]`);
   if ((await output.count()) === 0) return [];
   const text = await output.textContent({ timeout: 1_000 }).catch(() => null);
@@ -616,26 +616,61 @@ function expectHostTeardown(run: CaseRun, caseName: SandboxCaseName) {
 }
 
 // ---------------------------------------------------------------------------
+// The page never leaves the harness. A top-level navigation away from it (for example, a
+// server action answering the signed-out harness with a redirect to /login) detaches every
+// frame, and a case would then fail, or pass, for reasons that have nothing to do with it.
+// Every test watches the main frame from its start and fails if it ever left the harness route.
+// ---------------------------------------------------------------------------
+
+const HARNESS_PATHS: readonly string[] = Object.values(SANDBOX_LANES);
+/** The main frame's navigations away from the harness route in the running test. */
+let leftHarness: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  leftHarness = [];
+  let reached = false;
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) return;
+    const url = frame.url();
+    let onHarness = false;
+    try {
+      onHarness = HARNESS_PATHS.includes(new URL(url).pathname);
+    } catch {
+      onHarness = false;
+    }
+    if (onHarness) reached = true;
+    // The blank page a test starts on is not a navigation away; anything else off the route is.
+    else if (reached || url !== "about:blank") leftHarness.push(url);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The per-case result file
 // ---------------------------------------------------------------------------
 
 test.afterEach(async ({ browserName }, testInfo) => {
-  if (!current) return;
-  const out = {
-    ...current,
-    browser: current.browser || browserName,
-    title: testInfo.title,
-    status: testInfo.status,
-    expectedStatus: testInfo.expectedStatus,
-    durationMs: testInfo.duration,
-    errors: testInfo.errors.map((e) => (e.message ?? String(e.value ?? "")).slice(0, 2_000)),
-    annotations: testInfo.annotations,
-  };
-  const body = JSON.stringify(out, null, 2);
-  mkdirSync(SANDBOX_RESULTS_DIR, { recursive: true });
-  writeFileSync(path.join(SANDBOX_RESULTS_DIR, resultFileName(out.browser, `${out.lane} ${testInfo.title}`)), body);
-  await testInfo.attach("sandbox-result", { body, contentType: "application/json" });
-  current = null;
+  const left = leftHarness;
+  leftHarness = [];
+  const leftError = left.length > 0 ? `the page navigated away from the harness route to ${left.join(", ")}` : null;
+  if (current) {
+    if (leftError) current.notes.push(leftError);
+    const out = {
+      ...current,
+      browser: current.browser || browserName,
+      title: testInfo.title,
+      status: leftError ? "failed" : testInfo.status,
+      expectedStatus: testInfo.expectedStatus,
+      durationMs: testInfo.duration,
+      errors: [...testInfo.errors.map((e) => (e.message ?? String(e.value ?? "")).slice(0, 2_000)), ...(leftError ? [leftError] : [])],
+      annotations: testInfo.annotations,
+    };
+    const body = JSON.stringify(out, null, 2);
+    mkdirSync(SANDBOX_RESULTS_DIR, { recursive: true });
+    writeFileSync(path.join(SANDBOX_RESULTS_DIR, resultFileName(out.browser, `${out.lane} ${testInfo.title}`)), body);
+    await testInfo.attach("sandbox-result", { body, contentType: "application/json" });
+    current = null;
+  }
+  expect(left, `[${browserName}] ${testInfo.title}: ${leftError}`).toEqual([]);
 });
 
 // ---------------------------------------------------------------------------
@@ -1222,8 +1257,10 @@ test.describe(`frame-src-none lane (${SANDBOX_LANES["frame-src-none"]})`, () => 
 // first, so a reload would also show as a count back at 0.
 // ---------------------------------------------------------------------------
 
-type NoReloadCase = "tab-switch-no-reload" | "hide-no-reload" | "resize-no-reload";
+type NoReloadCase = "tab-switch-no-reload" | "hide-no-reload" | "resize-no-reload" | "focus-no-reload";
 
+/** useWorkspace's FOCUS_RELOAD_MS (5 s; not imported, the hook pulls in the server actions), and a margin. */
+const FOCUS_RELOAD_WAIT_MS = 5_000 + 500;
 /** WorkspacePane's HIDE_WORKSPACE and SHOW_WORKSPACE (not imported: the pane pulls in the server actions). */
 const HIDE_WORKSPACE = "Hide";
 const SHOW_WORKSPACE = "Show workspace";
@@ -1306,6 +1343,33 @@ test.describe("workspace pane (plan Task 1.9)", () => {
         await expect(frame.locator("#count"), `${run.at}: the counter at ${width}px`).toHaveText("2");
       }
       await expectNoReload(run, lane, "resize-no-reload");
+    });
+
+    // The window regaining focus reloads the workspace (spec 10 S11, useWorkspace's FOCUS_RELOAD_MS
+    // throttle). On the harness the reload reads through the page's stub, which answers with the
+    // case's workspace at the same rev and logs the read. A click inside the frame takes the focus
+    // into it; a click on the host page brings it back to the window, which fires focus there.
+    test(`[${lane}] focus-no-reload: the window regains focus twice, past the focus throttle, and the workspace reloads: one load, the count is still 2, the page is still the harness`, async ({
+      page,
+      request,
+      browserName,
+    }) => {
+      const run = await startCase(page, request, browserName, "focus-no-reload", lane);
+      const frame = await startCounter(run, lane, "focus-no-reload");
+      const heading = page.locator("main[data-sandbox-harness] h1");
+      const reloads = async () => (await harnessLog(page, "reloads")).length;
+      for (let round = 1; round <= 2; round++) {
+        // Past the throttle, whatever focus the page load or the last round fired.
+        await page.waitForTimeout(FOCUS_RELOAD_WAIT_MS);
+        const before = await reloads();
+        await frame.locator("#count").click();
+        await heading.click();
+        await expect.poll(reloads, { message: `${run.at}: the window's focus reloaded the workspace (round ${round})`, timeout: 5_000 }).toBeGreaterThan(before);
+        await expect(frame.locator("#count"), `${run.at}: the counter after the reload (round ${round})`).toHaveText("2");
+      }
+      expect(page.url(), `${run.at}: the page is still the harness`).toBe(new URL(`${SANDBOX_LANES[lane]}?case=focus-no-reload`, page.url()).href);
+      await expectNoReload(run, lane, "focus-no-reload");
+      expect(run.record.pageUrlAfter, `${run.at}: the page is still the harness after the case`).toBe(page.url());
     });
   }
 });

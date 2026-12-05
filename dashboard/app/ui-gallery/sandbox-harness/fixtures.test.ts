@@ -76,7 +76,7 @@ describe("sandbox harness fixtures", () => {
   });
 
   test("the no-reload cases are static: no action, no request, a counter to click (plan Task 1.9)", () => {
-    for (const name of ["tab-switch-no-reload", "hide-no-reload", "resize-no-reload"] as const) {
+    for (const name of ["tab-switch-no-reload", "hide-no-reload", "resize-no-reload", "focus-no-reload"] as const) {
       const html = sandboxCase(name).frames[0].html;
       expect(html, name).not.toMatch(/host\.action\(/);
       expect(html, name).not.toMatch(/\bfetch\b|new Image|location/);

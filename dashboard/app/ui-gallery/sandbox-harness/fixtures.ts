@@ -111,6 +111,8 @@ export const SANDBOX_CASE_NAMES = [
   "tab-switch-no-reload",
   "hide-no-reload",
   "resize-no-reload",
+  // The window regaining focus reloads the workspace (spec 10 S11); the frame must not reload with it.
+  "focus-no-reload",
   // PR 5 (spec 08 S9.4, S9.5): every new kit control, a chart with onSelect and a table.
   "kit-controls",
   // Polish fix 1 (spec 08 S9.5, S11): a kit bar chart of the six stages while the page is
@@ -911,6 +913,11 @@ host.onInit(function () {
   "resize-no-reload": {
     title: "a counter the user clicks keeps its count while the page is resized from 1280 to 800 and back: the document never reloads",
     frames: [{ tag: "resize-no-reload", html: counterDoc("resize-no-reload") }],
+  },
+
+  "focus-no-reload": {
+    title: "a counter the user clicks keeps its count while the window regains focus and the workspace reloads: the document never reloads",
+    frames: [{ tag: "focus-no-reload", html: counterDoc("focus-no-reload") }],
   },
 
   "kit-controls": {

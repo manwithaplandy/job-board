@@ -26,7 +26,7 @@ import { parseOrNull } from "@/lib/zodParse";
 import { catalogNow } from "@/lib/catalogClock";
 import { describeIntent } from "@/lib/agent/actions/describe";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
-import { getMemo } from "@/lib/workspaces/memo";
+import { getMemo, type MemoRead } from "@/lib/workspaces/memo";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import { getSurface, listLegacyChainRows, type StoredSurface, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
@@ -224,6 +224,14 @@ export async function loadPackageRows(
   return { packages, questions };
 }
 
+/** A memo read as the rows a MemoDiff or MemoProposal binds to; null with no memo. */
+export function memoRows(m: MemoRead | null): BlockRows["memo"] | null {
+  if (!m) return null;
+  const proposals: Record<string, MemoProposal> = {};
+  for (const p of m.pending) proposals[p.id] = p;
+  return { current: m.doc, version: m.version, proposals };
+}
+
 /** The rows a parsed payload's blocks or reactive sections bind to. A failed read leaves that field out (the block shows its fixed line). */
 export async function loadBlockRows(userId: string, payload: SurfacePayloadV1, reactive?: ReactiveSurfacePayload): Promise<BlockRows> {
   const keys = payloadKeys(payload, reactive);
@@ -244,10 +252,8 @@ export async function loadBlockRows(userId: string, payload: SurfacePayloadV1, r
     reads.push(
       getMemo(userId).then(
         (m) => {
-          if (!m) return;
-          const proposals: Record<string, MemoProposal> = {};
-          for (const p of m.pending) proposals[p.id] = p;
-          rows.memo = { current: m.doc, version: m.version, proposals };
+          const memo = memoRows(m);
+          if (memo) rows.memo = memo;
         },
         (e) => console.error("surface host: memo read failed", e),
       ),

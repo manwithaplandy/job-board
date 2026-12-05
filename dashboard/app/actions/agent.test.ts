@@ -44,7 +44,13 @@ vi.mock("@/lib/agent/actions/audit", async (orig) => ({
 const intents = vi.hoisted(() => ({ executeIntent: vi.fn(), confirmIntent: vi.fn() }));
 vi.mock("@/lib/agent/actions/handlers", () => intents);
 const host = vi.hoisted(() => ({ loadHostSurface: vi.fn(), describePendingApproval: vi.fn() }));
-vi.mock("@/lib/agent/surfaces/host", () => ({ loadHostSurface: host.loadHostSurface }));
+vi.mock("@/lib/agent/surfaces/host", async (orig) => ({
+  ...(await orig<typeof import("@/lib/agent/surfaces/host")>()),
+  loadHostSurface: host.loadHostSurface,
+}));
+const ws = vi.hoisted(() => ({ loadThreadWorkspace: vi.fn(), getMemo: vi.fn() }));
+vi.mock("@/lib/agent/workspace/host", () => ({ loadThreadWorkspace: ws.loadThreadWorkspace }));
+vi.mock("@/lib/workspaces/memo", () => ({ getMemo: ws.getMemo }));
 vi.mock("@/lib/agent/actions/approvalCard", () => ({ describePendingApproval: host.describePendingApproval }));
 const store = vi.hoisted(() => ({ getSurface: vi.fn(), markSurfaceFailed: vi.fn(), describeIntent: vi.fn() }));
 // ownsVariant3Surface (PR 6, moved to store.ts from this module) is the store's own rule,
@@ -70,6 +76,7 @@ import {
   describeFrameIntentAction,
   executeIntentAction,
   loadSurfaceAction,
+  loadWorkspaceAction,
   newThread,
   reloadSurfaceRowsAction,
   renameThreadAction,
@@ -325,4 +332,61 @@ test("describeFrameIntentAction refuses an erased account before reading anythin
   await expect(describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).rejects.toThrow();
   expect(m.assertNotDeleted).toHaveBeenCalledWith(USER);
   expect(store.describeIntent).not.toHaveBeenCalled();
+});
+
+// The workspace pane's one reload action (plan Task 1.3).
+describe("loadWorkspaceAction", () => {
+  const OWN = { id: THREAD, title: "t", variant: 1, summary: null, createdAt: "x", updatedAt: "x" };
+  const MEMO = { version: 3, doc: { sections: [] }, pending: [{ id: "p1" }] };
+
+  test("a thread that is not the caller's loads nothing, not even the memo", async () => {
+    variants.getThread.mockResolvedValue(null);
+    expect(await loadWorkspaceAction(THREAD)).toBeNull();
+    expect(variants.getThread).toHaveBeenCalledWith(USER, THREAD);
+    expect(ws.loadThreadWorkspace).not.toHaveBeenCalled();
+    expect(ws.getMemo).not.toHaveBeenCalled();
+  });
+
+  test("a thread id that is not a string is refused", async () => {
+    expect(await loadWorkspaceAction(42 as unknown as string)).toBeNull();
+    expect(variants.getThread).not.toHaveBeenCalled();
+  });
+
+  test("a thread with no views gives no workspace and the memo rows", async () => {
+    variants.getThread.mockResolvedValue(OWN);
+    ws.loadThreadWorkspace.mockResolvedValue(null);
+    ws.getMemo.mockResolvedValue(MEMO);
+    expect(await loadWorkspaceAction(THREAD)).toEqual({
+      workspace: null,
+      memo: { current: MEMO.doc, version: 3, proposals: { p1: { id: "p1" } } },
+    });
+  });
+
+  test("no memo yet gives null", async () => {
+    variants.getThread.mockResolvedValue(OWN);
+    ws.loadThreadWorkspace.mockResolvedValue(null);
+    ws.getMemo.mockResolvedValue(null);
+    expect(await loadWorkspaceAction(THREAD)).toEqual({ workspace: null, memo: null });
+  });
+
+  test("a failed memo read leaves the memo out and keeps the workspace", async () => {
+    variants.getThread.mockResolvedValue(OWN);
+    const workspace = { tabs: [] };
+    ws.loadThreadWorkspace.mockResolvedValue(workspace);
+    ws.getMemo.mockRejectedValue(new Error("boom"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await loadWorkspaceAction(THREAD)).toEqual({ workspace, memo: null });
+    err.mockRestore();
+  });
+
+  test("variant3Enabled from the app settings is passed as the host option, for the session user", async () => {
+    variants.getThread.mockResolvedValue(OWN);
+    ws.loadThreadWorkspace.mockResolvedValue(null);
+    ws.getMemo.mockResolvedValue(null);
+    await loadWorkspaceAction(THREAD);
+    expect(ws.loadThreadWorkspace).toHaveBeenLastCalledWith(USER, THREAD, { variant3Enabled: true });
+    gates.variant3 = false;
+    await loadWorkspaceAction(THREAD);
+    expect(ws.loadThreadWorkspace).toHaveBeenLastCalledWith(USER, THREAD, { variant3Enabled: false });
+  });
 });

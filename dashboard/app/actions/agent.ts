@@ -17,7 +17,9 @@ import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfa
 import { isFrameFailure } from "@/lib/agent/surfaces/v3/bridge";
 import { parseOrNull } from "@/lib/zodParse";
 import { describePendingApproval, type PendingApproval } from "@/lib/agent/actions/approvalCard";
-import { loadHostSurface, type HostSurface } from "@/lib/agent/surfaces/host";
+import { loadHostSurface, memoRows, type HostSurface } from "@/lib/agent/surfaces/host";
+import { loadThreadWorkspace, type HostWorkspace } from "@/lib/agent/workspace/host";
+import { getMemo } from "@/lib/workspaces/memo";
 import type { BlockRows } from "@/components/agent/blocks/types";
 
 // The pages that show agent writes, refreshed after a successful undo. undoAction does
@@ -226,6 +228,31 @@ export async function loadSurfaceAction(threadId: string, surfaceId: string): Pr
   // A variant 3 surface mounts its frame only while the operator switch is on (R15).
   const { agentVariant3Enabled } = await loadAppSettings();
   return loadHostSurface(userId, threadId, surfaceId, { variant3Enabled: agentVariant3Enabled });
+}
+
+/** What the workspace pane shows for a thread: its views and the memo rows its elements bind to. */
+export interface WorkspaceLoad {
+  workspace: HostWorkspace | null;
+  memo: BlockRows["memo"] | null;
+}
+
+/**
+ * The workspace pane's (re)load (spec 10). Null when the thread is not the caller's
+ * (checked with getThread, as the other thread actions do; requireUserId stops a caller
+ * who is not signed in). A failed memo read leaves the memo out, as loadBlockRows does.
+ */
+export async function loadWorkspaceAction(threadId: string): Promise<WorkspaceLoad | null> {
+  const userId = await requireUserId();
+  if (typeof threadId !== "string" || !(await getThread(userId, threadId))) return null;
+  const { agentVariant3Enabled } = await loadAppSettings();
+  const [workspace, memo] = await Promise.all([
+    loadThreadWorkspace(userId, threadId, { variant3Enabled: agentVariant3Enabled }),
+    getMemo(userId).then(memoRows, (e) => {
+      console.error("workspace load: memo read failed", e);
+      return null;
+    }),
+  ]);
+  return { workspace, memo };
 }
 
 /** A shown surface's database rows again (after a prep settles), keyed by the stored payload's ids. */

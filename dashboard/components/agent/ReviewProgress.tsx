@@ -20,10 +20,17 @@ type Phase = { kind: "idle" } | { kind: "running"; reviewed: number | null } | {
  * (the page bumps it when a request_review result arrives), and polls while a review is
  * pending or running. When a review it watched finishes, it fills the shortlist's
  * suggestions through refreshSuggestedAction (the page render itself writes nothing).
+ * When a review it watched settles (finished, failed or gone), it calls `onSettled`, so the
+ * page reloads what the review changed (final review I1: the workspace's scores).
  */
-export function ReviewProgress({ watch = 0 }: { watch?: number }) {
+export function ReviewProgress({ watch = 0, onSettled }: { watch?: number; onSettled?: () => void }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const sawRunning = useRef(false);
+  // Read through a ref, so a new callback does not restart the poll.
+  const settled = useRef(onSettled);
+  useEffect(() => {
+    settled.current = onSettled;
+  });
 
   useEffect(() => {
     let stopped = false;
@@ -53,6 +60,7 @@ export function ReviewProgress({ watch = 0 }: { watch?: number }) {
         void refreshSuggestedAction().catch(() => {});
       } else if (body.status === "failed") setPhase({ kind: "failed" });
       else setPhase({ kind: "idle" });
+      settled.current?.();
     };
     void poll();
     return () => {

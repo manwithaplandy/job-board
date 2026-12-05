@@ -18,8 +18,15 @@ const actions = vi.hoisted(() => ({
 vi.mock("@/app/actions/agent", () => actions);
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-// The review indicator polls its own route; these tests count only /api/agent requests.
-vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));
+// The review indicator polls its own route; these tests count only /api/agent requests. The props the
+// page last gave it are kept, so a test can settle a watched review (final review I1).
+const review = vi.hoisted(() => ({ props: null as { watch?: number; onSettled?: () => void } | null }));
+vi.mock("./ReviewProgress", () => ({
+  ReviewProgress: (props: { watch?: number; onSettled?: () => void }) => {
+    review.props = props;
+    return null;
+  },
+}));
 // Polish M9: summarizeSteps is wrapped so a test can count how often the page runs it.
 vi.mock("@/lib/agent/steps", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/agent/steps")>();
@@ -1198,6 +1205,20 @@ describe("receipts and the workspace pane", () => {
     expect(container.querySelector(".rf-agent-empty")).not.toBeNull();
     expect(aside(container)?.textContent).toContain("Earlier view body");
   });
+});
+
+// Final review I1: a watched review that settles reloads the workspace, so its scores are current
+// beside "Review finished" (ReviewProgress.test.tsx covers when it settles).
+test("a settled review reloads the workspace through the hook's refresh", async () => {
+  review.props = null;
+  const requested = { type: "tool-request_review", toolCallId: "rr-1", state: "output-available", input: {}, output: { status: "queued" } } as Part;
+  render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Review my board"), reply("a1", [requested, text("Started.")])]} notice={null} />);
+  expect(actions.loadWorkspaceAction).not.toHaveBeenCalled();
+  expect(review.props?.watch).toBe(1);
+  expect(review.props?.onSettled).toBeTypeOf("function");
+  await act(async () => review.props?.onSettled?.());
+  expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1);
+  expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD);
 });
 
 // Final review C1: a background reload (a window focus, a turn's end) must never open the pane on a

@@ -1257,7 +1257,8 @@ export function AgentChat({
               ) : (
                 interrupted && !blocking && <TurnError title={INTERRUPTED_TITLE} text={INTERRUPTED_TEXT} onRetry={retry} />
               )}
-              <ReviewProgress watch={reviewWatch} />
+              {/* A review that settles changes scores the workspace shows: it reloads (final review I1). */}
+              <ReviewProgress watch={reviewWatch} onSettled={refreshWorkspace} />
               {blocking && <AgentNotice kind={blocking} />}
             </div>
           )}

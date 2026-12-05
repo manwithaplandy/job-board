@@ -150,15 +150,19 @@ for (const viewport of VIEWPORTS) {
         await expectOnScreen(page, "chat", viewport);
         const track = await page.locator(".rf-agent-panes").boundingBox();
         expect(track, "the track is laid out").not.toBeNull();
+        // A finger drag as real touch events. Input.synthesizeScrollGesture with a touch source moves
+        // nothing in the pinned Linux Chromium (found on PR 85's first CI run; it works on macOS), while
+        // these events scroll the track in both.
         const cdp = await page.context().newCDPSession(page);
-        await cdp.send("Input.synthesizeScrollGesture", {
-          x: Math.round(track!.x + track!.width * 0.8),
-          y: Math.round(track!.y + track!.height / 2),
-          xDistance: -Math.round(track!.width * 0.7),
-          yDistance: 0,
-          gestureSourceType: "touch",
-          speed: 1200,
-        });
+        const from = { x: Math.round(track!.x + track!.width * 0.8), y: Math.round(track!.y + track!.height / 2) };
+        const distance = Math.round(track!.width * 0.7);
+        const STEPS = 13;
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+        for (let i = 1; i <= STEPS; i++) {
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x - (distance * i) / STEPS, y: from.y }] });
+          await page.waitForTimeout(16);
+        }
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
         await expect(paneRadio(page, "Workspace")).toHaveAttribute("aria-checked", "true");
         await expectOnScreen(page, "workspace", viewport);
       });

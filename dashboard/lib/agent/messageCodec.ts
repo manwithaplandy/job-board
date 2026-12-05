@@ -20,6 +20,7 @@ import { parseOrNull } from "@/lib/zodParse";
 import { V3_LIMITS } from "@/lib/agent/surfaces/v3/document";
 import { VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
 import { safeText } from "@/lib/agent/workspace/text";
+import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
 
 export type AgentUIMessage = UIMessage;
 
@@ -198,22 +199,21 @@ export const OMITTED_DOCUMENT = "[omitted]";
 const DOCUMENT_KEYS: ReadonlySet<string> = new Set(["html", "find", "replace"]);
 
 /**
- * `value` with every string `html`, `find` and `replace` property, at any depth, replaced by the
- * omitted marker; the same object when there is none. Nothing waits for the element's `type` or the
- * op's name: JSON properties arrive in any order, and a call cut off mid-stream may hold a document
- * with neither (stage 3 review F1), or an edit's `find` before its op's `op`.
+ * `value` with the whole value of every `html`, `find` and `replace` property, at any depth and of
+ * any type (a string, a list, an object, a number), replaced by the omitted marker; the same object
+ * when there is none. Any type, because an invalid call (`find: [document]`) is refused by the reducer
+ * but still stored (stage 4 review F1). Nothing waits for the element's `type` or the op's name: JSON
+ * properties arrive in any order, and a call cut off mid-stream may hold a document with neither
+ * (stage 3 review F1), or an edit's `find` before its op's `op`.
  */
-function withoutDocuments(value: unknown, keys: ReadonlySet<string> = DOCUMENT_KEYS): unknown {
+function withoutDocuments(value: unknown): unknown {
   if (Array.isArray(value)) {
-    const items = value.map((v) => withoutDocuments(v, keys));
+    const items = value.map(withoutDocuments);
     return items.some((v, i) => v !== value[i]) ? items : value;
   }
   if (!isRecord(value)) return value;
   const entries = Object.entries(value);
-  const next = entries.map(([key, v]): [string, unknown] => [
-    key,
-    keys.has(key) && typeof v === "string" ? OMITTED_DOCUMENT : withoutDocuments(v, keys),
-  ]);
+  const next = entries.map(([key, v]): [string, unknown] => [key, DOCUMENT_KEYS.has(key) ? OMITTED_DOCUMENT : withoutDocuments(v)]);
   // fromEntries defines own properties, so a model-written "__proto__" key stays a plain key.
   return next.some(([, v], i) => v !== entries[i][1]) ? Object.fromEntries(next) : value;
 }
@@ -229,27 +229,21 @@ function editInputWithoutDocuments(input: unknown): unknown {
   return withoutDocuments(input);
 }
 
-const HTML_KEY: ReadonlySet<string> = new Set(["html"]);
-
 /**
- * A stored read_workspace output without any document (Task 4.2, spec S7.3). By structure: each entry
- * of `elements` that carries an `html` or is a code view gets `html: null` and `htmlOmitted: true`.
- * Then any other string `html` property, at any depth, becomes the omitted marker, so a change in the
- * output's shape cannot leak a document. Any other shape (a list, a string) gets the same scrub; a
- * string that holds the block marker is replaced whole.
+ * A stored read_workspace output without any document (Task 4.2, spec S7.3). An output that parses
+ * with ReadWorkspaceOutputSchema is stored as parsed (a key the schema does not name is dropped), with
+ * every entry that carries an `html` or is a code view given `html: null` and `htmlOmitted: true`. Any
+ * other output is replaced whole by the omitted marker (stage 4 review F1): a malformed output is never
+ * stored piecemeal. A later turn sends that string as a text tool result (the SDK's default model
+ * output for a string), which every provider accepts.
  */
 function readOutputWithoutDocuments(output: unknown): unknown {
-  // A string is never parsed: one that holds a framed document is replaced whole.
-  if (typeof output === "string") return output.includes("<code_view") ? OMITTED_DOCUMENT : output;
-  if (!isRecord(output)) return withoutDocuments(output, HTML_KEY);
-  const elements = Array.isArray(output.elements)
-    ? output.elements.map((entry: unknown) => {
-        if (!isRecord(entry)) return entry;
-        const isView = isRecord(entry.element) && entry.element.type === "CodeView";
-        return "html" in entry || isView ? { ...entry, html: null, htmlOmitted: true } : entry;
-      })
-    : output.elements;
-  return withoutDocuments("elements" in output ? { ...output, elements } : output, HTML_KEY);
+  const parsed = ReadWorkspaceOutputSchema.safeParse(output);
+  if (!parsed.success) return output === OMITTED_DOCUMENT ? output : OMITTED_DOCUMENT;
+  const elements = parsed.data.elements.map((entry) =>
+    entry.html !== undefined || entry.element.type === "CodeView" ? { ...entry, html: null, htmlOmitted: true as const } : entry,
+  );
+  return { ...parsed.data, elements };
 }
 
 // A retired view call's title, where a payload (or a made-up call) puts it.

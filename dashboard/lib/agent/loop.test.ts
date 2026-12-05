@@ -1653,6 +1653,19 @@ describe("markRetiredViewTools", () => {
     }
   });
 
+  // Stage 4 review F1: a malformed read_workspace output is stored as the omitted marker, a string.
+  // Its input is an object, so the call is sent as it is, and the SDK sends a string output as a text
+  // tool result: a valid call and result pair for the provider.
+  test("a stored read_workspace call whose output is the omitted marker is sent as a call and a text result", async () => {
+    const stored = part({ type: "tool-read_workspace", toolCallId: "r1", state: "output-available", input: { elementIds: ["cv"] }, output: "[omitted]" });
+    const [marked] = markRetiredViewTools([assistant([{ type: "step-start" }, stored, { type: "text", text: "Done." }])], new Set([...TOOLS, "read_workspace"]));
+    expect(marked.parts[1]).toBe(stored);
+    const model = await convertToModelMessages([{ id: "u", role: "user", parts: [{ type: "text", text: "go" }] }, marked]);
+    const flat = model.flatMap((m) => (typeof m.content === "string" ? [] : m.content));
+    expect(flat.find((c) => c.type === "tool-call")).toMatchObject({ toolCallId: "r1", toolName: "read_workspace", input: { elementIds: ["cv"] } });
+    expect(flat.find((c) => c.type === "tool-result")).toMatchObject({ toolCallId: "r1", output: { type: "text", value: "[omitted]" } });
+  });
+
   test("(a) a part replaced between two calls of one step: order kept, every call has its result, nothing orphaned", async () => {
     const [marked] = markRetiredViewTools([assistant([{ type: "step-start" }, jobPart("j1"), presentPart, jobPart("j2"), { type: "text", text: "Done." }])], TOOLS);
     const model = await convertToModelMessages([{ id: "u", role: "user", parts: [{ type: "text", text: "go" }] }, marked]);

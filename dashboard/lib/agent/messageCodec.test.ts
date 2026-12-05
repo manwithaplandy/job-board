@@ -203,7 +203,6 @@ describe("redactForStorage: edit_workspace inputs", () => {
     ["no input", undefined],
     ["ops not a list", { ops: "x" }],
     ["junk ops", { ops: [null, 3, "a", [], { op: "add_tab", elements: "x" }, { op: "add_element", element: null }] }],
-    ["an html that is not a string", { ops: [{ op: "add_element", element: { type: "CodeView", html: 7 } }] }],
   ])("malformed input (%s) is kept as it is", (_name, bad) => {
     const m = message({ state: "input-available", input: bad });
     expect(redactForStorage(m)).toEqual(m);
@@ -304,9 +303,53 @@ describe("redactForStorage: edit_workspace inputs", () => {
     },
   );
 
-  test("a find or replace that is not a string is kept as it is", () => {
-    const m = message({ state: "input-available", input: { ops: [{ op: "edit_code", elementId: "pay", edits: [{ find: 7, replace: null }] }] } });
-    expect(redactForStorage(m)).toEqual(m);
+  // Stage 4 review F1: the whole value of every html, find and replace property is replaced, whatever
+  // its type. An invalid call (`find: [document]`) is refused by the reducer but still stored.
+  const SECRET = "<div>secret nonstring</div>";
+  const nonStrings: Array<[string, unknown, unknown]> = [
+    [
+      "find and replace as arrays holding a document",
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [{ find: [SECRET], replace: [SECRET, 1] }] }] },
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [omitted] }] },
+    ],
+    [
+      "find and replace as objects",
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [{ find: { text: SECRET }, replace: { deep: { html: SECRET } } }] }] },
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [omitted] }] },
+    ],
+    [
+      "find and replace nested in lists",
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [[{ find: [[SECRET]], replace: [{ x: SECRET }] }]] }] },
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [[omitted]] }] },
+    ],
+    [
+      "html as an array",
+      { ops: [{ op: "add_element", tabId: "pay", element: { id: "v", type: "CodeView", title: "T", html: [SECRET] } }] },
+      { ops: [{ op: "add_element", tabId: "pay", element: { id: "v", type: "CodeView", title: "T", html: "[omitted]" } }] },
+    ],
+    [
+      "numbers and null",
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [{ find: 7, replace: null }] }, { element: { html: 4 } }] },
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [omitted] }, { element: { html: "[omitted]" } }] },
+    ],
+  ];
+  test.each(nonStrings.flatMap(([name, input, expected]) => fourStates(input).map(([state, part]) => [name, state, part, expected] as const)))(
+    "%s (%s): the whole value is replaced, static and dynamic",
+    (_name, _state, part, expected) => {
+      for (const m of [message(part), { id: "a1", role: "assistant", parts: [{ type: "dynamic-tool", toolName: "edit_workspace", toolCallId: "c1", ...part }] } as AgentUIMessage]) {
+        const out = redactForStorage(m);
+        expect(JSON.stringify(out)).not.toContain("secret");
+        expect(out.parts).toHaveLength(m.parts.length);
+        expect((out.parts[0] as Record<string, unknown>).input).toEqual(expected);
+        expect(out.parts[0]).not.toHaveProperty("rawInput");
+        expect(StoredMessageSchema.safeParse({ id: out.id, role: out.role, parts: out.parts, status: "failed" }).success).toBe(true);
+      }
+    },
+  );
+
+  test("an input already redacted is stored unchanged, by identity", () => {
+    const m = message({ state: "input-available", input: { ops: [{ op: "edit_code", elementId: "pay", edits: [omitted] }] } });
+    expect(redactForStorage(m).parts[0]).toBe(m.parts[0]);
   });
 });
 
@@ -452,11 +495,14 @@ describe("redactForStorage: read_workspace outputs", () => {
     });
   });
 
-  test("any other string property named html, at any depth, is replaced", () => {
+  // Stage 4 review F1: an output that does not parse with the read_workspace output schema is never
+  // stored piecemeal: the whole output becomes the omitted marker. A valid one is stored as before.
+  test("an output that does not parse is replaced whole, in every shape", () => {
+    const at = (output: unknown) => (redactForStorage(message({ state: "output-available", input: {}, output })).parts[0] as { output: unknown }).output;
     const drift = { rev: 1, index: "x", elements: [{ id: "cv", tabId: "t", element: { id: "cv", type: "CodeView", html: DOC } }], extra: { deep: [{ html: DOC }] }, html: DOC };
-    const out = redactForStorage(message({ state: "output-available", input: {}, output: drift }));
-    expect(JSON.stringify(out)).not.toContain("secret read document");
-    expect(out.parts[0]).toMatchObject({ output: { rev: 1, extra: { deep: [{ html: "[omitted]" }] }, html: "[omitted]" } });
+    for (const bad of [drift, [{ html: DOC }], [[{ html: DOC }], [[{ html: DOC }]]], untrustedBlock("code_view", DOC), "plain text"]) {
+      expect(at(bad)).toBe("[omitted]");
+    }
   });
 
   test("malformed outputs never throw and never drop the part", () => {
@@ -464,17 +510,51 @@ describe("redactForStorage: read_workspace outputs", () => {
       [{ html: DOC }], [[{ html: DOC }], [[{ html: DOC }]]], { list: [[{ html: DOC }]] }, untrustedBlock("code_view", DOC)]) {
       const out = redactForStorage(message({ state: "output-available", input: {}, output: bad }));
       expect(out.parts).toHaveLength(2);
-      expect(out.parts[0]).toMatchObject({ type: "tool-read_workspace", state: "output-available" });
+      expect(out.parts[0]).toMatchObject({ type: "tool-read_workspace", state: "output-available", output: "[omitted]" });
       expect(JSON.stringify(out)).not.toContain("secret read document");
+      expect(stored(out)).not.toBeNull();
     }
   });
 
-  test("an output of any shape loses its documents: lists are walked, a string holding the block marker is replaced whole", () => {
-    const at = (output: unknown) => (redactForStorage(message({ state: "output-available", input: {}, output })).parts[0] as { output: unknown }).output;
-    expect(at([{ html: DOC }])).toEqual([{ html: "[omitted]" }]);
-    expect(at([[{ html: DOC }], [[{ html: DOC }]]])).toEqual([[{ html: "[omitted]" }], [[{ html: "[omitted]" }]]]);
-    expect(at(untrustedBlock("code_view", DOC))).toBe("[omitted]");
-    expect(at("plain text")).toBe("plain text");
+  const framed = untrustedBlock("code_view", DOC);
+  const drifted: Array<[string, unknown]> = [
+    ["an array holding a framed string", [framed]],
+    ["an array holding a valid output", [output]],
+    ["an object with the document under an unexpected key", { rev: 3, index: "x", result: framed }],
+    ["a string holding a framed document", framed],
+  ];
+  const outputStates = (o: unknown): Array<[string, Record<string, unknown>]> => [
+    ["output-available", { state: "output-available", input: { elementIds: ["cv"] }, output: o }],
+    ["preliminary", { state: "output-available", input: {}, output: o, preliminary: true }],
+  ];
+  test.each(drifted.flatMap(([name, o]) => outputStates(o).map(([state, part]) => [name, state, part] as const)))(
+    "%s (%s): replaced whole, static and dynamic, and the message still parses",
+    (_name, _state, part) => {
+      for (const m of [message(part), message({ toolName: "read_workspace", ...part }, "dynamic-tool")]) {
+        const out = redactForStorage(m);
+        expect(JSON.stringify(out)).not.toContain("secret read document");
+        expect(out.parts).toHaveLength(2);
+        expect((out.parts[0] as { output: unknown }).output).toBe("[omitted]");
+        expect(StoredMessageSchema.safeParse({ id: out.id, role: out.role, parts: out.parts, status: "complete" }).success).toBe(true);
+      }
+    },
+  );
+
+  test("an output that parses but carries a document under a key the schema does not name is stored as parsed, without that key", () => {
+    const o = { ...output, note: framed, elements: [{ id: "cv", tabId: "calc", element: cv, body: framed, html: framed }] };
+    const out = redactForStorage(message({ state: "output-available", input: {}, output: o }));
+    expect(JSON.stringify(out)).not.toContain("secret read document");
+    expect((out.parts[0] as { output: unknown }).output).toEqual({ ...output, elements: [{ id: "cv", tabId: "calc", element: cv, html: null, htmlOmitted: true }] });
+  });
+
+  test("a valid output (unchanged behaviour), static and dynamic, keeps every field but the document, and stays valid", () => {
+    for (const [, part] of outputStates(output)) {
+      for (const m of [message(part), message({ toolName: "read_workspace", ...part }, "dynamic-tool")]) {
+        const o = (redactForStorage(m).parts[0] as { output: unknown }).output;
+        expect(o).toEqual(redacted);
+        expect(ReadWorkspaceOutputSchema.safeParse(o).success).toBe(true);
+      }
+    }
   });
 
   test("a call with no output yet, or an error, is untouched", () => {

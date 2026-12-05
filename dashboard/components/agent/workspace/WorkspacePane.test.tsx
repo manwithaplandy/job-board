@@ -147,7 +147,7 @@ test("each element carries its element id; an updated one is marked until the ne
   const initial = loadOf(["One"]);
   const next = loadOf(["One", "Two"]);
   actions.loadWorkspaceAction.mockResolvedValue(next);
-  const handle: Handle = { refresh: async () => {} };
+  const handle: Handle = { refresh: async () => false };
   const { container } = render(<Harness initial={initial} onState={handleOf(handle)} />);
   const element = container.querySelector<HTMLElement>(".rf-workspace__element")!;
   expect(element.dataset.elementId).toBe(initial.workspace!.tabs[0].elements[0].id);
@@ -178,7 +178,7 @@ test("no tabs and nothing building: no pane", () => {
 
 test("a failed load says so with Retry in the header and keeps the last workspace; Retry loads again", async () => {
   actions.loadWorkspaceAction.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(loadOf(["One", "Two"]));
-  const handle: Handle = { refresh: async () => {} };
+  const handle: Handle = { refresh: async () => false };
   const { container } = render(<Harness initial={loadOf(["One"])} onState={handleOf(handle)} />);
   await act(async () => handle.refresh());
   const header = container.querySelector(".rf-workspace__header")!;

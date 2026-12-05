@@ -3,20 +3,20 @@
 // the workspace pane is on screen, saying what the running or finished turn did.
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ExpandedStatus, turnOutcome } from "./ExpandedStatus";
+import { ExpandedStatus } from "./ExpandedStatus";
 
 afterEach(cleanup);
 
 type Props = Parameters<typeof ExpandedStatus>[0];
 
 function status(props: Partial<Props> = {}) {
-  const handlers = { onBack: vi.fn(), onShow: vi.fn(), onRetry: vi.fn() };
+  const handlers = { onBack: vi.fn(), onRetry: vi.fn() };
   const utils = render(<ExpandedStatus active working={null} outcome="none" {...handlers} {...props} />);
   return { ...utils, ...handlers };
 }
 
 test("renders nothing while the workspace pane is not the one on screen, whatever the turn did", () => {
-  for (const outcome of ["none", "reply", "new-view", "error"] as const) {
+  for (const outcome of ["none", "reply", "error"] as const) {
     const { container, unmount } = status({ active: false, outcome, errorText: "It failed." });
     expect(container.innerHTML).toBe("");
     unmount();
@@ -35,18 +35,12 @@ test("working: the steps row's working label and its timer", () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-test('a reply with no new view: "Reply ready." and "Back to conversation"', () => {
+test('a finished turn, whatever it changed: "Reply ready." and "Back to conversation", never "Show it"', () => {
   const { onBack } = status({ outcome: "reply" });
   expect(screen.getByRole("status").textContent).toContain("Reply ready.");
   fireEvent.click(screen.getByRole("button", { name: "Back to conversation" }));
   expect(onBack).toHaveBeenCalledTimes(1);
-});
-
-test('a new view: "New view ready." and "Show it"', () => {
-  const { onShow } = status({ outcome: "new-view" });
-  expect(screen.getByRole("status").textContent).toContain("New view ready.");
-  fireEvent.click(screen.getByRole("button", { name: "Show it" }));
-  expect(onShow).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", { name: "Show it" })).toBeNull();
 });
 
 test("no turn has ended: nothing", () => {
@@ -69,9 +63,4 @@ test("a running turn wins over the last turn's outcome", () => {
   status({ outcome: "reply", working: { label: "Thinking", elapsedMs: 0 } });
   expect(screen.getByRole("status").textContent).toContain("Thinking");
   expect(screen.queryByText("Reply ready.")).toBeNull();
-});
-
-test("turnOutcome: a turn that changed the workspace is a new view, any other a reply", () => {
-  expect(turnOutcome({ workspaceChanged: true })).toBe("new-view");
-  expect(turnOutcome({ workspaceChanged: false })).toBe("reply");
 });

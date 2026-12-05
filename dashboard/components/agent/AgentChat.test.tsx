@@ -41,6 +41,7 @@ import { sandboxChain } from "./SurfaceHost";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import { HIDE_WORKSPACE, SHOW_WORKSPACE, WORKSPACE_LOAD_FAILED, WORKSPACE_RETRY, WORKSPACE_UPDATING } from "./workspace/WorkspacePane";
 import { RECEIPT_SHOW, RECEIPT_SHOWED, RECEIPT_SHOWED_GONE } from "./workspace/WorkspaceReceipt";
+import { BACK_TO_CONVERSATION, REPLY_READY } from "./ExpandedStatus";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { STEPS_PENDING_LABEL, summarizeSteps } from "@/lib/agent/steps";
 import { Icon } from "@/components/ui/Icon";
@@ -1090,6 +1091,22 @@ describe("receipts and the workspace pane", () => {
     sendText("Change it");
     await waitFor(() => expect(activePanel(container)?.textContent).toContain("View A, updated body"));
     expect(screen.getByRole("radio", { name: /^Workspace/ }).querySelector(".rf-tablist__dot")).toBeNull();
+  });
+
+  test("F6: on the workspace pane, a turn that changed the workspace ends with Reply ready and Back to conversation, never Show it", async () => {
+    actions.loadWorkspaceAction.mockResolvedValue(wsOf([chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "New view"))]));
+    fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
+    const { container } = render(
+      <AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} fixture={{ pane: "workspace" }} />,
+    );
+    sendText("Add another");
+    await screen.findByRole("tab", { name: "New view" });
+    const dock = container.querySelector<HTMLElement>(".rf-agent-dock")!;
+    await waitFor(() => expect(dock.textContent).toContain(REPLY_READY));
+    expect(dock.textContent).not.toContain("Show it");
+    expect(dock.textContent).not.toContain("New view ready.");
+    fireEvent.click(screen.getByRole("button", { name: BACK_TO_CONVERSATION }));
+    expect(container.querySelector<HTMLElement>(".rf-agent-conversation")?.dataset.pane).toBe("chat");
   });
 
   test("Show scrolls the tab's first element into view", () => {

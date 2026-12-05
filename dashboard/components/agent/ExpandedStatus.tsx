@@ -3,9 +3,9 @@
 // The turn status line on the workspace pane (spec 10 S10.2, from spec 08 S6.2): the first line
 // of the dock, and only while the workspace pane shows below 1100px, so someone looking at the
 // workspace knows what the turn they sent is doing and can get back to its reply. A running turn shows the steps row's
-// working label and timer; a finished one says what it produced:
-// - "reply": an answer with no new view: "Reply ready." and "Back to conversation";
-// - "new-view": the turn changed the workspace: "New view ready." and "Show it";
+// working label and timer; a finished one says how it ended:
+// - "reply": "Reply ready." and "Back to conversation", whatever the turn changed: the user is
+//   already looking at the workspace, so there is no view to show them (F6);
 // - "none": nothing to say (no turn has ended yet);
 // - "error": the turn's error sentence and Retry, when the turn can be resent.
 import { Button } from "@/components/ui/Button";
@@ -13,10 +13,8 @@ import { formatElapsed } from "@/lib/agent/steps";
 
 export const REPLY_READY = "Reply ready.";
 export const BACK_TO_CONVERSATION = "Back to conversation";
-export const NEW_VIEW_READY = "New view ready.";
-export const SHOW_IT = "Show it";
 
-export type ExpandedOutcome = "none" | "reply" | "new-view" | "error";
+export type ExpandedOutcome = "none" | "reply" | "error";
 
 export function ExpandedStatus({
   active,
@@ -24,7 +22,6 @@ export function ExpandedStatus({
   outcome,
   errorText,
   onBack,
-  onShow,
   onRetry,
 }: {
   /** The workspace pane is the one on screen. */
@@ -35,7 +32,6 @@ export function ExpandedStatus({
   /** The TurnError sentence, for "error". */
   errorText?: string;
   onBack: () => void;
-  onShow: () => void;
   /** Null when the failed turn cannot be resent (a refusal took the message back). */
   onRetry: (() => void) | null;
 }) {
@@ -54,11 +50,7 @@ export function ExpandedStatus({
   }
   if (outcome === "none") return null;
   const [text, action, onAction] =
-    outcome === "reply"
-      ? [REPLY_READY, BACK_TO_CONVERSATION, onBack]
-      : outcome === "new-view"
-        ? [NEW_VIEW_READY, SHOW_IT, onShow]
-        : [errorText ?? "", onRetry ? "Retry" : null, onRetry];
+    outcome === "reply" ? [REPLY_READY, BACK_TO_CONVERSATION, onBack] : [errorText ?? "", onRetry ? "Retry" : null, onRetry];
   return (
     <div className={`rf-expanded-status rf-expanded-status--${outcome}`} role="status">
       <span className="rf-expanded-status__text">{text}</span>
@@ -69,12 +61,4 @@ export function ExpandedStatus({
       )}
     </div>
   );
-}
-
-/**
- * What a finished turn produced, for the status line: a change to the workspace is a new view,
- * anything else a reply.
- */
-export function turnOutcome({ workspaceChanged }: { workspaceChanged: boolean }): Extract<ExpandedOutcome, "reply" | "new-view"> {
-  return workspaceChanged ? "new-view" : "reply";
 }

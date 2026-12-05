@@ -40,7 +40,7 @@ import { showUndoToast, writeToastText } from "./UndoToast";
 import { currentStepLabel, summarizeSteps, type StepsState } from "@/lib/agent/steps";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { StepsRow } from "./StepsRow";
-import { ExpandedStatus, turnOutcome, type ExpandedOutcome } from "./ExpandedStatus";
+import { ExpandedStatus, type ExpandedOutcome } from "./ExpandedStatus";
 import { AgentShellContext } from "./AgentPageView";
 import { diffWorkspace } from "./workspace/diff";
 import { PaneSwitch } from "./workspace/PaneSwitch";
@@ -917,10 +917,10 @@ export function AgentChat({
     el.scrollTop = el.scrollHeight;
   }, [messageCount]);
 
-  // The status line's outcome once a turn has ended. It shows only on the workspace pane below 1100px.
+  // The status line's outcome once a turn has ended. It shows only on the workspace pane below
+  // 1100px, so a finished turn is a reply whatever it changed: the workspace is already in view.
   const failedTurnText = blocking ? agentNoticeTitle(blocking) : problem ? problem.text : interrupted ? INTERRUPTED_TEXT : null;
-  const endedOutcome: ExpandedOutcome =
-    turnsEnded === 0 ? "none" : failedTurnText !== null ? "error" : turnOutcome({ workspaceChanged: ws.updatedElementIds.length > 0 });
+  const endedOutcome: ExpandedOutcome = turnsEnded === 0 ? "none" : failedTurnText !== null ? "error" : "reply";
   // Why a view's pending ask cannot be sent now (spec 08 S10.2), in this order; null when it can.
   const askDisabledReason = busy ? ASK_WAIT_REPLY : blocking ? agentNoticeTitle(blocking) : shownConfirm !== null ? ASK_ANSWER_CONFIRM : null;
   const askSink = useMemo(() => ({ send: sendFromView, disabledReason: askDisabledReason }), [sendFromView, askDisabledReason]);
@@ -1145,10 +1145,6 @@ export function AgentChat({
             outcome={endedOutcome}
             errorText={failedTurnText ?? undefined}
             onBack={() => setPane("chat")}
-            onShow={() => {
-              setHidden(false);
-              setPane("workspace");
-            }}
             onRetry={blocking ? null : problem ? (problem.retry ? retry : null) : retry}
           />
           {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}

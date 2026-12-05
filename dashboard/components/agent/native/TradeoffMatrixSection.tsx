@@ -20,6 +20,8 @@ import type { ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces
 
 type TradeoffMatrix = Extract<ReactiveSection, { type: "TradeoffMatrix" }>;
 
+export const TRADEOFF_ADJUST = "Adjust priorities";
+
 const WEIGHT_FIELDS: ReadonlyArray<{ key: keyof ResolvedWeights; label: string }> = [
   { key: "fit", label: "Overall fit" },
   { key: "remote", label: "Remote flexibility" },
@@ -57,6 +59,8 @@ export function TradeoffMatrixSection({
   onSteer?: (text: string) => void;
 }) {
   const sliderIdPrefix = useId();
+  const slidersId = `${sliderIdPrefix}-sliders`;
+  const [slidersOpen, setSlidersOpen] = useState(false);
   const initialWeights = useMemo<ResolvedWeights>(() => resolveWeights(payloadInitialWeights), [payloadInitialWeights]);
   const [optimisticShortlist, setOptimisticShortlist] = useState<Record<string, "shortlisted" | "later" | "skipped">>({});
   const [pickingSkipFor, setPickingSkipFor] = useState<string | null>(null);
@@ -96,13 +100,24 @@ export function TradeoffMatrixSection({
   return (
     <section className="rf-native-section rf-native-matrix" aria-label="Job comparison matrix">
       {showSliders && (
-        <div className="rf-native-controls">
+        <div className="rf-native-controls" data-expanded={slidersOpen ? "true" : "false"}>
           <div className="rf-native-controls__head">
             <span className="rf-native-controls__title">
               <Icon name="sliders" size={16} />
               <span>Priority weights</span>
             </span>
             <div className="rf-native-controls__toggles">
+              {/* Shown only in a narrow pane (container query in native.css); the sliders stay in the DOM. */}
+              <Button
+                variant="outline"
+                size="sm"
+                className="rf-native-controls__adjust"
+                aria-expanded={slidersOpen}
+                aria-controls={slidersId}
+                onClick={() => setSlidersOpen((open) => !open)}
+              >
+                {TRADEOFF_ADJUST}
+              </Button>
               <Button
                 variant={remoteOnly ? "primary" : "outline"}
                 size="sm"
@@ -130,7 +145,7 @@ export function TradeoffMatrixSection({
               )}
             </div>
           </div>
-          <div className="rf-native-sliders">
+          <div id={slidersId} className="rf-native-sliders">
             {WEIGHT_FIELDS.map(({ key, label }) => (
               <div key={key} className="rf-native-slider" data-ui-contract-composite="true">
                 <div className="rf-native-slider__top">

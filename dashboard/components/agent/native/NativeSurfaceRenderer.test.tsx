@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import { NativeSurfaceRenderer } from "./NativeSurfaceRenderer";
+import { TRADEOFF_ADJUST } from "./TradeoffMatrixSection";
 
 afterEach(cleanup);
 
@@ -159,6 +160,38 @@ describe("NativeSurfaceRenderer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Shortlist" }));
     expect(screen.getByRole("button", { name: "Shortlisted" })).toBeTruthy();
     expect(onIntent).toHaveBeenCalledWith({ name: "shortlist.set", jobId: ACME, state: "shortlisted" });
+  });
+
+  test("TradeoffMatrix keeps the weight sliders in the DOM behind an Adjust priorities toggle", () => {
+    const payload: ReactiveSurfacePayload = {
+      variant: 1,
+      version: 2,
+      sections: [{ type: "TradeoffMatrix", jobIds: [ACME, CHRONO], showWeightSliders: true }],
+    };
+    const { container } = render(
+      <NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} surfaceKey="s1" onIntent={vi.fn()} />,
+    );
+
+    const toggle = screen.getByRole("button", { name: TRADEOFF_ADJUST });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const group = container.querySelector(".rf-native-sliders");
+    expect(group).toBeTruthy();
+    expect(screen.getByLabelText("Remote flexibility")).toBeTruthy();
+    expect(toggle.getAttribute("aria-controls")).toBe(group?.id);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector(".rf-native-controls")?.getAttribute("data-expanded")).toBe("true");
+  });
+
+  test("TradeoffMatrix renders no adjust toggle when the sliders are off", () => {
+    const payload: ReactiveSurfacePayload = {
+      variant: 1,
+      version: 2,
+      sections: [{ type: "TradeoffMatrix", jobIds: [ACME, CHRONO], showWeightSliders: false }],
+    };
+    render(<NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} surfaceKey="s1" onIntent={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: TRADEOFF_ADJUST })).toBeNull();
   });
 
   test("ApplicationWorkspace switches tabs and emits steering text", () => {

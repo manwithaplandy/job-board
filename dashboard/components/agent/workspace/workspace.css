@@ -43,6 +43,8 @@
   gap: var(--space-4);
   min-width: 0;
   padding: var(--space-4);
+  /* Views respond to the pane width, not the window (spec 10 S10.3). Never size. */
+  container: workspace / inline-size;
 }
 .rf-workspace__panel[hidden] { display: none; }
 

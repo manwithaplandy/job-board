@@ -237,6 +237,8 @@
 .rf-gallery__row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .rf-gallery__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--space-4); }
 .rf-gallery__stack { display: grid; gap: var(--space-4); }
+/* The replay page shows views outside the workspace pane; give them the same named container. */
+.rf-gallery__stack[data-replay-surface] { container: workspace / inline-size; }
 .rf-gallery__icon { width: var(--target-size); height: var(--target-size); display: inline-flex; align-items: center; justify-content: center; color: var(--text-secondary); }
 @media (max-width: 560px) {
   .rf-gallery { padding: var(--space-5) var(--space-4) 48px; }

@@ -797,14 +797,14 @@ describe("receipts and the workspace pane", () => {
     expect(order).toEqual(["First paragraph.", RECEIPT_SHOWED("View A"), "Second paragraph.", RECEIPT_SHOWED("View B")]);
   });
 
-  test("the DOM contract: toolbar, panes holding the chat and the workspace, and the dock outside the panes", () => {
+  test("the DOM contract: toolbar, pane switch, panes holding the chat and the workspace, and the dock outside the panes", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
     const { container } = render(<AgentChat threadId={THREAD} title="A thread" initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
     const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
     expect(root.dataset.workspaceOpen).toBe("true");
     expect(root.dataset.pane).toBe("chat");
     const children = [...root.children].map((el) => el.className.split(" ")[0]);
-    expect(children).toEqual(["rf-agent-toolbar", "rf-agent-panes", "rf-agent-dock"]);
+    expect(children).toEqual(["rf-agent-toolbar", "rf-agent-pane-switch", "rf-agent-panes", "rf-agent-dock"]);
     const panes = root.querySelector(".rf-agent-panes")!;
     expect(panes.querySelector(':scope > section.rf-agent-chat[aria-label="Conversation"]')).not.toBeNull();
     expect(panes.querySelector(':scope > aside.rf-workspace[aria-label="Workspace"]')).not.toBeNull();

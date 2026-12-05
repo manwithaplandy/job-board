@@ -45,6 +45,8 @@ export interface WorkspacePaneProps {
   onReactiveStateChange(tabId: string, next: ReactiveSurfaceState): void;
   /** Fixture seam (PR 6): the sandbox view of this surface id shows this ask pending at mount. */
   initialRequest?: { surfaceId: string; request: { kind: "ask"; text: string } };
+  /** Below 1100px while the chat pane shows: the pane is off screen (spec 10 S10.2). */
+  inert?: boolean;
 }
 
 export function WorkspacePane({
@@ -58,6 +60,7 @@ export function WorkspacePane({
   reactiveStates,
   onReactiveStateChange,
   initialRequest,
+  inert = false,
 }: WorkspacePaneProps) {
   const titleId = useId();
   const tabs = state.workspace?.tabs ?? [];
@@ -91,7 +94,7 @@ export function WorkspacePane({
   const previewTool = building && isPresentTool(building.toolName) ? building.toolName : "present";
 
   return (
-    <aside ref={asideRef} className="rf-workspace" aria-label={WORKSPACE_LABEL} hidden={state.hidden}>
+    <aside ref={asideRef} className="rf-workspace" aria-label={WORKSPACE_LABEL} hidden={state.hidden} inert={inert}>
       <header className="rf-workspace__header">
         {single ? (
           <h3 id={titleId} className="rf-workspace__title">

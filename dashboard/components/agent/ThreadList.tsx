@@ -10,20 +10,19 @@ export type ThreadSummary = { id: string; title: string };
 
 /**
  * The caller's conversations, locked flush to the left viewport edge on desktop (>= 900px),
- * collapsible to a 56px icon rail, with an independently scrollable thread list and footer slot.
+ * collapsible to a 56px icon rail (to its head row below 900px), with an independently
+ * scrollable thread list and footer slot.
  */
 export function ThreadList({
   threads,
   currentId,
   collapsed = false,
-  pinned = false,
   onToggleCollapse,
   footer,
 }: {
   threads: ThreadSummary[];
   currentId: string | null;
   collapsed?: boolean;
-  pinned?: boolean;
   onToggleCollapse?: () => void;
   footer?: ReactNode;
 }) {
@@ -45,7 +44,6 @@ export function ThreadList({
       className="rf-agent-threads"
       aria-label="Conversations"
       data-collapsed={collapsed ? "true" : undefined}
-      data-pinned={pinned ? "true" : undefined}
     >
       <div className="rf-agent-threads__head">
         <h1 className="rf-agent-threads__brand">Agent</h1>

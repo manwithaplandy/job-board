@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The expanded view's turn status line (spec 08 S6.2, PR 3 Task 3.4): one line in the dock
-// while a view is expanded, saying what the running or finished turn did.
+// The turn status line (spec 08 S6.2; spec 10 S10.2, plan Task 1.6): one line in the dock while
+// the workspace pane is on screen, saying what the running or finished turn did.
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ExpandedStatus, turnOutcome } from "./ExpandedStatus";
@@ -11,17 +11,17 @@ type Props = Parameters<typeof ExpandedStatus>[0];
 
 function status(props: Partial<Props> = {}) {
   const handlers = { onBack: vi.fn(), onShow: vi.fn(), onRetry: vi.fn() };
-  const utils = render(<ExpandedStatus expanded working={null} outcome="none" {...handlers} {...props} />);
+  const utils = render(<ExpandedStatus active working={null} outcome="none" {...handlers} {...props} />);
   return { ...utils, ...handlers };
 }
 
-test("renders nothing while no view is expanded, whatever the turn did", () => {
+test("renders nothing while the workspace pane is not the one on screen, whatever the turn did", () => {
   for (const outcome of ["none", "reply", "new-view", "error"] as const) {
-    const { container, unmount } = status({ expanded: false, outcome, errorText: "It failed." });
+    const { container, unmount } = status({ active: false, outcome, errorText: "It failed." });
     expect(container.innerHTML).toBe("");
     unmount();
   }
-  const { container } = status({ expanded: false, working: { label: "Thinking", elapsedMs: 3_000 } });
+  const { container } = status({ active: false, working: { label: "Thinking", elapsedMs: 3_000 } });
   expect(container.innerHTML).toBe("");
 });
 
@@ -49,7 +49,7 @@ test('a new view: "New view ready." and "Show it"', () => {
   expect(onShow).toHaveBeenCalledTimes(1);
 });
 
-test("the turn updated the expanded view itself: nothing", () => {
+test("no turn has ended: nothing", () => {
   const { container } = status({ outcome: "none" });
   expect(container.innerHTML).toBe("");
 });

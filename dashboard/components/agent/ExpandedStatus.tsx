@@ -1,13 +1,12 @@
 "use client";
 
-// The turn status line of an expanded view (spec 08 S6.2): the first line of the dock, and
-// only while a view is expanded, so someone working in the full-screen view knows what the
-// turn they sent is doing and can reach its result. A running turn shows the steps row's
+// The turn status line on the workspace pane (spec 10 S10.2, from spec 08 S6.2): the first line
+// of the dock, and only while the workspace pane shows below 1100px, so someone looking at the
+// workspace knows what the turn they sent is doing and can get back to its reply. A running turn shows the steps row's
 // working label and timer; a finished one says what it produced:
 // - "reply": an answer with no new view: "Reply ready." and "Back to conversation";
-// - "new-view": a view other than the expanded one: "New view ready." and "Show it";
-// - "none": nothing to say (no turn ended while expanded, or the turn updated the
-//   expanded view itself, which swaps in place);
+// - "new-view": the turn changed the workspace: "New view ready." and "Show it";
+// - "none": nothing to say (no turn has ended yet);
 // - "error": the turn's error sentence and Retry, when the turn can be resent.
 import { Button } from "@/components/ui/Button";
 import { formatElapsed } from "@/lib/agent/steps";
@@ -20,7 +19,7 @@ export const SHOW_IT = "Show it";
 export type ExpandedOutcome = "none" | "reply" | "new-view" | "error";
 
 export function ExpandedStatus({
-  expanded,
+  active,
   working,
   outcome,
   errorText,
@@ -28,7 +27,8 @@ export function ExpandedStatus({
   onShow,
   onRetry,
 }: {
-  expanded: boolean;
+  /** The workspace pane is the one on screen. */
+  active: boolean;
   /** The running turn's working label and time since it was sent; null when no turn runs. */
   working: { label: string; elapsedMs: number } | null;
   outcome: ExpandedOutcome;
@@ -39,7 +39,7 @@ export function ExpandedStatus({
   /** Null when the failed turn cannot be resent (a refusal took the message back). */
   onRetry: (() => void) | null;
 }) {
-  if (!expanded) return null;
+  if (!active) return null;
   if (working) {
     return (
       <div className="rf-expanded-status" role="status">

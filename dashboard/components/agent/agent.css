@@ -1,8 +1,11 @@
-/* The agent page (Spec 09 full-viewport locked-sidebar paradigm; spec 10 S10.1):
-   - below 900px: single-column document flow; compact thread list above the chat.
+/* The agent page (Spec 09 full-viewport locked-sidebar paradigm; spec 10 S10.1, S10.2):
+   - below 900px: single-column document flow; compact thread list above the chat. With a
+     workspace the page is one viewport tall too, and the thread list shrinks to its head row.
    - 900px and up: edge-to-edge 100vw × calc(100dvh - AppHeader) viewport-locked page with a
      flush-left collapsible sidebar (268px expanded / 56px icon rail), an independently
      scrollable centred chat spine (780px prose), and a bottom-pinned composer.
+   - below 1100px with a workspace: the chat and the workspace are two panes in one horizontal
+     scroll-snap track, with a Chat | Workspace switch above them and the dock below both.
    - 1100px and up with a workspace: the conversation and the workspace pane side by side,
      5fr / 7fr (workspace/workspace.css styles the pane itself). */
 
@@ -33,10 +36,16 @@
 .rf-agent-threads__footer .rf-ws-activity { border: 0; border-radius: 0; padding: 0; background: transparent; }
 .rf-agent-threads__footer .rf-ws-disclosure[open] .rf-ws-activity__list { max-height: 30dvh; overflow-y: auto; }
 
-/* Mobile (< 900px): compact list above the chat; hide desktop rail toggle. */
+/* Mobile (< 900px): compact list above the chat. The toggle shows only where there is something
+   to toggle: while a workspace is shown (the list starts collapsed to its head row) or once the
+   list is collapsed. */
 @media (max-width: 899px) {
   .rf-agent-threads__toggle { display: none; }
-  .rf-agent-threads__list { max-height: 148px; overflow-y: auto; }
+  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads__toggle,
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__toggle { display: inline-flex; }
+  /* Two classes: globals.css turns .rf-scroll's overflow off below 760px, which let the list spill over the footer. */
+  .rf-agent-threads .rf-agent-threads__list { max-height: 148px; overflow-y: auto; }
+  .rf-agent-threads[data-collapsed="true"] > :not(.rf-agent-threads__head) { display: none; }
 }
 
 /* Desktop (>= 900px): full-viewport edge-to-edge workspace with locked flush-left sidebar. */
@@ -68,15 +77,14 @@
   .rf-agent-threads__footer {
     margin-top: auto;
   }
-  /* Collapsed 56px icon rail (manual toggle or auto-collapsed while the workspace pane shows). */
-  .rf-agent-threads[data-collapsed="true"],
-  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads:not([data-pinned="true"]) {
+  /* Collapsed 56px icon rail (the user's toggle, or by default while the workspace pane shows:
+     AgentPageView's collapsed state). */
+  .rf-agent-threads[data-collapsed="true"] {
     width: 56px;
     padding: var(--space-2);
     align-items: center;
   }
-  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__brand,
-  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__brand {
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__brand {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -84,8 +92,7 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
   }
-  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__new.rf-button,
-  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__new.rf-button {
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__new.rf-button {
     width: var(--target-size);
     min-width: var(--target-size);
     padding-inline: 0;
@@ -94,11 +101,7 @@
   .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__new-label,
   .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__heading,
   .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__list,
-  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__footer,
-  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__new-label,
-  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__heading,
-  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__list,
-  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__footer {
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__footer {
     display: none;
   }
   .rf-agent-main {
@@ -111,12 +114,38 @@
   }
 }
 
+/* Below 900px with a workspace (spec 10 S10.2): the page is one viewport tall, as it is from
+   900px, so the two panes do not stretch to the taller one's height and each scrolls inside
+   itself. shell.css passes the height down to the content; these rules take it to the panes. */
+@media (max-width: 899px) {
+  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) > .rf-agent-main {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .rf-agent-conversation[data-workspace-open="true"] {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
 /* The conversation (spec 10 S10.1): every child is placed by grid-area, never by source order,
    since the toolbar is absent without a title and the switch (Task 1.6) without a workspace.
    The rows are the toolbar, the pane switch, the panes, and the dock. The dock is a sibling of
-   the panes, never inside one. Below 1100px the panes are one item (the chat, then the pane;
-   Task 1.6 makes them a swipe track); from 1100px with a workspace they are display: contents,
-   so the chat section and the workspace aside are themselves the grid's items. */
+   the panes, never inside one. Below 1100px with a workspace the panes are a swipe track; from
+   1100px they are display: contents, so the chat section and the workspace aside are themselves
+   the grid's items. */
 .rf-agent-conversation {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -144,10 +173,8 @@
     min-height: 0;
     height: 100%;
   }
-  /* The chat fills the panes' row; a workspace stacked under it (900 to 1099px, until Task 1.6)
-     scrolls with it. */
-  .rf-agent-panes { gap: 0; overflow-y: auto; }
-  .rf-agent-panes > .rf-agent-chat { min-height: 100%; }
+  /* The chat fills the panes' row. */
+  .rf-agent-panes { grid-template-rows: minmax(0, 1fr); gap: 0; }
   .rf-agent-toolbar {
     min-height: 48px;
     padding: var(--space-2) var(--space-5);
@@ -269,6 +296,12 @@
     pointer-events: none;
   }
 }
+/* With a workspace the chat scrolls inside itself at every width (spec 10 S10.2), as it does from
+   900px without one. */
+.rf-agent-conversation[data-workspace-open="true"] .rf-agent-chat { height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.rf-agent-conversation[data-workspace-open="true"] .rf-agent-chat:has(> .rf-agent-chat__notices) { grid-template-rows: minmax(0, 1fr) auto; }
+.rf-agent-conversation[data-workspace-open="true"] .rf-agent-transcript { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+
 .rf-agent-message { display: grid; gap: var(--space-2); min-width: 0; max-width: 100%; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--bg-surface); }
 .rf-agent-message--user { justify-self: end; max-width: min(85%, 640px); border-color: var(--accent-border); border-bottom-right-radius: var(--space-1); background: var(--accent-bg); }
 /* An assistant reply has no bubble (spec 08 section 4.2): views sit inside it, and a box in a
@@ -400,6 +433,50 @@
   .rf-stream-skel__cell,
   .rf-stream-skel__panel,
   .rf-stream-skel__chart { animation: none; }
+}
+
+/* The Chat | Workspace switch (spec 10 S10.2): above the panes below 1100px, hidden from 1100px
+   where both panes show (it stays in the DOM). */
+.rf-agent-pane-switch { min-width: 0; padding-bottom: var(--space-3); }
+.rf-agent-pane-switch .rf-segments { display: flex; width: 100%; }
+.rf-agent-pane-switch .rf-segments__item { flex: 1; min-width: 0; }
+@media (min-width: 900px) {
+  .rf-agent-pane-switch { padding: var(--space-2) var(--space-5); border-bottom: 1px solid var(--border); background: var(--bg-surface); }
+}
+
+/* Small screens (spec 10 S10.2): with a workspace, the panes are a horizontal scroll-snap track,
+   each pane the track's full width and height, each scrolling inside itself. usePanes keeps the
+   track and the switch in step; the pane off screen is inert. */
+@media (max-width: 1099px) {
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes {
+    grid-template-columns: none;
+    grid-template-rows: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: 100%;
+    align-content: stretch;
+    /* As wide as the page's side gutter below 900px, so the pane off screen lies wholly past the
+       viewport's edge rather than peeking into the gutter. */
+    gap: var(--space-4);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+  }
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes::-webkit-scrollbar { display: none; }
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes > * {
+    height: 100%;
+    min-height: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+}
+@media (max-width: 1099px) and (prefers-reduced-motion: reduce) {
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes { scroll-behavior: auto; }
+}
+@media (min-width: 1100px) {
+  .rf-agent-pane-switch { display: none; }
 }
 
 /* Large screens (spec 10 S10.1): with a workspace, the conversation is two columns. The chat and

@@ -1,22 +1,36 @@
 // @vitest-environment jsdom
 // The workspace pane (spec 10 S10.1, S11; plan Task 1.5): one tab's label as the heading, a tab
 // list from two tabs, panels that mount on first show and are only hidden after, elements keyed
-// by element id, the updating and load-failed lines in the header.
+// by element id, the updating and load-failed lines in the header. Plan Task 1.6 (spec 10 S10.2):
+// below 1100px the chat and the pane are two swipeable panes with a required switch, the pane off
+// screen is inert, the dock never is, and the thread list collapses with real state.
 import { useEffect } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createUIMessageStreamResponse, type UIMessage, type UIMessageChunk } from "ai";
 
 const actions = vi.hoisted(() => ({
   loadWorkspaceAction: vi.fn(),
   describeFrameIntentAction: vi.fn(),
   reportSurfaceFailure: vi.fn(),
+  renameThreadAction: vi.fn(),
+  newThread: vi.fn(),
+  describeApprovalAction: vi.fn(),
 }));
 vi.mock("@/app/actions/agent", () => actions);
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
+// The review indicator polls its own route.
+vi.mock("../ReviewProgress", () => ({ ReviewProgress: () => null }));
 
 import type { WorkspaceLoad } from "@/app/actions/agent";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
 import { gatheredFixture } from "@/lib/agent/surfaces/v1/testFixtures";
 import { projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
+import { AgentChat, type AgentChatFixture } from "../AgentChat";
+import { AgentPageView } from "../AgentPageView";
+import { BACK_TO_CONVERSATION } from "../ExpandedStatus";
+import { PANE_CHAT, PANE_WORKSPACE } from "./usePanes";
+import { RECEIPT_SHOW } from "./WorkspaceReceipt";
 import { useWorkspace, type WorkspaceState } from "./useWorkspace";
 import { ELEMENT_UPDATED, WORKSPACE_LABEL, WORKSPACE_LOAD_FAILED, WORKSPACE_RETRY, WORKSPACE_UPDATING, WorkspacePane } from "./WorkspacePane";
 
@@ -179,4 +193,188 @@ test("a failed load says so with Retry in the header and keeps the last workspac
   expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2);
   expect(container.querySelector(".rf-workspace__header")?.textContent).not.toContain(WORKSPACE_LOAD_FAILED);
   expect(screen.getAllByRole("tab")).toHaveLength(2);
+});
+
+// Plan Task 1.6: the small-screen panes, through the chat that owns them.
+describe("small-screen panes", () => {
+  const SMALL: AgentChatFixture = { splitViewport: false };
+  const ask = (id: string, t: string): UIMessage => ({ id, role: "user", parts: [{ type: "text", text: t }], metadata: { status: "complete" } });
+  const presented = (id: string, surfaceId: string, callId: string): UIMessage => ({
+    id,
+    role: "assistant",
+    parts: [{ type: "tool-present", toolCallId: callId, state: "output-available", input: { payload: {} }, output: { surfaceId, variant: 1, outcome: "valid" } } as UIMessage["parts"][number]],
+    metadata: { status: "complete" },
+  });
+  const ONE_VIEW = [ask("u1", "Show me"), presented("a1", S[0], "c1")];
+
+  function presentReply(messageId: string, surfaceId: string): Response {
+    const chunks: UIMessageChunk[] = [
+      { type: "start", messageId },
+      { type: "start-step" },
+      { type: "tool-input-available", toolCallId: `p-${messageId}`, toolName: "present", input: { payload: {} } },
+      { type: "tool-output-available", toolCallId: `p-${messageId}`, output: { surfaceId, variant: 1, outcome: "valid" } },
+      { type: "finish-step" },
+      { type: "finish" },
+    ];
+    return createUIMessageStreamResponse({
+      stream: new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          for (const c of chunks) controller.enqueue(c);
+          controller.close();
+        },
+      }),
+    });
+  }
+
+  function textReply(text: string): Response {
+    const chunks: UIMessageChunk[] = [
+      { type: "start", messageId: "a-text" },
+      { type: "text-start", id: "t" },
+      { type: "text-delta", id: "t", delta: text },
+      { type: "text-end", id: "t" },
+      { type: "finish" },
+    ];
+    return createUIMessageStreamResponse({
+      stream: new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          for (const c of chunks) controller.enqueue(c);
+          controller.close();
+        },
+      }),
+    });
+  }
+
+  const root = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-conversation")!;
+  const chatPane = (c: HTMLElement) => c.querySelector<HTMLElement>("section.rf-agent-chat")!;
+  const workspacePane = (c: HTMLElement) => c.querySelector<HTMLElement>("aside.rf-workspace")!;
+  const dock = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-dock")!;
+  const switchRadio = (name: string) => within(screen.getByRole("radiogroup", { name: "View" })).getByRole("radio", { name: new RegExp(`^${name}`) });
+
+  beforeEach(() => {
+    actions.loadWorkspaceAction.mockReset().mockResolvedValue(null);
+    actions.renameThreadAction.mockReset().mockResolvedValue({ ok: true });
+    window.history.replaceState(null, "");
+    vi.spyOn(window.history, "back").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("below 1100px with a workspace the switch renders, the workspace pane is inert on the chat pane, the dock never is", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    const group = screen.getByRole("radiogroup", { name: "View" });
+    expect(group.closest(".rf-agent-pane-switch")?.parentElement).toBe(root(container));
+    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual([PANE_CHAT, PANE_WORKSPACE]);
+    expect(switchRadio(PANE_CHAT).getAttribute("aria-checked")).toBe("true");
+    expect(root(container).dataset.pane).toBe("chat");
+    expect(workspacePane(container).hasAttribute("inert")).toBe(true);
+    expect(chatPane(container).hasAttribute("inert")).toBe(false);
+    expect(dock(container).closest("[inert]")).toBeNull();
+
+    fireEvent.click(switchRadio(PANE_WORKSPACE));
+    expect(root(container).dataset.pane).toBe("workspace");
+    expect(chatPane(container).hasAttribute("inert")).toBe(true);
+    expect(workspacePane(container).hasAttribute("inert")).toBe(false);
+    expect(dock(container).closest("[inert]")).toBeNull();
+  });
+
+  test("the switch is the first child after the toolbar and outside the panes", () => {
+    const { container } = render(<AgentChat threadId={THREAD} title="A thread" initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    expect([...root(container).children].map((el) => el.className.split(" ")[0])).toEqual(["rf-agent-toolbar", "rf-agent-pane-switch", "rf-agent-panes", "rf-agent-dock"]);
+  });
+
+  test("an agent refresh that adds a tab leaves the chat pane showing and marks the switch", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => presentReply("a2", S[1])));
+    actions.loadWorkspaceAction.mockResolvedValue(loadOf(["Top matches", "Pipeline"]));
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    expect(switchRadio(PANE_WORKSPACE).querySelector(".rf-tablist__dot")).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: "Add the pipeline" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    expect(root(container).dataset.pane).toBe("chat");
+    expect(switchRadio(PANE_WORKSPACE).querySelector(".rf-tablist__dot")).not.toBeNull();
+    // Showing the workspace clears the mark.
+    fireEvent.click(switchRadio(PANE_WORKSPACE));
+    fireEvent.click(switchRadio(PANE_CHAT));
+    expect(switchRadio(PANE_WORKSPACE).querySelector(".rf-tablist__dot")).toBeNull();
+  });
+
+  test("a receipt's Show moves to the workspace pane", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    fireEvent.click(screen.getByRole("button", { name: RECEIPT_SHOW }));
+    expect(root(container).dataset.pane).toBe("workspace");
+    expect(switchRadio(PANE_WORKSPACE).getAttribute("aria-checked")).toBe("true");
+  });
+
+  test("on the workspace pane the dock shows the working line, then Reply ready with Back to conversation, which returns to the chat", async () => {
+    const { container, unmount } = render(
+      <AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ ...SMALL, working: { elapsedMs: 5_000 } }} />,
+    );
+    expect(dock(container).querySelector(".rf-expanded-status")).toBeNull();
+    fireEvent.click(switchRadio(PANE_WORKSPACE));
+    expect(dock(container).querySelector(".rf-expanded-status")?.textContent).toContain("0:05");
+    unmount();
+
+    vi.stubGlobal("fetch", vi.fn(async () => textReply("Done.")));
+    const second = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ ...SMALL, pane: "workspace" }} />);
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: "Thanks" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: BACK_TO_CONVERSATION }));
+    expect(root(second.container).dataset.pane).toBe("chat");
+    expect(dock(second.container).querySelector(".rf-expanded-status")).toBeNull();
+  });
+
+  test("the fixture can start on the workspace pane", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ ...SMALL, pane: "workspace" }} />);
+    expect(root(container).dataset.pane).toBe("workspace");
+    expect(chatPane(container).hasAttribute("inert")).toBe(true);
+  });
+
+  test("crossing 1100px keeps the same nodes and only drops inert", () => {
+    const { container, rerender } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    const aside = workspacePane(container);
+    const chat = chatPane(container);
+    const control = screen.getByRole("radiogroup", { name: "View" });
+    rerender(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ splitViewport: true }} />);
+    expect(workspacePane(container)).toBe(aside);
+    expect(chatPane(container)).toBe(chat);
+    expect(screen.getByRole("radiogroup", { name: "View" })).toBe(control);
+    expect(container.querySelector("[inert]")).toBeNull();
+    rerender(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    expect(workspacePane(container)).toBe(aside);
+    expect(aside.hasAttribute("inert")).toBe(true);
+  });
+
+  test("with no workspace no switch renders and nothing is inert", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Hello")]} notice={null} fixture={SMALL} />);
+    expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull();
+    expect(container.querySelector(".rf-agent-pane-switch")).toBeNull();
+    expect(container.querySelector("[inert]")).toBeNull();
+  });
+
+  test("with a workspace open and no user toggle the thread list is collapsed for real: aria-expanded is false and one press opens it", () => {
+    const { container } = render(
+      <AgentPageView badge={null} threads={[{ id: THREAD, title: "A thread" }]} currentId={THREAD} notFound={false} activity={null}>
+        <AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />
+      </AgentPageView>,
+    );
+    const nav = container.querySelector<HTMLElement>("nav.rf-agent-threads")!;
+    const toggle = within(nav).getByRole("button", { name: /sidebar/ });
+    expect(nav.dataset.collapsed).toBe("true");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(nav.dataset.collapsed).toBeUndefined();
+  });
+
+  test("with no workspace the thread list starts open", () => {
+    const { container } = render(
+      <AgentPageView badge={null} threads={[{ id: THREAD, title: "A thread" }]} currentId={THREAD} notFound={false} activity={null}>
+        <AgentChat threadId={THREAD} initialMessages={[ask("u1", "Hello")]} notice={null} fixture={SMALL} />
+      </AgentPageView>,
+    );
+    const nav = container.querySelector<HTMLElement>("nav.rf-agent-threads")!;
+    expect(nav.dataset.collapsed).toBeUndefined();
+    expect(within(nav).getByRole("button", { name: /sidebar/ }).getAttribute("aria-expanded")).toBe("true");
+  });
 });

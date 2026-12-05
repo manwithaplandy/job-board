@@ -108,7 +108,10 @@ describe("the former expanded states", () => {
     expect(view.closest("aside.rf-workspace")).not.toBeNull();
     expect(view.querySelector(".rf-agent-surface")?.getAttribute("data-surface-view")).toBe("blocks");
     expect(container.querySelector(".rf-agent-dock")?.contains(screen.getByLabelText(/^Message/))).toBe(true);
-    expect(container.querySelector("[inert]")).toBeNull();
+    // jsdom has no matchMedia, so this is the small-screen layout: the chat pane shows, the
+    // workspace pane is off screen and inert, and the dock never is (plan Task 1.6).
+    expect([...container.querySelectorAll("[inert]")]).toEqual([view.closest("aside.rf-workspace")]);
+    expect(container.querySelector(".rf-agent-dock")?.closest("[inert]")).toBeNull();
   });
 
   test("agent-page-code-expanded shows a variant 3 view in the workspace pane", () => {

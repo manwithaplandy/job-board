@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
 import { toast } from "sonner";
@@ -38,6 +38,10 @@ import { currentStepLabel, summarizeSteps, type StepsState } from "@/lib/agent/s
 import { AgentMarkdown } from "./AgentMarkdown";
 import { StepsRow } from "./StepsRow";
 import { ExpandedStatus, turnOutcome, type ExpandedOutcome } from "./ExpandedStatus";
+import { AgentShellContext } from "./AgentPageView";
+import { PaneSwitch } from "./workspace/PaneSwitch";
+import { usePanes, type Pane } from "./workspace/usePanes";
+import { useIsSplitViewport } from "./workspace/useSplitViewport";
 import { useWorkspace } from "./workspace/useWorkspace";
 import { SHOW_WORKSPACE, WorkspacePane } from "./workspace/WorkspacePane";
 import { RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspace/WorkspaceReceipt";
@@ -49,7 +53,8 @@ import { RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspa
 // links or images (spec section 10). The user's text stays plain. The one rich output is
 // a surface, and it is rendered only by SurfaceHost from the server-parsed surface row,
 // never from the tool part's own payload. Every view lives in the workspace pane beside the
-// chat (spec 10 S9.1, S10.1); a present part leaves a one-line receipt where it was made.
+// chat (spec 10 S9.1, S10.1); a present part leaves a one-line receipt where it was made. Below
+// 1100px the chat and the workspace are two swipeable panes with a switch above them (S10.2).
 // Approvals and high-risk intents show only the fixed ConfirmCard, built on the server from
 // database values.
 
@@ -421,8 +426,10 @@ const TIMER_TICK_MS = 1_000;
 export type AgentChatFixture = {
   working?: { elapsedMs: number };
   openStepsFor?: string;
-  /** Force split-viewport mode in tests and fixtures without stubbing matchMedia (read from Task 1.6). */
+  /** Force split-viewport mode (1100px and wider) in tests and fixtures without stubbing matchMedia. */
   splitViewport?: boolean;
+  /** Start on this pane below 1100px (no history entry is pushed for it). */
+  pane?: Pane;
   /** PR 6 (agent-page-ask-pending): the sandbox view of this surface id shows this ask pending at mount. */
   askFor?: { surfaceId: string; text: string };
 };
@@ -871,8 +878,7 @@ export function AgentChat({
     el.scrollTop = el.scrollHeight;
   }, [messageCount]);
 
-  // The status line's outcome once a turn has ended. It shows only on the workspace pane, which
-  // Task 1.6 gives it; until then `expanded` is false and it renders nothing.
+  // The status line's outcome once a turn has ended. It shows only on the workspace pane below 1100px.
   const failedTurnText = blocking ? agentNoticeTitle(blocking) : problem ? problem.text : interrupted ? INTERRUPTED_TEXT : null;
   const endedOutcome: ExpandedOutcome =
     turnsEnded === 0 ? "none" : failedTurnText !== null ? "error" : turnOutcome({ workspaceChanged: ws.updatedElementIds.length > 0 });
@@ -897,6 +903,39 @@ export function AgentChat({
   const tabs = ws.workspace?.tabs;
   const tabOfSurface = ws.workspace?.tabOfSurface;
   const { setHidden, showElement } = ws;
+  // The view being written in the working turn, previewed in the pane.
+  const building = working ? buildingPartOf(last) : null;
+  // Also while a reload is pending or failed: a new thread's first view would otherwise drop the
+  // pane between its preview and its tab, and hide the load failure with its Retry.
+  const hasPane = (ws.workspace?.tabs.length ?? 0) > 0 || building !== null || ws.refreshing || ws.loadError;
+  const paneShown = hasPane && !ws.hidden;
+
+  // Below 1100px the chat and the workspace are two panes in one scroll-snap track (spec 10
+  // S10.2). The DOM is the same at every width; `enabled` gates only behaviour (history, inert).
+  const split = useIsSplitViewport(fixture?.splitViewport);
+  const panesRef = useRef<HTMLDivElement>(null);
+  const panesEnabled = !split && paneShown;
+  const { pane, setPane } = usePanes({ enabled: panesEnabled, scrollerRef: panesRef, initial: fixture?.pane });
+  // A hidden workspace has no pane to show: back to the chat (and over the pane's history entry).
+  useEffect(() => {
+    if (!paneShown && pane === "workspace") setPane("chat");
+  }, [paneShown, pane, setPane]);
+  // The switch's dot: something changed in the workspace while only the chat was in view. An agent
+  // edit never changes the pane. Tabs count as seen while the workspace is in view; state adjusted
+  // during render, so the dot never shows for a tab the user is looking at.
+  const tabIds = useMemo(() => tabs?.map((t) => t.id) ?? [], [tabs]);
+  const workspaceInView = split || pane === "workspace";
+  const [seenTabIds, setSeenTabIds] = useState<readonly string[]>(tabIds);
+  const unseenTab = tabIds.some((id) => !seenTabIds.includes(id));
+  if (workspaceInView && unseenTab) setSeenTabIds(tabIds);
+  const workspaceMarked = !workspaceInView && (ws.markedTabIds.length > 0 || unseenTab);
+  // The thread list collapses while the workspace shows (AgentPageView).
+  const shell = useContext(AgentShellContext);
+  useLayoutEffect(() => {
+    shell?.setWorkspaceOpen(paneShown);
+  }, [shell, paneShown]);
+  useLayoutEffect(() => () => shell?.setWorkspaceOpen(false), [shell]);
+
   const renderPresent = (part: ToolPart): ReactNode => {
     const view = presentView(part);
     if (view.kind !== "surface") return null;
@@ -909,17 +948,11 @@ export function AgentChat({
         onShow={() => {
           setHidden(false);
           showElement(tab.id, tab.elements.slice(0, 1).map((e) => e.id));
+          setPane("workspace");
         }}
       />
     );
   };
-  // The view being written in the working turn, previewed in the pane.
-  const building = working ? buildingPartOf(last) : null;
-  // Also while a reload is pending or failed: a new thread's first view would otherwise drop the
-  // pane between its preview and its tab, and hide the load failure with its Retry.
-  const hasPane = (ws.workspace?.tabs.length ?? 0) > 0 || building !== null || ws.refreshing || ws.loadError;
-  const paneShown = hasPane && !ws.hidden;
-
   const reviewWatch = messages.reduce(
     (n, m) => n + toolPartsOf(m).filter((p) => getToolName(p) === "request_review" && p.state === "output-available").length,
     0,
@@ -948,7 +981,7 @@ export function AgentChat({
   );
 
   return (
-    <div className="rf-agent-conversation" data-workspace-open={paneShown ? "true" : undefined} data-pane={hasPane ? "chat" : undefined}>
+    <div className="rf-agent-conversation" data-workspace-open={paneShown ? "true" : undefined} data-pane={paneShown ? pane : undefined}>
       {(shownTitle || (hasPane && ws.hidden)) && (
         <div className="rf-agent-toolbar">
           {shownTitle && (
@@ -963,8 +996,9 @@ export function AgentChat({
           )}
         </div>
       )}
-      <div className="rf-agent-panes">
-        <section ref={chatRef} className="rf-agent-chat" aria-label="Conversation">
+      {paneShown && <PaneSwitch pane={pane} onChange={setPane} workspaceMarked={workspaceMarked} />}
+      <div ref={panesRef} className="rf-agent-panes">
+        <section ref={chatRef} className="rf-agent-chat" aria-label="Conversation" inert={panesEnabled && pane === "workspace"}>
           {messages.length > 0 && (
             // aria-busy holds the live region's announcement while a reply streams, so a
             // screen reader reads the finished reply once, not every token.
@@ -1019,6 +1053,7 @@ export function AgentChat({
           reactiveStates={reactiveStates}
           onReactiveStateChange={setTabReactiveState}
           initialRequest={askFor ? { surfaceId: askFor.surfaceId, request: { kind: "ask", text: askFor.text } } : undefined}
+          inert={panesEnabled && pane === "chat"}
         />
       </div>
       {messages.length > 0 && (
@@ -1026,12 +1061,15 @@ export function AgentChat({
         // one, so it serves both and is never made inert with either.
         <div ref={dockRef} className="rf-agent-dock">
           <ExpandedStatus
-            expanded={false}
+            active={panesEnabled && pane === "workspace"}
             working={working ? { label: currentStepLabel(last?.role === "assistant" ? last.parts : []), elapsedMs } : null}
             outcome={endedOutcome}
             errorText={failedTurnText ?? undefined}
-            onBack={() => {}}
-            onShow={() => setHidden(false)}
+            onBack={() => setPane("chat")}
+            onShow={() => {
+              setHidden(false);
+              setPane("workspace");
+            }}
             onRetry={blocking ? null : problem ? (problem.retry ? retry : null) : retry}
           />
           {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}

@@ -142,6 +142,37 @@ describe("redactForStorage", () => {
     };
     expect(redactForStorage(m)).toEqual(m);
   });
+
+  // Final review M3: jsonb refuses U+0000 and an unpaired surrogate, so a model that emits either would
+  // make the save fail. Every string at any depth of the parts is made storable; nothing else changes.
+  test("removes U+0000 and replaces an unpaired surrogate with U+FFFD in every string of the parts, keys included", () => {
+    const m: AgentUIMessage = {
+      id: "a1",
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Nul\u0000here, half \uD83D, whole \u{1F600}" },
+        {
+          type: "tool-get_review",
+          toolCallId: "c1",
+          state: "output-available",
+          input: { jobId: "lever:x\u0000", notes: [["deep \uDE00"]], ["k\u0000ey"]: 1 },
+          output: { verdict: "approve" },
+        },
+      ],
+    };
+    const before = JSON.stringify(m);
+    const out = redactForStorage(m);
+    expect(out.parts[0]).toEqual({ type: "text", text: "Nulhere, half \uFFFD, whole \u{1F600}" });
+    expect(out.parts[1]).toMatchObject({ input: { jobId: "lever:x", notes: [["deep \uFFFD"]], key: 1 } });
+    // JSON.stringify writes U+0000 as the six characters \u0000.
+    expect(JSON.stringify(out)).not.toContain("\\u0000");
+    expect(JSON.stringify(out).isWellFormed()).toBe(true);
+    expect(StoredMessageSchema.safeParse({ id: out.id, role: out.role, parts: out.parts, status: "complete" }).success).toBe(true);
+    // The input message is not changed, and a message with nothing to clean is passed through as it is.
+    expect(JSON.stringify(m)).toBe(before);
+    const clean: AgentUIMessage = { id: "u1", role: "user", parts: [{ type: "text", text: "fine" }] };
+    expect(redactForStorage(clean).parts[0]).toBe(clean.parts[0]);
+  });
 });
 
 // Task 3.6 (spec S7.3): a code view's document lives in its variant 3 row only, never in a stored

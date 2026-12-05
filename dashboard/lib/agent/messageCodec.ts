@@ -314,10 +314,80 @@ function redactPart(part: Part): Part {
   return { ...part, output: { ...part.output, [rule.field]: null, ...rule.flags } };
 }
 
+/** True when jsonb would refuse `s`: it holds U+0000 or is not well-formed UTF-16 (an unpaired surrogate). */
+function unstorable(s: string): boolean {
+  return s.includes("\u0000") || !s.isWellFormed();
+}
+
+/** `s` as jsonb accepts it: U+0000 removed, each unpaired surrogate replaced with U+FFFD. */
+function storableText(s: string): string {
+  return s.replaceAll("\u0000", "").toWellFormed();
+}
+
+/** True when any string value or key in `value`, at any depth, is one jsonb refuses. Iterative. */
+function holdsUnstorableText(value: unknown): boolean {
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (typeof v === "string") {
+      if (unstorable(v)) return true;
+    } else if (Array.isArray(v)) {
+      stack.push(...v);
+    } else if (isRecord(v)) {
+      for (const [key, inner] of Object.entries(v)) {
+        if (unstorable(key)) return true;
+        stack.push(inner);
+      }
+    }
+  }
+  return false;
+}
+
+/** Makes every string value and key of `root`, at any depth, storable, in place. Iterative. */
+function makeTextStorable(root: unknown): void {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (Array.isArray(v)) {
+      v.forEach((item, i) => {
+        if (typeof item === "string") v[i] = storableText(item);
+        else stack.push(item);
+      });
+    } else if (isRecord(v)) {
+      for (const [key, inner] of Object.entries(v)) {
+        const next = typeof inner === "string" ? storableText(inner) : inner;
+        const name = storableText(key);
+        if (name !== key) delete v[key];
+        // defineProperty, so a model-written "__proto__" key stays a plain key.
+        if (name !== key || next !== inner) Object.defineProperty(v, name, { value: next, enumerable: true, writable: true, configurable: true });
+        if (typeof inner !== "string") stack.push(inner);
+      }
+    }
+  }
+}
+
+/**
+ * `value` with U+0000 removed and every unpaired surrogate replaced with U+FFFD in each string and
+ * key at any depth (final review M3): jsonb refuses both, so a model that emitted either would make
+ * the save fail. The same value when nothing needs it; otherwise a copy, so the caller's is untouched.
+ * Never throws: a value that cannot be copied is returned as it is.
+ */
+function withStorableText<T>(value: T): T {
+  if (!holdsUnstorableText(value)) return value;
+  try {
+    const copy = structuredClone(value);
+    makeTextStorable(copy);
+    return copy;
+  } catch {
+    return value;
+  }
+}
+
 /**
  * A copy of `m` safe to store: get_job descriptions, read_document text, the documents in
- * edit_workspace and present_visual inputs, and the documents in read_workspace outputs removed.
+ * edit_workspace and present_visual inputs, and the documents in read_workspace outputs removed;
+ * and every string in its parts made storable as jsonb (`withStorableText`).
  */
 export function redactForStorage(m: AgentUIMessage): AgentUIMessage {
-  return { ...m, parts: m.parts.map(redactPart) };
+  return { ...m, parts: withStorableText(m.parts.map(redactPart)) };
 }

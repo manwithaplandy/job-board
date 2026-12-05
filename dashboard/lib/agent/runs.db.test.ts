@@ -400,6 +400,24 @@ describe("saveMessages", () => {
     expect((await db.sql`SELECT status FROM agent_messages WHERE id = 'a1'`)[0]?.status).toBe("failed");
   });
 
+  // Final review M3: a model-emitted U+0000 or unpaired surrogate, in text or in a tool input, used to
+  // make the save fail (jsonb refuses both). It is cleaned before storing, and the message loads.
+  test("a message holding U+0000 and an unpaired surrogate in a text part and a tool input saves and loads", async () => {
+    const dirty: AgentUIMessage = {
+      id: "a-dirty",
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Nul\u0000 and half \uD83D" },
+        { type: "tool-get_review", toolCallId: "call-d", state: "output-available", input: { jobId: "lever:x\u0000\uDE00" }, output: { verdict: "approve" } },
+      ],
+    };
+    await saveMessages(USER_A, THREAD_A, [dirty], "complete");
+    const back = await loadMessages(USER_A, THREAD_A);
+    expect(back.map((m) => m.id)).toEqual(["a-dirty"]);
+    expect(back[0]?.parts[0]).toEqual({ type: "text", text: "Nul and half \uFFFD" });
+    expect(back[0]?.parts[1]).toMatchObject({ type: "tool-get_review", input: { jobId: "lever:x\uFFFD" } });
+  });
+
   test("refuses another user's thread, more than 50 messages, or more than 1 MB", async () => {
     await expect(saveMessages(USER_A, THREAD_B, messages, "complete")).rejects.toThrow();
     const many = Array.from({ length: 51 }, (_, i): AgentUIMessage => ({

@@ -32,6 +32,7 @@ import { loadHostSurface, loadThreadSurfaces } from "@/lib/agent/surfaces/host";
 import { sandboxSnapshot } from "@/lib/agent/surfaces/v3/document";
 import { loadThreadWorkspace } from "@/lib/agent/workspace/host";
 import { loadLiveData, type LiveBindings } from "@/lib/agent/workspace/liveData";
+import { executeIntent } from "@/lib/agent/actions/handlers";
 import type { MetricSpec } from "@/lib/workspaces/types";
 
 const THREAD = "11111111-1111-4111-8111-111111111111";
@@ -374,4 +375,31 @@ test("a record's applications keep its order after an update, and a deleted one 
   const after = await loadHostSurface(USER_A, THREAD, id, ON);
   expect(after!.gathered.applications.map((a) => a.id)).toEqual([APP_B]);
   expect(after!.rows.shrunkLists).toEqual(["applications"]);
+});
+
+test("a stored matrix with no shortlist row for J shows J shortlisted after the write and a reload; a code view's frame does not gain the row", async () => {
+  await db.sql`DELETE FROM shortlist_items WHERE user_id = ${USER_A}`;
+  const record = onlyJ({ jobs: { [J]: snapshot.jobs[J], [K]: snapshot.jobs[K] }, reviews: { [J]: snapshot.reviews[J], [K]: snapshot.reviews[K] } });
+  const matrix = await store({
+    variant: 1,
+    payload: { variant: 1, version: 2, sections: [{ type: "TradeoffMatrix", jobIds: [J, K], showWeightSliders: false }] },
+    gathered: record,
+  });
+  const code = await store({ variant: 3, payload: V3_PAYLOAD, fallback: V1_FALLBACK, gathered: record });
+  const before = await loadHostSurface(USER_A, THREAD, matrix, ON);
+  expect(before!.view.kind).toBe("reactive");
+  expect(before!.rows.shortlistStates).toEqual({});
+
+  // The press, through the agent intent path, then the reload.
+  const out = await executeIntent(USER_A, { threadId: THREAD, surfaceId: matrix, raw: { name: "shortlist.set", jobId: J, state: "shortlisted" }, source: "host", email: null });
+  expect(out).toMatchObject({ kind: "done", toast: "Shortlist updated." });
+  const after = await loadHostSurface(USER_A, THREAD, matrix, ON);
+  expect(after!.rows.shortlistStates).toEqual({ [J]: "shortlisted" });
+  expect(after!.gathered.shortlist).toEqual([]);
+
+  const frame = await loadHostSurface(USER_A, THREAD, code, ON);
+  expect(frame!.view.kind).toBe("sandbox");
+  const handed = sandboxSnapshot(frame!.gathered);
+  expect(handed.shortlist).toEqual([]);
+  expect(JSON.stringify(handed)).not.toContain("shortlisted");
 });

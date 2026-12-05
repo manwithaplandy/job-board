@@ -15,7 +15,7 @@ import { readJobFactsByIds, readReviewFactsByIds } from "@/lib/workspaces/liveFa
 import { getMemo } from "@/lib/workspaces/memo";
 import { runMetric } from "@/lib/workspaces/metrics/queries";
 import { listShortlist } from "@/lib/workspaces/shortlist";
-import type { DocumentMeta, JobFacts, MemoDoc, MetricResult, MetricSpec, ProfileSummary, ReviewFacts } from "@/lib/workspaces/types";
+import type { DocumentMeta, JobFacts, MemoDoc, MetricResult, MetricSpec, ProfileSummary, ReviewFacts, ShortlistState } from "@/lib/workspaces/types";
 import type { LiveBindings } from "./liveBindings";
 import type { LiveListName } from "@/components/agent/blocks/types";
 
@@ -28,6 +28,12 @@ export interface LiveData {
   failedMetricRefs: number[];
   /** Lists of a stored binding that came back without a member it names; never for "all". */
   shrunkLists: LiveListName[];
+  /**
+   * The current shortlist state of each of the binding's own jobs that passes the posting gate
+   * (none for a job with no shortlist row). For host-drawn controls only, never part of
+   * `gathered`: a frame is never handed a shortlist row its record did not name.
+   */
+  shortlistStates: Record<string, ShortlistState>;
 }
 
 /** The database pool holds three connections: at most this many reads of one call run at a time. */
@@ -82,7 +88,8 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
   const tasks: Array<() => Promise<void>> = [];
   if (jobIds.length > 0) tasks.push(async () => void (jobs = await readJobFactsByIds(userId, jobIds)));
   if (reviewIds.length > 0) tasks.push(async () => void (reviews = await readReviewFactsByIds(userId, reviewIds)));
-  if (wanted(bindings, (b) => b.shortlistJobIds)) tasks.push(async () => void (shortlist = await listShortlist(userId)));
+  // The shortlist list also gives the current state of the jobs a view names (shortlistStates).
+  if (wanted(bindings, (b) => b.shortlistJobIds) || jobIds.length > 0) tasks.push(async () => void (shortlist = await listShortlist(userId)));
   if (wanted(bindings, (b) => b.applicationIds)) tasks.push(async () => void (applications = await listApplications(userId)));
   if (wanted(bindings, (b) => b.documentIds)) tasks.push(async () => void (documents = await listDocuments(userId)));
   if (bindings.some((b) => b.profile)) tasks.push(async () => void (profile = await readProfileSummary(userId)));
@@ -141,6 +148,12 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
     gathered.shortlist = capShortlistRows(gated(keep(shortlist, b.shortlistJobIds, (r) => r.jobId)));
     gathered.applications = capApplicationRows(gated(keep(applications, b.applicationIds, (r) => r.id)));
     gathered.documents = keep(documents, b.documentIds, (d) => d.id);
+    const stateOf = new Map(shortlist.map((r) => [r.jobId, r.state]));
+    const shortlistStates: Record<string, ShortlistState> = {};
+    for (const id of Object.keys(gathered.jobs)) {
+      const state = stateOf.get(id);
+      if (state !== undefined) shortlistStates[id] = state;
+    }
     const shrunkLists: LiveListName[] = [];
     if (shrank(b.shortlistJobIds, gathered.shortlist)) shrunkLists.push("shortlist");
     if (shrank(b.applicationIds, gathered.applications)) shrunkLists.push("applications");
@@ -154,6 +167,6 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
       failedMetricRefs.push(i);
       return { spec: spec ?? PLACEHOLDER_METRIC_SPEC, n: 0, kind: "value", value: null };
     });
-    return { gathered, missingJobIds, failedMetricRefs, shrunkLists };
+    return { gathered, missingJobIds, failedMetricRefs, shrunkLists, shortlistStates };
   });
 }

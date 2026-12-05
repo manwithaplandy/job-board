@@ -166,20 +166,19 @@ describe("NativeSurfaceRenderer", () => {
 
   test("an optimistic shortlist is a bridge to the next live read: after an undo's refresh the database value shows", () => {
     const payload: ReactiveSurfacePayload = { variant: 1, version: 2, sections: [{ type: "TradeoffMatrix", jobIds: [ACME], showWeightSliders: false }] };
-    const draw = (g: GatheredData) => <NativeSurfaceRenderer payload={payload} gathered={g} surfaceKey="s1" onIntent={vi.fn()} />;
-    const { rerender } = render(draw(fixtureGathered()));
+    // What production returns for a record that named no shortlist row: gathered.shortlist stays
+    // empty (fixed membership), and the job's current state comes in rows.shortlistStates.
+    const draw = (states: BlockRows["shortlistStates"]) => (
+      <NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} rows={{ shortlistStates: states }} surfaceKey="s1" onIntent={vi.fn()} />
+    );
+    const { rerender } = render(draw({}));
     fireEvent.click(screen.getByRole("button", { name: "Shortlist" }));
     expect(screen.getByRole("button", { name: "Shortlisted" })).toBeTruthy();
-    // The write's refresh: the row is shortlisted in the database.
-    const shortlisted = fixtureGathered();
-    shortlisted.shortlist = [{
-      jobId: ACME, state: "shortlisted", reasonCode: null, reasonText: null, briefWhy: null, briefRisk: null,
-      setBy: "user", updatedAt: "2026-10-12T00:00:00.000Z", job: shortlisted.jobs[ACME], fitScore: 84,
-    }];
-    rerender(draw(shortlisted));
+    // The write's refresh: shortlisted in the database, though not a member of gathered.shortlist.
+    rerender(draw({ [ACME]: "shortlisted" }));
     expect(screen.getByRole("button", { name: "Shortlisted" })).toBeTruthy();
     // Undo, and its refresh: no shortlist row any more.
-    rerender(draw(fixtureGathered()));
+    rerender(draw({}));
     expect(screen.getByRole("button", { name: "Shortlist" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Shortlisted" })).toBeNull();
   });

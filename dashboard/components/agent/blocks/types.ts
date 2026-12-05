@@ -4,7 +4,7 @@
 // only (a value import of lib/agent/surfaces/v1/blocks.ts or lib/agent/actions/intents.ts
 // would pull the database module into the browser bundle).
 import type { ActionIntent } from "@/lib/agent/actions/intents";
-import type { MemoDoc, MemoProposal } from "@/lib/workspaces/types";
+import type { MemoDoc, MemoProposal, ShortlistState } from "@/lib/workspaces/types";
 
 /**
  * A press on a block: one intent from the closed enum, executed by the host. The page's host
@@ -70,6 +70,11 @@ export interface BlockRows {
    * against, so a tree node bound by position into it shows its placeholder.
    */
   shrunkLists?: LiveListName[];
+  /**
+   * The current shortlist state of the view's own jobs that pass the posting gate, by job id (no
+   * key: no shortlist row). What a host-drawn shortlist control shows; never handed to a frame.
+   */
+  shortlistStates?: Record<string, ShortlistState>;
 }
 
 /** The lists a stored record names by identity. */

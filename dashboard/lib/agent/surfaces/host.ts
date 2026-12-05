@@ -53,7 +53,7 @@ import { canMountSandbox } from "@/lib/agent/surfaces/v3/mount";
 import { intentJobIds, isApplyOrPrepIntent } from "@/lib/agent/surfaces/v2/intentJobs";
 import type { Variant } from "@/lib/agent/config";
 import type { BlockRows, LiveListName, PackageView } from "@/components/agent/blocks/types";
-import type { MemoProposal } from "@/lib/workspaces/types";
+import type { MemoProposal, ShortlistState } from "@/lib/workspaces/types";
 
 /**
  * Which renderer shows a surface. `blocks` draws `payload` through BlockList; `tree` and
@@ -329,6 +329,7 @@ export interface LiveSurface {
   metricErrors: number[];
   staleEvidence: string[];
   shrunkLists: LiveListName[];
+  shortlistStates: Record<string, ShortlistState>;
 }
 
 /** Job ids whose live review is not the one the record holds; only jobs the record has a review for. */
@@ -356,6 +357,7 @@ async function hydrateSurfaces(userId: string, rows: readonly StoredSurface[]): 
       metricErrors,
       staleEvidence: staleReviews(record.gathered, data.gathered),
       shrunkLists: data.shrunkLists,
+      shortlistStates: data.shortlistStates,
     };
   });
 }
@@ -386,6 +388,7 @@ async function toHostSurface(userId: string, s: StoredSurface, options: HostOpti
           missingJobs: live.missingJobs,
           metricErrors: live.metricErrors,
           staleEvidence: live.staleEvidence,
+          shortlistStates: live.shortlistStates,
           ...(live.shrunkLists.length > 0 ? { shrunkLists: live.shrunkLists } : {}),
         },
     ...(hostActions ? { hostActions } : {}),

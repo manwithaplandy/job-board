@@ -156,7 +156,17 @@ describe("loadLiveData", () => {
   test("a binding with shortlistJobIds [] gets no shortlist rows though the account has three", async () => {
     const out = await loadLiveData("u", [{ ...none, jobIds: ["a"], shortlistJobIds: [] }]);
     expect(out[0].gathered.shortlist).toEqual([]);
-    expect(m.listShortlist).not.toHaveBeenCalled();
+    // The list is read once for the named job's current state, which goes to the host's rows only.
+    expect(m.listShortlist).toHaveBeenCalledTimes(1);
+    expect(out[0].shortlistStates).toEqual({ a: "shortlisted" });
+  });
+
+  test("shortlistStates covers exactly the binding's own jobs that pass the gate", async () => {
+    m.listShortlist.mockResolvedValue([shortlistRow("a"), shortlistRow("b"), shortlistRow("gone")]);
+    const out = await loadLiveData("u", [{ ...none, jobIds: ["a", "c", "gone"] }, none]);
+    expect(out[0].shortlistStates).toEqual({ a: "shortlisted" });
+    expect(out[0].gathered.shortlist).toEqual([]);
+    expect(out[1].shortlistStates).toEqual({});
   });
 
   test("a binding with documentIds [] gets no document though the account has two", async () => {

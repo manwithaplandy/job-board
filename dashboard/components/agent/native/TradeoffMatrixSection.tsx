@@ -129,6 +129,9 @@ export function TradeoffMatrixSection({
 
   const shortlistStateFor = (jobId: string): string | null => {
     if (optimisticShortlist[jobId]) return optimisticShortlist[jobId];
+    // The host reads each named job's current state apart from the record's membership
+    // (rows.shortlistStates); without it (a gallery fixture) the record's rows are all there is.
+    if (rows.shortlistStates) return own(rows.shortlistStates, jobId);
     return gathered.shortlist.find((s) => s.jobId === jobId)?.state ?? null;
   };
 

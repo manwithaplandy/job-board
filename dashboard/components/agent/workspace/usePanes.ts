@@ -9,8 +9,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 // - setPane scrolls the track (smoothly, unless the user prefers reduced motion: the track's CSS
 //   scroll-behavior decides). A swipe that settles on the other pane is seen by an
 //   IntersectionObserver on the two panes and updates the state.
-// - Entering the workspace pushes one history entry `{ rfPane: "workspace" }` with the URL
-//   unchanged, so the phone's Back returns to the chat. Returning to the chat by the switch or a
+// - Whenever the workspace pane is on screen below 1100px, its history entry `{ rfPane:
+//   "workspace" }` is on top (URL unchanged), so the phone's Back returns to the chat and never
+//   leaves the page. Entering pushes it; so does enabling while on the workspace pane (a Show
+//   that brings back a hidden workspace, narrowing past 1100px, or the fixture's initial pane).
+//   A quick re-entry while the page's own back() is still in flight cannot push at once: Chrome
+//   lets that back() land on the entry before the workspace's and the push is lost. So the entry
+//   is put back when that back() lands (its swallowed popstate) or is given up on. Returning to the chat by the switch or a
 //   swipe goes back when that entry is on top, so no dead entry is left. popstate never writes
 //   history. The first popstate after the page's own back() is that back arriving and is
 //   swallowed: back() is asynchronous, so a pane entered again before it lands is not left by it.
@@ -18,7 +23,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 //   so the user's next real Back is not swallowed. (Moved from useExpandedView, spec 08 S6.3.)
 // - `enabled` is false from 1100px, where both panes show: setPane then changes the state only,
 //   with no history and no scroll. The state is kept, so crossing 1100px and back shows the same
-//   pane again; enabling scrolls the track to it at once.
+//   pane again; enabling scrolls the track to it at once (and pushes the entry, as above).
 // - Unmounting leaves history alone.
 
 export type Pane = "chat" | "workspace";
@@ -55,7 +60,7 @@ export function usePanes({
   enabled: boolean;
   /** The track, `.rf-agent-panes`. */
   scrollerRef: RefObject<HTMLElement | null>;
-  /** Fixture seam: start on this pane. No history entry is pushed for it. */
+  /** Fixture seam: start on this pane. Starting on the workspace below 1100px pushes its entry, as entering does. */
   initial?: Pane;
 }): { pane: Pane; setPane(p: Pane): void } {
   const [pane, setPaneState] = useState<Pane>(initial);
@@ -99,6 +104,21 @@ export function usePanes({
     pendingBackTimer.current = null;
   }, []);
 
+  /**
+   * Puts the workspace entry on top unless it already is. Deferred while the page's own back() is
+   * in flight (a push then is lost when that back() lands); settleBack() calls it again.
+   */
+  const pushWorkspaceEntry = useCallback(() => {
+    if (pendingBack.current) return;
+    if (!isWorkspaceEntry(window.history.state)) window.history.pushState({ rfPane: "workspace" }, "");
+  }, []);
+
+  /** The page's own back() landed or was given up on: if the workspace was entered meanwhile, restore its entry. */
+  const settleBack = useCallback(() => {
+    clearPendingBack();
+    if (latest.current.pane === "workspace" && latest.current.enabled) pushWorkspaceEntry();
+  }, [clearPendingBack, pushWorkspaceEntry]);
+
   /** The one way the pane changes by the user (switch, swipe, receipt, status line). */
   const go = useCallback(
     (next: Pane, scroll: boolean) => {
@@ -106,16 +126,16 @@ export function usePanes({
       latest.current = { ...latest.current, pane: next };
       setPaneState(next);
       if (next === "workspace") {
-        if (latest.current.enabled && !isWorkspaceEntry(window.history.state)) window.history.pushState({ rfPane: "workspace" }, "");
+        if (latest.current.enabled) pushWorkspaceEntry();
       } else if (isWorkspaceEntry(window.history.state)) {
         clearPendingBack();
         pendingBack.current = true;
-        pendingBackTimer.current = setTimeout(clearPendingBack, PENDING_BACK_MS);
+        pendingBackTimer.current = setTimeout(settleBack, PENDING_BACK_MS);
         window.history.back();
       }
       if (scroll && latest.current.enabled) scrollTo(next);
     },
-    [clearPendingBack, scrollTo],
+    [clearPendingBack, settleBack, scrollTo, pushWorkspaceEntry],
   );
 
   const setPane = useCallback((next: Pane) => go(next, true), [go]);
@@ -123,7 +143,7 @@ export function usePanes({
   useEffect(() => {
     const onPopState = (e: PopStateEvent) => {
       if (pendingBack.current) {
-        clearPendingBack();
+        settleBack();
         return;
       }
       const next: Pane = isWorkspaceEntry(e.state) ? "workspace" : "chat";
@@ -134,12 +154,15 @@ export function usePanes({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [clearPendingBack, scrollTo]);
+  }, [settleBack, scrollTo]);
 
-  // Enabling (the track appears, or the window narrows past 1100px): show the current pane at once.
+  // Enabling (the track appears, or the window narrows past 1100px): show the current pane at once,
+  // and if that is the workspace, make sure its entry is on top so Back returns to the chat.
   useLayoutEffect(() => {
-    if (enabled) scrollTo(latest.current.pane, "instant");
-  }, [enabled, scrollTo]);
+    if (!enabled) return;
+    if (latest.current.pane === "workspace") pushWorkspaceEntry();
+    scrollTo(latest.current.pane, "instant");
+  }, [enabled, scrollTo, pushWorkspaceEntry]);
 
   // A swipe that settles on the other pane updates the state, as the switch would.
   useEffect(() => {

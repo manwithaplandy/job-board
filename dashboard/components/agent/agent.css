@@ -204,7 +204,7 @@
 /* The dock (spec 10 S10.2): the bottom of the conversation (status line, approval alert,
    confirm card, composer), a sibling of the panes in the grid's dock area. */
 .rf-agent-dock { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
-/* The turn status line, only on the workspace pane (Task 1.6). */
+/* The turn status line, only on the workspace pane below 1100px (Task 1.6). */
 .rf-expanded-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 600; }
 .rf-expanded-status__text { min-width: 0; }
 .rf-expanded-status__timer { color: var(--text-muted); font-variant-numeric: tabular-nums; font-weight: 400; }
@@ -475,8 +475,11 @@
 @media (max-width: 1099px) and (prefers-reduced-motion: reduce) {
   .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes { scroll-behavior: auto; }
 }
+/* From 1100px both panes show, so the switch and the workspace pane's status line are hidden;
+   both stay in the DOM, so crossing 1100px changes only CSS. */
 @media (min-width: 1100px) {
-  .rf-agent-pane-switch { display: none; }
+  .rf-agent-pane-switch,
+  .rf-agent-dock > .rf-expanded-status { display: none; }
 }
 
 /* Large screens (spec 10 S10.1): with a workspace, the conversation is two columns. The chat and

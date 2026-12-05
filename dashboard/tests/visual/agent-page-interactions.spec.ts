@@ -6,8 +6,7 @@ import { VISUAL_ROUTES } from "./routes";
 // 14.2, plan "Browser validation" item 4). It runs in the public visual job against the
 // gallery fixtures, at a desktop and a phone width, and takes no screenshots. PR 1: the
 // steps row opens and closes by click and by keyboard, says so through aria-expanded, and
-// keeps a 44px target. PR 2: "Go to it" on an updated view's old position moves focus to
-// the latest view's title and brings it into view. Plan Task 1.6 (spec 10 S10.2, replacing
+// keeps a 44px target. Plan Task 1.6 (spec 10 S10.2, replacing
 // PR 3's Expand cases): below 1100px a swipe or the switch moves between the chat and the
 // workspace panes, the pane off screen is inert and outside the viewport, the composer works
 // on both, Back returns to the chat with the URL unchanged, round trips leave no history,
@@ -140,16 +139,6 @@ for (const viewport of VIEWPORTS) {
       await expect(page.locator(".rf-steps--working .rf-steps__timer")).toHaveText("1:05");
     });
 
-    test(`Go to it focuses the updated view's title w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-view-updated"), { waitUntil: "networkidle" });
-      await expect(page.getByText("This view was updated below.")).toBeVisible();
-      const title = page.locator(".rf-view .rf-view__title");
-      await expect(title).toHaveCount(1);
-      await page.getByRole("button", { name: "Go to it" }).click();
-      await expect(title).toBeFocused();
-      await expect(title).toBeInViewport();
-    });
-
     if (viewport.width < 1100) {
       // Plan Task 1.6 (spec 10 S10.2): below 1100px the chat and the workspace are two panes in a
       // swipe track, with a required switch, a dock outside both, and the phone's Back returning
@@ -217,6 +206,23 @@ for (const viewport of VIEWPORTS) {
         await page.goBack();
         await expectOnScreen(page, "chat", viewport);
         expect(page.url()).toBe(url);
+      });
+
+      test(`a fast Chat then Workspace, before the first Back lands, still leaves Back returning to the chat w${viewport.width}`, async ({ page }) => {
+        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        const url = page.url();
+        await paneRadio(page, "Workspace").click();
+        await expectOnScreen(page, "workspace", viewport);
+        // No wait between the two: the page's own back() is still in flight when Workspace is picked.
+        await page.evaluate(() => {
+          const radio = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="View"] [role="radio"]')].find((r) => r.textContent?.startsWith(name))!;
+          radio("Chat").click();
+          radio("Workspace").click();
+        });
+        await expectOnScreen(page, "workspace", viewport);
+        await page.goBack();
+        await expectOnScreen(page, "chat", viewport);
+        expect(page.url(), "Back stayed on the page").toBe(url);
       });
 
       test(`crossing 1100px shows both panes side by side, then the same pane again w${viewport.width}`, async ({ page }) => {

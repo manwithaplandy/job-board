@@ -31,9 +31,16 @@ function mount(initialProps: Props = { enabled: true }) {
 
 const popstate = (state: unknown) => act(() => void window.dispatchEvent(new PopStateEvent("popstate", { state })));
 
-test("starts on the chat, or on the initial pane", () => {
+test("starts on the chat with no history entry", () => {
   expect(mount().result.current.pane).toBe("chat");
-  expect(mount({ enabled: true, initial: "workspace" }).result.current.pane).toBe("workspace");
+  expect(push).not.toHaveBeenCalled();
+});
+
+test("starting on the workspace below 1100px (the fixture) pushes its entry once, so Back returns to the chat", () => {
+  const { result } = mount({ enabled: true, initial: "workspace" });
+  expect(result.current.pane).toBe("workspace");
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(window.history.state).toMatchObject({ rfPane: "workspace" });
 });
 
 test("entering the workspace pushes one history entry with the URL unchanged; a second setPane does not", () => {
@@ -74,19 +81,48 @@ test("returning to the chat does not go back when the entry on top is not the wo
   expect(result.current.pane).toBe("chat");
 });
 
-test("the popstate that answers the page's own back() is swallowed, so a quick re-entry stays", () => {
+test("a quick re-entry before the page's own back() lands restores the entry when that back() lands", () => {
   const { result } = mount();
   act(() => result.current.setPane("workspace"));
   act(() => result.current.setPane("chat"));
-  // Entered again before the back() landed: the late popstate must not leave the workspace.
-  window.history.replaceState(null, "");
+  // back() is asynchronous: history.state still holds the workspace entry it is about to leave,
+  // and a push now would be lost when it lands (Chrome), so nothing is pushed yet.
+  expect(window.history.state).toMatchObject({ rfPane: "workspace" });
   act(() => result.current.setPane("workspace"));
-  expect(push).toHaveBeenCalledTimes(2);
+  expect(result.current.pane).toBe("workspace");
+  expect(push).toHaveBeenCalledTimes(1);
+  // The back() lands on the entry before the workspace's: the browser updates the state, then
+  // fires popstate. That popstate is swallowed and the workspace entry is put back on top.
+  window.history.replaceState(null, "");
   popstate(null);
   expect(result.current.pane).toBe("workspace");
-  // The user's next real Back is not swallowed.
+  expect(push).toHaveBeenCalledTimes(2);
+  expect(window.history.state).toMatchObject({ rfPane: "workspace" });
+  // The user's next real Back is not swallowed and returns to the chat.
   popstate(null);
   expect(result.current.pane).toBe("chat");
+});
+
+test("a quick re-entry whose back() lands on a workspace entry pushes nothing more", () => {
+  const { result } = mount();
+  act(() => result.current.setPane("workspace"));
+  act(() => result.current.setPane("chat"));
+  act(() => result.current.setPane("workspace"));
+  popstate({ rfPane: "workspace" });
+  expect(result.current.pane).toBe("workspace");
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+test("a quick re-entry whose back() never arrives gets its entry once the page stops waiting", () => {
+  vi.useFakeTimers();
+  const { result } = mount();
+  act(() => result.current.setPane("workspace"));
+  act(() => result.current.setPane("chat"));
+  window.history.replaceState(null, "");
+  act(() => result.current.setPane("workspace"));
+  expect(push).toHaveBeenCalledTimes(1);
+  act(() => void vi.advanceTimersByTime(PENDING_BACK_MS + 1));
+  expect(push).toHaveBeenCalledTimes(2);
 });
 
 test("a back() that never arrives stops being waited for after PENDING_BACK_MS", () => {
@@ -116,13 +152,31 @@ test("when not enabled (1100px and wider) setPane changes the pane without touch
   expect(back).not.toHaveBeenCalled();
 });
 
-test("the pane survives being disabled and enabled again (crossing 1100px)", () => {
+test("the pane survives being disabled and enabled again (crossing 1100px), with no second entry", () => {
   const { result, rerender } = mount();
   act(() => result.current.setPane("workspace"));
   rerender({ enabled: false });
   expect(result.current.pane).toBe("workspace");
   rerender({ enabled: true });
   expect(result.current.pane).toBe("workspace");
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+test("entered while not enabled (from 1100px, or with the pane hidden), the entry is pushed once enabled", () => {
+  const { result, rerender } = mount({ enabled: false });
+  act(() => result.current.setPane("workspace"));
+  expect(push).not.toHaveBeenCalled();
+  rerender({ enabled: true });
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(window.history.state).toMatchObject({ rfPane: "workspace" });
+  popstate(null);
+  expect(result.current.pane).toBe("chat");
+});
+
+test("enabling while on the chat pushes nothing", () => {
+  const { rerender } = mount({ enabled: false });
+  rerender({ enabled: true });
+  expect(push).not.toHaveBeenCalled();
 });
 
 test("unmounting leaves history alone", () => {

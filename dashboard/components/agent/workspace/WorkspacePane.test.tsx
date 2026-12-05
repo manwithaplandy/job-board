@@ -32,7 +32,7 @@ import { BACK_TO_CONVERSATION } from "../ExpandedStatus";
 import { PANE_CHAT, PANE_WORKSPACE } from "./usePanes";
 import { RECEIPT_SHOW } from "./WorkspaceReceipt";
 import { useWorkspace, type WorkspaceState } from "./useWorkspace";
-import { ELEMENT_UPDATED, WORKSPACE_LABEL, WORKSPACE_LOAD_FAILED, WORKSPACE_RETRY, WORKSPACE_UPDATING, WorkspacePane } from "./WorkspacePane";
+import { ELEMENT_UPDATED, HIDE_WORKSPACE, SHOW_WORKSPACE, WORKSPACE_LABEL, WORKSPACE_LOAD_FAILED, WORKSPACE_RETRY, WORKSPACE_UPDATING, WorkspacePane } from "./WorkspacePane";
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
 const S = ["aaaaaaaa-0000-4000-8000-0000000000a1", "aaaaaaaa-0000-4000-8000-0000000000a2", "aaaaaaaa-0000-4000-8000-0000000000a3"];
@@ -198,6 +198,7 @@ test("a failed load says so with Retry in the header and keeps the last workspac
 // Plan Task 1.6: the small-screen panes, through the chat that owns them.
 describe("small-screen panes", () => {
   const SMALL: AgentChatFixture = { splitViewport: false };
+  let pushState: ReturnType<typeof vi.spyOn>;
   const ask = (id: string, t: string): UIMessage => ({ id, role: "user", parts: [{ type: "text", text: t }], metadata: { status: "complete" } });
   const presented = (id: string, surfaceId: string, callId: string): UIMessage => ({
     id,
@@ -255,6 +256,7 @@ describe("small-screen panes", () => {
     actions.renameThreadAction.mockReset().mockResolvedValue({ ok: true });
     window.history.replaceState(null, "");
     vi.spyOn(window.history, "back").mockImplementation(() => {});
+    pushState = vi.spyOn(window.history, "pushState");
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -306,6 +308,37 @@ describe("small-screen panes", () => {
     expect(switchRadio(PANE_WORKSPACE).getAttribute("aria-checked")).toBe("true");
   });
 
+  test("below 1100px, a receipt's Show on a hidden workspace enters the workspace pane and pushes one history entry", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    fireEvent.click(screen.getByRole("button", { name: HIDE_WORKSPACE }));
+    expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: RECEIPT_SHOW }));
+    expect(pushState).toHaveBeenCalledTimes(1);
+    expect(window.history.state).toMatchObject({ rfPane: "workspace" });
+    expect(root(container).dataset.pane).toBe("workspace");
+    expect(workspacePane(container).hidden).toBe(false);
+    expect(chatPane(container).hasAttribute("inert")).toBe(true);
+  });
+
+  test("below 1100px, Show workspace brings back a hidden workspace on the chat pane; the switch then enters it with one entry", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    fireEvent.click(screen.getByRole("button", { name: HIDE_WORKSPACE }));
+    fireEvent.click(screen.getByRole("button", { name: SHOW_WORKSPACE }));
+    expect(root(container).dataset.pane).toBe("chat");
+    expect(pushState).not.toHaveBeenCalled();
+    fireEvent.click(switchRadio(PANE_WORKSPACE));
+    expect(pushState).toHaveBeenCalledTimes(1);
+  });
+
+  test("entered at 1100px or wider, the workspace pane gets its entry once the window narrows", () => {
+    const { container, rerender } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ splitViewport: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: RECEIPT_SHOW }));
+    expect(pushState).not.toHaveBeenCalled();
+    rerender(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    expect(root(container).dataset.pane).toBe("workspace");
+    expect(pushState).toHaveBeenCalledTimes(1);
+  });
+
   test("on the workspace pane the dock shows the working line, then Reply ready with Back to conversation, which returns to the chat", async () => {
     const { container, unmount } = render(
       <AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ ...SMALL, working: { elapsedMs: 5_000 } }} />,
@@ -330,19 +363,31 @@ describe("small-screen panes", () => {
     expect(chatPane(container).hasAttribute("inert")).toBe(true);
   });
 
-  test("crossing 1100px keeps the same nodes and only drops inert", () => {
-    const { container, rerender } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+  test("crossing 1100px keeps the same nodes, the dock and its status line included, and only drops inert", () => {
+    // On the workspace pane with a turn running, so the dock's status line is there to compare.
+    const at = (splitViewport: boolean) => (
+      <AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ splitViewport, pane: "workspace", working: { elapsedMs: 5_000 } }} />
+    );
+    const { container, rerender } = render(at(false));
     const aside = workspacePane(container);
     const chat = chatPane(container);
     const control = screen.getByRole("radiogroup", { name: "View" });
-    rerender(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ splitViewport: true }} />);
+    const dockNode = dock(container);
+    const status = dockNode.querySelector(".rf-expanded-status");
+    expect(status).not.toBeNull();
+    const dockHtml = dockNode.innerHTML;
+    rerender(at(true));
     expect(workspacePane(container)).toBe(aside);
     expect(chatPane(container)).toBe(chat);
     expect(screen.getByRole("radiogroup", { name: "View" })).toBe(control);
+    expect(dock(container)).toBe(dockNode);
+    expect(dockNode.querySelector(".rf-expanded-status")).toBe(status);
+    expect(dockNode.innerHTML).toBe(dockHtml);
     expect(container.querySelector("[inert]")).toBeNull();
-    rerender(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
+    rerender(at(false));
     expect(workspacePane(container)).toBe(aside);
-    expect(aside.hasAttribute("inert")).toBe(true);
+    expect(dockNode.querySelector(".rf-expanded-status")).toBe(status);
+    expect(chat.hasAttribute("inert")).toBe(true);
   });
 
   test("with no workspace no switch renders and nothing is inert", () => {

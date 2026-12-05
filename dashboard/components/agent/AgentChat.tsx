@@ -428,7 +428,7 @@ export type AgentChatFixture = {
   openStepsFor?: string;
   /** Force split-viewport mode (1100px and wider) in tests and fixtures without stubbing matchMedia. */
   splitViewport?: boolean;
-  /** Start on this pane below 1100px (no history entry is pushed for it). */
+  /** Start on this pane below 1100px (starting on the workspace pushes its history entry, as entering does). */
   pane?: Pane;
   /** PR 6 (agent-page-ask-pending): the sandbox view of this surface id shows this ask pending at mount. */
   askFor?: { surfaceId: string; text: string };
@@ -1061,7 +1061,7 @@ export function AgentChat({
         // one, so it serves both and is never made inert with either.
         <div ref={dockRef} className="rf-agent-dock">
           <ExpandedStatus
-            active={panesEnabled && pane === "workspace"}
+            active={paneShown && pane === "workspace"}
             working={working ? { label: currentStepLabel(last?.role === "assistant" ? last.parts : []), elapsedMs } : null}
             outcome={endedOutcome}
             errorText={failedTurnText ?? undefined}

@@ -23,11 +23,12 @@ import { compareMessage } from "@/lib/agent/actions/compareText";
 import type { PendingApproval } from "@/lib/agent/actions/approvalCard";
 import type { ActionIntent, ConfirmDescriptor, IntentOutcome } from "@/lib/agent/actions/intents";
 import { isViewMessageId, ViewSourceSchema, type AgentRequest } from "@/lib/agent/request";
+import { AskUserInputSchema } from "@/lib/agent/surfaces/v1/intakeQuestions";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { titleFromFirstMessage } from "@/lib/agent/titles";
 import { parseGenerationJob } from "@/lib/generationJobCodec";
 import { AgentNotice, agentNoticeTitle, type AgentBlockingNotice } from "./AgentNotice";
-import { AskUserCard, askUserQuestionsSchema } from "./AskUserCard";
+import { AskUserCard } from "./AskUserCard";
 import { AttachButton, type AttachedDocument } from "./AttachButton";
 import { Composer } from "./Composer";
 import { MemoProposalCard } from "./MemoProposalCard";
@@ -977,8 +978,11 @@ export function AgentChat({
   const lastMessageId = messages.at(-1)?.id;
   const renderCard = (part: ToolPart, message: UIMessage): ReactNode => {
     if (getToolName(part) === "ask_user") {
-      const strict = askUserQuestionsSchema.safeParse(part.input);
-      if (!strict.success) return askUserInputSchema.safeParse(part.input).success ? <AskUserQuestions part={part} /> : null;
+      // A live card only for a finished call whose input is the tool's own schema; anything else
+      // (still streaming, an error, an input the tool refused) is shown as plain text if its
+      // questions can be read at all, else not at all.
+      const strict = part.state === "output-available" ? AskUserInputSchema.safeParse(part.input) : null;
+      if (!strict?.success) return askUserInputSchema.safeParse(part.input).success ? <AskUserQuestions part={part} /> : null;
       return (
         <AskUserCard
           questions={strict.data.questions}

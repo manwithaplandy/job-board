@@ -263,6 +263,7 @@ describe("ask_user in the chat", () => {
         [
           { type: "start", messageId: "msg-busy" },
           { type: "tool-input-available", toolCallId: "ask-2", toolName: "ask_user", input: { questions: QUESTIONS } },
+          { type: "tool-output-available", toolCallId: "ask-2", output: { status: "asked" } },
         ],
         false,
       ),
@@ -273,6 +274,34 @@ describe("ask_user in the chat", () => {
     const card = await screen.findByRole("button", { name: "Send answers" });
     expect(card).toHaveProperty("disabled", true);
     expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
+  });
+});
+
+describe("ask_user parts that are not a finished, valid call draw no live card", () => {
+  const part = (state: string, input: unknown) =>
+    ({ type: "tool-ask_user", toolCallId: "ask-x", state, input, ...(state === "output-error" ? { errorText: "refused" } : { output: { status: "asked" } }) }) as UIMessage["parts"][number];
+  const render1 = (p: UIMessage["parts"][number]) =>
+    render(<AgentChat threadId={THREAD} initialMessages={[user("u1", "Find roles"), { id: "a1", role: "assistant", parts: [p], metadata: { status: "complete" } }]} notice={null} />);
+
+  test("duplicate question ids", () => {
+    render1(part("output-available", { questions: [QUESTIONS[0], { ...QUESTIONS[1], id: "q1" }] }));
+    expect(screen.queryByRole("button", { name: "Send answers" })).toBeNull();
+  });
+  test("a choice question with no options", () => {
+    render1(part("output-available", { questions: [{ id: "q1", label: "Remote?", kind: "choice" }] }));
+    expect(screen.queryByRole("button", { name: "Send answers" })).toBeNull();
+  });
+  test("an output-error part", () => {
+    render1(part("output-error", { questions: QUESTIONS }));
+    expect(screen.queryByRole("button", { name: "Send answers" })).toBeNull();
+  });
+  test("an input-streaming part", () => {
+    render1(part("input-streaming", { questions: QUESTIONS }));
+    expect(screen.queryByRole("button", { name: "Send answers" })).toBeNull();
+  });
+  test("a valid output-available part still draws the live card", () => {
+    render1(part("output-available", { questions: QUESTIONS }));
+    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", false);
   });
 });
 

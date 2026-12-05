@@ -3,23 +3,14 @@
 import { useRef, useState } from "react";
 import { IntakeQuestionsBlock, type IntakeAnswer } from "@/components/agent/blocks/IntakeQuestionsBlock";
 import { answersText } from "@/lib/agent/actions/answerText";
-import { z } from "zod";
+import type { z } from "zod";
+import type { AskUserInputSchema } from "@/lib/agent/surfaces/v1/intakeQuestions";
 
 // The agent's questions (ask_user), drawn in the chat where they were asked (spec 10 S9.2).
 // The questions are the agent's plain text; the answers are the user's own, typed or picked
 // in IntakeQuestionsBlock's fixed controls, and go out as one ordinary user message.
 
-// The shape of one ask_user question, read with a total parse. The tool's own schema
-// (askUserInput) holds the full rules, but it lives with server code the browser cannot
-// import, so the card re-reads the part's input here, the way AgentChat reads the rest.
-const questionSchema = z.object({
-  id: z.string().min(1),
-  label: z.string().min(1),
-  kind: z.enum(["choice", "multi", "text", "locations"]),
-  options: z.array(z.string()).optional(),
-});
-export const askUserQuestionsSchema = z.object({ questions: z.array(questionSchema).min(1) });
-export type AskUserQuestion = z.infer<typeof questionSchema>;
+export type AskUserQuestion = z.infer<typeof AskUserInputSchema>["questions"][number];
 
 export function AskUserCard({
   questions,

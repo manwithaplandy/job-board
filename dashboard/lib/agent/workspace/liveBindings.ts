@@ -10,8 +10,12 @@ export interface LiveBindings {
   jobIds: string[]; // job facts to read
   reviewJobIds: string[]; // reviews to read (a subset of or equal to jobIds)
   metricSpecs: Array<MetricSpec | null>; // null: a stored definition that no longer validates
-  shortlistJobIds: string[] | "all"; // shortlist rows to keep, by job id
-  applicationJobIds: string[] | "all"; // application rows to keep, by job id
+  // Shortlist rows to keep, by job id: a shortlist row's identity is (user, job), so a row
+  // removed and set again for the same job is the same member.
+  shortlistJobIds: string[] | "all";
+  // Application rows to keep, by the application's own id: an application deleted (an undone
+  // create) is gone, and a later application for the same job is a different row, not a member.
+  applicationIds: string[] | "all";
   profile: boolean;
   memo: boolean;
   documentIds: string[] | "all"; // document metadata to keep, by id
@@ -30,7 +34,7 @@ export function bindingsOfGathered(stored: StoredBindings): LiveBindings {
     reviewJobIds: Object.keys(g.reviews),
     metricSpecs: g.metrics.map((result, i) => (bad.has(i) ? null : result.spec)),
     shortlistJobIds: g.shortlist.map((r) => r.jobId),
-    applicationJobIds: g.applications.map((r) => r.jobId),
+    applicationIds: g.applications.map((r) => r.id),
     profile: g.profile !== null,
     memo: g.memo !== null,
     documentIds: g.documents.map((d) => d.id),

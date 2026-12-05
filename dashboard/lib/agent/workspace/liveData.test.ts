@@ -58,7 +58,7 @@ const doc = (id: string): DocumentMeta => ({ id, kind: "resume", filename: `${id
 const spec = (metric: MetricSpec["metric"], window: MetricSpec["window"] = "30d"): MetricSpec => ({ metric, window });
 const resultOf = (s: MetricSpec): MetricResult => ({ spec: s, n: 3, kind: "value", value: 7 });
 
-const none: LiveBindings = { jobIds: [], reviewJobIds: [], metricSpecs: [], shortlistJobIds: [], applicationJobIds: [], profile: false, memo: false, documentIds: [] };
+const none: LiveBindings = { jobIds: [], reviewJobIds: [], metricSpecs: [], shortlistJobIds: [], applicationIds: [], profile: false, memo: false, documentIds: [] };
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -76,7 +76,7 @@ describe("bindingsOfGathered", () => {
   test("a record with jobs and nothing else names no shortlist, application or document rows", () => {
     const g: GatheredData = { ...emptyGathered(), jobs: { a: job("a") } };
     expect(bindingsOfGathered({ gathered: g, badMetricRefs: [] })).toEqual({
-      jobIds: ["a"], reviewJobIds: [], metricSpecs: [], shortlistJobIds: [], applicationJobIds: [], profile: false, memo: false, documentIds: [],
+      jobIds: ["a"], reviewJobIds: [], metricSpecs: [], shortlistJobIds: [], applicationIds: [], profile: false, memo: false, documentIds: [],
     });
   });
 
@@ -94,7 +94,7 @@ describe("bindingsOfGathered", () => {
     expect(b.jobIds).toEqual(["a", "b"]);
     expect(b.reviewJobIds).toEqual(["a"]);
     expect(b.shortlistJobIds).toEqual(["b"]);
-    expect(b.applicationJobIds).toEqual(["a"]);
+    expect(b.applicationIds).toEqual(["app-a"]);
     expect(b.documentIds).toEqual(["d2"]);
     expect(b.metricSpecs).toEqual([spec("response_rate"), null]);
     expect(b.profile).toBe(false);
@@ -140,11 +140,17 @@ describe("loadLiveData", () => {
     expect(out[0].gathered).toEqual(emptyGathered());
   });
 
-  test("a binding with applicationJobIds [a] gets only that application", async () => {
-    const out = await loadLiveData("u", [{ ...none, applicationJobIds: ["a"] }, { ...none, applicationJobIds: "all" }]);
+  test("a binding with applicationIds [app-a] gets only that application", async () => {
+    const out = await loadLiveData("u", [{ ...none, applicationIds: ["app-a"] }, { ...none, applicationIds: "all" }]);
     expect(out[0].gathered.applications.map((r) => r.jobId)).toEqual(["a"]);
     expect(out[1].gathered.applications).toHaveLength(3);
     expect(m.listApplications).toHaveBeenCalledTimes(1);
+  });
+
+  test("a later application for the same job is not the application a binding names", async () => {
+    m.listApplications.mockResolvedValue([{ ...appRow("a"), id: "app-a-2" }]);
+    const out = await loadLiveData("u", [{ ...none, applicationIds: ["app-a"] }]);
+    expect(out[0].gathered.applications).toEqual([]);
   });
 
   test("a binding with shortlistJobIds [] gets no shortlist rows though the account has three", async () => {
@@ -171,7 +177,7 @@ describe("loadLiveData", () => {
   test("shortlist and application rows keep the tool caps", async () => {
     m.listShortlist.mockResolvedValue(Array.from({ length: LIST_ROWS_MAX + 5 }, (_, i) => shortlistRow(`j${i}`)));
     m.listApplications.mockResolvedValue([appRow("a", EVENTS_PER_APPLICATION_MAX + 4)]);
-    const out = await loadLiveData("u", [{ ...none, shortlistJobIds: "all", applicationJobIds: "all" }]);
+    const out = await loadLiveData("u", [{ ...none, shortlistJobIds: "all", applicationIds: "all" }]);
     expect(out[0].gathered.shortlist).toHaveLength(LIST_ROWS_MAX);
     expect(out[0].gathered.applications[0].events).toHaveLength(EVENTS_PER_APPLICATION_MAX);
     expect(out[0].gathered.applications[0].events[0].id).toBe(4);

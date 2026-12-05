@@ -74,7 +74,7 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
   if (jobIds.length > 0) tasks.push(async () => void (jobs = await readJobFactsByIds(userId, jobIds)));
   if (reviewIds.length > 0) tasks.push(async () => void (reviews = await readReviewFactsByIds(userId, reviewIds)));
   if (wanted(bindings, (b) => b.shortlistJobIds)) tasks.push(async () => void (shortlist = await listShortlist(userId)));
-  if (wanted(bindings, (b) => b.applicationJobIds)) tasks.push(async () => void (applications = await listApplications(userId)));
+  if (wanted(bindings, (b) => b.applicationIds)) tasks.push(async () => void (applications = await listApplications(userId)));
   if (wanted(bindings, (b) => b.documentIds)) tasks.push(async () => void (documents = await listDocuments(userId)));
   if (bindings.some((b) => b.profile)) tasks.push(async () => void (profile = await readProfileSummary(userId)));
   if (bindings.some((b) => b.memo)) {
@@ -107,7 +107,7 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
       if (review) gathered.reviews[id] = review;
     }
     gathered.shortlist = capShortlistRows(keep(shortlist, b.shortlistJobIds, (r) => r.jobId));
-    gathered.applications = capApplicationRows(keep(applications, b.applicationJobIds, (r) => r.jobId));
+    gathered.applications = capApplicationRows(keep(applications, b.applicationIds, (r) => r.id));
     gathered.documents = keep(documents, b.documentIds, (d) => d.id);
     gathered.profile = b.profile ? profile : null;
     gathered.memo = b.memo ? memo : null;

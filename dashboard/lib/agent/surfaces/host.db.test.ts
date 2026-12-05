@@ -90,7 +90,7 @@ beforeEach(async () => {
   }
   // The turn's read: what get_job, get_review, list_applications and run_metric gathered.
   const turn: LiveBindings = {
-    jobIds: [J, K, L], reviewJobIds: [J, K, L], metricSpecs: [M], shortlistJobIds: [], applicationJobIds: [J, L],
+    jobIds: [J, K, L], reviewJobIds: [J, K, L], metricSpecs: [M], shortlistJobIds: [], applicationIds: [APP_A, APP_B],
     profile: false, memo: false, documentIds: [],
   };
   [{ gathered: snapshot }] = await loadLiveData(USER_A, [turn]);
@@ -243,4 +243,37 @@ test("five rows on one thread are hydrated with at most two metric reads in flig
   expect(await loadThreadSurfaces(USER_A, THREAD, ON)).toHaveLength(5);
   expect(metrics.calls).toBeGreaterThanOrEqual(5);
   expect(metrics.maxInFlight).toBeLessThanOrEqual(2);
+});
+
+test("an application deleted and re-created for the same job is not a member of a record that named the first", async () => {
+  // The record read application A for J; A's creation is undone (the undoer deletes the row),
+  // then application C is made for J. C is a different application, not the one the turn read.
+  const appA = snapshot.applications.find((a) => a.id === APP_A);
+  expect(appA).toBeDefined();
+  const gathered = onlyJ({ applications: [appA!] });
+  const code = await store({ variant: 3, payload: V3_PAYLOAD, fallback: V1_FALLBACK, gathered });
+  const blocks = await store({ variant: 1, payload: { variant: 1, blocks: [{ type: "JobCard", jobId: J }] }, gathered });
+  const tree = await store({
+    variant: 2,
+    payload: { variant: 2, title: "Pick", root: { type: "Stack", gap: "3", children: [{ type: "JobTitle", jobId: J }] } },
+    fallback: V1_FALLBACK,
+    gathered,
+  });
+  await db.sql`DELETE FROM applications WHERE id = ${APP_A}`;
+  const APP_C = "00000000-0000-4000-8000-00000000000c";
+  await db.sql`INSERT INTO applications (id, user_id, job_id, stage) VALUES (${APP_C}, ${USER_A}, ${J}, 'interviewing')`;
+  await db.sql`INSERT INTO application_events (user_id, application_id, kind, to_stage, actor) VALUES (${USER_A}, ${APP_C}, 'stage', 'interviewing', 'user')`;
+
+  const c = await loadHostSurface(USER_A, THREAD, code, ON);
+  expect(c!.view.kind).toBe("sandbox");
+  const frame = sandboxSnapshot(c!.gathered);
+  expect(frame.applications).toEqual([]);
+  expect(JSON.stringify(frame)).not.toContain("interviewing");
+  expect(Object.keys(frame.jobs)).toEqual([J]);
+
+  for (const id of [blocks, tree]) {
+    const host = await loadHostSurface(USER_A, THREAD, id, ON);
+    expect(host!.degraded, id).toBe(false);
+    expect(host!.gathered.applications, id).toEqual([]);
+  }
 });

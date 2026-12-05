@@ -182,6 +182,36 @@ describe("refresh", () => {
   });
 });
 
+// Stage 1 fix F2: a page whose workspace read failed says so (it is not "no workspace"), starts
+// with the load failure and its Retry, and tries once more by itself on mount.
+describe("a failed initial read", () => {
+  test("starts with loadError set and retries once on mount; a success clears it and shows the workspace", async () => {
+    const answer = deferred<WorkspaceLoad>();
+    loadWorkspaceAction.mockReturnValueOnce(answer.promise);
+    const { result } = mount({ workspace: null, memo: null, failed: true });
+    expect(result.current.loadError).toBe(true);
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(1);
+    expect(loadWorkspaceAction).toHaveBeenCalledWith("t1");
+    await act(async () => answer.resolve(load(ws([tab("a")]))));
+    expect(result.current.loadError).toBe(false);
+    expect(result.current.workspace?.tabs.map((t) => t.id)).toEqual(["a"]);
+    expect(result.current.activeTabId).toBe("a");
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed automatic retry keeps loadError; a read that succeeded with no workspace neither errs nor retries", async () => {
+    loadWorkspaceAction.mockRejectedValueOnce(new Error("still down"));
+    const failed = mount({ workspace: null, memo: null, failed: true });
+    await act(async () => {});
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(1);
+    expect(failed.result.current.loadError).toBe(true);
+    loadWorkspaceAction.mockReset();
+    const empty = mount(load(null));
+    expect(empty.result.current.loadError).toBe(false);
+    expect(loadWorkspaceAction).not.toHaveBeenCalled();
+  });
+});
+
 describe("selecting and marking", () => {
   async function withMarkedB() {
     loadWorkspaceAction.mockResolvedValue(load(ws([tab("a"), tab("b", [el("b1", "new")])], 1)));

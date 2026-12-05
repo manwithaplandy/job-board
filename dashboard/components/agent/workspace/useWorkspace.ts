@@ -3,7 +3,7 @@
 // The workspace on the client (spec 10 S11): the workspace and memo the pane shows, which tab is
 // active, which tabs and elements carry a marker, and the reload that keeps them current. Nothing
 // here renders; the pane reads this state.
-import { useCallback, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { loadWorkspaceAction, type WorkspaceLoad } from "@/app/actions/agent";
 import type { BlockRows } from "@/components/agent/blocks/types";
 import type { HostWorkspace } from "@/lib/agent/workspace/host";
@@ -105,7 +105,10 @@ export function useWorkspace({
     return marked.length === 0 ? core : { ...core, markedTabIds: [...new Set(marked)] };
   });
   const [hidden, setHidden] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  // A failed read on the page is a load failure, not "no workspace" (F2): it starts with the
+  // failure line and Retry, and is retried once on mount below.
+  const [initialFailed] = useState(initial.failed === true);
+  const [loadError, setLoadError] = useState(initialFailed);
   const [inFlight, setInFlight] = useState(0);
   const issued = useRef(0);
   const applied = useRef(0);
@@ -131,6 +134,13 @@ export function useWorkspace({
     setLoadError(false);
     dispatch({ type: "loaded", load });
   }, [threadId]);
+
+  const retriedOnMount = useRef(false);
+  useEffect(() => {
+    if (!initialFailed || retriedOnMount.current) return;
+    retriedOnMount.current = true;
+    void refresh();
+  }, [initialFailed, refresh]);
 
   const selectTab = useCallback((id: string) => dispatch({ type: "select", id }), []);
   const showElement = useCallback((tabId: string | null, elementIds: string[]) => dispatch({ type: "show", tabId, elementIds }), []);

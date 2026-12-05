@@ -237,6 +237,11 @@ export async function confirmIntentAction(token: string): Promise<IntentOutcome>
 export interface WorkspaceLoad {
   workspace: HostWorkspace | null;
   memo: BlockRows["memo"] | null;
+  /**
+   * The page's own read of the workspace failed, so `workspace` is null for that reason and not
+   * because the thread has none. Only the page sets it; this action answers a failure with null.
+   */
+  failed?: true;
 }
 
 /**

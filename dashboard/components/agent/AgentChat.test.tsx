@@ -984,6 +984,39 @@ describe("receipts and the workspace pane", () => {
     expect(activePanel(container)?.textContent).toContain("First view body");
   });
 
+  test("F2: a failed initial read shows the pane with the load failure and Retry, not a thread with no views", async () => {
+    let reject: (e: Error) => void = () => {};
+    actions.loadWorkspaceAction
+      .mockImplementationOnce(() => new Promise((_, rej) => (reject = rej)))
+      .mockResolvedValueOnce(wsOf([chainOf(hostSurface(V1, "Top matches"))]));
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={{ workspace: null, memo: null, failed: true }} />);
+    // From the first render: the pane is there and says the load failed, with Retry.
+    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
+    expect(screen.getByRole("button", { name: WORKSPACE_RETRY })).toBeTruthy();
+    expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-workspace-open")).toBe("true");
+    // It tried once more by itself; that try fails too.
+    expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1);
+    await act(async () => reject(new Error("offline")));
+    expect(screen.getByText(WORKSPACE_LOAD_FAILED)).toBeTruthy();
+    expect(screen.getByText(RECEIPT_SHOWED_GONE).closest(".rf-workspace-receipt")?.querySelector("button")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: WORKSPACE_RETRY }));
+    const receipt = (await screen.findByText(RECEIPT_SHOWED("Top matches"))).closest(".rf-workspace-receipt")!;
+    expect(receipt.querySelector("button")?.textContent).toBe(RECEIPT_SHOW);
+    expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
+    expect(activePanel(container)?.textContent).toContain("Top matches body");
+  });
+
+  test("F2: when the server has recovered, the automatic retry brings the stored views back", async () => {
+    actions.loadWorkspaceAction.mockResolvedValueOnce(wsOf([chainOf(hostSurface(V1, "Top matches"))]));
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={{ workspace: null, memo: null, failed: true }} />);
+    await screen.findByText(RECEIPT_SHOWED("Top matches"));
+    expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
+    expect(activePanel(container)?.textContent).toContain("Top matches body");
+  });
+
   test("Show scrolls the tab's first element into view", () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;

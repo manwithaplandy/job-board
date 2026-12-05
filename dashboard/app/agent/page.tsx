@@ -42,19 +42,22 @@ async function readBudget(userId: string): Promise<BudgetState> {
   }
 }
 
-async function readWorkspace(userId: string, threadId: string, options: HostOptions): Promise<HostWorkspace | null> {
+/** The thread's workspace, or "failed" when the read threw (kept apart from a thread with none). */
+async function readWorkspace(userId: string, threadId: string, options: HostOptions): Promise<HostWorkspace | null | "failed"> {
   try {
     return await loadThreadWorkspace(userId, threadId, options);
   } catch (e) {
-    // The conversation still shows; its workspace is missing until a reload works.
+    // The conversation still shows; the pane says the workspace could not be loaded, offers
+    // Retry, and tries again once by itself.
     console.error("agent page: workspace read failed", e instanceof Error ? e.name : typeof e);
-    return null;
+    return "failed";
   }
 }
 
 /**
  * The thread's workspace and the memo rows its elements bind to: what loadWorkspaceAction
- * returns, read here for the first render. A failed memo read leaves the memo out.
+ * returns, read here for the first render. A failed memo read leaves the memo out; a failed
+ * workspace read is marked `failed`, so the pane can say so.
  */
 async function readWorkspaceLoad(userId: string, threadId: string, options: HostOptions): Promise<WorkspaceLoad> {
   const [workspace, memo] = await Promise.all([
@@ -64,7 +67,7 @@ async function readWorkspaceLoad(userId: string, threadId: string, options: Host
       return null;
     }),
   ]);
-  return { workspace, memo };
+  return workspace === "failed" ? { workspace: null, memo, failed: true } : { workspace, memo };
 }
 
 /** ?compare=a,b: two different well-formed job ids, else null. */

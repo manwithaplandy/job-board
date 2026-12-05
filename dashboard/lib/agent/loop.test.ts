@@ -130,6 +130,7 @@ import {
   APPROVAL_DENIED_REASON,
   markRetiredViewTools,
   markViewMessages,
+  MALFORMED_TOOL_CALL_TEXT,
   RETIRED_VIEW_TEXT,
   RETIRED_VIEW_UNFINISHED_TEXT,
   UNAVAILABLE_TOOL_TEXT,
@@ -1565,6 +1566,75 @@ describe("markRetiredViewTools", () => {
     expect(out[2]).toBe(user);
     const history = [assistant([presentPart, visualPart, made])];
     expect(JSON.stringify(markRetiredViewTools(history, TOOLS))).toBe(JSON.stringify(markRetiredViewTools(history, TOOLS)));
+  });
+
+  test("a completed call that stored no view (invalid, limit, junk output) is described as unfinished, not as shown", () => {
+    const outputs = [
+      { variant: 1, outcome: "invalid", errors: ["bad"] },
+      { variant: 1, outcome: "limit", errors: ["full"] },
+      "weird",
+      { surfaceId: "" },
+    ];
+    const parts = outputs.map((output, i) => part({ type: "tool-present", toolCallId: `x${i}`, state: "output-available", input: { payload: { title: "T" } }, output }));
+    const [marked] = markRetiredViewTools([assistant(parts)], TOOLS);
+    expect(marked.parts).toEqual(outputs.map(() => ({ type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT })));
+    expect(markRetiredViewTools([assistant([presentPart])], TOOLS)[0].parts[0]).toEqual({ type: "text", text: RETIRED_VIEW_TEXT('Top "jobs" now') });
+  });
+
+  test("a registered tool's call whose input is not an object is sent as the malformed line; an object input is kept", () => {
+    expect(MALFORMED_TOOL_CALL_TEXT).toBe("[An earlier tool call was malformed and was not carried out.]");
+    const parts = [
+      part({ type: "tool-edit_workspace", toolCallId: "e", state: "output-error", input: "[omitted]", errorText: "Invalid JSON" }),
+      part({ type: "tool-get_job", toolCallId: "g", state: "output-error", input: '{"jobId": "x', errorText: "Invalid JSON" }),
+      part({ type: "tool-get_job", toolCallId: "n", state: "output-error", input: null, errorText: "x" }),
+      part({ type: "tool-get_job", toolCallId: "a", state: "output-error", input: ["x"], errorText: "x" }),
+    ];
+    const [marked] = markRetiredViewTools([assistant([...parts, jobPart("ok")])], TOOLS);
+    expect(marked.parts.slice(0, 4)).toEqual(parts.map(() => ({ type: "text", text: MALFORMED_TOOL_CALL_TEXT })));
+    expect(marked.parts[4]).toMatchObject({ type: "tool-get_job", toolCallId: "ok" });
+  });
+
+  test("malformed calls of edit_workspace and a read tool reach the model as text over two turns, with the same prefix", async () => {
+    const stored: UIMessage[] = [
+      { id: "u-1", role: "user", parts: [{ type: "text", text: "edit it" }], metadata: { status: "complete" } },
+      {
+        ...assistant([
+          { type: "step-start" },
+          part({ type: "tool-edit_workspace", toolCallId: "bad-e", state: "output-error", input: "[omitted]", errorText: "Invalid JSON" }),
+          part({ type: "tool-get_profile_summary", toolCallId: "bad-r", state: "output-error", input: "{oops", errorText: "Invalid JSON" }),
+          { type: "text", text: "That did not work." },
+        ]),
+        metadata: { status: "complete" },
+      },
+    ];
+    vi.mocked(loadMessages).mockResolvedValue(stored);
+    const one = scripted([textStep(["ok"], 0.0005)]);
+    await turn(one, message("again", "u-2"));
+    vi.mocked(loadMessages).mockResolvedValue([
+      ...stored,
+      { id: "u-2", role: "user", parts: [{ type: "text", text: "again" }], metadata: { status: "complete" } },
+      { ...(JSON.parse(JSON.stringify(lastAssistantSave()[2][0])) as UIMessage), metadata: { status: "complete" } },
+    ]);
+    const two = scripted([textStep(["ok"], 0.0005)]);
+    await turn(two, message("thanks", "u-3"));
+    const strip = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(strip)
+        : v !== null && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "providerOptions").map(([k, x]) => [k, strip(x)]))
+          : v;
+    const first = strip(JSON.parse(JSON.stringify(one.doStreamCalls[0].prompt))) as unknown[];
+    const second = strip(JSON.parse(JSON.stringify(two.doStreamCalls[0].prompt))) as unknown[];
+    expect(second.slice(0, first.length - 1)).toEqual(first.slice(0, -1));
+    for (const model of [one, two]) {
+      const prompt = model.doStreamCalls[0].prompt;
+      for (const m of prompt) {
+        if (typeof m.content === "string") continue;
+        for (const c of m.content) expect(c.type === "tool-call" || c.type === "tool-result").toBe(false);
+      }
+      expect(JSON.stringify(prompt).split(JSON.stringify(MALFORMED_TOOL_CALL_TEXT).slice(1, -1)).length - 1).toBe(2);
+      expect(JSON.stringify(prompt)).not.toContain("{oops");
+    }
   });
 
   test("(a) a part replaced between two calls of one step: order kept, every call has its result, nothing orphaned", async () => {

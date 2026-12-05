@@ -268,30 +268,45 @@ export const RETIRED_VIEW_UNFINISHED_TEXT =
   "[An earlier attempt to show the user a view did not finish. That tool is retired; use edit_workspace instead.]";
 /** A stored call of a tool no turn of this thread offers (a call the model made up). */
 export const UNAVAILABLE_TOOL_TEXT = "[An earlier step called a tool that is not available. Nothing came of it.]";
+/**
+ * A stored call whose input is not a JSON object (its arguments did not parse, or storage replaced
+ * them). Sent as a call, its arguments would be a string, which a provider may refuse
+ * (Anthropic's tool_use.input must be an object), failing every later turn of the conversation.
+ */
+export const MALFORMED_TOOL_CALL_TEXT = "[An earlier tool call was malformed and was not carried out.]";
 
 export const RETIRED_VIEW_TOOLS: ReadonlySet<string> = new Set(["present", "present_visual"]);
 
 // A retired view call's input, read only for its title.
 const RetiredViewInputSchema = z.object({ payload: z.object({ title: z.string() }) });
+// A retired view call's output, read only for whether it stored a view.
+const RetiredViewOutputSchema = z.object({ surfaceId: z.string().min(1) });
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
 
 /** The text that stands for a stored part, or null when the part is sent as it is. */
 function replayText(part: UIMessage["parts"][number], replayable: ReadonlySet<string>): string | null {
   if (!isToolUIPart(part)) return null;
   const name = getToolName(part);
   if (RETIRED_VIEW_TOOLS.has(name)) {
-    if (part.state !== "output-available") return RETIRED_VIEW_UNFINISHED_TEXT;
+    // "Showed" only for a call whose stored output names the view it stored (not invalid or limit).
+    if (part.state !== "output-available" || !RetiredViewOutputSchema.safeParse(part.output).success) return RETIRED_VIEW_UNFINISHED_TEXT;
     const input = RetiredViewInputSchema.safeParse(part.input);
     const title = input.success ? safeText(input.data.payload.title, VIEW_TITLE_MAX) : null;
     return RETIRED_VIEW_TEXT(title);
   }
-  return replayable.has(name) ? null : UNAVAILABLE_TOOL_TEXT;
+  if (!replayable.has(name)) return UNAVAILABLE_TOOL_TEXT;
+  // convertToModelMessages sends a stored input as it is (a string stays a string), so this is checked here.
+  return isPlainObject(part.input) ? null : MALFORMED_TOOL_CALL_TEXT;
 }
 
 /**
- * Copies of the messages in which every stored present and present_visual part, in any state, and
- * every part of a tool not in `replayable` (the tools a turn of this thread can be given), is a
- * text part in the same place (RETIRED_VIEW_TEXT, RETIRED_VIEW_UNFINISHED_TEXT,
- * UNAVAILABLE_TOOL_TEXT). Every other message and part is returned as it is, by identity.
+ * Copies of the messages in which every stored present and present_visual part, in any state,
+ * every part of a tool not in `replayable` (the tools a turn of this thread can be given), and
+ * every tool part whose input is not a plain object, is a text part in the same place
+ * (RETIRED_VIEW_TEXT, RETIRED_VIEW_UNFINISHED_TEXT, UNAVAILABLE_TOOL_TEXT, MALFORMED_TOOL_CALL_TEXT). Every other message and part is returned as it is, by identity.
  * Model-facing only: nothing stored changes, and the chat still draws the stored parts. Depends
  * only on the history and the set, so two turns over the same history send the same bytes.
  */

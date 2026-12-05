@@ -14,9 +14,12 @@
 // Tool-part fields are kept, not stripped, where the SDK needs them on a round trip:
 // approval ids and signatures (Spike B: a signed approval part is patched and replayed)
 // and provider metadata.
-import type { UIMessage } from "ai";
+import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
 import { parseOrNull } from "@/lib/zodParse";
+import { V3_LIMITS } from "@/lib/agent/surfaces/v3/document";
+import { VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
+import { safeText } from "@/lib/agent/workspace/text";
 
 export type AgentUIMessage = UIMessage;
 
@@ -225,14 +228,38 @@ function editInputWithoutDocuments(input: unknown): unknown {
   return changed ? { ...input, ops } : input;
 }
 
+// A retired view call's title, where a payload (or a made-up call) puts it.
+const TitledSchema = z.union([z.object({ payload: z.object({ title: z.string() }) }), z.object({ title: z.string() })]);
+
+/** A retired view call's input reduced to its cleaned title, `{ payload: { title } }`, or the omitted marker. */
+function titleOnly(input: unknown): unknown {
+  const parsed = TitledSchema.safeParse(input);
+  if (!parsed.success) return OMITTED_DOCUMENT;
+  const title = "payload" in parsed.data ? parsed.data.payload.title : parsed.data.title;
+  return { payload: { title: safeText(title, VIEW_TITLE_MAX) } };
+}
+
 /**
- * A present_visual input (a retired tool, but a model can still call it by name) without its
- * document: `payload.html` replaced; an input that is not a plain object is replaced whole.
+ * A present_visual input (a retired tool, but a model can still call it by name, with no schema
+ * to say where a document sits): nothing is kept but its title. The chat reads only the output's
+ * surfaceId for such a part, never its input.
  */
 function visualInputWithoutDocument(input: unknown): unknown {
-  if (input !== undefined && !isRecord(input)) return OMITTED_DOCUMENT;
-  if (!isRecord(input) || !isRecord(input.payload) || !("html" in input.payload)) return input;
-  return { ...input, payload: { ...input.payload, html: OMITTED_DOCUMENT } };
+  return input === undefined ? input : titleOnly(input);
+}
+
+/**
+ * The most bytes of a present input kept in storage: a native payload has no document, but a
+ * made-up call could carry anything. The cap is the code view document cap (V3_LIMITS.maxBytes):
+ * no view payload, document included, was ever allowed to be larger.
+ */
+export const PRESENT_INPUT_MAX_BYTES = V3_LIMITS.maxBytes;
+
+/** A present input as it is, unless it is not a plain object or is over PRESENT_INPUT_MAX_BYTES: then its title only. */
+function presentInputCapped(input: unknown): unknown {
+  if (input === undefined) return input;
+  if (isRecord(input) && Buffer.byteLength(JSON.stringify(input), "utf8") <= PRESENT_INPUT_MAX_BYTES) return input;
+  return titleOnly(input);
 }
 
 /**
@@ -249,9 +276,16 @@ function redactDocumentInput(part: Part, strip: (input: unknown) => unknown): Pa
 }
 
 function redactPart(part: Part): Part {
-  if (part.type === "tool-edit_workspace") return redactDocumentInput(part, editInputWithoutDocuments);
-  if (part.type === "tool-present_visual") return redactDocumentInput(part, visualInputWithoutDocument);
-  const rule = REDACTED_FIELDS.get(part.type);
+  // By tool name, so a static part (tool-<name>) and a dynamic-tool part (an invalid call the SDK
+  // stores as dynamic) are treated alike.
+  const key = isToolUIPart(part) ? `tool-${getToolName(part)}` : part.type;
+  if (key === "tool-edit_workspace") return redactDocumentInput(part, editInputWithoutDocuments);
+  if (key === "tool-present_visual") return redactDocumentInput(part, visualInputWithoutDocument);
+  if (key === "tool-present") {
+    const capped = "input" in part ? presentInputCapped(part.input) : undefined;
+    return "input" in part && capped !== part.input ? ({ ...part, input: capped } as Part) : part;
+  }
+  const rule = REDACTED_FIELDS.get(key);
   if (!rule || !("state" in part) || part.state !== "output-available") return part;
   if (!("output" in part) || !isRecord(part.output) || !(rule.field in part.output)) return part;
   return { ...part, output: { ...part.output, [rule.field]: null, ...rule.flags } };

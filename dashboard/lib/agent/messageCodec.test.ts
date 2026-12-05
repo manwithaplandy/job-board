@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseStoredMessage, redactForStorage, StoredMessageSchema, type AgentUIMessage } from "@/lib/agent/messageCodec";
+import { parseStoredMessage, PRESENT_INPUT_MAX_BYTES, redactForStorage, StoredMessageSchema, type AgentUIMessage } from "@/lib/agent/messageCodec";
 
 const row = (parts: unknown, extra: Record<string, unknown> = {}) => ({
   id: "m1",
@@ -238,11 +238,11 @@ describe("redactForStorage: present_visual inputs", () => {
   const message = (part: Record<string, unknown>): AgentUIMessage =>
     ({ id: "a1", role: "assistant", parts: [{ type: "tool-present_visual", toolCallId: "c1", ...part }] }) as unknown as AgentUIMessage;
 
-  test.each(states)("%s: the document is gone, rawInput is dropped, the rest is kept", (_state, part) => {
+  test.each(states)("%s: nothing of the input but its title is kept, rawInput is dropped, the rest is kept", (_state, part) => {
     const out = redactForStorage(message(part));
     const stored = out.parts[0] as Record<string, unknown>;
     expect(JSON.stringify(out)).not.toContain("secret visual");
-    expect(stored.input).toEqual({ payload: { variant: 3, title: "Pay chart", html: "[omitted]" } });
+    expect(stored.input).toEqual({ payload: { title: "Pay chart" } });
     expect(stored).not.toHaveProperty("rawInput");
     expect(stored.state).toBe(part.state);
     expect(parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "complete" })).not.toBeNull();
@@ -251,5 +251,67 @@ describe("redactForStorage: present_visual inputs", () => {
   test("raw text input is replaced whole", () => {
     const out = redactForStorage(message({ state: "output-error", input: `{"payload":{"html":"${DOC}`, errorText: "x" }));
     expect((out.parts[0] as Record<string, unknown>).input).toBe("[omitted]");
+  });
+
+  test("a made-up call with the document in any field keeps only a cleaned title, or nothing", () => {
+    const inputOf = (input: unknown) =>
+      (redactForStorage(message({ state: "output-error", input, errorText: "x" })).parts[0] as Record<string, unknown>).input;
+    expect(inputOf({ title: "Pay\nchart", body: DOC, payload: { markup: DOC } })).toEqual({ payload: { title: "Pay chart" } });
+    expect(inputOf({ payload: { title: "T", document: DOC } })).toEqual({ payload: { title: "T" } });
+    expect(inputOf({ content: DOC })).toBe("[omitted]");
+    expect(inputOf({ title: 7, html: DOC })).toBe("[omitted]");
+  });
+});
+
+// Follow-up 2 (review minor 2): a present input (native payloads, no document) is kept unless it
+// is over PRESENT_INPUT_MAX_BYTES (the code view document cap) or not an object.
+describe("redactForStorage: present inputs", () => {
+  const message = (input: unknown): AgentUIMessage =>
+    ({ id: "a1", role: "assistant", parts: [{ type: "tool-present", toolCallId: "c1", state: "input-available", input }] }) as unknown as AgentUIMessage;
+  const inputOf = (m: AgentUIMessage) => (redactForStorage(m).parts[0] as Record<string, unknown>).input;
+
+  test("a payload under the cap is kept as it is, by identity", () => {
+    const m = message({ payload: { variant: 1, title: "Top jobs", sections: [] } });
+    expect(redactForStorage(m)).toEqual(m);
+    expect(PRESENT_INPUT_MAX_BYTES).toBe(60_000);
+  });
+
+  test("over the cap, or not an object, only the title (or nothing) is kept", () => {
+    expect(inputOf(message({ payload: { title: "Big", blob: "x".repeat(PRESENT_INPUT_MAX_BYTES) } }))).toEqual({ payload: { title: "Big" } });
+    expect(inputOf(message({ blob: "x".repeat(PRESENT_INPUT_MAX_BYTES) }))).toBe("[omitted]");
+    expect(inputOf(message("raw text"))).toBe("[omitted]");
+  });
+});
+
+// Follow-up 2 (review minor 3): the SDK stores an invalid call as a dynamic-tool part (no
+// tool-input-start came first). StoredMessageSchema admits dynamic-tool parts, so redaction goes by
+// tool name and treats them as the static parts.
+describe("redactForStorage: dynamic-tool parts", () => {
+  const DOC = "<div>secret dynamic</div>";
+  const dyn = (toolName: string, input: unknown): AgentUIMessage =>
+    ({
+      id: "a1",
+      role: "assistant",
+      parts: [{ type: "dynamic-tool", toolName, toolCallId: "c1", state: "output-error", input, errorText: "Invalid input" }],
+    }) as unknown as AgentUIMessage;
+
+  test.each([
+    ["edit_workspace", { ops: [{ op: "add_element", tabId: "t", element: { id: "v", type: "CodeView", title: "T", html: DOC } }] }],
+    ["edit_workspace", `{"ops":"${DOC}`],
+    ["present_visual", { payload: { title: "Pay", html: DOC } }],
+  ])("a dynamic %s part is stored without its document and still parses", (toolName, input) => {
+    const out = redactForStorage(dyn(toolName, input));
+    expect(JSON.stringify(out)).not.toContain("secret dynamic");
+    expect(out.parts[0]).toMatchObject({ type: "dynamic-tool", toolName, state: "output-error" });
+    expect(parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "failed" })).not.toBeNull();
+  });
+
+  test("a dynamic get_job output is redacted like the static one", () => {
+    const m = {
+      id: "a1",
+      role: "assistant",
+      parts: [{ type: "dynamic-tool", toolName: "get_job", toolCallId: "c1", state: "output-available", input: {}, output: { jobId: "x", description: "secret dynamic" } }],
+    } as unknown as AgentUIMessage;
+    expect(JSON.stringify(redactForStorage(m))).not.toContain("secret dynamic");
   });
 });

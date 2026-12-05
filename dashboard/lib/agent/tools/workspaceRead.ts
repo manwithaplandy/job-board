@@ -65,9 +65,12 @@ export async function getMemoTool(ctx: ToolCtx): Promise<{ version: number; doc:
   return out;
 }
 
-/** At most LIST_ROWS_MAX shortlist rows, with the text caps the list_shortlist tool applies. */
-export function capShortlistRows(all: readonly ShortlistRow[]): ShortlistRow[] {
-  return all.slice(0, LIST_ROWS_MAX).map((r) => ({
+/**
+ * At most `maxRows` (LIST_ROWS_MAX) shortlist rows, with the text caps the list_shortlist tool
+ * applies. A native workspace element's live read passes Infinity: it reads the list in full (spec 8.1).
+ */
+export function capShortlistRows(all: readonly ShortlistRow[], maxRows = LIST_ROWS_MAX): ShortlistRow[] {
+  return all.slice(0, maxRows).map((r) => ({
     ...r,
     briefWhy: capOrNull(r.briefWhy, TEXT_CAPS.listItem),
     briefRisk: capOrNull(r.briefRisk, TEXT_CAPS.listItem),
@@ -75,9 +78,13 @@ export function capShortlistRows(all: readonly ShortlistRow[]): ShortlistRow[] {
   }));
 }
 
-/** At most LIST_ROWS_MAX application rows, events cut to the latest EVENTS_PER_APPLICATION_MAX, as list_applications does. */
-export function capApplicationRows(all: readonly ApplicationRow[]): ApplicationRow[] {
-  return all.slice(0, LIST_ROWS_MAX).map((r) => ({
+/**
+ * At most `maxRows` (LIST_ROWS_MAX) application rows, events cut to the latest
+ * EVENTS_PER_APPLICATION_MAX, as list_applications does. A native workspace element's live read
+ * passes Infinity: it reads the list in full (spec 8.1), events still cut.
+ */
+export function capApplicationRows(all: readonly ApplicationRow[], maxRows = LIST_ROWS_MAX): ApplicationRow[] {
+  return all.slice(0, maxRows).map((r) => ({
     ...r,
     job: capJobFacts(r.job),
     events: r.events.slice(-EVENTS_PER_APPLICATION_MAX),

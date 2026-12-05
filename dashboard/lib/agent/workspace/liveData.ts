@@ -6,7 +6,7 @@
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { PLACEHOLDER_METRIC_SPEC } from "@/lib/agent/gatheredSchema";
 import { readProfileSummary } from "@/lib/agent/tools/read";
-import { capApplicationRows, capShortlistRows } from "@/lib/agent/tools/workspaceRead";
+import { capApplicationRows, capShortlistRows, LIST_ROWS_MAX } from "@/lib/agent/tools/workspaceRead";
 import { canonicalJson } from "@/lib/agent/cache";
 import { emptyMemoDoc } from "@/lib/workspaces/memoSchema";
 import { listApplications } from "@/lib/workspaces/applications";
@@ -63,6 +63,11 @@ function keep<T>(rows: readonly T[], ids: string[] | "all", idOf: (row: T) => st
   if (ids === "all") return [...rows];
   const byId = new Map(rows.map((r) => [idOf(r), r]));
   return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+}
+
+/** How many rows of a list a binding gets: all of them for "all", else the tool's cap (LIST_ROWS_MAX). */
+function rowCap(ids: string[] | "all"): number {
+  return ids === "all" ? Infinity : LIST_ROWS_MAX;
 }
 
 /** Whether a stored binding's list came back without one of the members it names. */
@@ -146,8 +151,10 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
       const review = reviews[id];
       if (review) gathered.reviews[id] = review;
     }
-    gathered.shortlist = capShortlistRows(gated(keep(shortlist, b.shortlistJobIds, (r) => r.jobId)));
-    gathered.applications = capApplicationRows(gated(keep(applications, b.applicationIds, (r) => r.id)));
+    // A native element's "all" reads the list in full (spec 8.1: a funnel counts it); a stored record
+    // keeps the tool's row cap, which bounds what a code view's frame is handed. Per-row caps apply to both.
+    gathered.shortlist = capShortlistRows(gated(keep(shortlist, b.shortlistJobIds, (r) => r.jobId)), rowCap(b.shortlistJobIds));
+    gathered.applications = capApplicationRows(gated(keep(applications, b.applicationIds, (r) => r.id)), rowCap(b.applicationIds));
     gathered.documents = keep(documents, b.documentIds, (d) => d.id);
     const stateOf = new Map(shortlist.map((r) => [r.jobId, r.state]));
     const shortlistStates: Record<string, ShortlistState> = {};

@@ -184,13 +184,30 @@ describe("loadLiveData", () => {
     expect(out[1].gathered.memo).toBeNull();
   });
 
-  test("shortlist and application rows keep the tool caps", async () => {
-    m.listShortlist.mockResolvedValue(Array.from({ length: LIST_ROWS_MAX + 5 }, (_, i) => shortlistRow(`j${i}`)));
+  test("shortlist and application rows keep the tool's per-row caps", async () => {
     m.listApplications.mockResolvedValue([appRow("a", EVENTS_PER_APPLICATION_MAX + 4)]);
     const out = await loadLiveData("u", [{ ...none, shortlistJobIds: "all", applicationIds: "all" }]);
-    expect(out[0].gathered.shortlist).toHaveLength(LIST_ROWS_MAX);
     expect(out[0].gathered.applications[0].events).toHaveLength(EVENTS_PER_APPLICATION_MAX);
     expect(out[0].gathered.applications[0].events[0].id).toBe(4);
+  });
+
+  // Final review M4 (spec 8.1): a native element reads the user's current lists in full, so a funnel
+  // with no stage metric counts every application. A stored record's binding keeps today's row cap:
+  // it bounds what a code view's frame is handed.
+  // The funnel with no stage metric counts gathered.applications (FunnelDiagnosticSection), so 60 rows here is a count of 60.
+  test('an "all" binding gets every shortlist and application row; a stored record keeps the LIST_ROWS_MAX cap', async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `j${i}`);
+    m.listShortlist.mockResolvedValue(ids.map(shortlistRow));
+    m.listApplications.mockResolvedValue(ids.map((id) => appRow(id)));
+    const [native, record] = await loadLiveData("u", [
+      { ...none, shortlistJobIds: "all", applicationIds: "all" },
+      { ...none, shortlistJobIds: ids, applicationIds: ids.map((id) => `app-${id}`) },
+    ]);
+    expect(native.gathered.applications).toHaveLength(60);
+    expect(native.gathered.shortlist).toHaveLength(60);
+    expect(record.gathered.applications).toHaveLength(LIST_ROWS_MAX);
+    expect(record.gathered.shortlist).toHaveLength(LIST_ROWS_MAX);
+    expect(record.gathered.applications.map((r) => r.jobId)).toEqual(ids.slice(0, LIST_ROWS_MAX));
   });
 
   test("a shortlist or application row whose job fails the gates is dropped and its job reported missing", async () => {

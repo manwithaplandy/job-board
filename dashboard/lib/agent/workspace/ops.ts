@@ -211,7 +211,7 @@ function line(s: string): string {
 }
 
 /** Model text for a label or title: `clamp`, and never a broken surrogate pair (jsonb refuses one). */
-function safeText(text: string, max: number): string {
+export function safeText(text: string, max: number): string {
   return clamp(text.toWellFormed(), max).replace(/[\uD800-\uDBFF]…$/, "…");
 }
 

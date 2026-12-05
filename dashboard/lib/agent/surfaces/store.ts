@@ -18,6 +18,7 @@ import { parseOrNull } from "@/lib/zodParse";
 import type { Variant } from "@/lib/agent/config";
 import type { GatheredData } from "@/lib/agent/gathered";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import { WORKSPACE_LOCK_PREFIX } from "@/lib/agent/workspace/lockKey";
 
 export type SurfaceOutcome = "valid" | "repaired" | "fallback";
 
@@ -369,17 +370,53 @@ export async function listLegacyChainRows(
  * Records that a surface failed to render (outcome fallback, with a short failure code)
  * and returns its stored fallback payload, or null when it has none or is not the
  * caller's. The fallback is envelope-checked only; the variant 1 renderer parses it.
+ *
+ * Stage 4 review F2 (spec S7.2: a failed code view stays failed). Under the conversation's workspace
+ * lock (workspace/lockKey.ts), the one `commitWorkspaceEdit` holds from its mountability check to its
+ * insert, so the two are serialised: a failure that commits first makes the edit see a failed row and
+ * refuse it; an edit that commits first is followed by this failure, which then also marks the row
+ * that edit_code stored from this one, built from the document that failed. That row is a variant 3
+ * row of the same user and thread that directly supersedes this one and was stored in the same
+ * transaction as a workspace row (same run and `created_at`, the transaction's start): a retired
+ * present_visual update also supersedes its row, but stores no workspace row, and keeps its own
+ * document, so it is left as it is.
+ *
+ * Lock order: the workspace lock is the first lock this transaction takes (the thread id is read
+ * before it with a plain SELECT, which locks nothing), then the row updates. commitWorkspaceEdit and
+ * startRun (runs.ts) also take the workspace lock first, so no cycle can form.
  */
 export async function markSurfaceFailed(
   userId: string,
   id: string,
   failure: string,
 ): Promise<Record<string, unknown> | null> {
-  if (!UUID_RE.test(id)) return null;
+  if (!UUID_RE.test(id) || !UUID_RE.test(userId)) return null;
   const code = clamp(failureCode(failure), SURFACE_TEXT_MAX);
   const rows = await withUserSql(userId, async (tx) => {
+    const owner = parseOrNull(
+      z.object({ thread_id: z.string().regex(UUID_RE) }),
+      (await tx`SELECT thread_id::text AS thread_id FROM agent_surfaces WHERE id = ${id}::uuid AND user_id = ${userId}::uuid`)[0],
+    );
+    if (owner === null) return [];
+    const threadId = owner.thread_id;
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${WORKSPACE_LOCK_PREFIX} || ${threadId}::uuid::text, 0))`;
     await tx`SELECT public.agent_set_surface_outcome(${id}::uuid, 'fallback', ${code})`;
-    return tx`SELECT fallback_payload FROM agent_surfaces WHERE id = ${id}::uuid AND user_id = ${userId}::uuid`;
+    const edited = await tx`
+      SELECT e.id::text AS id
+      FROM agent_surfaces e
+      WHERE e.user_id = ${userId}::uuid AND e.thread_id = ${threadId}::uuid
+        AND e.variant = 3 AND e.supersedes = ${id}::uuid
+        AND EXISTS (
+          SELECT 1 FROM agent_surfaces w
+          WHERE w.user_id = ${userId}::uuid AND w.thread_id = ${threadId}::uuid
+            AND w.variant = 1 AND w.payload->>'version' = '3'
+            AND w.run_id = e.run_id AND w.created_at = e.created_at
+        )`;
+    for (const raw of edited) {
+      const row = parseOrNull(z.object({ id: z.string().regex(UUID_RE) }), raw);
+      if (row) await tx`SELECT public.agent_set_surface_outcome(${row.id}::uuid, 'fallback', ${code})`;
+    }
+    return tx`SELECT fallback_payload FROM agent_surfaces WHERE id = ${id}::uuid AND user_id = ${userId}::uuid AND thread_id = ${threadId}::uuid`;
   });
   if (rows.length === 0) return null;
   return parseOrNull(z.object({ fallback_payload: objectSchema.nullable() }), rows[0])?.fallback_payload ?? null;

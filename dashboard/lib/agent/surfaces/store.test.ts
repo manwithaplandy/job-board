@@ -142,24 +142,46 @@ describe("ownsVariant3Surface", () => {
 });
 
 describe("markSurfaceFailed", () => {
-  test("sets outcome fallback with a short code and returns the stored fallback", async () => {
-    db.queue = [[], [{ fallback_payload: { blocks: [{ kind: "text" }] } }]];
+  // The owner's thread, the workspace lock, the outcome, the rows an edit_code stored from it, the fallback.
+  const queue = (fallback: unknown, edited: unknown[] = []) => [[{ thread_id: THREAD }], [], [], edited, [{ fallback_payload: fallback }]];
+
+  test("sets outcome fallback with a short code under the thread's workspace lock and returns the stored fallback", async () => {
+    db.queue = queue({ blocks: [{ kind: "text" }] });
     expect(await markSurfaceFailed(USER, SURFACE, "render_error")).toEqual({ blocks: [{ kind: "text" }] });
-    expect(db.calls[0].text).toContain("agent_set_surface_outcome");
-    expect(db.calls[0].values).toEqual([SURFACE, "render_error"]);
+    expect(db.calls[0].values).toEqual([SURFACE, USER]);
+    expect(db.calls[1].text).toContain("pg_advisory_xact_lock");
+    expect(db.calls[1].values).toEqual(["agent-workspace:", THREAD]);
+    expect(db.calls[2].text).toContain("agent_set_surface_outcome");
+    expect(db.calls[2].values).toEqual([SURFACE, "render_error"]);
+    expect(db.calls[3].values).toContain(USER);
+    expect(db.calls[3].values).toContain(THREAD);
+  });
+
+  test("also marks the row an edit_code stored from it, with the same code", async () => {
+    const EDITED = "33333333-3333-4333-8333-333333333333";
+    db.queue = [[{ thread_id: THREAD }], [], [], [{ id: EDITED }], [], [{ fallback_payload: null }]];
+    expect(await markSurfaceFailed(USER, SURFACE, "frame_error")).toBeNull();
+    expect(db.calls[4].text).toContain("agent_set_surface_outcome");
+    expect(db.calls[4].values).toEqual([EDITED, "frame_error"]);
+  });
+
+  test("a surface that is not the caller's takes no lock and writes nothing", async () => {
+    db.queue = [[]];
+    expect(await markSurfaceFailed(USER, SURFACE, "render_error")).toBeNull();
+    expect(db.calls).toHaveLength(1);
   });
 
   test("provider or stack text is never stored as the failure", async () => {
-    db.queue = [[], [{ fallback_payload: null }]];
+    db.queue = queue(null);
     const stack = `TypeError: x is undefined\n    at render (/var/task/app.js:1:1)${"x".repeat(500)}`;
     expect(await markSurfaceFailed(USER, SURFACE, stack)).toBeNull();
-    expect(db.calls[0].values).toEqual([SURFACE, "unknown_failure"]);
+    expect(db.calls[2].values).toEqual([SURFACE, "unknown_failure"]);
     expect(failureCode("a".repeat(65))).toBe("unknown_failure");
     expect(failureCode("schema_invalid")).toBe("schema_invalid");
   });
 
   test("a fallback that is not an object reads as null", async () => {
-    db.queue = [[], [{ fallback_payload: ["x"] }]];
+    db.queue = queue(["x"]);
     expect(await markSurfaceFailed(USER, SURFACE, "render_error")).toBeNull();
   });
 });

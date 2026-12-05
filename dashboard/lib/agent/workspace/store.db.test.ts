@@ -18,8 +18,14 @@ vi.mock("@/lib/agent/workspace/liveData", async (importOriginal) => {
 });
 
 // The legacy reader inside the edit's transaction, with an optional pause after it: two edits that
-// both read the base before either stores would race without the lock.
+// both read the base before either stores would race without the lock. The referenced-row reader (an
+// edit_code's source rows) gets the same, plus a signal once it has read, so a failure report can be
+// sent while the edit holds the lock between its mountability check and its insert (stage 4 review F2).
 const pause = vi.hoisted(() => ({ ms: 0 }));
+const codePause = vi.hoisted(() => {
+  const state: { ms: number; onRead: (() => void) | null } = { ms: 0, onRead: null };
+  return state;
+});
 vi.mock("@/lib/agent/surfaces/store", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/agent/surfaces/store")>();
   return {
@@ -29,6 +35,14 @@ vi.mock("@/lib/agent/surfaces/store", async (importOriginal) => {
       if (pause.ms > 0) await new Promise((resolve) => setTimeout(resolve, pause.ms));
       return rows;
     },
+    listReferencedRowsTx: async (...args: Parameters<typeof actual.listReferencedRowsTx>) => {
+      const rows = await actual.listReferencedRowsTx(...args);
+      if (codePause.ms > 0) {
+        codePause.onRead?.();
+        await new Promise((resolve) => setTimeout(resolve, codePause.ms));
+      }
+      return rows;
+    },
   };
 });
 
@@ -36,7 +50,7 @@ import { openTestDb, seedProfile, USER_A, USER_B, type TestDb } from "@/lib/test
 import { serviceSql, withUserSql } from "@/lib/db";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import type { ToolCtx } from "@/lib/agent/tools/index";
-import { listLegacyChainRows } from "@/lib/agent/surfaces/store";
+import { listLegacyChainRows, markSurfaceFailed } from "@/lib/agent/surfaces/store";
 import { FALLBACK_EMPTY_TEXT } from "@/lib/agent/surfaces/v1/fallback";
 import { loadThreadWorkspace, legacyTabId } from "@/lib/agent/workspace/host";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
@@ -72,6 +86,8 @@ beforeEach(async () => {
   tick = 0;
   live.calls = 0;
   pause.ms = 0;
+  codePause.ms = 0;
+  codePause.onRead = null;
   await db.sql`TRUNCATE agent_runs, agent_messages, agent_surfaces, agent_threads`;
   await db.sql`DELETE FROM profiles WHERE user_id IN (${USER_A}, ${USER_B})`;
   await seedProfile(db.sql, USER_A);
@@ -649,6 +665,58 @@ test("edit_code is refused on a failed row, on a row of another thread or user, 
   await codeViewHead({ user: USER_B, thread: THREAD_B });
   expect(await refused([editPay(">Pay<", ">Salary<")])).toEqual(notEditable);
   expect(await rowsOf(THREAD_A)).toHaveLength(1);
+});
+
+// Stage 4 review F2 (spec S7.2: a failed code view stays failed): a failure report takes the
+// conversation's workspace lock, so it never lands between an edit's mountability check and its insert.
+test("a failure reported while an edit holds the lock waits; then it marks the source and the edit's row failed, and the page shows the fallback", async () => {
+  const { code } = await codeViewHead();
+  const run = await startRun();
+  codePause.ms = 300;
+  const reached = new Promise<void>((resolve) => {
+    codePause.onRead = resolve;
+  });
+  const edit = commitWorkspaceEdit(ctxFor(run), { ops: [editPay(">Pay<", ">Salary<")] }, EDIT);
+  await reached;
+  // The edit has read the source as mountable and now holds the lock until it commits.
+  const failure = markSurfaceFailed(USER_A, code, "frame_error");
+  const [r, fallback] = await Promise.all([edit, failure]);
+  const stored = accepted(r);
+  expect(fallback).toEqual(PAY_FALLBACK);
+  const element = stored.payload.tabs[0]?.elements[0];
+  if (element?.type !== "CodeView") throw new Error("expected the code view");
+  expect(await rowText(code)).toMatchObject({ outcome: "fallback", failure: "frame_error" });
+  expect(await rowText(element.surfaceId)).toMatchObject({ supersedes: code, outcome: "fallback", failure: "frame_error" });
+  const page = await loadThreadWorkspace(USER_A, THREAD_A, ON);
+  const shown = page?.tabs[0]?.elements[0];
+  expect(shown?.kind === "stored" && shown.surface).toMatchObject({ id: element.surfaceId, view: { kind: "blocks" } });
+  // And the next edit of it is refused.
+  const again = await commitWorkspaceEdit(ctxFor(run), { ops: [editPay(">Salary<", ">Net<")] }, EDIT);
+  expect(again).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.elementId: This code view failed and cannot be edited. Replace it with a new one."] });
+});
+
+test("a failure committed before an edit: the edit is refused and stores nothing", async () => {
+  const { code } = await codeViewHead();
+  const run = await startRun();
+  expect(await markSurfaceFailed(USER_A, code, "frame_error")).toEqual(PAY_FALLBACK);
+  const r = await commitWorkspaceEdit(ctxFor(run), { ops: [editPay(">Pay<", ">Salary<")] }, EDIT);
+  expect(r).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.elementId: This code view failed and cannot be edited. Replace it with a new one."] });
+  expect(await rowsOf()).toHaveLength(2);
+});
+
+test("a failure marks only the row an edit_code stored from it: not a legacy update of it, not another user's or thread's row", async () => {
+  const { code } = await codeViewHead();
+  // A retired present_visual update: a variant 3 row superseding the code view, stored with no workspace row.
+  const update = await insertRow({ variant: 3, payload: { variant: 3, title: "New", html: PAY_HTML }, fallback: PAY_FALLBACK, supersedes: code });
+  const r = accepted(await commitWorkspaceEdit(ctxFor(await startRun()), { ops: [editPay(">Pay<", ">Salary<")] }, EDIT));
+  const element = r.payload.tabs[0]?.elements[0];
+  if (element?.type !== "CodeView") throw new Error("expected the code view");
+  // Another user cannot mark it, and nothing of user A changes.
+  expect(await markSurfaceFailed(USER_B, code, "frame_error")).toBeNull();
+  expect(await rowText(code)).toMatchObject({ outcome: "valid", failure: null });
+  await markSurfaceFailed(USER_A, code, "frame_error");
+  expect(await rowText(element.surfaceId)).toMatchObject({ outcome: "fallback", failure: "frame_error" });
+  expect(await rowText(update)).toMatchObject({ outcome: "valid", failure: null });
 });
 
 test("a document that is not well-formed text is refused with a line, never a database error, on both paths", async () => {

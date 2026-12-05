@@ -5,11 +5,10 @@
 //
 // Imports: zod; the workspace schema, limits and `reviewFingerprint` (pure); the native section
 // schemas (pure); `validateSurfaceV3`, `HostActionIntentSchema` and `V3_LIMITS` from the variant 3
-// document module (pure); `clamp` from `actions/confirm.ts`, which is a server module (it imports
-// the database client, though `clamp` itself touches none).
+// document module; `clamp` and `safeText` from `workspace/text.ts` (pure).
 import { z } from "zod";
 import type { GatheredData } from "@/lib/agent/gathered";
-import { clamp } from "@/lib/agent/actions/confirm";
+import { clamp, safeText } from "@/lib/agent/workspace/text";
 import {
   ApplicationWorkspaceSection,
   CalloutSection,
@@ -208,11 +207,6 @@ export type ApplyResult =
 function line(s: string): string {
   const flat = s.replace(/\s+/g, " ").trim();
   return flat.length <= ERROR_CHARS_MAX ? flat : `${flat.slice(0, ERROR_CHARS_MAX - 1)}…`;
-}
-
-/** Model text for a label or title: `clamp`, and never a broken surrogate pair (jsonb refuses one). */
-export function safeText(text: string, max: number): string {
-  return clamp(text.toWellFormed(), max).replace(/[\uD800-\uDBFF]…$/, "…");
 }
 
 /** A field name the model wrote, safe to name in an error, or null. */

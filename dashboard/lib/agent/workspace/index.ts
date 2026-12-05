@@ -3,9 +3,13 @@
 // is framed as data (a fixed first line, the closing tag neutralised) and every label and title is
 // clamped, stripped of unsafe characters and JSON-quoted, so no raw newline or bare quote survives.
 // Pure and deterministic: the same workspace gives the same bytes (it sits in the prompt cache).
+// Tab, element and job ids, metric ids, `defaultTab` and `tone` are written unquoted. That is safe
+// only because `WorkspacePayloadSchema` constrains each to a slug, a job-id pattern or an enum:
+// `workspaceIndex` must only ever be given a parsed `WorkspacePayload`.
+// Imports are pure (text.ts, untrusted.ts, limits, schema types): the module bundles for a browser.
 // This file is named by the plan on purpose; it is not a barrel.
 import { neutralizeClosingTag } from "@/lib/agent/untrusted";
-import { safeText } from "@/lib/agent/workspace/ops";
+import { safeText } from "@/lib/agent/workspace/text";
 import { VIEW_TITLE_MAX, WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import type { WorkspaceElement, WorkspacePayload } from "@/lib/agent/workspace/schema";
 

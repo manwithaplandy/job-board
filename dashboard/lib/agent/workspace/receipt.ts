@@ -1,7 +1,9 @@
 // The one-line receipt shown in the chat after an accepted `edit_workspace` call (spec 10 S7.5).
-// Written by the server from the stored labels and the change set, never from model prose. Pure.
+// Written by the server from the stored labels and the change set, never from model prose. Pure:
+// it imports ops.ts for a type only, and the text helpers from workspace/text.ts.
 import { canonicalJson } from "@/lib/agent/canonicalJson";
-import { safeText, type ChangeSet } from "@/lib/agent/workspace/ops";
+import type { ChangeSet } from "@/lib/agent/workspace/ops";
+import { safeText } from "@/lib/agent/workspace/text";
 import type { WorkspaceElement, WorkspacePayload, WorkspaceTab } from "@/lib/agent/workspace/schema";
 
 export interface Receipt {
@@ -14,6 +16,15 @@ type Doc = Omit<WorkspacePayload, "rev">;
 
 /** Receipt text is at most this many characters. */
 export const RECEIPT_MAX = 120;
+/** Fixed receipt copy. */
+export const RECEIPT_ADDED_TAB = "Added tab";
+export const RECEIPT_ADDED_TABS = "Added tabs";
+export const RECEIPT_REMOVED_TAB = "Removed tab";
+export const RECEIPT_UPDATED = "Updated";
+export const RECEIPT_ADDED_JOBS = "added";
+export const RECEIPT_NO_CHANGES = "No changes";
+export const receiptRemovedTabs = (n: number) => `Removed ${n} tabs`;
+export const receiptUpdatedTabs = (n: number) => `Updated ${n} tabs`;
 /** A label or company name is cut to this many characters (the tab label limit). */
 const NAME_MAX = 40;
 
@@ -66,15 +77,15 @@ export function receiptFor(
   const done = (text: string, tabId: string | null): Receipt => ({ text: capReceipt(text), tabId, elementIds });
   const { addedTabIds, changedTabIds, removedTabLabels } = changes;
 
-  if (addedTabIds.length === 1) return done(`Added tab ${labelOf(after, addedTabIds[0])}`, addedTabIds[0]);
+  if (addedTabIds.length === 1) return done(`${RECEIPT_ADDED_TAB} ${labelOf(after, addedTabIds[0])}`, addedTabIds[0]);
   if (addedTabIds.length > 1) {
     const labels = addedTabIds.map((id) => labelOf(after, id)).join(", ");
-    return done(`Added tabs ${labels}`, addedTabIds[addedTabIds.length - 1]);
+    return done(`${RECEIPT_ADDED_TABS} ${labels}`, addedTabIds[addedTabIds.length - 1]);
   }
   if (changedTabIds.length === 0) {
-    if (removedTabLabels.length === 1) return done(`Removed tab ${safeText(removedTabLabels[0], NAME_MAX)}`, null);
-    if (removedTabLabels.length > 1) return done(`Removed ${removedTabLabels.length} tabs`, null);
-    return done("No changes", null);
+    if (removedTabLabels.length === 1) return done(`${RECEIPT_REMOVED_TAB} ${safeText(removedTabLabels[0], NAME_MAX)}`, null);
+    if (removedTabLabels.length > 1) return done(receiptRemovedTabs(removedTabLabels.length), null);
+    return done(RECEIPT_NO_CHANGES, null);
   }
   if (changedTabIds.length === 1) {
     const id = changedTabIds[0];
@@ -86,8 +97,8 @@ export function receiptFor(
       return name === undefined ? [] : [safeText(name, NAME_MAX)];
     });
     const unique = [...new Set(companies)].filter((c) => c !== "");
-    if (jobs !== null && unique.length > 0) return done(`${labelOf(after, id)}: added ${unique.join(", ")}`, id);
-    return done(`Updated ${labelOf(after, id)}`, id);
+    if (jobs !== null && unique.length > 0) return done(`${labelOf(after, id)}: ${RECEIPT_ADDED_JOBS} ${unique.join(", ")}`, id);
+    return done(`${RECEIPT_UPDATED} ${labelOf(after, id)}`, id);
   }
-  return done(`Updated ${changedTabIds.length} tabs`, null);
+  return done(receiptUpdatedTabs(changedTabIds.length), null);
 }

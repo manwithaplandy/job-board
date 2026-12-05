@@ -33,6 +33,10 @@ import { loadTierConfig } from "@/lib/tierConfig";
 import { approvalSecret } from "@/lib/agent/approvalSecret";
 import { ActionIntentSchema, type ActionIntent, type ConfirmDescriptor } from "@/lib/agent/actions/intents";
 import { PROFILE_DETAIL_LABELS, ProfileDetailsInputSchema } from "@/lib/agent/actions/profileDetails";
+import { clamp } from "@/lib/agent/workspace/text";
+
+// Moved to a pure module (the workspace receipt and index use them); kept here for existing importers.
+export { UNSAFE_CHARS, clamp } from "@/lib/agent/workspace/text";
 
 export type ConfirmKind = "application.prepare" | "set_resume" | "propose_profile_details" | "refine_documents";
 export const CONFIRM_TTL_MS = 10 * 60 * 1000;
@@ -40,7 +44,6 @@ export const CONFIRM_TTL_MS = 10 * 60 * 1000;
 export const CONFIRM_INTENTS: ReadonlySet<ActionIntent["name"]> = new Set(["application.prepare"]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DB_TEXT_MAX = 120;
 
 const jobInput = z.object({ jobId: z.string().regex(JOB_ID_RE) });
 const refineInput = z.object({
@@ -57,34 +60,6 @@ export const PROPOSED_ANSWERS_SHOWN = 10;
 
 const LINK_LABELS = { linkedin: "LinkedIn link", github: "GitHub link", portfolio: "Portfolio link" } as const;
 const REFINE_TARGET_LABELS = { resume: "Résumé", cover: "Cover letter", both: "Résumé and cover letter" } as const;
-
-// Control, bidi and zero-width characters would let a value break its line, reorder what
-// the user reads, or hide part of it; they become spaces. The ranges are written as code
-// points so the source holds no invisible characters (U+2028 is a line terminator, which
-// a regular expression literal may not hold).
-const UNSAFE_CODE_POINTS: ReadonlyArray<readonly [number, number]> = [
-  [0x0000, 0x001f], // C0 controls
-  [0x007f, 0x009f], // DEL and C1 controls
-  [0x061c, 0x061c], // Arabic letter mark
-  [0x200b, 0x200f], // zero-width space, non-joiner, joiner, LRM, RLM
-  [0x2028, 0x202e], // line and paragraph separators, bidi embeddings and overrides
-  [0x2060, 0x2060], // word joiner
-  [0x2066, 0x2069], // bidi isolates
-  [0xfeff, 0xfeff], // zero-width no-break space (BOM)
-];
-function hexEscape(cp: number): string {
-  return "\\" + "u" + cp.toString(16).padStart(4, "0");
-}
-export const UNSAFE_CHARS = new RegExp(
-  `[${UNSAFE_CODE_POINTS.map(([a, b]) => (a === b ? hexEscape(a) : `${hexEscape(a)}-${hexEscape(b)}`)).join("")}]`,
-  "g",
-);
-
-/** One line of display text: unsafe characters and runs of whitespace become one space, capped. */
-export function clamp(text: string, max: number = DB_TEXT_MAX): string {
-  const flat = text.replace(UNSAFE_CHARS, " ").replace(/\s+/g, " ").trim();
-  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
-}
 
 const yesNo = (b: boolean) => (b ? "Yes" : "No");
 

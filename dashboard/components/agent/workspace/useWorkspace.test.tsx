@@ -272,3 +272,70 @@ describe("selecting and marking", () => {
     expect(result.current.hidden).toBe(true);
   });
 });
+
+describe("focus", () => {
+  const T0 = new Date("2026-12-04T10:00:00Z");
+  let visibility: DocumentVisibilityState = "visible";
+  const setVisibility = (v: DocumentVisibilityState) => {
+    visibility = v;
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    setVisibility("visible");
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    loadWorkspaceAction.mockResolvedValue(load(ws([tab("a")])));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const focus = () => act(async () => void window.dispatchEvent(new Event("focus")));
+  const visible = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+  test("a focus event alone reloads", async () => {
+    mount(load(ws([tab("a")])));
+    await focus();
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(1);
+  });
+
+  test("a focus event then a visibilitychange within 5 seconds reload once; after 5 seconds, again", async () => {
+    mount(load(ws([tab("a")])));
+    await focus();
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    await visible();
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1_001));
+    await visible();
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(2);
+  });
+
+  test("nothing reloads while the document is hidden, and a hidden attempt does not use up the window", async () => {
+    mount(load(ws([tab("a")])));
+    setVisibility("hidden");
+    await focus();
+    await visible();
+    expect(loadWorkspaceAction).not.toHaveBeenCalled();
+    setVisibility("visible");
+    await visible();
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(1);
+  });
+
+  test("no reload on focus while one is already in flight", async () => {
+    const slow = deferred<WorkspaceLoad | null>();
+    loadWorkspaceAction.mockReturnValueOnce(slow.promise);
+    const { result } = mount(load(ws([tab("a")])));
+    act(() => void result.current.refresh());
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await focus();
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(1);
+    await act(async () => slow.resolve(load(ws([tab("a")]))));
+  });
+
+  test("the listeners are removed on unmount", async () => {
+    const { unmount } = mount(load(ws([tab("a")])));
+    unmount();
+    await focus();
+    expect(loadWorkspaceAction).not.toHaveBeenCalled();
+  });
+});

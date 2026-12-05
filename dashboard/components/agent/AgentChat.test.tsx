@@ -73,6 +73,8 @@ beforeEach(() => {
   fetchMock.mockReset().mockImplementation(async () => streamReply("Here are two roles."));
   vi.stubGlobal("fetch", fetchMock);
   actions.renameThreadAction.mockReset().mockResolvedValue({ ok: true });
+  // A turn ending reloads the workspace (Task 2.5); a read that answers null is a failed load.
+  actions.loadWorkspaceAction.mockReset().mockResolvedValue({ workspace: null, memo: null });
 });
 afterEach(() => {
   cleanup();
@@ -749,7 +751,7 @@ const activePanel = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>(".rf
 
 describe("receipts and the workspace pane", () => {
   beforeEach(() => {
-    actions.loadWorkspaceAction.mockReset().mockResolvedValue(null);
+    actions.loadWorkspaceAction.mockReset().mockResolvedValue({ workspace: null, memo: null });
     actions.describeApprovalAction.mockReset();
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
@@ -919,7 +921,8 @@ describe("receipts and the workspace pane", () => {
     await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped"));
     expect(screen.getByText("Building it.")).toBeTruthy();
     expect(container.querySelector(".rf-view--streaming")).toBeNull();
-    expect(actions.loadWorkspaceAction).not.toHaveBeenCalled();
+    // Only the failed turn's own end reloads; the half-written view caused no reload of its own.
+    await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1));
   });
 
   test("a stored failed reply whose view was stored keeps its receipt, with Stopped after 1 step (Review Focus 1)", () => {

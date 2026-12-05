@@ -46,6 +46,7 @@ import { diffWorkspace } from "./workspace/diff";
 import { PaneSwitch } from "./workspace/PaneSwitch";
 import { usePanes, type Pane } from "./workspace/usePanes";
 import { useIsSplitViewport } from "./workspace/useSplitViewport";
+import { shownJobIds } from "./workspace/shownJobs";
 import { useWorkspace } from "./workspace/useWorkspace";
 import { SHOW_WORKSPACE, WorkspacePane } from "./workspace/WorkspacePane";
 import { RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspace/WorkspaceReceipt";
@@ -718,6 +719,9 @@ export function AgentChat({
   const awaitingReload = messages.some((m) =>
     toolPartsOf(m).some((p) => !historyCallIds.has(p.toolCallId) && !reloadSettled.has(p.toolCallId) && presentedSurfaceId(p) !== null),
   );
+  // A present or memo reload was issued since the last turn ended: it follows the turn's own change,
+  // so the turn-end reload below stands down (one load per turn, not two).
+  const reloadedThisTurn = useRef(false);
   const presentSeen = useRef<Set<string> | null>(null);
   if (presentSeen.current === null) {
     presentSeen.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
@@ -741,14 +745,35 @@ export function AgentChat({
       }
     }
     if (!memoChanged && presented.length === 0) return;
+    reloadedThisTurn.current = true;
     // refresh never rejects; by the time it resolves its result (or failure) is applied.
     void refreshWorkspace().then(() => {
       if (presented.length > 0) setReloadSettled((prev) => new Set([...prev, ...presented]));
     });
   }, [messages, refreshWorkspace]);
 
+  // A turn ending (finished or failed) loads the head and its live data (spec 10 S11): how a tab
+  // picks up a change made elsewhere and how a page learns the code view flag went off. A turn that
+  // already reloaded for its own result does not load again. Declared after the effect above, so
+  // when a result and the end arrive in one commit the flag is already set.
+  const lastTurnsEnded = useRef(0);
+  useEffect(() => {
+    if (turnsEnded === lastTurnsEnded.current) return;
+    lastTurnsEnded.current = turnsEnded;
+    if (reloadedThisTurn.current) {
+      reloadedThisTurn.current = false;
+      return;
+    }
+    void refreshWorkspace();
+  }, [turnsEnded, refreshWorkspace]);
+
   // A write tool's result with an actionId raises an Undo toast, once, for results that
   // arrive while the page is open (not for the stored history).
+  // An undo that succeeded changes rows the workspace reads: the page and the workspace reload.
+  const onUndone = useCallback(() => {
+    router.refresh();
+    void refreshWorkspace();
+  }, [router, refreshWorkspace]);
   const toasted = useRef<Set<string> | null>(null);
   if (toasted.current === null) {
     toasted.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
@@ -761,10 +786,10 @@ export function AgentChat({
         const out = writeOutputSchema.safeParse(part.output);
         if (!out.success) continue;
         seen.add(part.toolCallId);
-        showUndoToast({ text: writeToastText(getToolName(part)), actionId: out.data.actionId, onUndone: () => router.refresh() });
+        showUndoToast({ text: writeToastText(getToolName(part)), actionId: out.data.actionId, onUndone: onUndone });
       }
     }
-  }, [messages, router]);
+  }, [messages, onUndone]);
 
   // A prep the agent started through its approval tool (start_application_prep or
   // refine_documents, after the user approved the card) tells the generation tracker,
@@ -840,8 +865,11 @@ export function AgentChat({
   const handleOutcome = (outcome: IntentOutcome) => {
     switch (outcome.kind) {
       case "done":
-        if (outcome.actionId !== undefined) showUndoToast({ text: outcome.toast, actionId: outcome.actionId, onUndone: () => router.refresh() });
+        if (outcome.actionId !== undefined) showUndoToast({ text: outcome.toast, actionId: outcome.actionId, onUndone });
         else toast(outcome.toast);
+        // The user acted in the workspace (shortlist, skip, stage change): read it again now the
+        // write has returned, so every tab that shows the job agrees.
+        void refreshWorkspace();
         return;
       case "confirm":
         setConfirm({ source: "intent", descriptor: outcome.confirm, token: outcome.token });
@@ -879,6 +907,26 @@ export function AgentChat({
   const onPrepSettled = useCallback(() => void refreshWorkspace(), [refreshWorkspace]);
   const onFallback = useCallback(() => void refreshWorkspace(), [refreshWorkspace]);
   const chatRef = useRef<HTMLElement>(null);
+
+  // The prep tracker (spec 10 S8.2): a generation for a job the workspace shows reloads it when it
+  // changes state and when it settles. `onPrepSettled` fires only from the legacy checklist block,
+  // so this watches the tracker itself. The pending set and the settled feed move in one publish,
+  // so a settle is one change, not two. What was already pending when the page opened is the
+  // baseline: the page read it.
+  const shown = useMemo(() => shownJobIds(ws.workspace), [ws.workspace]);
+  const trackerPending = tracker?.pending;
+  const trackerFeed = tracker?.settledFeed ?? null;
+  const prepKey = useMemo(() => {
+    const pending = (trackerPending ?? []).filter((g) => shown.has(g.jobId)).map((g) => `${g.id}:${g.status}:${g.updatedAt}`);
+    const settled = (trackerFeed?.jobs ?? []).filter((g) => shown.has(g.jobId)).map((g) => `${trackerFeed?.seq}:${g.id}:${g.status}`);
+    return JSON.stringify([pending.sort(), settled.sort()]);
+  }, [trackerPending, trackerFeed, shown]);
+  const lastPrepKey = useRef(prepKey);
+  useEffect(() => {
+    if (lastPrepKey.current === prepKey) return;
+    lastPrepKey.current = prepKey;
+    void refreshWorkspace();
+  }, [prepKey, refreshWorkspace]);
 
   const approve = async (target: ConfirmState) => {
     setConfirmBusy(true);

@@ -89,6 +89,9 @@ function reduce(core: Core, action: Action): Core {
   }
 }
 
+/** The window regaining focus reloads at most this often, across `focus` and `visibilitychange` together. */
+export const FOCUS_RELOAD_MS = 5_000;
+
 export function useWorkspace({
   threadId,
   initial,
@@ -111,10 +114,12 @@ export function useWorkspace({
   const [loadError, setLoadError] = useState(initialFailed);
   const [inFlight, setInFlight] = useState(0);
   const issued = useRef(0);
+  const pending = useRef(0);
   const applied = useRef(0);
 
   const refresh = useCallback(async () => {
     const request = ++issued.current;
+    pending.current += 1;
     setInFlight((n) => n + 1);
     let load: WorkspaceLoad | null = null;
     try {
@@ -122,6 +127,7 @@ export function useWorkspace({
     } catch {
       load = null;
     } finally {
+      pending.current -= 1;
       setInFlight((n) => n - 1);
     }
     // An answer older than one already applied is dropped, failure included.
@@ -141,6 +147,27 @@ export function useWorkspace({
     retriedOnMount.current = true;
     void refresh();
   }, [initialFailed, refresh]);
+
+  // The window regaining focus (spec 10 S11): `focus` and `visibilitychange` to visible, since a tab
+  // that was visible but not focused fires only the first. Never while hidden, never while a reload
+  // is already in flight, and at most once every FOCUS_RELOAD_MS between them. An attempt that does
+  // not reload does not use up the window.
+  const lastFocusReload = useRef<number | null>(null);
+  useEffect(() => {
+    const onRegain = () => {
+      if (document.visibilityState === "hidden" || pending.current > 0) return;
+      const now = Date.now();
+      if (lastFocusReload.current !== null && now - lastFocusReload.current < FOCUS_RELOAD_MS) return;
+      lastFocusReload.current = now;
+      void refresh();
+    };
+    window.addEventListener("focus", onRegain);
+    document.addEventListener("visibilitychange", onRegain);
+    return () => {
+      window.removeEventListener("focus", onRegain);
+      document.removeEventListener("visibilitychange", onRegain);
+    };
+  }, [refresh]);
 
   const selectTab = useCallback((id: string) => dispatch({ type: "select", id }), []);
   const showElement = useCallback((tabId: string | null, elementIds: string[]) => dispatch({ type: "show", tabId, elementIds }), []);

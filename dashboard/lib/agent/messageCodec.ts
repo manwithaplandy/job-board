@@ -191,41 +191,32 @@ type Part = AgentUIMessage["parts"][number];
 /** What a stored code view document is replaced with (spec 10 S7.3: it lives in its variant 3 row only). */
 export const OMITTED_DOCUMENT = "[omitted]";
 
-/** Ops whose new elements may carry a code view document. An op with no name yet (a call cut off mid-stream) counts. */
-const ELEMENT_OPS: ReadonlySet<unknown> = new Set(["add_tab", "add_element"]);
-
-/** A new element without its code view document; anything that is not one is returned as it is. */
-function withoutDocument(element: unknown): unknown {
-  if (!isRecord(element) || element.type !== "CodeView" || typeof element.html !== "string") return element;
-  return { ...element, html: OMITTED_DOCUMENT };
+/**
+ * `value` with every string `html` property, at any depth, replaced by the omitted marker; the same
+ * object when there is none. No edit_workspace field other than a new code view's document is named
+ * `html`, so nothing waits for the element's `type` or its op's name: JSON properties arrive in any
+ * order, and a call cut off mid-stream may hold a document with neither (stage 3 review F1).
+ */
+function withoutHtml(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(withoutHtml);
+    return items.some((v, i) => v !== value[i]) ? items : value;
+  }
+  if (!isRecord(value)) return value;
+  const entries = Object.entries(value);
+  const next = entries.map(([key, v]): [string, unknown] => [key, key === "html" && typeof v === "string" ? OMITTED_DOCUMENT : withoutHtml(v)]);
+  // fromEntries defines own properties, so a model-written "__proto__" key stays a plain key.
+  return next.some(([, v], i) => v !== entries[i][1]) ? Object.fromEntries(next) : value;
 }
 
 /**
- * An edit_workspace input with every new code view's `html` replaced, found by structure: an `ops`
- * list whose add_tab ops carry `elements` and whose add_element ops carry `element`. The input is
- * model output of any shape, possibly cut off mid-stream, so nothing is assumed: anything that does
- * not have that structure is returned as it is, and nothing else changes.
+ * An edit_workspace input with every code view document replaced (`withoutHtml`). The input is
+ * model output of any shape, possibly cut off mid-stream, so nothing is assumed about its structure.
  */
 function editInputWithoutDocuments(input: unknown): unknown {
   // Not a plain object (the raw text of a call whose JSON did not parse, a list): never parsed, replaced whole.
   if (input !== undefined && !isRecord(input)) return OMITTED_DOCUMENT;
-  if (!isRecord(input) || !Array.isArray(input.ops)) return input;
-  let changed = false;
-  const ops = input.ops.map((op: unknown) => {
-    if (!isRecord(op) || (typeof op.op === "string" && !ELEMENT_OPS.has(op.op))) return op;
-    let next = op;
-    if (Array.isArray(op.elements)) {
-      const elements = op.elements.map(withoutDocument);
-      if (elements.some((e, i) => e !== (op.elements as unknown[])[i])) next = { ...next, elements };
-    }
-    if (op.element !== undefined) {
-      const element = withoutDocument(op.element);
-      if (element !== op.element) next = { ...next, element };
-    }
-    if (next !== op) changed = true;
-    return next;
-  });
-  return changed ? { ...input, ops } : input;
+  return withoutHtml(input);
 }
 
 // A retired view call's title, where a payload (or a made-up call) puts it.

@@ -202,7 +202,6 @@ describe("redactForStorage: edit_workspace inputs", () => {
     ["ops not a list", { ops: "x" }],
     ["junk ops", { ops: [null, 3, "a", [], { op: "add_tab", elements: "x" }, { op: "add_element", element: null }] }],
     ["an html that is not a string", { ops: [{ op: "add_element", element: { type: "CodeView", html: 7 } }] }],
-    ["a CodeView in an op that holds no elements", { ops: [{ op: "set_element", elementId: "x", set: { type: "CodeView", html: "kept" } }] }],
   ])("malformed input (%s) is kept as it is", (_name, bad) => {
     const m = message({ state: "input-available", input: bad });
     expect(redactForStorage(m)).toEqual(m);
@@ -217,6 +216,49 @@ describe("redactForStorage: edit_workspace inputs", () => {
       expect(parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "failed" })).not.toBeNull();
     }
   });
+
+  // Stage 3 review F1: JSON properties arrive in any order, so redaction cannot wait for `type`.
+  // No legitimate edit_workspace field other than a code view's document is named `html`, so every
+  // string `html` at any depth of the input is replaced, whatever the op, the element type or the state.
+  const unordered: Array<[string, unknown, unknown]> = [
+    [
+      "html before type",
+      { ops: [{ op: "add_tab", tabId: "pay", elements: [{ id: "chart", html: DOC, type: "CodeView" }] }] },
+      { ops: [{ op: "add_tab", tabId: "pay", elements: [{ id: "chart", html: "[omitted]", type: "CodeView" }] }] },
+    ],
+    [
+      "html with no type at all",
+      { ops: [{ op: "add_element", tabId: "pay", element: { id: "chart", html: DOC } }] },
+      { ops: [{ op: "add_element", tabId: "pay", element: { id: "chart", html: "[omitted]" } }] },
+    ],
+    [
+      "an element whose op name has not arrived yet",
+      { ops: [{ tabId: "pay", elements: [{ html: DOC }] }] },
+      { ops: [{ tabId: "pay", elements: [{ html: "[omitted]" }] }] },
+    ],
+    [
+      "an html under an op that holds no elements",
+      { ops: [{ op: "set_element", elementId: "x", set: { type: "CodeView", html: DOC } }] },
+      { ops: [{ op: "set_element", elementId: "x", set: { type: "CodeView", html: "[omitted]" } }] },
+    ],
+  ];
+  const fourStates = (input: unknown): Array<[string, Record<string, unknown>]> => [
+    ["input-streaming", { state: "input-streaming", input, rawInput: JSON.stringify(input) }],
+    ["input-available", { state: "input-available", input }],
+    ["output-available", { state: "output-available", input, output: OUTPUT }],
+    ["output-error", { state: "output-error", input, errorText: "boom" }],
+  ];
+  test.each(unordered.flatMap(([name, input, expected]) => fourStates(input).map(([state, part]) => [name, state, part, expected] as const)))(
+    "%s (%s): the document never reaches storage",
+    (_name, _state, part, expected) => {
+      for (const m of [message(part), { id: "a1", role: "assistant", parts: [{ type: "dynamic-tool", toolName: "edit_workspace", toolCallId: "c1", ...part }] } as AgentUIMessage]) {
+        const out = redactForStorage(m);
+        expect(JSON.stringify(out)).not.toContain("secret document");
+        expect((out.parts[0] as Record<string, unknown>).input).toEqual(expected);
+        expect(parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "failed" })).not.toBeNull();
+      }
+    },
+  );
 
   test("another tool's input that looks the same is left alone", () => {
     const m = { id: "a1", role: "assistant", parts: [{ type: "tool-present", toolCallId: "c1", state: "input-available", input }] } as AgentUIMessage;

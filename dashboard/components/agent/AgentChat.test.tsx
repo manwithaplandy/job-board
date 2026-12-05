@@ -39,7 +39,7 @@ import { gatheredFixture } from "@/lib/agent/surfaces/v1/testFixtures";
 import { projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
 import { sandboxChain } from "./SurfaceHost";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
-import { HIDE_WORKSPACE, SHOW_WORKSPACE, WORKSPACE_LOAD_FAILED, WORKSPACE_UPDATING } from "./workspace/WorkspacePane";
+import { HIDE_WORKSPACE, SHOW_WORKSPACE, WORKSPACE_LOAD_FAILED, WORKSPACE_RETRY, WORKSPACE_UPDATING } from "./workspace/WorkspacePane";
 import { RECEIPT_SHOW, RECEIPT_SHOWED, RECEIPT_SHOWED_GONE } from "./workspace/WorkspaceReceipt";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { STEPS_PENDING_LABEL, summarizeSteps } from "@/lib/agent/steps";
@@ -953,7 +953,7 @@ describe("receipts and the workspace pane", () => {
     expect(activePanel(container)?.textContent).toContain("View A body");
     // Not yet a tab: the new receipt has no button.
     expect(screen.getByText(RECEIPT_SHOWED_GONE).closest(".rf-workspace-receipt")?.querySelector("button")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: WORKSPACE_RETRY }));
     await screen.findByRole("tab", { name: "New view" });
     expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "View A" }));
@@ -961,6 +961,27 @@ describe("receipts and the workspace pane", () => {
     fireEvent.click(receipt.querySelector("button")!);
     expect(screen.getByRole("tab", { name: "New view" }).getAttribute("aria-selected")).toBe("true");
     expect(activePanel(container)?.textContent).toContain("New view body");
+  });
+
+  test("on a thread with no workspace yet, a failed reload after the first view keeps the pane with the failure and Retry (review fix 1)", async () => {
+    let reject: (e: Error) => void = () => {};
+    actions.loadWorkspaceAction
+      .mockImplementationOnce(() => new Promise((_, rej) => (reject = rej)))
+      .mockResolvedValueOnce(wsOf([chainOf(hostSurface(V1, "First view"))]));
+    fetchMock.mockImplementationOnce(async () => presentReply("a1", V1));
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={{ workspace: null, memo: null }} />);
+    sendText("Show me");
+    await screen.findByText(RECEIPT_SHOWED_GONE);
+    // The preview has ended and the reload is still in flight: the pane stays.
+    await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1));
+    expect(aside(container)).not.toBeNull();
+    expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-workspace-open")).toBe("true");
+    await act(async () => reject(new Error("offline")));
+    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
+    fireEvent.click(screen.getByRole("button", { name: WORKSPACE_RETRY }));
+    await screen.findByText(RECEIPT_SHOWED("First view"));
+    expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
+    expect(activePanel(container)?.textContent).toContain("First view body");
   });
 
   test("Show scrolls the tab's first element into view", () => {

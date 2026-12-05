@@ -915,7 +915,9 @@ export function AgentChat({
   };
   // The view being written in the working turn, previewed in the pane.
   const building = working ? buildingPartOf(last) : null;
-  const hasPane = (ws.workspace?.tabs.length ?? 0) > 0 || building !== null;
+  // Also while a reload is pending or failed: a new thread's first view would otherwise drop the
+  // pane between its preview and its tab, and hide the load failure with its Retry.
+  const hasPane = (ws.workspace?.tabs.length ?? 0) > 0 || building !== null || ws.refreshing || ws.loadError;
   const paneShown = hasPane && !ws.hidden;
 
   const reviewWatch = messages.reduce(

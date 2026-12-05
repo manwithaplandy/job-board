@@ -18,7 +18,7 @@ import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
 import { gatheredFixture } from "@/lib/agent/surfaces/v1/testFixtures";
 import { projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
 import { useWorkspace, type WorkspaceState } from "./useWorkspace";
-import { ELEMENT_UPDATED, WORKSPACE_LABEL, WORKSPACE_LOAD_FAILED, WORKSPACE_UPDATING, WorkspacePane } from "./WorkspacePane";
+import { ELEMENT_UPDATED, WORKSPACE_LABEL, WORKSPACE_LOAD_FAILED, WORKSPACE_RETRY, WORKSPACE_UPDATING, WorkspacePane } from "./WorkspacePane";
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
 const S = ["aaaaaaaa-0000-4000-8000-0000000000a1", "aaaaaaaa-0000-4000-8000-0000000000a2", "aaaaaaaa-0000-4000-8000-0000000000a3"];
@@ -169,8 +169,13 @@ test("a failed load says so with Retry in the header and keeps the last workspac
   await act(async () => handle.refresh());
   const header = container.querySelector(".rf-workspace__header")!;
   expect(header.textContent).toContain(WORKSPACE_LOAD_FAILED);
+  // Only the sentence is the live region; Retry sits beside it, outside.
+  const status = header.querySelector<HTMLElement>('[role="status"]')!;
+  expect(status.textContent).toBe(WORKSPACE_LOAD_FAILED);
+  const retry = screen.getByRole("button", { name: WORKSPACE_RETRY });
+  expect(status.contains(retry)).toBe(false);
   expect(container.querySelector(".rf-workspace__panel")?.textContent).toContain("One body");
-  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+  await act(async () => void fireEvent.click(retry));
   expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2);
   expect(container.querySelector(".rf-workspace__header")?.textContent).not.toContain(WORKSPACE_LOAD_FAILED);
   expect(screen.getAllByRole("tab")).toHaveLength(2);

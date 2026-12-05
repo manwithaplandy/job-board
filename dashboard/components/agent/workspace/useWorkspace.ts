@@ -26,6 +26,8 @@ export interface WorkspaceState {
   hidden: boolean;
   setHidden(v: boolean): void;
   loadError: boolean;
+  /** A reload is in flight. The pane stays mounted meanwhile, so a new thread's first view does not drop it. */
+  refreshing: boolean;
   refresh(): Promise<void>;
 }
 
@@ -91,16 +93,20 @@ export function useWorkspace({ threadId, initial }: { threadId: string; initial:
   const [core, dispatch] = useReducer(reduce, initial, initialCore);
   const [hidden, setHidden] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [inFlight, setInFlight] = useState(0);
   const issued = useRef(0);
   const applied = useRef(0);
 
   const refresh = useCallback(async () => {
     const request = ++issued.current;
+    setInFlight((n) => n + 1);
     let load: WorkspaceLoad | null = null;
     try {
       load = await loadWorkspaceAction(threadId);
     } catch {
       load = null;
+    } finally {
+      setInFlight((n) => n - 1);
     }
     // An answer older than one already applied is dropped, failure included.
     if (request < applied.current) return;
@@ -117,5 +123,5 @@ export function useWorkspace({ threadId, initial }: { threadId: string; initial:
   const showElement = useCallback((tabId: string | null, elementIds: string[]) => dispatch({ type: "show", tabId, elementIds }), []);
   const startTurn = useCallback(() => dispatch({ type: "startTurn" }), []);
 
-  return { ...core, selectTab, showElement, startTurn, hidden, setHidden, loadError, refresh };
+  return { ...core, selectTab, showElement, startTurn, hidden, setHidden, loadError, refreshing: inFlight > 0, refresh };
 }

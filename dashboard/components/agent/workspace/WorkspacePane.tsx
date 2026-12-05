@@ -23,6 +23,7 @@ export const HIDE_WORKSPACE = "Hide";
 export const SHOW_WORKSPACE = "Show workspace";
 export const WORKSPACE_UPDATING = "Updating…";
 export const WORKSPACE_LOAD_FAILED = "The workspace could not be loaded.";
+export const WORKSPACE_RETRY = "Retry";
 
 export const workspacePanelId = (tabId: string) => `rf-workspace-panel-${tabId}`;
 
@@ -81,7 +82,9 @@ export function WorkspacePane({
     if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
   }, [shown]);
 
-  if (tabs.length === 0 && building === null) return null;
+  // Kept mounted while a reload is in flight or has failed, so a thread's first view does not
+  // drop the pane between its preview and its tab, and a failed load can say so with Retry.
+  if (tabs.length === 0 && building === null && !state.refreshing && !state.loadError) return null;
 
   const single = tabs.length < 2;
   const title = tabs.length === 1 ? tabs[0].label : WORKSPACE_LABEL;
@@ -104,16 +107,15 @@ export function WorkspacePane({
             panelId={workspacePanelId}
           />
         )}
-        <div className="rf-workspace__status" role="status">
-          {state.loadError ? (
-            <>
-              <span className="rf-workspace__status-text rf-workspace__status-text--error">{WORKSPACE_LOAD_FAILED}</span>
-              <Button variant="outline" size="sm" onClick={() => void state.refresh()}>
-                Retry
-              </Button>
-            </>
-          ) : (
-            building !== null && <span className="rf-workspace__status-text">{WORKSPACE_UPDATING}</span>
+        <div className="rf-workspace__status">
+          {/* Only the text is the live region; Retry sits beside it. */}
+          <span className={state.loadError ? "rf-workspace__status-text rf-workspace__status-text--error" : "rf-workspace__status-text"} role="status">
+            {state.loadError ? WORKSPACE_LOAD_FAILED : building !== null ? WORKSPACE_UPDATING : ""}
+          </span>
+          {state.loadError && (
+            <Button variant="outline" size="sm" onClick={() => void state.refresh()}>
+              {WORKSPACE_RETRY}
+            </Button>
           )}
         </div>
         <Button variant="ghost" size="sm" className="rf-workspace__hide" onClick={() => state.setHidden(true)}>

@@ -13,9 +13,9 @@
 // With no workspace row the base is the projection of the thread's legacy chains (S6.3), so the
 // first edit keeps the old views as LegacyView tabs. With workspace rows of which none parses, the
 // workspace is unreadable (final review I2): the page shows it as failed to load and an edit is
-// refused, never a restart at rev 1 over rows a later schema stopped reading. `supersedes` is only ever the head's id or
-// null: a workspace row that superseded a legacy row would make that chain vanish from the legacy
-// reader.
+// refused, never a restart at rev 1 over rows a later schema stopped reading. `supersedes` is only
+// ever the head's id or null: a workspace row that superseded a legacy row would make that chain
+// vanish from the legacy reader.
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
 import { withUserSql } from "@/lib/db";

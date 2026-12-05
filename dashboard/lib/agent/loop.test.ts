@@ -71,6 +71,10 @@ vi.mock("@/lib/agent/runs", () => {
 });
 vi.mock("@/lib/catalogClock", () => ({ catalogNow: vi.fn() }));
 vi.mock("@/lib/applicationPrep", () => ({ startApplicationPrep: vi.fn() }));
+// The prep tools' posting gate (F11): every job these turns name is open and visible.
+vi.mock("@/lib/workspaces/liveFacts", () => ({
+  readJobFactsByIds: async (_u: string, ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, { jobId: id, closed: false }])),
+}));
 vi.mock("@/lib/workspaces/documents", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/workspaces/documents")>()),
   listDocuments: vi.fn(async () => []),

@@ -117,8 +117,8 @@ describe("refresh", () => {
     const second = deferred<WorkspaceLoad>();
     loadWorkspaceAction.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     const { result } = mount(load(ws([tab("a")])));
-    let p1!: Promise<void>;
-    let p2!: Promise<void>;
+    let p1!: Promise<boolean>;
+    let p2!: Promise<boolean>;
     act(() => {
       p1 = result.current.refresh();
       p2 = result.current.refresh();
@@ -171,7 +171,7 @@ describe("refresh", () => {
     const first = deferred<WorkspaceLoad>();
     loadWorkspaceAction.mockReturnValueOnce(first.promise).mockResolvedValueOnce(load(ws([tab("a")], 1)));
     const { result } = mount(load(ws([tab("a")])));
-    let p1!: Promise<void>;
+    let p1!: Promise<boolean>;
     act(() => void (p1 = result.current.refresh()));
     await act(() => result.current.refresh());
     await act(async () => {

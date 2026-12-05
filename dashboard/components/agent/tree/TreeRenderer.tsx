@@ -9,7 +9,7 @@ import { ViewHostContext } from "../ViewHostContext";
 import { TreeContext, TreeNode, type TreeCtx } from "./nodes";
 
 const NO_ROWS: BlockRows = {};
-const NO_METRIC_ERRORS: readonly number[] = [];
+const NO_IDS: readonly never[] = [];
 
 /**
  * A variant 2 surface (plan Task 2.2, spec 7.1 "Primitives + tokens"): the agent's
@@ -62,8 +62,8 @@ export function TreeRenderer({
   );
   const inFrame = useContext(ViewHostContext) !== null;
   const ctx = useMemo<TreeCtx>(
-    () => ({ gathered, metricErrors: rows.metricErrors ?? NO_METRIC_ERRORS, values, setValue, press }),
-    [gathered, rows.metricErrors, values, setValue, press],
+    () => ({ gathered, metricErrors: rows.metricErrors ?? NO_IDS, missingJobs: rows.missingJobs ?? NO_IDS, values, setValue, press }),
+    [gathered, rows.metricErrors, rows.missingJobs, values, setValue, press],
   );
   return (
     <TreeContext.Provider value={ctx}>

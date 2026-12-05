@@ -27,6 +27,7 @@ import {
   resolveRowBind,
   resolveRowsBind,
 } from "@/lib/agent/surfaces/v2/bind";
+import { intentJobIds } from "@/lib/agent/surfaces/v2/intentJobs";
 import { checkA11y } from "@/lib/agent/surfaces/v2/a11y";
 
 export { BIND_RE, resolveBind } from "@/lib/agent/surfaces/v2/bind";
@@ -208,13 +209,6 @@ function isScalar(v: unknown): boolean {
 }
 
 const has = (o: object, key: string) => Object.prototype.hasOwnProperty.call(o, key);
-
-/** The job ids an intent names. */
-function intentJobIds(action: ActionIntent): Array<[string, string]> {
-  if (action.name === "compare") return action.jobIds.map((id, k) => [id, `jobIds.${k}`]);
-  if ("jobId" in action && typeof action.jobId === "string") return [[action.jobId, "jobId"]];
-  return [];
-}
 
 /** The checks against the gathered data, on a schema-valid tree, in document order. */
 function dataErrors(root: V2Node, g: GatheredData, unreadable: ReadonlySet<number>): string[] {

@@ -397,6 +397,23 @@ describe("live states (S8.1): gone, closed, failed and stale are shown as such",
     expect(container.querySelector(".rf-native-funnel__bar")).toBeNull();
   });
 
+  test("FunnelDiagnostic ignores a persisted stage filter when the stage metric failed, since no tile is left to clear it", () => {
+    const g = fixtureGathered();
+    g.metrics = [{ spec: { metric: "applications_by_stage", window: "all" }, n: 0, kind: "value", value: null }];
+    render(
+      <NativeSurfaceRenderer
+        payload={{ ...sections({ type: "FunnelDiagnostic", stageMetricRef: 0 }), state: { activeStage: "interviewing" } }}
+        gathered={g}
+        rows={{ metricErrors: [0], now: "2026-10-15T00:00:00.000Z" }}
+        surfaceKey="live"
+        onIntent={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Acme Systems/)).toBeTruthy();
+    expect(screen.getByText(/ChronoCloud/)).toBeTruthy();
+    expect(screen.queryByText(/Filtered:/)).toBeNull();
+  });
+
   test("FunnelDiagnostic shows CHART_FAILED where a failed response rate or trend tile would be", () => {
     const g = fixtureGathered();
     const failed = { spec: { metric: "response_rate" as const, window: "all" as const }, n: 0, kind: "value" as const, value: null };

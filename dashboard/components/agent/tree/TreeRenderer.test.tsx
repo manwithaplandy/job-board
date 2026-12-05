@@ -11,7 +11,7 @@ import { gatheredFixture, jobFacts, reviewFacts, JOB_A, JOB_B } from "@/lib/agen
 import { V2_LIMITS, V2_NODE_TYPES, validateSurfaceV2, type SurfacePayloadV2, type V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { everyNodePayload } from "@/lib/agent/surfaces/v2/testFixtures";
 import { AgentTreeFixture, TREE_FIXTURE_GATHERED, TREE_FIXTURE_PAYLOAD } from "./AgentTreeFixture";
-import { CHART_FAILED } from "@/components/agent/native/liveStates";
+import { CHART_FAILED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { TREE_NA_TEXT, TREE_RENDER_DEPTH_MAX } from "./nodes";
 import { TreeRenderer } from "./TreeRenderer";
 
@@ -231,6 +231,49 @@ describe("TreeRenderer", () => {
     expect(screen.queryByText("Not enough data yet")).toBeNull();
     expect(screen.queryByRole("button", { name: /Pin/ })).toBeNull();
     expect(screen.getByText("Staff Platform Engineer")).toBeTruthy();
+  });
+
+  describe("live job states", () => {
+    const btn = (label: string, action: ActionIntent): V2Node => ({ type: "Button", label, variant: "secondary", action });
+    const buttons = (): V2Node => ({
+      type: "Stack", gap: "1", children: [
+        btn("Shortlist it", { name: "shortlist.set", jobId: JOB_A, state: "shortlisted" }),
+        btn("Prepare it", { name: "application.prepare", jobId: JOB_A }),
+        btn("Mark applied", { name: "application.set_stage", jobId: JOB_A, stage: "applied" }),
+        btn("Close it", { name: "application.set_stage", jobId: JOB_A, stage: "closed" }),
+        btn("Open docs", { name: "open", target: "documents" }),
+        btn("Compare them", { name: "compare", jobIds: [JOB_A, JOB_B] }),
+      ],
+    });
+
+    test("a Button naming a job in rows.missingJobs is not drawn; buttons about other jobs stay", () => {
+      draw(tree(buttons()), gathered());
+      expect(screen.getAllByRole("button")).toHaveLength(6);
+      cleanup();
+      render(<TreeRenderer payload={tree(buttons())} gathered={gathered()} rows={{ missingJobs: [JOB_B] }} onIntent={vi.fn()} />);
+      expect(screen.queryByRole("button", { name: "Compare them" })).toBeNull();
+      expect(screen.getAllByRole("button")).toHaveLength(5);
+      cleanup();
+      render(<TreeRenderer payload={tree(buttons())} gathered={gathered()} rows={{ missingJobs: [JOB_A] }} onIntent={vi.fn()} />);
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open docs"]);
+    });
+
+    test("for a closed job the prepare and mark-applied buttons are not drawn; the rest stay", () => {
+      const g = gathered();
+      g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+      draw(tree(buttons()), g);
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Shortlist it", "Close it", "Open docs", "Compare them"]);
+    });
+
+    test("an atom on a gone job says POSTING_GONE; one on a job that is merely absent keeps n/a", () => {
+      const nodes: V2Node = { type: "Stack", gap: "1", children: [{ type: "JobTitle", jobId: JOB_A }, { type: "PostingLink", jobId: JOB_A }, { type: "FitScore", jobId: JOB_A }, { type: "Pay", jobId: JOB_A }, { type: "JobTitle", jobId: JOB_B }] };
+      const g = gathered();
+      delete g.jobs[JOB_A];
+      delete g.jobs[JOB_B];
+      render(<TreeRenderer payload={tree(nodes)} gathered={g} rows={{ missingJobs: [JOB_A] }} onIntent={vi.fn()} />);
+      expect(screen.getAllByText(POSTING_GONE)).toHaveLength(4);
+      expect(screen.getAllByText(TREE_NA_TEXT)).toHaveLength(1);
+    });
   });
 
   test("a tree deeper than the cap or with an unknown node renders placeholders, not a crash", () => {

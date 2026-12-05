@@ -84,7 +84,8 @@ export function FunnelDiagnosticSection({
 
   const activeStages = STAGES.filter((s) => (counts.get(s) ?? 0) > 0 || s === "applied" || s === "interviewing" || s === "offer");
   const totalCount = [...counts.values()].reduce((acc, n) => acc + n, 0);
-  const activeStage = state.activeStage ?? "all";
+  // With the stage tiles gone there is no way to clear a stage filter, so a failed stage metric ignores it.
+  const activeStage = stageFailed ? "all" : (state.activeStage ?? "all");
 
   const visibleApps = gathered.applications.filter((a) => activeStage === "all" || a.stage === activeStage);
 

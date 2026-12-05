@@ -36,7 +36,7 @@ function Block({
 }) {
   switch (block.type) {
     case "JobCard":
-      return <JobCardBlock block={block} gathered={gathered} onIntent={onIntent} />;
+      return <JobCardBlock block={block} gathered={gathered} rows={rows} onIntent={onIntent} />;
     case "JobComparison":
       return <JobComparisonBlock block={block} gathered={gathered} onIntent={onIntent} />;
     case "ShortlistQueue":

@@ -35,7 +35,7 @@ import { INTAKE_ANSWER_MAX } from "./IntakeQuestionsBlock";
 import { MEMO_GONE_TEXT, MEMO_OUTDATED_TEXT } from "./MemoDiffBlock";
 import { METRIC_GONE_TEXT, NO_SINGLE_FIGURE } from "./metricLabels";
 import { pinTile } from "./MetricChartBlock";
-import { CHART_FAILED, EVIDENCE_STALE, POSTING_CLOSED } from "@/components/agent/native/liveStates";
+import { CHART_FAILED, EVIDENCE_STALE, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { PREP_STATUS_UNAVAILABLE_TEXT } from "./PrepChecklistBlock";
 import { NO_PROFILE_TEXT } from "./ProfileReadbackBlock";
 import { NO_APPLICATIONS_TEXT, STALE_NO_CLOCK_TEXT } from "./StaleListBlock";
@@ -763,7 +763,29 @@ describe("prep blocks", () => {
     expect(screen.getByText("Closed")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Prepare application" })).toBeNull();
     expect(screen.getByRole("button", { name: "Shortlist" })).toBeTruthy();
-    expect(POSTING_CLOSED).toBe("This posting has closed.");
+  });
+
+  test("a JobCard for a job in rows.missingJobs shows POSTING_GONE and no buttons; one merely absent keeps the older line", () => {
+    const { container } = renderBlocks([{ type: "JobCard", jobId: JOB_A }, { type: "JobCard", jobId: MISSING }], (() => { const g = gathered(); delete g.jobs[JOB_A]; return g; })(), { missingJobs: [JOB_A] });
+    expect(screen.getByText(POSTING_GONE)).toBeTruthy();
+    expect(screen.getByText(UNAVAILABLE_TEXT)).toBeTruthy();
+    expect(container.querySelector("button")).toBeNull();
+  });
+
+  test("a closed job's DocumentPreview and PrepChecklist offer no Apply link, Mark applied or Prepare application", () => {
+    const g = gathered();
+    g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+    const rows = { packages: { [JOB_A]: pkg() } };
+    renderBlocks([{ type: "DocumentPreview", jobId: JOB_A, doc: "resume" }], g, rows);
+    expect(screen.queryByRole("link", { name: /Apply on/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark applied" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+    cleanup();
+    renderBlocks([{ type: "PrepChecklist", jobId: JOB_A }], g, { packages: {} });
+    expect(screen.queryByRole("button", { name: "Prepare application" })).toBeNull();
+    cleanup();
+    renderBlocks([{ type: "DocumentPreview", jobId: JOB_A, doc: "resume" }], gathered(), rows);
+    expect(screen.getByRole("link", { name: /Apply on/ })).toBeTruthy();
   });
 
   test("EvidenceMap for a job in rows.staleEvidence hides its rows and shows EVIDENCE_STALE", () => {

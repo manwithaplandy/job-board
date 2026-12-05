@@ -155,7 +155,7 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
             </Button>
           </>
         )}
-        {applyHref && (
+        {!job.closed && applyHref && (
           <ButtonLink href={applyHref} size="sm" target="_blank" rel="noopener noreferrer">
             {applyLabel(view?.ats ?? null)}
           </ButtonLink>
@@ -163,7 +163,8 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
         {view?.status === "applied" ? (
           <Badge tone="success">Applied</Badge>
         ) : (
-          view && (
+          view &&
+          !job.closed && (
             <Button variant="ghost" size="sm" onClick={() => onIntent({ name: "application.set_stage", jobId: block.jobId, stage: "applied" })}>
               Mark applied
             </Button>

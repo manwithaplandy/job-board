@@ -9,11 +9,12 @@ import { JobLink } from "@/components/workspaces/JobLink";
 import { fitLabel } from "@/components/workspaces/ShortlistRowCard";
 import { MetricVisual } from "@/components/agent/blocks/MetricChartBlock";
 import { METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "@/components/agent/blocks/metricLabels";
-import { CHART_FAILED } from "@/components/agent/native/liveStates";
+import { CHART_FAILED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { own, payLabel } from "@/components/agent/blocks/shared";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V2Node } from "@/lib/agent/surfaces/v2/tree";
+import { intentJobIds, isApplyOrPrepIntent } from "@/lib/agent/surfaces/v2/intentJobs";
 import { METRIC_BIND_RE, resolveBind, resolveRowBind, resolveRowsBind } from "@/lib/agent/surfaces/v2/bind";
 import type { MetricResult } from "@/lib/workspaces/types";
 
@@ -41,6 +42,8 @@ export interface TreeCtx {
   gathered: GatheredData;
   /** Metric slots whose live run failed: their placeholder results are never drawn. */
   metricErrors: readonly number[];
+  /** Job ids with no readable row any more: their atoms say so and their buttons are not drawn. */
+  missingJobs: readonly string[];
   values: Record<string, string>;
   setValue: (id: string, value: string) => void;
   press: (action: ActionIntent) => void;
@@ -52,6 +55,14 @@ function useTree(): TreeCtx {
   const ctx = useContext(TreeContext);
   if (!ctx) throw new Error("tree nodes render inside TreeRenderer");
   return ctx;
+}
+
+function Gone({ type }: { type: string }) {
+  return (
+    <span className="rf-tree-na" data-tree-node={type}>
+      {POSTING_GONE}
+    </span>
+  );
 }
 
 function Na({ type }: { type?: string }) {
@@ -210,7 +221,12 @@ function ChartNode({ node }: { node: Extract<V2Node, { type: "Chart" }> }) {
 const BUTTON_VARIANT = { primary: "primary", secondary: "outline", ghost: "ghost" } as const;
 
 function ButtonNode({ node }: { node: Extract<V2Node, { type: "Button" }> }) {
-  const { press } = useTree();
+  const { press, gathered, missingJobs } = useTree();
+  // The tree was validated against the stored record, so a job can be gone or closed since:
+  // no action about a gone job, and no apply or prep action for a closed one.
+  const ids = intentJobIds(node.action).map(([id]) => id);
+  if (ids.some((id) => missingJobs.includes(id))) return null;
+  if (isApplyOrPrepIntent(node.action) && ids.some((id) => own(gathered.jobs, id)?.closed)) return null;
   return (
     <span className="rf-tree-button" data-tree-node="Button">
       <Button variant={BUTTON_VARIANT[node.variant] ?? "outline"} size="sm" onClick={() => press(node.action)}>
@@ -256,7 +272,8 @@ function SelectNode({ node }: { node: Extract<V2Node, { type: "Select" }> }) {
 }
 
 function JobTitleNode({ jobId }: { jobId: string }) {
-  const { gathered } = useTree();
+  const { gathered, missingJobs } = useTree();
+  if (missingJobs.includes(jobId)) return <Gone type="JobTitle" />;
   const job = own(gathered.jobs, jobId);
   if (!job) return <Na type="JobTitle" />;
   return (
@@ -267,7 +284,8 @@ function JobTitleNode({ jobId }: { jobId: string }) {
 }
 
 function FitScoreNode({ jobId }: { jobId: string }) {
-  const { gathered } = useTree();
+  const { gathered, missingJobs } = useTree();
+  if (missingJobs.includes(jobId)) return <Gone type="FitScore" />;
   const fit = fitLabel(own(gathered.reviews, jobId)?.fitScore ?? null);
   if (!own(gathered.jobs, jobId) || !fit) return <Na type="FitScore" />;
   return (
@@ -278,7 +296,8 @@ function FitScoreNode({ jobId }: { jobId: string }) {
 }
 
 function PayNode({ jobId }: { jobId: string }) {
-  const { gathered } = useTree();
+  const { gathered, missingJobs } = useTree();
+  if (missingJobs.includes(jobId)) return <Gone type="Pay" />;
   const pay = payLabel(own(gathered.reviews, jobId));
   if (!own(gathered.jobs, jobId) || !pay) return <Na type="Pay" />;
   return (
@@ -289,7 +308,8 @@ function PayNode({ jobId }: { jobId: string }) {
 }
 
 function PostingLinkNode({ jobId }: { jobId: string }) {
-  const { gathered } = useTree();
+  const { gathered, missingJobs } = useTree();
+  if (missingJobs.includes(jobId)) return <Gone type="PostingLink" />;
   const job = own(gathered.jobs, jobId);
   if (!job) return <Na type="PostingLink" />;
   return (

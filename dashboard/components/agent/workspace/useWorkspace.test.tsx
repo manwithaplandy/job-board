@@ -112,10 +112,50 @@ describe("refresh", () => {
     expect(result.current.memo).toBe(memo);
   });
 
-  test("two overlapping refreshes resolving out of order apply only the later", async () => {
+  test("a second call during a load queues exactly one trailing load and the queued callers get its result", async () => {
     const first = deferred<WorkspaceLoad>();
-    const second = deferred<WorkspaceLoad>();
-    loadWorkspaceAction.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const trailing = deferred<WorkspaceLoad>();
+    loadWorkspaceAction.mockReturnValueOnce(first.promise).mockReturnValueOnce(trailing.promise);
+    const { result } = mount(load(ws([tab("a")])));
+    let p1!: Promise<boolean>;
+    let p2!: Promise<boolean>;
+    let p3!: Promise<boolean>;
+    let p4!: Promise<boolean>;
+    act(() => {
+      p1 = result.current.refresh();
+      p2 = result.current.refresh();
+      p3 = result.current.refresh();
+      p4 = result.current.refresh();
+    });
+    // Never more than one load in flight: the trailing load waits for the first to finish.
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(1);
+    expect(result.current.refreshing).toBe(true);
+    await act(async () => {
+      first.resolve(load(ws([tab("a"), tab("one")], 0)));
+      await p1;
+    });
+    expect(await p1).toBe(true);
+    expect(result.current.workspace?.tabs.map((t) => t.id)).toEqual(["a", "one"]);
+    // The queued load starts after the first one finished, so it reads after the write that prompted the calls.
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(2);
+    expect(result.current.refreshing).toBe(true);
+    await act(async () => {
+      trailing.resolve(load(ws([tab("a"), tab("two")], 0)));
+      await p2;
+    });
+    expect(await Promise.all([p2, p3, p4])).toEqual([true, true, true]);
+    expect(result.current.workspace?.tabs.map((t) => t.id)).toEqual(["a", "two"]);
+    expect(result.current.refreshing).toBe(false);
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(2);
+    // Idle again: the next call loads at once.
+    loadWorkspaceAction.mockResolvedValueOnce(load(ws([tab("a")], 0)));
+    await act(() => result.current.refresh());
+    expect(loadWorkspaceAction).toHaveBeenCalledTimes(3);
+  });
+
+  test("a queued load that fails resolves its callers false, sets loadError and keeps the workspace", async () => {
+    const first = deferred<WorkspaceLoad>();
+    loadWorkspaceAction.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error("signed out"));
     const { result } = mount(load(ws([tab("a")])));
     let p1!: Promise<boolean>;
     let p2!: Promise<boolean>;
@@ -124,15 +164,13 @@ describe("refresh", () => {
       p2 = result.current.refresh();
     });
     await act(async () => {
-      second.resolve(load(ws([tab("a"), tab("two")], 0)));
+      first.resolve(load(ws([tab("a"), tab("one")], 0)));
       await p2;
     });
-    expect(result.current.workspace?.tabs.map((t) => t.id)).toEqual(["a", "two"]);
-    await act(async () => {
-      first.resolve(load(ws([tab("a"), tab("one")], 0)));
-      await p1;
-    });
-    expect(result.current.workspace?.tabs.map((t) => t.id)).toEqual(["a", "two"]);
+    expect(await p1).toBe(true);
+    expect(await p2).toBe(false);
+    expect(result.current.loadError).toBe(true);
+    expect(result.current.workspace?.tabs.map((t) => t.id)).toEqual(["a", "one"]);
   });
 
   test("a lower rev is ignored, an equal rev (projection over projection) is applied", async () => {
@@ -167,17 +205,22 @@ describe("refresh", () => {
     expect(result.current.workspace).toBe(initial);
   });
 
-  test("a failure of an older request does not set loadError once a later one applied", async () => {
+  test("a failed load followed by a queued load that succeeds ends with loadError cleared", async () => {
     const first = deferred<WorkspaceLoad>();
     loadWorkspaceAction.mockReturnValueOnce(first.promise).mockResolvedValueOnce(load(ws([tab("a")], 1)));
     const { result } = mount(load(ws([tab("a")])));
     let p1!: Promise<boolean>;
-    act(() => void (p1 = result.current.refresh()));
-    await act(() => result.current.refresh());
+    let p2!: Promise<boolean>;
+    act(() => {
+      p1 = result.current.refresh();
+      p2 = result.current.refresh();
+    });
     await act(async () => {
       first.reject(new Error("late"));
-      await p1;
+      await p2;
     });
+    expect(await p1).toBe(false);
+    expect(await p2).toBe(true);
     expect(result.current.loadError).toBe(false);
   });
 });

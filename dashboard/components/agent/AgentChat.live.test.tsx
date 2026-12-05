@@ -333,6 +333,24 @@ describe("prep tracking", () => {
     expect(loads()).toBe(3);
   });
 
+  test("one prep settle with two mounted checklists for the job loads the workspace at most twice", async () => {
+    tracker.value = trackerOf();
+    const blocks = [{ type: "PrepChecklist", jobId: JOB_A }, { type: "PrepChecklist", jobId: JOB_A }];
+    const s = { ...surface(S1, { ...emptyGathered(), jobs: { [JOB_A]: jobFacts(JOB_A) } }), payload: { variant: 1, title: "Prep", blocks } as never };
+    const initial = wsOf(s);
+    actions.loadWorkspaceAction.mockImplementation(async () => initial);
+    const view = () => <AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={initial} />;
+    const { rerender } = render(view());
+    await settle();
+    expect(screen.getAllByRole("list", { name: "Prep checklist" })).toHaveLength(2);
+    expect(loads()).toBe(0);
+    tracker.value = trackerOf({ settledFeed: { seq: 1, jobs: [generation(JOB_A, "ready")] } });
+    rerender(view());
+    await waitFor(() => expect(loads()).toBeGreaterThan(0));
+    for (let i = 0; i < 5; i++) await settle();
+    expect(loads()).toBeLessThanOrEqual(2);
+  });
+
   test("a later feed that holds only another job's settle reloads nothing", async () => {
     tracker.value = trackerOf();
     const initial = shown();

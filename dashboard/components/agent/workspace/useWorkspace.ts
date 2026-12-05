@@ -26,9 +26,14 @@ export interface WorkspaceState {
   hidden: boolean;
   setHidden(v: boolean): void;
   loadError: boolean;
-  /** A reload is in flight. The pane stays mounted meanwhile, so a new thread's first view does not drop it. */
+  /** A reload is in flight or queued. The pane stays mounted meanwhile, so a new thread's first view does not drop it. */
   refreshing: boolean;
-  /** Reads the workspace again. Resolves true when this read's answer was applied, false when it failed or a later read overtook it. Never rejects. */
+  /**
+   * Reads the workspace again. Single flight with one trailing run: while a load is in flight,
+   * every further call shares one queued load that starts when it ends (so it reads after the
+   * write that prompted the call), and resolves with that load's answer. Resolves true when the
+   * answer was applied, false when it failed. Never rejects.
+   */
   refresh(): Promise<boolean>;
 }
 
@@ -113,34 +118,62 @@ export function useWorkspace({
   // failure line and Retry, and is retried once on mount below.
   const [initialFailed] = useState(initial.failed === true);
   const [loadError, setLoadError] = useState(initialFailed);
-  const [inFlight, setInFlight] = useState(0);
+  // In flight or queued: true from the first call of a run until its last queued load is applied.
+  const [busy, setBusy] = useState(false);
   const issued = useRef(0);
-  const pending = useRef(0);
   const applied = useRef(0);
+  // Single flight with one trailing run: the load in flight, and the one load queued behind it
+  // that every call made meanwhile shares.
+  const running = useRef<Promise<boolean> | null>(null);
+  const queued = useRef<{ promise: Promise<boolean>; resolve: (applied: boolean) => void } | null>(null);
 
-  const refresh = useCallback(async (): Promise<boolean> => {
-    const request = ++issued.current;
-    pending.current += 1;
-    setInFlight((n) => n + 1);
-    let load: WorkspaceLoad | null = null;
-    try {
-      load = await loadWorkspaceAction(threadId);
-    } catch {
-      load = null;
-    } finally {
-      pending.current -= 1;
-      setInFlight((n) => n - 1);
+  const refresh = useCallback((): Promise<boolean> => {
+    /** One read, applied unless an answer issued later was applied first. Never rejects. */
+    const loadOnce = async (): Promise<boolean> => {
+      const request = ++issued.current;
+      let load: WorkspaceLoad | null = null;
+      try {
+        load = await loadWorkspaceAction(threadId);
+      } catch {
+        load = null;
+      }
+      // An answer older than one already applied is dropped, failure included. With one load in
+      // flight at a time this cannot happen for the hook's own calls; it stays as a guard.
+      if (request < applied.current) return false;
+      applied.current = request;
+      if (!load) {
+        setLoadError(true);
+        return false;
+      }
+      setLoadError(false);
+      dispatch({ type: "loaded", load });
+      return true;
+    };
+    /** Starts a load; when it ends, the queued load (if any) starts at once, in the same step. */
+    const launch = (): Promise<boolean> => {
+      const run = loadOnce().then((ok) => {
+        const next = queued.current;
+        queued.current = null;
+        if (next) void launch().then(next.resolve);
+        else {
+          running.current = null;
+          setBusy(false);
+        }
+        return ok;
+      });
+      running.current = run;
+      return run;
+    };
+    if (running.current === null) {
+      setBusy(true);
+      return launch();
     }
-    // An answer older than one already applied is dropped, failure included.
-    if (request < applied.current) return false;
-    applied.current = request;
-    if (!load) {
-      setLoadError(true);
-      return false;
+    if (queued.current === null) {
+      let resolve!: (applied: boolean) => void;
+      const promise = new Promise<boolean>((r) => (resolve = r));
+      queued.current = { promise, resolve };
     }
-    setLoadError(false);
-    dispatch({ type: "loaded", load });
-    return true;
+    return queued.current.promise;
   }, [threadId]);
 
   const retriedOnMount = useRef(false);
@@ -157,7 +190,7 @@ export function useWorkspace({
   const lastFocusReload = useRef<number | null>(null);
   useEffect(() => {
     const onRegain = () => {
-      if (document.visibilityState === "hidden" || pending.current > 0) return;
+      if (document.visibilityState === "hidden" || running.current !== null) return;
       const now = Date.now();
       if (lastFocusReload.current !== null && now - lastFocusReload.current < FOCUS_RELOAD_MS) return;
       lastFocusReload.current = now;
@@ -175,5 +208,5 @@ export function useWorkspace({
   const showElement = useCallback((tabId: string | null, elementIds: string[]) => dispatch({ type: "show", tabId, elementIds }), []);
   const startTurn = useCallback(() => dispatch({ type: "startTurn" }), []);
 
-  return { ...core, selectTab, showElement, startTurn, hidden, setHidden, loadError, refreshing: inFlight > 0, refresh };
+  return { ...core, selectTab, showElement, startTurn, hidden, setHidden, loadError, refreshing: busy, refresh };
 }

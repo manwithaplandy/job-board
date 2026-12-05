@@ -702,28 +702,44 @@ export function AgentChat({
   // A present result that arrives while the page is open reloads the workspace, which now holds
   // its row (spec 10 S11). Stored history does not: the page read the workspace with it.
   const refreshWorkspace = ws.refresh;
+  // The tool calls of the stored history: the page read the workspace with their views in it.
+  const [historyCallIds] = useState<ReadonlySet<string>>(() => new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId))));
+  // The present calls of this session whose reload has settled (applied, failed or overtaken).
+  const [reloadSettled, setReloadSettled] = useState<ReadonlySet<string>>(() => new Set());
+  // A present result has completed and the reload that brings its tab has not settled yet. Derived
+  // during render, not in the effect below, so there is no commit between the preview ending and
+  // the reload starting in which a workspace on its way is treated as absent (F1: that commit sent
+  // a phone user back to the chat, and made the desktop pane flicker).
+  const awaitingReload = messages.some((m) =>
+    toolPartsOf(m).some((p) => !historyCallIds.has(p.toolCallId) && !reloadSettled.has(p.toolCallId) && presentedSurfaceId(p) !== null),
+  );
   const presentSeen = useRef<Set<string> | null>(null);
   if (presentSeen.current === null) {
     presentSeen.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
   }
   useEffect(() => {
     const seen = presentSeen.current as Set<string>;
-    let changed = false;
+    let memoChanged = false;
+    const presented: string[] = [];
     for (const m of messages) {
       for (const part of toolPartsOf(m)) {
         if (part.state !== "output-available" || seen.has(part.toolCallId)) continue;
         // A new memo proposal is in the memo rows only after a reload, and its card draws from them.
         if (getToolName(part) === "propose_memo_change") {
           seen.add(part.toolCallId);
-          changed ||= proposeMemoOutputSchema.safeParse(part.output).success;
+          memoChanged ||= proposeMemoOutputSchema.safeParse(part.output).success;
           continue;
         }
         if (!isPresentToolName(getToolName(part))) continue;
         seen.add(part.toolCallId);
-        changed ||= presentedSurfaceId(part) !== null;
+        if (presentedSurfaceId(part) !== null) presented.push(part.toolCallId);
       }
     }
-    if (changed) void refreshWorkspace();
+    if (!memoChanged && presented.length === 0) return;
+    // refresh never rejects; by the time it resolves its result (or failure) is applied.
+    void refreshWorkspace().then(() => {
+      if (presented.length > 0) setReloadSettled((prev) => new Set([...prev, ...presented]));
+    });
   }, [messages, refreshWorkspace]);
 
   // A write tool's result with an actionId raises an Undo toast, once, for results that
@@ -927,9 +943,10 @@ export function AgentChat({
   const { setHidden, showElement } = ws;
   // The view being written in the working turn, previewed in the pane.
   const building = working ? buildingPartOf(last) : null;
-  // Also while a reload is pending or failed: a new thread's first view would otherwise drop the
-  // pane between its preview and its tab, and hide the load failure with its Retry.
-  const hasPane = (ws.workspace?.tabs.length ?? 0) > 0 || building !== null || ws.refreshing || ws.loadError;
+  // Also while a stored view's reload is due or in flight, or failed: a new thread's first view
+  // would otherwise drop the pane between its preview and its tab, and hide the load failure with
+  // its Retry.
+  const hasPane = (ws.workspace?.tabs.length ?? 0) > 0 || building !== null || awaitingReload || ws.refreshing || ws.loadError;
   const paneShown = hasPane && !ws.hidden;
 
   // Below 1100px the chat and the workspace are two panes in one scroll-snap track (spec 10
@@ -1101,6 +1118,7 @@ export function AgentChat({
         <WorkspacePane
           state={ws}
           building={building}
+          awaitingReload={awaitingReload}
           onIntent={onIntent}
           onPrepSettled={onPrepSettled}
           onFallback={onFallback}

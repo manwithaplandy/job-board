@@ -1017,6 +1017,52 @@ describe("receipts and the workspace pane", () => {
     expect(activePanel(container)?.textContent).toContain("Top matches body");
   });
 
+  test("F1: below 1100px, completing a thread's first view keeps the user on the workspace pane and the same aside through to its tab", async () => {
+    let stream: ReadableStreamDefaultController<UIMessageChunk> | null = null;
+    fetchMock.mockImplementationOnce(async () => createUIMessageStreamResponse({ stream: new ReadableStream<UIMessageChunk>({ start: (c) => void (stream = c) }) }));
+    let resolveLoad: (v: WorkspaceLoad) => void = () => {};
+    actions.loadWorkspaceAction.mockImplementationOnce(() => new Promise<WorkspaceLoad>((res) => (resolveLoad = res)));
+    const back = vi.spyOn(window.history, "back");
+    try {
+      const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={{ workspace: null, memo: null }} />);
+      sendText("Show me");
+      await waitFor(() => expect(stream).not.toBeNull());
+      const enqueue = (chunk: UIMessageChunk) => act(async () => stream!.enqueue(chunk));
+      await enqueue({ type: "start", messageId: "a1" });
+      await enqueue({ type: "start-step" });
+      await enqueue({ type: "tool-input-available", toolCallId: "p-a1", toolName: "present", input: { payload: {} } });
+      await waitFor(() => expect(aside(container)).not.toBeNull());
+      // The user goes to the workspace pane while the preview is written.
+      fireEvent.click(screen.getByRole("radio", { name: "Workspace" }));
+      const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
+      expect(root.dataset.pane).toBe("workspace");
+      const pane = aside(container)!;
+      // Every value data-pane takes from here on, and every node taken out of the panes, even for one commit.
+      const observer = new MutationObserver(() => {});
+      observer.observe(root, { attributes: true, attributeFilter: ["data-pane"], attributeOldValue: true, childList: true, subtree: true });
+      // The view is stored: its output arrives before the reload is issued.
+      await enqueue({ type: "tool-output-available", toolCallId: "p-a1", output: { surfaceId: V1, variant: 1, outcome: "valid" } });
+      await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1));
+      expect(root.dataset.pane).toBe("workspace");
+      expect(aside(container)).toBe(pane);
+      await act(async () => resolveLoad(wsOf([chainOf(hostSurface(V1, "First view"))])));
+      await enqueue({ type: "finish-step" });
+      await enqueue({ type: "finish" });
+      await act(async () => stream!.close());
+      await screen.findByText(RECEIPT_SHOWED("First view"));
+      expect(activePanel(container)?.textContent).toContain("First view body");
+      const records = observer.takeRecords();
+      observer.disconnect();
+      expect(records.filter((r) => r.type === "attributes").map((r) => r.oldValue)).toEqual(records.filter((r) => r.type === "attributes").map(() => "workspace"));
+      expect(records.some((r) => [...r.removedNodes].includes(pane))).toBe(false);
+      expect(root.dataset.pane).toBe("workspace");
+      expect(aside(container)).toBe(pane);
+      expect(back).not.toHaveBeenCalled();
+    } finally {
+      back.mockRestore();
+    }
+  });
+
   test("Show scrolls the tab's first element into view", () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;

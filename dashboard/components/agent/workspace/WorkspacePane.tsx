@@ -36,6 +36,8 @@ export interface WorkspacePaneProps {
   state: WorkspaceState;
   /** A present or present_visual part still being written in the working turn. */
   building: { toolName: string; input: unknown } | null;
+  /** A present result is stored and the reload that brings its tab has not settled: the pane stays. */
+  awaitingReload?: boolean;
   onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   onFallback: (surfaceId: string) => void;
@@ -59,6 +61,7 @@ export interface WorkspacePaneProps {
 export function WorkspacePane({
   state,
   building,
+  awaitingReload = false,
   onIntent,
   onPrepSettled,
   onFallback,
@@ -93,9 +96,9 @@ export function WorkspacePane({
     if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
   }, [shown]);
 
-  // Kept mounted while a reload is in flight or has failed, so a thread's first view does not
+  // Kept mounted while a reload is due, in flight or has failed, so a thread's first view does not
   // drop the pane between its preview and its tab, and a failed load can say so with Retry.
-  if (tabs.length === 0 && building === null && !state.refreshing && !state.loadError) return null;
+  if (tabs.length === 0 && building === null && !awaitingReload && !state.refreshing && !state.loadError) return null;
 
   const single = tabs.length < 2;
   const title = tabs.length === 1 ? tabs[0].label : WORKSPACE_LABEL;

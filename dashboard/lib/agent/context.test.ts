@@ -2,13 +2,16 @@
 import { describe, expect, test } from "vitest";
 import {
   buildInstructions,
+  CODE_VIEW_DATA_RULE,
   codeViewRules,
   EDIT_CODE_RULE,
   fixedRules,
+  OMITTED_TEXT_RULE,
   scenarioRules,
   variantGrammar,
   WORKSPACE_RULES,
 } from "@/lib/agent/context";
+import { OMITTED_DOCUMENT } from "@/lib/agent/omittedMarker";
 import { KIT_CSS, KIT_JS } from "@/lib/agent/surfaces/v3/kit";
 import { validateSurfaceV3 } from "@/lib/agent/surfaces/v3/document";
 import type { ProfileSummary } from "@/lib/workspaces/types";
@@ -404,6 +407,25 @@ describe("buildInstructions: the code view rules (Task 3.7)", () => {
     expect(rules.at(-2)).toBe(EDIT_CODE_RULE);
     for (const rules of [fixedRules({ frozen: false, unattended: false, variant3Enabled: false }), fixedRules({ frozen: false, unattended: true, variant3Enabled: true })]) {
       expect(rules.join("\n")).not.toContain("edit_code");
+    }
+  });
+
+  // Found on the preview (2026-12-05): a model that saw "[omitted]" in its own earlier calls told the
+  // user the view "was saved with placeholder text", and one that charted fit scores after search_jobs
+  // alone got a frame with no reviews.
+  test("they explain the omitted marker and what data a frame is handed, before the edit_code rule", () => {
+    const rules = codeViewRules();
+    expect(rules.at(-3)).toBe(OMITTED_TEXT_RULE);
+    expect(rules.at(-4)).toBe(CODE_VIEW_DATA_RULE);
+    expect(OMITTED_TEXT_RULE).toContain(`as ${OMITTED_DOCUMENT}.`);
+    expect(OMITTED_TEXT_RULE).toContain("never tell the user");
+    expect(OMITTED_TEXT_RULE).toContain("read_workspace");
+    expect(CODE_VIEW_DATA_RULE).toContain("in this turn");
+    expect(CODE_VIEW_DATA_RULE).toContain("get_review");
+    expect(CODE_VIEW_DATA_RULE).toContain("edit_code keeps the data");
+    for (const rules of [fixedRules({ frozen: false, unattended: false, variant3Enabled: false }), fixedRules({ frozen: false, unattended: true, variant3Enabled: true })]) {
+      expect(rules).not.toContain(OMITTED_TEXT_RULE);
+      expect(rules).not.toContain(CODE_VIEW_DATA_RULE);
     }
   });
 

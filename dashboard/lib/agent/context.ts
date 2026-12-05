@@ -11,6 +11,7 @@
 // EEO field reaches the agent, and neither does a job description (those arrive only
 // through get_job).
 import type { Variant } from "@/lib/agent/config";
+import { OMITTED_DOCUMENT } from "@/lib/agent/omittedMarker";
 import type { ProfileSummary } from "@/lib/workspaces/types";
 import { neutralizeClosingTag } from "@/lib/agent/untrusted";
 
@@ -190,6 +191,28 @@ export const EDIT_CODE_RULE =
   "Use edit_code for a small change to a code view: each find must match exactly once. Call read_workspace first if the document is not in the conversation.";
 
 /**
+ * What a code view's frame is handed (spec 10 S8: a frame never gets more of the account than the
+ * turn that built it read, and edit_code carries the first row's data). Found on the preview
+ * (2026-12-05): a model charted fit scores after search_jobs alone, whose rows show a fit score to
+ * the model but record no review, and the frame came up with no scores.
+ */
+export const CODE_VIEW_DATA_RULE =
+  "A code view's data holds only what your read tools returned in this turn, not what earlier turns read. " +
+  "search_jobs records job rows only, without their reviews: before you add a code view that shows a fit score, " +
+  "a verdict or pay, call get_review for each of its jobs in this turn. edit_code keeps the data the view was " +
+  "first given: to give a view more data, read it in this turn and add a new code view in place of the old one.";
+
+/**
+ * What the omitted marker in history means. Found on the preview (2026-12-05): a model that saw
+ * the marker in its own earlier calls told the user the view "was saved with placeholder text".
+ */
+export const OMITTED_TEXT_RULE =
+  `Earlier calls in this conversation show a code view's html, and an edit_code edit's find and replace, as ${OMITTED_DOCUMENT}. ` +
+  "The app removes that text from the history once it is saved. Those calls ran with the real text and the saved " +
+  "document is the real one, so never tell the user that a document or an edit was a placeholder or did nothing " +
+  "because of it. Call read_workspace to read a code view's document.";
+
+/**
  * The code view rules, added with the workspace rules when the turn was built with code views on.
  * They are the kit rules of variantGrammar(3), reworded for add_tab and add_element with
  * `type: "CodeView"`: the data, kit, action and restriction strings are shared with it, so
@@ -215,6 +238,8 @@ export function codeViewRules(): string[] {
     kit,
     actions,
     restrictions,
+    CODE_VIEW_DATA_RULE,
+    OMITTED_TEXT_RULE,
     EDIT_CODE_RULE,
     "Write the document to work from 320px to 900px wide, and read every value from the data it is handed; never type one in.",
   ];

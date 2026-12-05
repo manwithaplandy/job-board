@@ -650,3 +650,15 @@ test("edit_code is refused on a failed row, on a row of another thread or user, 
   expect(await refused([editPay(">Pay<", ">Salary<")])).toEqual(notEditable);
   expect(await rowsOf(THREAD_A)).toHaveLength(1);
 });
+
+test("a document that is not well-formed text is refused with a line, never a database error, on both paths", async () => {
+  const { code } = await codeViewHead();
+  await db.sql`UPDATE agent_surfaces SET payload = jsonb_set(payload, '{html}', to_jsonb(${PAY_HTML.replace(">Pay<", ">Pay \u{1F600}<")}::text)) WHERE id = ${code}`;
+  const run = await startRun();
+  const split = await commitWorkspaceEdit(ctxFor(run), { ops: [editPay("\uD83D", "x")] }, EDIT);
+  expect(split).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.html: is not well-formed text (an unpaired surrogate)"] });
+  const fresh = { id: "half", type: "CodeView", title: "Half", html: "<div>\uD83D</div>" };
+  const added = await commitWorkspaceEdit(ctxFor(run), { ops: [{ op: "add_element", tabId: "calc", element: fresh }] }, EDIT);
+  expect(added).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.element.html: is not well-formed text (an unpaired surrogate)"] });
+  expect(await rowsOf()).toHaveLength(2);
+});

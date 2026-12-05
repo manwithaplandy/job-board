@@ -3,6 +3,8 @@ import {
   applyOps,
   CODE_EDIT_OFF_MESSAGE,
   CODE_VIEW_NOT_EDITABLE_MESSAGE,
+  NOT_WELL_FORMED_LINE,
+  NOT_WELL_FORMED_PAYLOAD_LINE,
   OpsInputSchema,
   opsInputJsonSchema,
   REMOVE_FROM_VIEW_MESSAGE,
@@ -273,6 +275,14 @@ describe("applyOps: the rules", () => {
     const full: Base = { ...base(), tabs: [tab("compare", [{ id: "matrix", type: "TradeoffMatrix", jobIds: nine.slice(0, 8) }])] };
     expect(errs(run([{ op: "set_element", elementId: "matrix", addJobIds: [nine[8]] }], full, wide)))
       .toEqual(["ops.0.addJobIds: a TradeoffMatrix needs 2 to 8 jobs"]);
+  });
+
+  it("refuses a new CodeView whose document or host action text is not well-formed (an unpaired surrogate)", () => {
+    const view = { id: "calc", type: "CodeView", title: "Calculator", html: "<div>Half \uD83D</div>" };
+    expect(errs(run([{ op: "add_element", tabId: "compare", element: view }]))).toEqual([`ops.0.element.${NOT_WELL_FORMED_LINE}`]);
+    const action = { name: "shortlist.set", jobId: A, state: "later", reasonText: "Half \uDE00" };
+    expect(errs(run([{ op: "add_element", tabId: "compare", element: { ...view, html: "<div>Fine</div>", hostActions: [action] } }])))
+      .toEqual([`ops.0.element.${NOT_WELL_FORMED_PAYLOAD_LINE}`]);
   });
 
   it("refuses a new CodeView when code views are off, validates its document, and returns it to store with a pending surfaceId", () => {
@@ -675,6 +685,28 @@ describe("applyOps: edit_code", () => {
     ]));
     expect(replaced.codeEdits).toEqual([]);
     expect(replaced.codeViews).toEqual([{ elementId: "pay-view", payload: { variant: 3, title: "New", html: "<div>New</div>" } }]);
+  });
+
+  it("refuses an edited document that is not well-formed text (a split surrogate pair), before anything is stored", () => {
+    const pair = '<div id="pay">Pay \u{1F600}</div>';
+    const b: Base = { ...viewBase() };
+    const e = codeEnv({ codeRows: { [ROW]: { payload: { ...stored, html: pair }, gathered: rowRead, mountable: true } } });
+    // A find of the lone high surrogate splits the pair: the low half is left alone.
+    expect(errs(run([edit([{ find: "\uD83D", replace: "x" }])], b, e))).toEqual([`ops.0.${NOT_WELL_FORMED_LINE}`]);
+    expect(errs(run([edit([{ find: "Pay \u{1F600}", replace: "Pay \uDE00" }])], b, e))).toEqual([`ops.0.${NOT_WELL_FORMED_LINE}`]);
+  });
+
+  it("a title-only set_element on a code view edited in the same call gives the new row the element's new title, in either order", () => {
+    for (const ops of [
+      [edit([{ find: ">Pay<", replace: ">Salary<" }]), { op: "set_element", elementId: "pay-view", set: { title: "Salary" } }],
+      [{ op: "set_element", elementId: "pay-view", set: { title: "Salary" } }, edit([{ find: ">Pay<", replace: ">Salary<" }])],
+    ]) {
+      const r = ok(runEdit(ops));
+      expect(element(r.next, "pay-view")).toMatchObject({ title: "Salary", surfaceId: PENDING_SURFACE_ID });
+      expect(r.codeEdits).toEqual([{ elementId: "pay-view", fromSurfaceId: ROW, payload: { ...stored, title: "Salary", html: DOC.replace(">Pay<", ">Salary<") } }]);
+    }
+    // Without a title change in the call, the row keeps the old row's title, whatever the element says.
+    expect(ok(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }])])).codeEdits[0]?.payload.title).toBe("Stored title");
   });
 
   it("a request sent from a view may edit a code view", () => {

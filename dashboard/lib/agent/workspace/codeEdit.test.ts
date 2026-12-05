@@ -1,6 +1,8 @@
 // Find-and-replace edits on a code view's document (plan Task 4.1, spec S7.2).
 import { describe, expect, it } from "vitest";
-import { applyCodeEdits, CodeEditSchema, codeEditMatchLine } from "@/lib/agent/workspace/codeEdit";
+import { applyCodeEdits, CodeEditSchema, codeEditMatchLine, editableCodeRows } from "@/lib/agent/workspace/codeEdit";
+import { emptyGathered } from "@/lib/agent/gathered";
+import type { StoredSurface } from "@/lib/agent/surfaces/store";
 
 const DOC = '<div id="total">Total</div><script>host.onInit(function (data) { void data; });</script>';
 
@@ -59,5 +61,44 @@ describe("applyCodeEdits", () => {
     expect(CodeEditSchema.safeParse({ find: "a", replace: "" }).success).toBe(true);
     expect(CodeEditSchema.safeParse({ find: "", replace: "b" }).success).toBe(false);
     expect(CodeEditSchema.safeParse({ find: "a", replace: "b", regex: true }).success).toBe(false);
+  });
+});
+
+describe("editableCodeRows", () => {
+  const FALLBACK = { variant: 1, blocks: [{ type: "Callout", tone: "info", text: "Pay" }] };
+  const row = (id: string, over: Partial<StoredSurface> = {}): StoredSurface => ({
+    id,
+    threadId: "11111111-1111-4111-8111-111111111111",
+    runId: null,
+    variant: 3,
+    payload: { variant: 3, title: "Pay", html: DOC },
+    fallbackPayload: FALLBACK,
+    gathered: { ...emptyGathered() },
+    outcome: "valid",
+    failure: null,
+    supersedes: null,
+    rerenderOf: null,
+    model: null,
+    latencyMs: null,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    ...over,
+  });
+
+  it("keeps a mountable row, marks a failed or unfallbacked one not mountable, and drops rows that do not parse", () => {
+    const rows = editableCodeRows([
+      row("good"),
+      row("failed", { failure: "frame_error" }),
+      row("bad-fallback", { fallbackPayload: { variant: 1, blocks: "nope" } }),
+      row("no-fallback", { fallbackPayload: null }),
+      row("bad-gathered", { gathered: { jobs: "nope" } }),
+      row("bad-payload", { payload: { variant: 3, title: "Pay" } }),
+      row("native", { variant: 1, payload: { variant: 1, blocks: [] } }),
+    ]);
+    expect(Object.keys(rows).sort()).toEqual(["bad-fallback", "failed", "good", "no-fallback"]);
+    expect(rows.good).toMatchObject({ mountable: true, payload: { variant: 3, title: "Pay", html: DOC } });
+    expect(rows.failed?.mountable).toBe(false);
+    // The page mounts a frame only with a fallback that parses as variant 1.
+    expect(rows["bad-fallback"]?.mountable).toBe(false);
+    expect(rows["no-fallback"]?.mountable).toBe(false);
   });
 });

@@ -270,7 +270,7 @@ export async function commitWorkspaceEdit(
           variant: 3,
           payload: edit.payload,
           fallbackPayload: edit.from.fallbackPayload,
-          gathered: edit.from.gathered,
+          gathered: { carriedFrom: edit.from },
           supersedes: edit.fromSurfaceId,
         }),
       );

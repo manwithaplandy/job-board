@@ -597,7 +597,9 @@ function withCodeEdits(input: unknown, base: Doc | null, stored: WorkspacePayloa
 
 /**
  * The first way an edited code view's stored row breaks the edit rules (spec S7.2), or null: it
- * supersedes the row it edits, and carries that row's gathered data and fallback unchanged.
+ * supersedes the row it edits, holds exactly the payload the re-run gives (the document the re-run
+ * copied in, and the title and host actions the edit rules give it), and carries the edited row's
+ * gathered data and fallback unchanged.
  */
 function codeEditRowError(edit: PendingCodeEdit, stored: WorkspacePayload, rows: ReadonlyMap<string, StoredRow>): string | null {
   const element = stored.tabs.flatMap((t) => t.elements).find((e) => e.id === edit.elementId);
@@ -606,6 +608,7 @@ function codeEditRowError(edit: PendingCodeEdit, stored: WorkspacePayload, rows:
   if (row === undefined || from === undefined) return `the edited code view ${edit.elementId} has no row in the recording`;
   if (row.supersedes !== from.id) return `the edited code view ${edit.elementId}'s row does not supersede the row it edits`;
   const same = (a: unknown, b: unknown) => JSON.stringify(canonicalJson(a)) === JSON.stringify(canonicalJson(b));
+  if (!same(row.payload, edit.payload)) return `the edited code view ${edit.elementId}'s row is not the document its edits give`;
   if (!same(row.gathered, from.gathered) || !same(row.fallbackPayload, from.fallbackPayload)) {
     return `the edited code view ${edit.elementId}'s row does not carry the edited row's gathered data and fallback`;
   }

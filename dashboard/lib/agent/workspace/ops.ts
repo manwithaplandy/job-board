@@ -41,6 +41,13 @@ export const TABS_FULL_MESSAGE = `The workspace has ${WORKSPACE_LIMITS.tabs} tab
 export const CODE_EDIT_OFF_MESSAGE = "code views are turned off; edit_code is not available";
 /** An `edit_code` op on a code view whose row cannot be mounted, or is not this conversation's (spec S7.2). */
 export const CODE_VIEW_NOT_EDITABLE_MESSAGE = "This code view failed and cannot be edited. Replace it with a new one.";
+/**
+ * A code view document, new or edited, that is not well-formed UTF-16: jsonb refuses an unpaired
+ * surrogate, so it is refused here with a line, before anything is stored, not by the database.
+ */
+export const NOT_WELL_FORMED_LINE = "html: is not well-formed text (an unpaired surrogate)";
+/** The same for the rest of a code view's payload (a host action's text). Titles are made well-formed by safeText. */
+export const NOT_WELL_FORMED_PAYLOAD_LINE = "hostActions: holds text that is not well-formed (an unpaired surrogate)";
 
 const ERRORS_MAX = 20;
 const ERROR_CHARS_MAX = 200;
@@ -322,6 +329,8 @@ class Reducer {
   private readonly errors: string[] = [];
   /** By element id: the last code view added under an id is the one kept. */
   private readonly codeViews = new Map<string, SurfacePayloadV3>();
+  /** Code view elements whose title a set_element changed in this call. */
+  private readonly retitled = new Set<string>();
   /** By element id: a stored code view edited in this call, its document as the edits so far left it. */
   private readonly codeEdits = new Map<string, PendingCodeEdit & { gathered: GatheredData }>();
   private readonly added: string[] = [];
@@ -637,6 +646,25 @@ class Reducer {
     return this.stored(draft, (path) => `${at}.${issuePath(path)}`);
   }
 
+  /**
+   * A code view document, new or edited, through the one gate both paths share: well-formed text
+   * (jsonb refuses an unpaired surrogate), then validateSurfaceV3 against `gathered`. Null after an error.
+   */
+  private checkedDocument(payload: SurfacePayloadV3, gathered: GatheredData, at: string): SurfacePayloadV3 | null {
+    if (!payload.html.isWellFormed()) {
+      this.errors.push(line(`${at}.${NOT_WELL_FORMED_LINE}`));
+      return null;
+    }
+    if (!wellFormed(payload)) {
+      this.errors.push(line(`${at}.${NOT_WELL_FORMED_PAYLOAD_LINE}`));
+      return null;
+    }
+    const checked = validateSurfaceV3(payload, gathered);
+    if (checked.ok) return checked.payload;
+    for (const e of checked.errors) this.errors.push(line(`${at}.${e}`));
+    return null;
+  }
+
   private newCodeView(input: z.infer<typeof NewCodeViewSchema>, at: string): WorkspaceElement | null {
     if (!this.env.codeViewsEnabled) {
       this.fail(`${at}.type`, "code views are turned off; use a native element");
@@ -644,15 +672,13 @@ class Reducer {
     }
     const title = this.label(input.title, `${at}.title`);
     if (title === null) return null;
-    const checked = validateSurfaceV3(
+    const checked = this.checkedDocument(
       { variant: 3, title, html: input.html, ...(input.hostActions ? { hostActions: input.hostActions } : {}) },
       this.env.turn,
+      at,
     );
-    if (!checked.ok) {
-      for (const e of checked.errors) this.errors.push(line(`${at}.${e}`));
-      return null;
-    }
-    this.codeViews.set(input.id, checked.payload);
+    if (checked === null) return null;
+    this.codeViews.set(input.id, checked);
     // A stored view of this id edited earlier in the call was removed; this new one replaces it.
     this.codeEdits.delete(input.id);
     return this.stored({ id: input.id, type: "CodeView", title, surfaceId: PENDING_SURFACE_ID }, (path) => `${at}.${issuePath(path)}`);
@@ -687,15 +713,14 @@ class Reducer {
       for (const e of result.errors) this.errors.push(line(`${at}.${e}`));
       return;
     }
-    const checked = validateSurfaceV3({ ...source.payload, html: result.html }, source.gathered);
-    if (!checked.ok) {
-      for (const e of checked.errors) this.errors.push(line(`${at}.${e}`));
-      return;
-    }
+    // A stored view retitled earlier in this call: its new row takes the element's title.
+    const title = source.fromSurfaceId !== null && this.retitled.has(el.id) ? el.title : source.payload.title;
+    const checked = this.checkedDocument({ ...source.payload, title, html: result.html }, source.gathered, at);
+    if (checked === null) return;
     if (source.fromSurfaceId === null) {
-      this.codeViews.set(el.id, checked.payload);
+      this.codeViews.set(el.id, checked);
     } else {
-      this.codeEdits.set(el.id, { elementId: el.id, fromSurfaceId: source.fromSurfaceId, payload: checked.payload, gathered: source.gathered });
+      this.codeEdits.set(el.id, { elementId: el.id, fromSurfaceId: source.fromSurfaceId, payload: checked, gathered: source.gathered });
       loc.tab.elements[loc.index] = { ...el, surfaceId: PENDING_SURFACE_ID };
     }
     this.changed.push(loc.tab.id);
@@ -769,9 +794,13 @@ class Reducer {
     });
     if (!bound) return;
     loc.tab.elements[loc.index] = next;
-    // A code view added earlier in this call: its row-to-be keeps the element's title.
-    if (next.type === "CodeView" && next.surfaceId === PENDING_SURFACE_ID && !this.codeEdits.has(next.id)) {
-      const pending = this.codeViews.get(next.id);
+    // A code view whose row is written by this call (added, or edited by edit_code) keeps the
+    // element's title in that row. A stored view only retitled keeps its row, and the row its title.
+    if (next.type === "CodeView" && Object.hasOwn(set, "title")) {
+      this.retitled.add(next.id);
+      const edited = this.codeEdits.get(next.id);
+      const pending = next.surfaceId === PENDING_SURFACE_ID && !edited ? this.codeViews.get(next.id) : undefined;
+      if (edited) this.codeEdits.set(next.id, { ...edited, payload: { ...edited.payload, title: next.title } });
       if (pending) this.codeViews.set(next.id, { ...pending, title: next.title });
     }
     this.changed.push(loc.tab.id);
@@ -806,6 +835,14 @@ class Reducer {
     if (list.length < 2 || list.length > 8) return this.fail(`${at}.${field}`, "a TradeoffMatrix needs 2 to 8 jobs");
     draft.jobIds = list;
   }
+}
+
+/** True when every string in `value`, at any depth, is well-formed UTF-16. */
+function wellFormed(value: unknown): boolean {
+  if (typeof value === "string") return value.isWellFormed();
+  if (Array.isArray(value)) return value.every(wellFormed);
+  if (isRecord(value)) return Object.values(value).every(wellFormed);
+  return true;
 }
 
 function unique(values: readonly string[]): string[] {

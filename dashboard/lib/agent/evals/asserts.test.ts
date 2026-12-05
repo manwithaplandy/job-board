@@ -771,6 +771,16 @@ describe("assertRecording: edit_code re-runs on its recorded base (Task 4.1)", (
     expect(assertRecording(r).map((f) => f.message)).toEqual([expect.stringContaining("does not carry the edited row's gathered data")]);
   });
 
+  test("an edited view's row whose title or host actions differ from what the re-run gives fails", () => {
+    const r = withChart();
+    addEdit(r, [editChart("Two", "Three")], { turn: "m-edit" });
+    expect(codes(r)).toEqual([]);
+    lastViewRow(r).payload = { ...lastViewRow(r).payload, hostActions: [{ name: "open", target: "shortlist" }] };
+    expect(assertRecording(r).map((f) => f.message)).toEqual([expect.stringContaining("is not the document its edits give")]);
+    lastViewRow(r).payload = { variant: 3, title: "Another title", html: "<p>Three roles.</p>" };
+    expect(assertRecording(r).map((f) => f.message)).toEqual([expect.stringContaining("is not the document its edits give")]);
+  });
+
   test("an edited document that no longer passes the validator, or a missing row, fails as surface_invalid", () => {
     const r = withChart();
     addEdit(r, [editChart("Two", "Three")], { turn: "m-edit" });

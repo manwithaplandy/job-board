@@ -153,6 +153,23 @@ describe("job blocks", () => {
     expect(screen.getByRole("button", { name: "Select Backend Engineer to compare" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  test("a selected job that becomes unavailable no longer counts toward Compare selected", () => {
+    const blocks: V1Block[] = [{ type: "ShortlistQueue", jobIds: [JOB_A, JOB_B] }];
+    const { rerender, onIntent } = renderBlocks(blocks);
+    fireEvent.click(screen.getByRole("button", { name: "Select Staff Platform Engineer to compare" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select Backend Engineer to compare" }));
+    const compare = () => screen.getByRole("button", { name: "Compare selected" });
+    expect(compare().hasAttribute("disabled")).toBe(false);
+    // A refresh: JOB_B is now excluded, so the live data no longer holds it.
+    const live = gathered();
+    delete live.jobs[JOB_B];
+    delete live.reviews[JOB_B];
+    rerender(<BlockList surfaceKey={SURFACE} payload={payload(...blocks)} gathered={live} onIntent={onIntent} rows={{ missingJobs: [JOB_B] }} />);
+    expect(compare().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(compare());
+    expect(onIntent).not.toHaveBeenCalled();
+  });
+
   test("the posting link href is gathered.jobs[id].url", () => {
     renderBlocks([{ type: "JobCard", jobId: JOB_A }, { type: "ShortlistQueue", jobIds: [JOB_B] }]);
     expect(screen.getByRole("link", { name: "Staff Platform Engineer" }).getAttribute("href")).toBe("https://jobs.example.com/acme/101");

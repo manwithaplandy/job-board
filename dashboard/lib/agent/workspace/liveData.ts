@@ -94,6 +94,15 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
   }
   await runLimited(tasks, READ_CONCURRENCY);
 
+  // One gate for a posting (spec S8.1): a shortlist or application row is returned only when its
+  // job passes the gates readJobFactsByIds applies (get_job's, a closed posting still readable).
+  // The jobs already read above carry that answer; the rest are read the same way, in the limiter.
+  const readIds = new Set(jobIds);
+  const unread = [...new Set([...shortlist, ...applications].map((r) => r.jobId))].filter((id) => !readIds.has(id));
+  let listJobs: Record<string, JobFacts> = {};
+  if (unread.length > 0) await runLimited([async () => void (listJobs = await readJobFactsByIds(userId, unread))], READ_CONCURRENCY);
+  const visible = (jobId: string): boolean => jobId in jobs || jobId in listJobs;
+
   return bindings.map((b): LiveData => {
     const gathered = emptyGathered();
     const missingJobIds: string[] = [];
@@ -102,12 +111,19 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
       if (facts) gathered.jobs[id] = facts;
       else missingJobIds.push(id);
     }
+    /** The rows whose job passes the gate; the others' job ids are reported missing. */
+    const gated = <T extends { jobId: string }>(rows: T[]): T[] =>
+      rows.filter((r) => {
+        if (visible(r.jobId)) return true;
+        if (!missingJobIds.includes(r.jobId)) missingJobIds.push(r.jobId);
+        return false;
+      });
     for (const id of new Set(b.reviewJobIds)) {
       const review = reviews[id];
       if (review) gathered.reviews[id] = review;
     }
-    gathered.shortlist = capShortlistRows(keep(shortlist, b.shortlistJobIds, (r) => r.jobId));
-    gathered.applications = capApplicationRows(keep(applications, b.applicationIds, (r) => r.id));
+    gathered.shortlist = capShortlistRows(gated(keep(shortlist, b.shortlistJobIds, (r) => r.jobId)));
+    gathered.applications = capApplicationRows(gated(keep(applications, b.applicationIds, (r) => r.id)));
     gathered.documents = keep(documents, b.documentIds, (d) => d.id);
     gathered.profile = b.profile ? profile : null;
     gathered.memo = b.memo ? memo : null;

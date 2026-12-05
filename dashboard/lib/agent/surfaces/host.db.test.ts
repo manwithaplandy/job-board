@@ -277,3 +277,62 @@ test("an application deleted and re-created for the same job is not a member of 
     expect(host!.gathered.applications, id).toEqual([]);
   }
 });
+
+const GATED_COMPANY = 7;
+const S = "lever:gated-co:host-live-s";
+const T = "lever:gated-co:host-live-t";
+const APP_T = "00000000-0000-4000-8000-00000000000d";
+
+/** A shortlisted job S and a tracked job T at Gated Co, both visible; the record a code view's turn read. */
+async function seedGated(): Promise<GatheredData> {
+  await db.sql`DELETE FROM company_overrides WHERE user_id = ${USER_A}`;
+  await db.sql`INSERT INTO companies (id, name, ats, token) VALUES (${GATED_COMPANY}, 'Gatedcompanyname', 'lever', 'gated-co')
+               ON CONFLICT (id) DO NOTHING`;
+  await seedJob(db.sql, S, { company_id: GATED_COMPANY, title: "Sigmashortlisttitle" });
+  await seedJob(db.sql, T, { company_id: GATED_COMPANY, title: "Tautrackedtitle" });
+  await seedReview(db.sql, USER_A, S, { fit_score: 88 });
+  await seedReview(db.sql, USER_A, T, { fit_score: 77 });
+  await db.sql`INSERT INTO shortlist_items (user_id, job_id, state, set_by) VALUES (${USER_A}, ${S}, 'shortlisted', 'user')`;
+  await db.sql`INSERT INTO applications (id, user_id, job_id, stage) VALUES (${APP_T}, ${USER_A}, ${T}, 'applied')`;
+  const turn: LiveBindings = {
+    jobIds: [J], reviewJobIds: [J], metricSpecs: [], shortlistJobIds: [S], applicationIds: [APP_T],
+    profile: false, memo: false, documentIds: [],
+  };
+  const [{ gathered }] = await loadLiveData(USER_A, [turn]);
+  expect(gathered.shortlist.map((r) => r.jobId)).toEqual([S]);
+  expect(gathered.applications.map((r) => r.jobId)).toEqual([T]);
+  return gathered;
+}
+
+for (const [label, gate] of [
+  ["the user excludes the company", async () => {
+    await db.sql`INSERT INTO company_overrides (user_id, company_id, verdict) VALUES (${USER_A}, ${GATED_COMPANY}, 'exclude')`;
+  }],
+  ["the user's review is removed", async () => {
+    await db.sql`DELETE FROM job_reviews WHERE user_id = ${USER_A} AND job_id IN (${S}, ${T})`;
+  }],
+] as const) {
+  test(`a shortlisted and a tracked job reach no frame once ${label}`, async () => {
+    const gathered = await seedGated();
+    const code = await store({ variant: 3, payload: V3_PAYLOAD, fallback: V1_FALLBACK, gathered });
+    try {
+      await gate();
+      const host = await loadHostSurface(USER_A, THREAD, code, ON);
+      expect(host!.view.kind).toBe("sandbox");
+      const text = JSON.stringify(sandboxSnapshot(host!.gathered));
+      for (const word of ["Sigmashortlisttitle", "Tautrackedtitle", "Gatedcompanyname", S, T]) expect(text).not.toContain(word);
+      expect([...host!.rows.missingJobs!].sort()).toEqual([S, T].sort());
+
+      // A native element's whole lists ("all") follow the same gate.
+      const [all] = await loadLiveData(USER_A, [{
+        jobIds: [], reviewJobIds: [], metricSpecs: [], shortlistJobIds: "all", applicationIds: "all", profile: false, memo: false, documentIds: [],
+      }]);
+      expect(all.gathered.shortlist.map((r) => r.jobId)).not.toContain(S);
+      expect(all.gathered.applications.map((r) => r.jobId)).not.toContain(T);
+      expect(all.gathered.applications.map((r) => r.jobId).sort()).toEqual([J, L].sort());
+      expect([...all.missingJobIds].sort()).toEqual([S, T].sort());
+    } finally {
+      await db.sql`DELETE FROM company_overrides WHERE user_id = ${USER_A}`;
+    }
+  });
+}

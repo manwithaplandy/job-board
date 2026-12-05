@@ -183,6 +183,24 @@ describe("loadLiveData", () => {
     expect(out[0].gathered.applications[0].events[0].id).toBe(4);
   });
 
+  test("a shortlist or application row whose job fails the gates is dropped and its job reported missing", async () => {
+    m.listShortlist.mockResolvedValue([shortlistRow("a"), shortlistRow("gone")]);
+    m.listApplications.mockResolvedValue([appRow("gone"), appRow("b")]);
+    const out = await loadLiveData("u", [
+      { ...none, jobIds: ["a"], shortlistJobIds: "all", applicationIds: "all" },
+      { ...none, shortlistJobIds: ["gone"], applicationIds: ["app-b"] },
+    ]);
+    // The rows' jobs not read as bindings' jobs are read through the same gated reader, once.
+    expect(m.readJobFactsByIds).toHaveBeenCalledTimes(2);
+    expect([...m.readJobFactsByIds.mock.calls[1][1]].sort()).toEqual(["b", "gone"]);
+    expect(out[0].gathered.shortlist.map((r) => r.jobId)).toEqual(["a"]);
+    expect(out[0].gathered.applications.map((r) => r.jobId)).toEqual(["b"]);
+    expect(out[0].missingJobIds).toEqual(["gone"]);
+    expect(out[1].gathered.shortlist).toEqual([]);
+    expect(out[1].gathered.applications.map((r) => r.jobId)).toEqual(["b"]);
+    expect(out[1].missingJobIds).toEqual(["gone"]);
+  });
+
   test("a missing job is reported and absent", async () => {
     const out = await loadLiveData("u", [{ ...none, jobIds: ["a", "gone"], reviewJobIds: ["gone"] }]);
     expect(out[0].missingJobIds).toEqual(["gone"]);

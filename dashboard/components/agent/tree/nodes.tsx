@@ -9,7 +9,7 @@ import { JobLink } from "@/components/workspaces/JobLink";
 import { fitLabel } from "@/components/workspaces/ShortlistRowCard";
 import { MetricVisual } from "@/components/agent/blocks/MetricChartBlock";
 import { METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "@/components/agent/blocks/metricLabels";
-import { CHART_FAILED, POSTING_GONE } from "@/components/agent/native/liveStates";
+import { CHART_FAILED, POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { own, payLabel } from "@/components/agent/blocks/shared";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { LiveListName } from "@/components/agent/blocks/types";
@@ -299,10 +299,18 @@ function JobTitleNode({ jobId }: { jobId: string }) {
   if (missingJobs.includes(jobId)) return <Gone type="JobTitle" />;
   const job = own(gathered.jobs, jobId);
   if (!job) return <Na type="JobTitle" />;
+  // A closed posting says so beside its title: that is where its apply and prep buttons went.
   return (
-    <span className="rf-tree-atom rf-tree-atom--title" data-tree-node="JobTitle">
-      {job.title}
-    </span>
+    <>
+      <span className="rf-tree-atom rf-tree-atom--title" data-tree-node="JobTitle">
+        {job.title}
+      </span>
+      {job.closed && (
+        <span className="rf-tree-atom">
+          <Badge tone="warning">{POSTING_CLOSED}</Badge>
+        </span>
+      )}
+    </>
   );
 }
 

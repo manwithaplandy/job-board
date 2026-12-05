@@ -13,6 +13,7 @@ import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { packageFields } from "./packageFields";
 import { BlockFrame, Unavailable, own } from "./shared";
 import type { BlockRows, OnIntent } from "./types";
+import { POSTING_CLOSED } from "@/components/agent/native/liveStates";
 
 type DocumentPreview = Extract<V1Block, { type: "DocumentPreview" }>;
 
@@ -133,6 +134,7 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
 
   return (
     <BlockFrame title={`${title} for ${job.title} at ${job.company}`} className="rf-block-doc">
+      {job.closed && <Badge tone="warning">{POSTING_CLOSED}</Badge>}
       {text === null ? (
         <p className="rf-block__unavailable">
           {block.doc === "resume" ? "No tailored résumé for this job yet." : "No cover letter for this job yet."}

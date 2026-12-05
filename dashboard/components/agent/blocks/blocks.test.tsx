@@ -35,7 +35,7 @@ import { INTAKE_ANSWER_MAX } from "./IntakeQuestionsBlock";
 import { MEMO_GONE_TEXT, MEMO_OUTDATED_TEXT } from "./MemoDiffBlock";
 import { METRIC_GONE_TEXT, NO_SINGLE_FIGURE } from "./metricLabels";
 import { pinTile } from "./MetricChartBlock";
-import { CHART_FAILED, EVIDENCE_STALE, POSTING_GONE } from "@/components/agent/native/liveStates";
+import { CHART_FAILED, EVIDENCE_STALE, POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { PREP_STATUS_UNAVAILABLE_TEXT } from "./PrepChecklistBlock";
 import { NO_PROFILE_TEXT } from "./ProfileReadbackBlock";
 import { NO_APPLICATIONS_TEXT, STALE_NO_CLOCK_TEXT } from "./StaleListBlock";
@@ -666,6 +666,15 @@ describe("prep blocks", () => {
     expect(screen.getByText("Built the billing pipeline.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Mark applied" }));
     expect(emitted(onIntent)).toEqual([{ name: "application.set_stage", jobId: JOB_A, stage: "applied" }]);
+  });
+
+  test("DocumentPreview for a closed posting drops the apply controls and says the posting closed", () => {
+    const g = gathered();
+    g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+    renderBlocks([{ type: "DocumentPreview", jobId: JOB_A, doc: "resume" }], g, { packages: { [JOB_A]: pkg() } });
+    expect(screen.queryByRole("link", { name: "Apply on Greenhouse" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark applied" })).toBeNull();
+    expect(screen.getByText(POSTING_CLOSED)).toBeTruthy();
   });
 
   test("DocumentPreview shows no apply link for a non-http apply_url and no Mark applied once applied", () => {

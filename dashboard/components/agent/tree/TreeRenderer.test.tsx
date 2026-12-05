@@ -11,7 +11,7 @@ import { gatheredFixture, jobFacts, reviewFacts, JOB_A, JOB_B } from "@/lib/agen
 import { V2_LIMITS, V2_NODE_TYPES, validateSurfaceV2, type SurfacePayloadV2, type V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { everyNodePayload } from "@/lib/agent/surfaces/v2/testFixtures";
 import { AgentTreeFixture, TREE_FIXTURE_GATHERED, TREE_FIXTURE_PAYLOAD } from "./AgentTreeFixture";
-import { CHART_FAILED, POSTING_GONE } from "@/components/agent/native/liveStates";
+import { CHART_FAILED, POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { TREE_NA_TEXT, TREE_RENDER_DEPTH_MAX } from "./nodes";
 import { TreeRenderer } from "./TreeRenderer";
 
@@ -282,6 +282,15 @@ describe("TreeRenderer", () => {
       g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
       draw(tree(buttons()), g);
       expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Shortlist it", "Close it", "Open docs", "Compare them"]);
+    });
+
+    test("a JobTitle on a closed job says POSTING_CLOSED beside the title, where the apply buttons went", () => {
+      const g = gathered();
+      g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+      draw(tree({ type: "Stack", gap: "1", children: [{ type: "JobTitle", jobId: JOB_A }, btn("Prepare it", { name: "application.prepare", jobId: JOB_A }), { type: "JobTitle", jobId: JOB_B }] }), g);
+      expect(screen.queryByRole("button", { name: "Prepare it" })).toBeNull();
+      expect(screen.getByText("Staff Platform Engineer")).toBeTruthy();
+      expect(screen.getAllByText(POSTING_CLOSED)).toHaveLength(1);
     });
 
     test("an atom on a gone job says POSTING_GONE; one on a job that is merely absent keeps n/a", () => {

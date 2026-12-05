@@ -11,6 +11,7 @@ import { gatheredFixture, jobFacts, reviewFacts, JOB_A, JOB_B } from "@/lib/agen
 import { V2_LIMITS, V2_NODE_TYPES, validateSurfaceV2, type SurfacePayloadV2, type V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { everyNodePayload } from "@/lib/agent/surfaces/v2/testFixtures";
 import { AgentTreeFixture, TREE_FIXTURE_GATHERED, TREE_FIXTURE_PAYLOAD } from "./AgentTreeFixture";
+import { CHART_FAILED } from "@/components/agent/native/liveStates";
 import { TREE_NA_TEXT, TREE_RENDER_DEPTH_MAX } from "./nodes";
 import { TreeRenderer } from "./TreeRenderer";
 
@@ -207,6 +208,29 @@ describe("TreeRenderer", () => {
     cleanup();
     draw(tree({ type: "Stat", label: "Job", bind: `/jobs/${JOB_A}` as string }), gathered());
     expect(screen.getByText(TREE_NA_TEXT)).toBeTruthy();
+  });
+
+  test("a Chart or Stat on a failed metric slot shows CHART_FAILED in its place; the rest of the tree is intact and nothing offers Pin", () => {
+    const g = gathered();
+    g.metrics = [{ spec: { metric: "applications_by_stage", window: "all" }, n: 0, kind: "value", value: null }];
+    const onIntent = vi.fn<(i: ActionIntent) => void>();
+    const { container } = render(
+      <TreeRenderer
+        payload={tree({ type: "Stack", gap: "1", children: [
+          { type: "Chart", viz: "bar", bind: "/metrics/0", title: "By stage" },
+          { type: "Stat", label: "Stages", bind: "/metrics/0" },
+          { type: "JobTitle", jobId: JOB_A },
+        ] })}
+        gathered={g}
+        rows={{ metricErrors: [0] }}
+        onIntent={onIntent}
+      />,
+    );
+    expect(screen.getAllByText(CHART_FAILED)).toHaveLength(2);
+    expect(container.querySelector('[data-tree-node="Chart"] [data-ui-visual="data-viz"]')).toBeNull();
+    expect(screen.queryByText("Not enough data yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Pin/ })).toBeNull();
+    expect(screen.getByText("Staff Platform Engineer")).toBeTruthy();
   });
 
   test("a tree deeper than the cap or with an unknown node renders placeholders, not a crash", () => {

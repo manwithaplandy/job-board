@@ -5,6 +5,7 @@ import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { resumeChecks } from "@/lib/rolefit/resumeChecks";
 import { packageFields } from "./packageFields";
+import { EVIDENCE_STALE } from "@/components/agent/native/liveStates";
 import { AgentText, BlockFrame, Unavailable, own } from "./shared";
 import type { BlockRows } from "./types";
 
@@ -24,6 +25,13 @@ export function EvidenceMapBlock({ block, gathered, rows }: { block: EvidenceMap
     return (
       <BlockFrame title="Requirements and evidence" className="rf-block-evidence">
         <Unavailable />
+      </BlockFrame>
+    );
+  }
+  if (rows.staleEvidence?.includes(block.jobId)) {
+    return (
+      <BlockFrame title={`Requirements and evidence for ${job.title}`} className="rf-block-evidence">
+        <p className="rf-block__unavailable">{EVIDENCE_STALE}</p>
       </BlockFrame>
     );
   }

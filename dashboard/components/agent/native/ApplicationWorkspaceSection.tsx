@@ -16,6 +16,7 @@ import { downloadPdf } from "@/lib/rolefit/downloadPdf";
 import { renderResumePdf } from "@/lib/rolefit/resumePdf";
 import { composeResumeText } from "@/lib/rolefit/resumeText";
 import { parsePrefilledAnswers } from "@/lib/rolefit/packageCodec";
+import { EVIDENCE_STALE, POSTING_CLOSED, POSTING_GONE } from "./liveStates";
 
 type ApplicationWorkspace = Extract<ReactiveSection, { type: "ApplicationWorkspace" }>;
 
@@ -49,6 +50,14 @@ export function ApplicationWorkspaceSection({
 
   const job = own(gathered.jobs, section.jobId);
   const review = own(gathered.reviews, section.jobId);
+  // Gone wins over stale: a deleted job whose review changed shows only that it is gone.
+  if (rows.missingJobs?.includes(section.jobId)) {
+    return (
+      <section className="rf-native-section" aria-label="Application workspace">
+        <p className="rf-native-empty">{POSTING_GONE}</p>
+      </section>
+    );
+  }
   if (!job) {
     return (
       <section className="rf-native-section" aria-label="Application workspace">
@@ -56,6 +65,8 @@ export function ApplicationWorkspaceSection({
       </section>
     );
   }
+  const closed = job.closed;
+  const stale = rows.staleEvidence?.includes(section.jobId) ?? false;
 
   const activeTab: PrepTab = state.activePrepTab ?? section.defaultTab ?? "resume";
   const pkg = rows.packages ? own(rows.packages, section.jobId) : null;
@@ -85,6 +96,7 @@ export function ApplicationWorkspaceSection({
     <section className="rf-native-section rf-native-prep" aria-label={`Application workspace for ${job.title}`}>
       <div className="rf-native-prep__head">
         <JobHeadline job={job} review={review} />
+        {closed && <p className="rf-native-empty">{POSTING_CLOSED}</p>}
         <div className="rf-native-prep__toolbar">
           <div className="rf-native-prep__tabs">
             <SegmentedControl
@@ -100,33 +112,36 @@ export function ApplicationWorkspaceSection({
             />
           </div>
           <div className="rf-native-actions">
-            {!fields.resume && (
+            {!closed && !fields.resume && (
               <Button size="sm" onClick={() => onIntent({ name: "application.prepare", jobId: section.jobId })}>
                 Prepare package
               </Button>
             )}
-            {applyHref && (
+            {!closed && applyHref && (
               <ButtonLink href={applyHref} size="sm" target="_blank" rel="noopener noreferrer">
                 {applyLabel(pkg?.ats ?? null)}
               </ButtonLink>
             )}
-            <Button
-              variant={markedApplied ? "primary" : "outline"}
-              size="sm"
-              onClick={() => {
-                setMarkedApplied(true);
-                onIntent({ name: "application.set_stage", jobId: section.jobId, stage: "applied" });
-              }}
-            >
-              {markedApplied ? "Marked applied" : "Mark applied"}
-            </Button>
+            {!closed && (
+              <Button
+                variant={markedApplied ? "primary" : "outline"}
+                size="sm"
+                onClick={() => {
+                  setMarkedApplied(true);
+                  onIntent({ name: "application.set_stage", jobId: section.jobId, stage: "applied" });
+                }}
+              >
+                {markedApplied ? "Marked applied" : "Mark applied"}
+              </Button>
+            )}
           </div>
         </div>
       </div>
 
       {activeTab === "resume" && (
         <div className="rf-native-prep__panel">
-          {section.highlights && section.highlights.length > 0 && (
+          {section.highlights && section.highlights.length > 0 && stale && <p className="rf-native-empty">{EVIDENCE_STALE}</p>}
+          {section.highlights && section.highlights.length > 0 && !stale && (
             <div className="rf-native-highlights">
               <p className="rf-native-highlights__title">
                 <Icon name="sparkles" size={16} />
@@ -162,7 +177,7 @@ export function ApplicationWorkspaceSection({
               ))}
             </div>
           ) : (
-            <p className="rf-native-empty">No tailored résumé has been generated for this role yet. Press Prepare package to generate one.</p>
+            <p className="rf-native-empty">{closed ? "No tailored résumé was generated for this role." : "No tailored résumé has been generated for this role yet. Press Prepare package to generate one."}</p>
           )}
 
           <div className="rf-native-prep__footer">
@@ -180,7 +195,7 @@ export function ApplicationWorkspaceSection({
                 </>
               )}
             </div>
-            {onSteer && fields.resume && (
+            {onSteer && !closed && fields.resume && (
               <div className="rf-native-steer-row">
                 <Button
                   variant="outline"
@@ -208,7 +223,9 @@ export function ApplicationWorkspaceSection({
 
       {activeTab === "evidence" && (
         <div className="rf-native-prep__panel">
-          {section.evidenceRows && section.evidenceRows.length > 0 ? (
+          {section.evidenceRows && section.evidenceRows.length > 0 && stale ? (
+            <p className="rf-native-empty">{EVIDENCE_STALE}</p>
+          ) : section.evidenceRows && section.evidenceRows.length > 0 ? (
             <ul className="rf-native-evidence-list">
               {section.evidenceRows.map((row, idx) => {
                 const req = reqs[row.requirementIndex];
@@ -254,7 +271,7 @@ export function ApplicationWorkspaceSection({
                     <span>{copiedKey === "cover" ? "Copied" : "Copy cover letter"}</span>
                   </Button>
                 </div>
-                {onSteer && (
+                {onSteer && !closed && (
                   <div className="rf-native-steer-row">
                     <Button
                       variant="outline"

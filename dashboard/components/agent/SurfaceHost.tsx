@@ -147,7 +147,7 @@ export function SurfaceHost({
             onLiftedStateChange={onLiftedStateChange}
           />
         ) : view.kind === "tree" ? (
-          <TreeRenderer payload={view.tree} gathered={surface.gathered} onIntent={intent} />
+          <TreeRenderer payload={view.tree} gathered={surface.gathered} rows={surface.rows} onIntent={intent} />
         ) : view.kind === "sandbox" ? (
           <SandboxFrame
             surface={toSandboxSurface(surface, view.document)}

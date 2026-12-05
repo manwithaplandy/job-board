@@ -3,7 +3,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
+import type { BlockRows } from "@/components/agent/blocks/types";
 import { NativeSurfaceRenderer } from "./NativeSurfaceRenderer";
+import { CHART_FAILED, EVIDENCE_STALE, POSTING_CLOSED, POSTING_GONE } from "./liveStates";
 import { TRADEOFF_ADJUST } from "./TradeoffMatrixSection";
 
 afterEach(cleanup);
@@ -275,3 +277,133 @@ describe("NativeSurfaceRenderer", () => {
     expect(screen.getByText(/ChronoCloud/)).toBeTruthy();
   });
 });
+
+describe("live states (S8.1): gone, closed, failed and stale are shown as such", () => {
+  const THIRD = "ashby:third:3003";
+  const sections = (...s: ReactiveSurfacePayload["sections"]): ReactiveSurfacePayload => ({ variant: 1, version: 2, sections: s });
+  const draw = (payload: ReactiveSurfacePayload, g: GatheredData, rows: BlockRows = {}, onSteer?: (t: string) => void) =>
+    render(<NativeSurfaceRenderer payload={payload} gathered={g} rows={rows} surfaceKey="live" onIntent={vi.fn()} onSteer={onSteer} />);
+  const without = (g: GatheredData, id: string): GatheredData => {
+    const jobs = { ...g.jobs };
+    delete jobs[id];
+    return { ...g, jobs };
+  };
+  const closed = (g: GatheredData, id: string): GatheredData => ({ ...g, jobs: { ...g.jobs, [id]: { ...g.jobs[id], closed: true } } });
+  const WITH_PACKAGE: BlockRows["packages"] = {
+    [ACME]: {
+      status: "prepared",
+      resume: { name: "Avery Example", headline: "", contact: "", summary: "Platform engineer", skills: [], experience: [], education: [], certifications: [] },
+      coverLetter: null,
+      coverLetterEditedText: null,
+      prefilledAnswers: null,
+      applyUrl: "https://boards.greenhouse.io/acme/jobs/1001",
+      ats: "greenhouse",
+    },
+  };
+
+  test("a matrix of three jobs with one gone shows two ranked rows, then the gone job as a POSTING_GONE row with no scores or actions", () => {
+    const g = fixtureGathered();
+    const live = without(g, CHRONO);
+    live.jobs[THIRD] = { ...g.jobs[ACME], jobId: THIRD, title: "Third Role", company: "Third Co" };
+    live.reviews[THIRD] = { ...g.reviews[ACME], jobId: THIRD };
+    const { container } = draw(
+      sections({ type: "TradeoffMatrix", jobIds: [ACME, CHRONO, THIRD], showWeightSliders: false }),
+      live,
+      { missingJobs: [CHRONO] },
+    );
+    const rows = [...container.querySelectorAll("li.rf-native-job-row")];
+    expect(rows).toHaveLength(3);
+    expect(rows.filter((r) => r.querySelector(".rf-native-rank"))).toHaveLength(2);
+    const gone = rows[2];
+    expect(gone.getAttribute("data-job-id")).toBe(CHRONO);
+    expect(gone.textContent).toContain(POSTING_GONE);
+    expect(gone.querySelector("button")).toBeNull();
+    expect(gone.textContent).not.toMatch(/score|Staff Workflow Engineer/);
+    expect(screen.getAllByText(POSTING_GONE)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Prepare application" })).toHaveLength(2);
+  });
+
+  test("a closed job in the matrix shows POSTING_CLOSED beside its title and has no Prepare action; Shortlist stays", () => {
+    const { container } = draw(sections({ type: "TradeoffMatrix", jobIds: [ACME, CHRONO], showWeightSliders: false }), closed(fixtureGathered(), CHRONO));
+    const row = container.querySelector(`li[data-job-id="${CHRONO}"]`)!;
+    expect(row.querySelector(".rf-native-job-row__title-line")!.textContent).toContain(POSTING_CLOSED);
+    expect(row.textContent).not.toContain("Prepare application");
+    expect(row.querySelector("button")).not.toBeNull();
+    expect(screen.getAllByRole("button", { name: "Prepare application" })).toHaveLength(1);
+  });
+
+  test("JobSpotlight for a gone job shows POSTING_GONE only: no title, scores or buttons", () => {
+    const { container } = draw(sections({ type: "JobSpotlight", jobId: ACME, pitch: "Great role" }), without(fixtureGathered(), ACME), { missingJobs: [ACME] });
+    expect(screen.getByText(POSTING_GONE)).toBeTruthy();
+    expect(container.querySelector("button")).toBeNull();
+    expect(screen.queryByText("Great role")).toBeNull();
+  });
+
+  test("JobSpotlight for a closed job shows POSTING_CLOSED and no Prepare application", () => {
+    draw(sections({ type: "JobSpotlight", jobId: ACME }), closed(fixtureGathered(), ACME));
+    expect(screen.getByText(POSTING_CLOSED)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Prepare application" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Shortlist" })).toBeTruthy();
+  });
+
+  test("ApplicationWorkspace for a gone job shows POSTING_GONE and nothing else, even when its evidence is also stale", () => {
+    const { container } = draw(
+      sections({ type: "ApplicationWorkspace", jobId: ACME, evidenceRows: [{ requirementIndex: 0, evidence: "Built Go pipelines", gap: false }] }),
+      without(fixtureGathered(), ACME),
+      { missingJobs: [ACME], staleEvidence: [ACME], packages: WITH_PACKAGE },
+      vi.fn(),
+    );
+    expect(screen.getByText(POSTING_GONE)).toBeTruthy();
+    expect(screen.queryByText(EVIDENCE_STALE)).toBeNull();
+    expect(container.querySelector("button, a")).toBeNull();
+    expect(screen.queryByText("Avery Example")).toBeNull();
+  });
+
+  test("ApplicationWorkspace for a closed job shows POSTING_CLOSED and drops the prepare, apply, mark applied and tailoring actions", () => {
+    draw(sections({ type: "ApplicationWorkspace", jobId: ACME }), closed(fixtureGathered(), ACME), { packages: WITH_PACKAGE }, vi.fn());
+    expect(screen.getByText(POSTING_CLOSED)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Prepare package" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark applied" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Apply/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tighten summary" })).toBeNull();
+    expect(screen.getByText("Avery Example")).toBeTruthy();
+  });
+
+  test("ApplicationWorkspace with stale evidence hides the evidence rows and highlights and shows EVIDENCE_STALE", () => {
+    draw(
+      sections({
+        type: "ApplicationWorkspace",
+        jobId: ACME,
+        highlights: [{ section: "Summary", rationale: "Highlight Go CI work" }],
+        evidenceRows: [{ requirementIndex: 0, evidence: "Built Go pipelines", gap: false }],
+      }),
+      fixtureGathered(),
+      { staleEvidence: [ACME], packages: WITH_PACKAGE },
+    );
+    expect(screen.getByText(EVIDENCE_STALE)).toBeTruthy();
+    expect(screen.queryByText(/Highlight Go CI work/)).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Evidence/ }));
+    expect(screen.getByText(EVIDENCE_STALE)).toBeTruthy();
+    expect(screen.queryByText("Built Go pipelines")).toBeNull();
+  });
+
+  test("FunnelDiagnostic shows CHART_FAILED for a failed stage metric, with no stage tiles, bar or Pin button", () => {
+    const g = fixtureGathered();
+    g.metrics = [{ spec: { metric: "applications_by_stage", window: "all" }, n: 0, kind: "value", value: null }];
+    const { container } = draw(sections({ type: "FunnelDiagnostic", stageMetricRef: 0 }), g, { metricErrors: [0], now: "2026-10-15T00:00:00.000Z" });
+    expect(screen.getByText(CHART_FAILED)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pin to Analytics" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Interviewing/ })).toBeNull();
+    expect(container.querySelector(".rf-native-funnel__bar")).toBeNull();
+  });
+
+  test("FunnelDiagnostic shows CHART_FAILED where a failed response rate or trend tile would be", () => {
+    const g = fixtureGathered();
+    const failed = { spec: { metric: "response_rate" as const, window: "all" as const }, n: 0, kind: "value" as const, value: null };
+    g.metrics = [failed, { ...failed, spec: { metric: "weekly_activity", window: "all" } }];
+    draw(sections({ type: "FunnelDiagnostic", responseRateMetricRef: 0, trendMetricRef: 1 }), g, { metricErrors: [0, 1], now: "2026-10-15T00:00:00.000Z" });
+    expect(screen.getAllByText(CHART_FAILED)).toHaveLength(2);
+    expect(screen.queryByText("Not enough data yet")).toBeNull();
+  });
+});
+

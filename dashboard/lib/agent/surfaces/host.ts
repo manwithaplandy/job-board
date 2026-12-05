@@ -158,8 +158,13 @@ export function parseStoredSurface(s: StoredSurface, options: HostOptions = { va
   return parseSurfaceAgainst(s, parseGathered(s.gathered), options);
 }
 
-/** The parse rules against `gathered`, the row's record: null when it did not parse. */
-function parseSurfaceAgainst(s: StoredSurface, gathered: GatheredData | null, options: HostOptions): ParsedSurface {
+/** The parse rules against `gathered`, the row's record: null when it did not parse. `badMetricRefs` are its retired metric slots. */
+function parseSurfaceAgainst(
+  s: StoredSurface,
+  gathered: GatheredData | null,
+  options: HostOptions,
+  badMetricRefs: readonly number[] = [],
+): ParsedSurface {
   if (!gathered) return { view: { kind: "blocks" }, payload: fallbackSurface(emptyGathered()), gathered: emptyGathered(), degraded: true };
   if (s.variant === 1) {
     const reactive = parseOrNull(ReactiveSurfacePayloadSchema, s.payload);
@@ -169,7 +174,8 @@ function parseSurfaceAgainst(s: StoredSurface, gathered: GatheredData | null, op
     return { view: { kind: "blocks" }, payload: blocksFallback(s, gathered), gathered, degraded: true };
   }
   if (s.variant === 2) {
-    const tree = validateSurfaceV2(s.payload, gathered);
+    // A retired metric slot is a placeholder; a chart on it renders as failed, not as a failed view.
+    const tree = validateSurfaceV2(s.payload, gathered, { unreadableMetricRefs: badMetricRefs });
     if (tree.ok) return { view: { kind: "tree", tree: tree.payload }, payload: blocksFallback(s, gathered), gathered, degraded: false };
     return { view: { kind: "blocks" }, payload: blocksFallback(s, gathered), gathered, degraded: true };
   }
@@ -342,7 +348,7 @@ async function hydrateSurfaces(userId: string, rows: readonly StoredSurface[]): 
 
 /** A row ready for its renderer, drawn from `live` (hydrateSurfaces); it reads no gathered data itself. */
 async function toHostSurface(userId: string, s: StoredSurface, options: HostOptions, live: LiveSurface | null): Promise<HostSurface> {
-  const parsed = parseSurfaceAgainst(s, live === null ? null : live.record.gathered, options);
+  const parsed = parseSurfaceAgainst(s, live === null ? null : live.record.gathered, options, live === null ? [] : live.record.badMetricRefs);
   const [blockRows, hostActions] = await Promise.all([
     loadBlockRows(userId, parsed.payload, parsed.view.kind === "reactive" ? parsed.view.reactive : undefined),
     resolveHostActions(userId, parsed.view),

@@ -28,7 +28,7 @@ export function JobCardBlock({ block, gathered, onIntent }: { block: JobCard; ga
     <article className="rf-block rf-block-job" aria-labelledby={titleId}>
       <JobHeadline job={job} review={review} titleId={titleId} />
       {block.note && <AgentText text={block.note} />}
-      <JobActions jobId={block.jobId} title={job.title} onIntent={onIntent} prepare />
+      <JobActions jobId={block.jobId} title={job.title} onIntent={onIntent} prepare closed={job.closed} />
     </article>
   );
 }

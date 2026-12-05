@@ -93,6 +93,19 @@ describe("validateSurfaceV2", () => {
     expect(errorsOf(v2({ type: "List", items: ["ok", "y".repeat(401)] }))).toEqual([expect.stringContaining("root.items.1")]);
   });
 
+  test("a metric slot named unreadable skips only the viz-versus-kind check; its bind must still resolve", () => {
+    // Slot 1 holds a placeholder value result, so a line chart over it fails the kind check...
+    const line = v2({ type: "Chart", viz: "line", bind: "/metrics/1", title: "T" });
+    const placeholder = { ...gatheredFixture(), metrics: [gatheredFixture().metrics[0], { spec: { metric: "applications_by_stage", window: "all" }, n: 0, kind: "value", value: null }] };
+    expect(errorsOf(line, placeholder as ReturnType<typeof gatheredFixture>)).toEqual(["root.viz: line cannot draw a value metric"]);
+    // ...unless the slot is known to be unreadable: its real kind is lost, not wrong.
+    const ok = validateSurfaceV2(line, placeholder as ReturnType<typeof gatheredFixture>, { unreadableMetricRefs: [1] });
+    expect(ok.ok).toBe(true);
+    // Other slots keep the check, and an unresolved bind or a non-metric bind still fails.
+    expect(validateSurfaceV2(v2({ type: "Chart", viz: "stat", bind: "/metrics/1", title: "T" }), gatheredFixture(), { unreadableMetricRefs: [0] }).ok).toBe(false);
+    expect(validateSurfaceV2(v2({ type: "Chart", viz: "line", bind: "/metrics/9", title: "T" }), placeholder as ReturnType<typeof gatheredFixture>, { unreadableMetricRefs: [9] }).ok).toBe(false);
+  });
+
   test("a hostile depth is refused before the schema walks it", () => {
     expect(errorsOf(v2(nested(5000)))).toEqual([expect.stringMatching(/deeper than 6/)]);
   });

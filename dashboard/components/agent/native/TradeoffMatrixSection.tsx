@@ -8,7 +8,7 @@ import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
 import { ageLabel, fitLabel } from "@/components/workspaces/ShortlistRowCard";
 import { own, payLabel } from "@/components/agent/blocks/shared";
-import type { OnIntent } from "@/components/agent/blocks/types";
+import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import {
   computeWeightedRank,
@@ -17,6 +17,7 @@ import {
   type ResolvedWeights,
 } from "@/lib/agent/surfaces/native/ranking";
 import type { ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
+import { POSTING_CLOSED, POSTING_GONE } from "./liveStates";
 
 type TradeoffMatrix = Extract<ReactiveSection, { type: "TradeoffMatrix" }>;
 
@@ -44,6 +45,7 @@ function logoClass(name: string): string {
 export function TradeoffMatrixSection({
   section,
   gathered,
+  rows,
   state,
   initialWeights: payloadInitialWeights,
   onStateChange,
@@ -52,6 +54,7 @@ export function TradeoffMatrixSection({
 }: {
   section: TradeoffMatrix;
   gathered: GatheredData;
+  rows: BlockRows;
   state: ReactiveSurfaceState;
   initialWeights?: ReactiveSurfaceState["weights"];
   onStateChange: (patch: Partial<ReactiveSurfaceState>) => void;
@@ -78,6 +81,13 @@ export function TradeoffMatrixSection({
         payFloor: section.payFloor,
       }),
     [section.jobIds, section.payFloor, gathered, weights, remoteOnly, hideFlagged],
+  );
+
+  // computeWeightedRank skips an id with no readable row; each such id the section names is
+  // listed after the ranked rows as gone, so a deleted posting is never silently dropped.
+  const goneJobIds = useMemo(
+    () => [...new Set(section.jobIds.filter((id) => rows.missingJobs?.includes(id)))],
+    [section.jobIds, rows.missingJobs],
   );
 
   const shifted = hasSignificantWeightShift(initialWeights, weights);
@@ -171,9 +181,10 @@ export function TradeoffMatrixSection({
         </div>
       )}
 
-      {ranked.length === 0 ? (
+      {ranked.length === 0 && goneJobIds.length === 0 && (
         <p className="rf-native-empty">No jobs match the active filters. Turn off a filter to see all compared roles.</p>
-      ) : (
+      )}
+      {(ranked.length > 0 || goneJobIds.length > 0) && (
         <ol className="rf-native-matrix__list">
           {ranked.map((row, idx) => {
             const pay = payLabel(row.review);
@@ -193,7 +204,7 @@ export function TradeoffMatrixSection({
                       <div className="rf-native-job-row__title-line">
                         <span className="rf-native-rank" data-rank={idx + 1}>{`#${idx + 1}`}</span>
                         <JobLink url={row.job.url}>{row.job.title}</JobLink>
-                        {row.job.closed && <Badge tone="warning">Closed</Badge>}
+                        {row.job.closed && <Badge tone="warning">{POSTING_CLOSED}</Badge>}
                       </div>
                       <p className="rf-native-job-row__meta">
                         <span>{row.job.company}</span>
@@ -302,18 +313,25 @@ export function TradeoffMatrixSection({
                     <Button variant="ghost" size="sm" className="rf-native-skip-btn" onClick={() => setPickingSkipFor(row.jobId)}>
                       Skip
                     </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => onIntent({ name: "application.prepare", jobId: row.jobId })}
-                    >
-                      Prepare application
-                    </Button>
+                    {!row.job.closed && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => onIntent({ name: "application.prepare", jobId: row.jobId })}
+                      >
+                        Prepare application
+                      </Button>
+                    )}
                   </div>
                 )}
               </li>
             );
           })}
+          {goneJobIds.map((jobId) => (
+            <li key={jobId} className="rf-native-job-row" data-job-id={jobId}>
+              <p className="rf-native-empty">{POSTING_GONE}</p>
+            </li>
+          ))}
         </ol>
       )}
 

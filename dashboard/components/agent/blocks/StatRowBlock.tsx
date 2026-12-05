@@ -1,7 +1,9 @@
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { METRIC_GONE_TEXT, METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "./metricLabels";
+import { CHART_FAILED } from "@/components/agent/native/liveStates";
 import { BlockFrame } from "./shared";
+import type { BlockRows } from "./types";
 
 type StatRow = Extract<V1Block, { type: "StatRow" }>;
 
@@ -12,12 +14,20 @@ type StatRow = Extract<V1Block, { type: "StatRow" }>;
  * no single figure says so rather than showing its count as the figure. A rate with too
  * few records reads "Not enough data yet".
  */
-export function StatRowBlock({ block, gathered }: { block: StatRow; gathered: GatheredData }) {
+export function StatRowBlock({ block, gathered, rows }: { block: StatRow; gathered: GatheredData; rows: BlockRows }) {
   return (
     <BlockFrame title="At a glance" className="rf-block-stats">
       <dl className="rf-block-stats__row">
         {block.metricRefs.map((ref, i) => {
           const m = gathered.metrics[ref];
+          if (rows.metricErrors?.includes(ref)) {
+            return (
+              <div key={i} className="rf-block-stats__item">
+                <dt>Figure unavailable</dt>
+                <dd className="rf-block-stats__meta">{CHART_FAILED}</dd>
+              </div>
+            );
+          }
           if (!m) {
             return (
               <div key={i} className="rf-block-stats__item">

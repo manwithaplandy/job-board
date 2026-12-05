@@ -2,10 +2,14 @@
 
 import { useCallback, useContext, useMemo, useState } from "react";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
+import type { BlockRows } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { SurfacePayloadV2 } from "@/lib/agent/surfaces/v2/tree";
 import { ViewHostContext } from "../ViewHostContext";
 import { TreeContext, TreeNode, type TreeCtx } from "./nodes";
+
+const NO_ROWS: BlockRows = {};
+const NO_METRIC_ERRORS: readonly number[] = [];
 
 /**
  * A variant 2 surface (plan Task 2.2, spec 7.1 "Primitives + tokens"): the agent's
@@ -27,10 +31,13 @@ import { TreeContext, TreeNode, type TreeCtx } from "./nodes";
 export function TreeRenderer({
   payload,
   gathered,
+  rows = NO_ROWS,
   onIntent,
 }: {
   payload: SurfacePayloadV2;
   gathered: GatheredData;
+  /** The row's live states (rows.metricErrors): a metric node on a failed slot shows an error line. */
+  rows?: BlockRows;
   onIntent: (intent: ActionIntent) => void;
 }) {
   // `order` keeps the ids in the order first filled: Object.entries would list integer-like
@@ -54,7 +61,10 @@ export function TreeRenderer({
     [onIntent, fields],
   );
   const inFrame = useContext(ViewHostContext) !== null;
-  const ctx = useMemo<TreeCtx>(() => ({ gathered, values, setValue, press }), [gathered, values, setValue, press]);
+  const ctx = useMemo<TreeCtx>(
+    () => ({ gathered, metricErrors: rows.metricErrors ?? NO_METRIC_ERRORS, values, setValue, press }),
+    [gathered, rows.metricErrors, values, setValue, press],
+  );
   return (
     <TreeContext.Provider value={ctx}>
       <div className="rf-tree">

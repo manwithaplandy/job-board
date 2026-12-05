@@ -9,11 +9,12 @@ import { JobLink } from "@/components/workspaces/JobLink";
 import { fitLabel } from "@/components/workspaces/ShortlistRowCard";
 import { MetricVisual } from "@/components/agent/blocks/MetricChartBlock";
 import { METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "@/components/agent/blocks/metricLabels";
+import { CHART_FAILED } from "@/components/agent/native/liveStates";
 import { own, payLabel } from "@/components/agent/blocks/shared";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V2Node } from "@/lib/agent/surfaces/v2/tree";
-import { resolveBind, resolveRowBind, resolveRowsBind } from "@/lib/agent/surfaces/v2/bind";
+import { METRIC_BIND_RE, resolveBind, resolveRowBind, resolveRowsBind } from "@/lib/agent/surfaces/v2/bind";
 import type { MetricResult } from "@/lib/workspaces/types";
 
 // One component per variant 2 node (plan Task 2.2), over the shared primitives. The rules:
@@ -38,6 +39,8 @@ const ANSWER_MAX = 2000;
 
 export interface TreeCtx {
   gathered: GatheredData;
+  /** Metric slots whose live run failed: their placeholder results are never drawn. */
+  metricErrors: readonly number[];
   values: Record<string, string>;
   setValue: (id: string, value: string) => void;
   press: (action: ActionIntent) => void;
@@ -125,8 +128,23 @@ function HeadingNode({ node }: { node: Extract<V2Node, { type: "Heading" }> }) {
   return <h5 {...props}>{node.text}</h5>;
 }
 
+/** The metric slot a bind names, or null when it names something else. */
+function metricRefOf(bind: string): number | null {
+  const m = METRIC_BIND_RE.exec(bind);
+  return m ? Number(m[1]) : null;
+}
+
 function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
-  const { gathered } = useTree();
+  const { gathered, metricErrors } = useTree();
+  const ref = metricRefOf(node.bind);
+  if (ref !== null && metricErrors.includes(ref)) {
+    return (
+      <dl className="rf-tree-stat" data-tree-node="Stat">
+        <dt>{node.label}</dt>
+        <dd className="rf-tree-stat__value">{CHART_FAILED}</dd>
+      </dl>
+    );
+  }
   const v = resolveBind(gathered, node.bind);
   const m = asMetric(v);
   const shown = m ? metricValue(m) : valueText(v);
@@ -169,7 +187,15 @@ function TableNode({ node }: { node: Extract<V2Node, { type: "Table" }> }) {
 }
 
 function ChartNode({ node }: { node: Extract<V2Node, { type: "Chart" }> }) {
-  const { gathered } = useTree();
+  const { gathered, metricErrors } = useTree();
+  const ref = metricRefOf(node.bind);
+  if (ref !== null && metricErrors.includes(ref)) {
+    return (
+      <section className="rf-tree-chart" aria-label={node.title} data-tree-node="Chart">
+        <p className="rf-tree-na">{CHART_FAILED}</p>
+      </section>
+    );
+  }
   const m = asMetric(resolveBind(gathered, node.bind));
   if (!m) return <Na type="Chart" />;
   return (

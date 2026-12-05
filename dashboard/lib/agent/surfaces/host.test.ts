@@ -269,6 +269,22 @@ test("an unchanged review is not stale; a retired metric slot is a metric error"
   expect(host?.rows.metricErrors).toEqual([retired]);
 });
 
+test("a tree with a chart on a retired metric slot still renders as a tree; only that chart will show the failure", async () => {
+  const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const stored = gatheredFixture();
+  const raw = { ...stored, metrics: [stored.metrics[0], { spec: { metric: "retired", window: "all" }, n: 1, kind: "series", points: [] }] };
+  const tree = {
+    variant: 2,
+    root: { type: "Stack", gap: "2", children: [{ type: "Chart", viz: "line", bind: "/metrics/1", title: "Gone" }, { type: "Stat", label: "Rate", bind: "/metrics/0" }] },
+  };
+  live.next = () => [{ gathered: stored, missingJobIds: [], failedMetricRefs: [] }];
+  db.queue = [[dbRow(id, { variant: 2, payload: tree, fallback_payload: STORED_FALLBACK, gathered: raw })]];
+  const host = await loadHostSurface(USER, THREAD, id, OFF);
+  expect(host?.view).toMatchObject({ kind: "tree", tree });
+  expect(host?.degraded).toBe(false);
+  expect(host?.rows.metricErrors).toEqual([1]);
+});
+
 test("a record that does not parse is degraded with empty data and adds nothing to the read", async () => {
   const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   db.queue = [[dbRow(id, { gathered: { jobs: "not a list" } })]];

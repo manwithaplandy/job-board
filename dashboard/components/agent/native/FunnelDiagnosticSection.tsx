@@ -8,6 +8,7 @@ import { metricValue } from "@/components/agent/blocks/metricLabels";
 import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
+import { CHART_FAILED } from "./liveStates";
 
 const STAGES = ["preparing", "ready", "applied", "interviewing", "offer", "closed"] as const;
 
@@ -60,11 +61,16 @@ export function FunnelDiagnosticSection({
   const stageMetric = section.stageMetricRef !== undefined ? gathered.metrics[section.stageMetricRef] : undefined;
   const responseMetric = section.responseRateMetricRef !== undefined ? gathered.metrics[section.responseRateMetricRef] : undefined;
   const trendMetric = section.trendMetricRef !== undefined ? gathered.metrics[section.trendMetricRef] : undefined;
+  // A failed slot holds a placeholder result, so only metricErrors tells it from an empty one.
+  const failed = (ref: number | undefined) => ref !== undefined && (rows.metricErrors?.includes(ref) ?? false);
+  const stageFailed = failed(section.stageMetricRef);
+  const responseFailed = failed(section.responseRateMetricRef);
+  const trendFailed = failed(section.trendMetricRef);
   const nowMs = rows.now ? Date.parse(rows.now) : mountNow;
 
   const counts = new Map<ApplicationStage, number>();
   for (const s of STAGES) counts.set(s, 0);
-  if (stageMetric && stageMetric.kind === "rows") {
+  if (stageMetric && !stageFailed && stageMetric.kind === "rows") {
     for (const r of stageMetric.rows) {
       const k = String(r[0] ?? "").toLowerCase() as ApplicationStage;
       const v = Number(r[1]);
@@ -85,7 +91,8 @@ export function FunnelDiagnosticSection({
   return (
     <section className="rf-native-section rf-native-funnel" aria-label="Search funnel diagnostic">
       <div className="rf-native-funnel__kpis">
-        {activeStages.map((stage) => {
+        {stageFailed && <p className="rf-native-empty">{CHART_FAILED}</p>}
+        {!stageFailed && activeStages.map((stage) => {
           const count = counts.get(stage) ?? 0;
           const selected = activeStage === stage;
           return (
@@ -108,18 +115,26 @@ export function FunnelDiagnosticSection({
         {responseMetric && (
           <div className="rf-native-funnel__rate">
             <span className="rf-native-funnel__kpi-label">Response rate</span>
-            <span className="rf-native-funnel__kpi-val">{metricValue(responseMetric)}</span>
+            {responseFailed ? (
+              <span className="rf-native-empty">{CHART_FAILED}</span>
+            ) : (
+              <span className="rf-native-funnel__kpi-val">{metricValue(responseMetric)}</span>
+            )}
           </div>
         )}
         {trendMetric && (
           <div className="rf-native-funnel__rate">
             <span className="rf-native-funnel__kpi-label">Recent activity</span>
-            <span className="rf-native-funnel__kpi-val">{metricValue(trendMetric)}</span>
+            {trendFailed ? (
+              <span className="rf-native-empty">{CHART_FAILED}</span>
+            ) : (
+              <span className="rf-native-funnel__kpi-val">{metricValue(trendMetric)}</span>
+            )}
           </div>
         )}
       </div>
 
-      {totalCount > 0 && (
+      {!stageFailed && totalCount > 0 && (
         <div className="rf-native-funnel__bar" role="img" aria-label={`Pipeline distribution across ${totalCount} applications`}>
           {activeStages.map((stage) => {
             const count = counts.get(stage) ?? 0;
@@ -176,7 +191,7 @@ export function FunnelDiagnosticSection({
 
       <div className="rf-native-funnel__footer">
         {section.takeaway && <p className="rf-native-verdict">{section.takeaway}</p>}
-        {stageMetric && (
+        {stageMetric && !stageFailed && (
           <Button
             variant="outline"
             size="sm"

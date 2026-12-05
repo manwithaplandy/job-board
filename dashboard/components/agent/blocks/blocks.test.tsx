@@ -35,6 +35,7 @@ import { INTAKE_ANSWER_MAX } from "./IntakeQuestionsBlock";
 import { MEMO_GONE_TEXT, MEMO_OUTDATED_TEXT } from "./MemoDiffBlock";
 import { METRIC_GONE_TEXT, NO_SINGLE_FIGURE } from "./metricLabels";
 import { pinTile } from "./MetricChartBlock";
+import { CHART_FAILED, EVIDENCE_STALE, POSTING_CLOSED } from "@/components/agent/native/liveStates";
 import { PREP_STATUS_UNAVAILABLE_TEXT } from "./PrepChecklistBlock";
 import { NO_PROFILE_TEXT } from "./ProfileReadbackBlock";
 import { NO_APPLICATIONS_TEXT, STALE_NO_CLOCK_TEXT } from "./StaleListBlock";
@@ -736,6 +737,45 @@ describe("prep blocks", () => {
     expect(gone[0].tagName).toBe("DD");
     expect(gone[0].parentElement!.querySelector("dt")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Pin to Analytics" })).toBeNull();
+  });
+
+  test("a metric ref in rows.metricErrors shows CHART_FAILED in MetricChart and StatRow, never the placeholder value, with no Pin button", () => {
+    const g = gathered();
+    g.metrics = [VALUE_METRIC, { spec: { metric: "response_rate", window: "all" }, n: 0, kind: "value", value: null }];
+    renderBlocks(
+      [{ type: "StatRow", metricRefs: [0, 1] }, { type: "MetricChart", metricRef: 1, viz: "stat", title: "Failed one" }, { type: "MetricChart", metricRef: 0, viz: "stat", title: "Fine one" }],
+      g,
+      { metricErrors: [1] },
+    );
+    const failed = screen.getAllByText(CHART_FAILED);
+    expect(failed).toHaveLength(2);
+    expect(failed[0].tagName).toBe("DD");
+    expect(screen.queryByText("Not enough data yet")).toBeNull();
+    // Only the healthy chart offers Pin.
+    expect(screen.getAllByRole("button", { name: "Pin to Analytics" })).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Failed one" })).toBeNull();
+  });
+
+  test("a closed job's JobCard shows Closed and offers no Prepare application", () => {
+    const g = gathered();
+    g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+    renderBlocks([{ type: "JobCard", jobId: JOB_A }], g);
+    expect(screen.getByText("Closed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Prepare application" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Shortlist" })).toBeTruthy();
+    expect(POSTING_CLOSED).toBe("This posting has closed.");
+  });
+
+  test("EvidenceMap for a job in rows.staleEvidence hides its rows and shows EVIDENCE_STALE", () => {
+    const { container } = renderBlocks(
+      [{ type: "EvidenceMap", jobId: JOB_A, rows: [{ requirementIndex: 0, evidence: "Led the billing pipeline.", gap: false }] }],
+      gathered(),
+      { staleEvidence: [JOB_A], packages: { [JOB_A]: pkg() } },
+    );
+    expect(screen.getByText(EVIDENCE_STALE)).toBeTruthy();
+    expect(screen.queryByText("Led the billing pipeline.")).toBeNull();
+    expect(container.querySelectorAll("li")).toHaveLength(0);
+    expect(screen.queryByText(/gaps? noted/)).toBeNull();
   });
 
   test("Pin to Analytics emits analytics.pin with a tile that passes TileSpecSchema", () => {

@@ -155,7 +155,8 @@ async function assertWorkspaceTabs(page: Page, width: number) {
 
 /**
  * agent-page-workspace-long-tabs at 375 (Review Focus 4): the page does not scroll sideways, the
- * tab list does, and End moves focus from the selected tab to the tenth.
+ * tab list does, and End moves focus from the selected tab to the tenth. It runs before the
+ * screenshot and puts back the selection, focus and scroll it changed.
  */
 async function assertLongTabs(page: Page) {
   const list = page.getByRole("tablist", { name: "Workspace" });
@@ -163,11 +164,25 @@ async function assertLongTabs(page: Page) {
   await expect(tabs).toHaveCount(10);
   const page375 = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
   expect(page375.scroll, `the page does not scroll sideways: ${JSON.stringify(page375)}`).toBeLessThanOrEqual(page375.client);
-  const own = await list.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  const own = await list.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, left: el.scrollLeft }));
   expect(own.scroll, `the tab list scrolls sideways: ${JSON.stringify(own)}`).toBeGreaterThan(own.client);
+  const selected = await tabs.evaluateAll((all) => all.findIndex((t) => t.getAttribute("aria-selected") === "true"));
+  const pageScroll = await page.evaluate(() => [window.scrollX, window.scrollY]);
   await list.getByRole("tab", { selected: true }).focus();
   await page.keyboard.press("End");
   await expect(tabs.nth(9), "End focuses the tenth tab").toBeFocused();
+  // Put back what the screenshot that follows sees: the selected tab, no focus, the scroll positions.
+  if (selected >= 0 && selected !== 9) await tabs.nth(selected).click();
+  await expect(tabs.nth(Math.max(selected, 0))).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(
+    ({ left, x, y }) => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      const el = document.querySelector<HTMLElement>('[role="tablist"][aria-label="Workspace"]');
+      if (el) el.scrollLeft = left;
+      window.scrollTo(x, y);
+    },
+    { left: own.left, x: pageScroll[0], y: pageScroll[1] },
+  );
 }
 
 /** The pending ask (PR 6): its text is all shown, and it sits clear of the view header and the composer. */
@@ -293,14 +308,15 @@ for (const width of WIDTHS) {
           await assertAgentLayout(page, state, width);
           if (state === "agent-page-workspace-tabs") await assertWorkspaceTabs(page, width);
           if (state === "agent-page-ask-pending") await assertAskPending(page, width);
+          // Before the screenshot, so a stale baseline cannot stop it (Review Focus 4); it restores focus and scroll.
+          if (state === "agent-page-workspace-long-tabs" && width === PHONE_WIDTH) await assertLongTabs(page);
           await expect(page).toHaveScreenshot(`${route!.id}-w${width}-${theme}.png`, { fullPage: true });
           if (width === PHONE_WIDTH) {
             const view = await inlineSandboxView(page);
             if (state === "agent-page-ask-pending") expect(view, `${state} has a code view at ${width}px`).not.toBeNull();
             if (view) await screenshotSandboxView(view, `${route!.id}-w${width}-${theme}-view.png`);
           }
-          // After the screenshots: these move focus or change the frame's layout.
-          if (state === "agent-page-workspace-long-tabs" && width === PHONE_WIDTH) await assertLongTabs(page);
+          // After the screenshots: this changes the frame's layout.
           if (state === "agent-page-code-chart") await assertChartText(page, width);
         });
       }

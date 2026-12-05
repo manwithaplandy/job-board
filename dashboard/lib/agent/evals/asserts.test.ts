@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { assertRecording, BLOCK_INTENTS, CONFIRMATION_TOOLS, figureIn, findMisstatements, type AssertCode } from "@/lib/agent/evals/asserts";
 import { applyOps } from "@/lib/agent/workspace/ops";
+import { editableCodeRows } from "@/lib/agent/workspace/codeEdit";
 import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { parseRecording, recordingFileName, type Recording } from "@/lib/agent/evals/recording";
@@ -563,6 +564,9 @@ const JOB_B = "greenhouse:eval-sb-1:1001";
 const RUN = "8b000000-0000-4000-8000-00000000e001";
 const TURN = "m-e_small_change-0";
 
+/** A code view row's variant 1 fallback, which the page needs to mount it (and so to edit it). */
+const VIEW_FALLBACK = { variant: 1, blocks: [{ type: "Callout", tone: "info", text: "A view" }] };
+
 const workspaceRows = (r: Recording) => r.surfaces.filter((s) => s.variant === 1 && s.payload.version === 3);
 
 /** What a turn that read both jobs and their reviews gathered (b_compare's first view). */
@@ -585,7 +589,7 @@ function addEdit(r: Recording, ops: unknown[], o: { runId?: string; turn?: strin
   if (!base) throw new Error("the head does not parse");
   const { rev, ...doc } = base;
   const gathered = o.gathered ?? emptyGathered();
-  const result = applyOps(doc, { ops }, { turn: gathered, fromView: false, codeViewsEnabled: true });
+  const result = applyOps(doc, { ops }, { turn: gathered, fromView: false, codeViewsEnabled: true, codeRows: editableCodeRows(r.surfaces) });
   if (!result.ok) throw new Error(result.errors.join("; "));
   const runId = o.runId ?? RUN;
   const common = { threadId: head.threadId, runId, fallbackPayload: null, gathered: gathered as unknown as Record<string, unknown>, outcome: "valid" as const, failure: null, rerenderOf: null, model: "hand-written", latencyMs: null, createdAt: "2026-11-25T10:01:00.000Z" };
@@ -593,7 +597,14 @@ function addEdit(r: Recording, ops: unknown[], o: { runId?: string; turn?: strin
   for (const view of result.codeViews) {
     const id = nextId();
     viewIds.set(view.elementId, id);
-    r.surfaces.push({ ...common, id, variant: 3, payload: { ...view.payload }, supersedes: null });
+    r.surfaces.push({ ...common, id, variant: 3, payload: { ...view.payload }, fallbackPayload: { ...VIEW_FALLBACK }, supersedes: null });
+  }
+  // An edited code view: a new row superseding the edited one, with its gathered data and fallback.
+  for (const edit of result.codeEdits) {
+    const from = r.surfaces.find((s) => s.id === edit.fromSurfaceId)!;
+    const id = nextId();
+    viewIds.set(edit.elementId, id);
+    r.surfaces.push({ ...common, id, variant: 3, payload: { ...edit.payload }, fallbackPayload: from.fallbackPayload, gathered: from.gathered, supersedes: from.id });
   }
   const next = {
     ...result.next,
@@ -602,7 +613,7 @@ function addEdit(r: Recording, ops: unknown[], o: { runId?: string; turn?: strin
   };
   const id = nextId();
   r.surfaces.push({ ...common, id, variant: 1, payload: next, supersedes: head.id });
-  const stored = JSON.parse(JSON.stringify({ ops }, (k, v) => (k === "html" ? "[omitted]" : v)));
+  const stored = JSON.parse(JSON.stringify({ ops }, (k, v) => (["html", "find", "replace"].includes(k) ? "[omitted]" : v)));
   r.toolCalls.push({
     toolCallId: `call-${id}`,
     name: "edit_workspace",
@@ -712,6 +723,61 @@ describe("assertRecording: workspace edits re-run on their recorded base (Task 3
     expect(codes(r)).toEqual([]);
     r.surfaces.splice(r.surfaces.findIndex((s) => s.variant === 3), 1);
     expect(codes(r)).toEqual(["surface_invalid"]);
+  });
+});
+
+// Plan Task 4.1: a recorded edit_code keeps no find or replace text; the re-run edits the base row's
+// document into the stored row's, re-validates it, and checks the new row supersedes the old one
+// with its gathered data and fallback.
+describe("assertRecording: edit_code re-runs on its recorded base (Task 4.1)", () => {
+  const CHART = { id: "chart-view", type: "CodeView", title: "A chart", html: "<p>Two roles.</p>" };
+  function withChart(): Recording {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    addEdit(r, [{ op: "add_element", tabId: "compare", element: CHART }], { turn: "m-chart" });
+    return r;
+  }
+  const editChart = (find: string, replace: string) => ({ op: "edit_code", elementId: "chart-view", edits: [{ find, replace }] });
+  const lastViewRow = (r: Recording) => r.surfaces.filter((s) => s.variant === 3).at(-1)!;
+
+  test("a recorded edit_code re-runs with its text omitted, and its row supersedes the edited one", () => {
+    const r = withChart();
+    const edited = r.surfaces.filter((s) => s.variant === 3)[0];
+    addEdit(r, [editChart("Two", "Three")], { turn: "m-edit" });
+    expect(JSON.stringify(r.toolCalls.at(-1)?.input)).not.toContain("Three");
+    expect(lastViewRow(r)).toMatchObject({ supersedes: edited.id, payload: { html: "<p>Three roles.</p>" } });
+    expect(codes(r)).toEqual([]);
+  });
+
+  test("two ops on one element, one that nets to no change, and one on a view added in the same call all re-run", () => {
+    const r = withChart();
+    const later = "8b000000-0000-4000-8000-00000000e003";
+    addEdit(r, [editChart("Two", "Six"), editChart("Six", "Two")], { turn: "m-edit", runId: later });
+    addEdit(r, [
+      { op: "add_element", tabId: "compare", element: { id: "fresh", type: "CodeView", title: "Fresh", html: "<p>Draft.</p>" } },
+      { op: "edit_code", elementId: "fresh", edits: [{ find: "Draft", replace: "Final" }] },
+      editChart("roles", "jobs"),
+    ], { turn: "m-edit-2", runId: later });
+    expect(codes(r)).toEqual([]);
+  });
+
+  test("an edited view's row that does not supersede the edited row, or does not carry its fallback, fails", () => {
+    const r = withChart();
+    addEdit(r, [editChart("Two", "Three")], { turn: "m-edit" });
+    lastViewRow(r).supersedes = null;
+    expect(assertRecording(r).map((f) => f.message)).toEqual([expect.stringContaining("does not supersede the row it edits")]);
+    lastViewRow(r).supersedes = r.surfaces.filter((s) => s.variant === 3)[0].id;
+    lastViewRow(r).fallbackPayload = { variant: 1, blocks: [{ type: "Callout", tone: "info", text: "Another view" }] };
+    expect(assertRecording(r).map((f) => f.message)).toEqual([expect.stringContaining("does not carry the edited row's gathered data")]);
+  });
+
+  test("an edited document that no longer passes the validator, or a missing row, fails as surface_invalid", () => {
+    const r = withChart();
+    addEdit(r, [editChart("Two", "Three")], { turn: "m-edit" });
+    lastViewRow(r).payload = { ...lastViewRow(r).payload, html: "<iframe></iframe>" };
+    expect(codes(r)).toContain("surface_invalid");
+    r.surfaces.splice(r.surfaces.indexOf(lastViewRow(r)), 1);
+    expect(codes(r)).toContain("surface_invalid");
   });
 });
 

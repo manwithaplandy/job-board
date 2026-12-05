@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   applyOps,
+  CODE_EDIT_OFF_MESSAGE,
+  CODE_VIEW_NOT_EDITABLE_MESSAGE,
   OpsInputSchema,
   opsInputJsonSchema,
   REMOVE_FROM_VIEW_MESSAGE,
@@ -22,6 +24,8 @@ import { reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
 import { staleEvidenceElements } from "@/lib/agent/workspace/native";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
+import { codeEditMatchLine } from "@/lib/agent/workspace/codeEdit";
+import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import type { JobFacts, MetricResult, MetricSpec, ReviewFacts } from "@/lib/workspaces/types";
 
 type Base = Omit<WorkspacePayload, "rev">;
@@ -86,7 +90,7 @@ function turn(over: Partial<GatheredData> = {}): GatheredData {
   };
 }
 function env(over: Partial<OpsEnv> = {}): OpsEnv {
-  return { turn: turn(), fromView: false, codeViewsEnabled: true, ...over };
+  return { turn: turn(), fromView: false, codeViewsEnabled: true, codeRows: {}, ...over };
 }
 
 function callout(id: string): WorkspaceElement {
@@ -474,6 +478,13 @@ describe("applyOps: input safety and shape", () => {
     const codeOp = { ops: [{ op: "add_element", tabId: "a", element: { id: "v", type: "CodeView", title: "T", html: "<p>x</p>" } }] };
     expect(OpsInputSchema.safeParse(codeOp).success).toBe(true);
   });
+
+  it("shows edit_code only with code views on, while the server check keeps it", () => {
+    expect(JSON.stringify(opsInputJsonSchema({ codeViews: true }))).toContain('"edit_code"');
+    expect(JSON.stringify(opsInputJsonSchema({ codeViews: false }))).not.toContain('"edit_code"');
+    const editOp = { ops: [{ op: "edit_code", elementId: "v", edits: [{ find: "a", replace: "b" }] }] };
+    expect(OpsInputSchema.safeParse(editOp).success).toBe(true);
+  });
 });
 
 describe("applyOps: follow-up rules", () => {
@@ -554,6 +565,120 @@ describe("applyOps: follow-up rules", () => {
       .toEqual(["ops.0.elements.1.id: an element same already exists"]);
     expect(errs(run([{ op: "move_element", elementId: "note", after: "note" }])))
       .toEqual(["ops.0.after: no other element note in tab compare"]);
+  });
+});
+
+// Plan Task 4.1, spec S7.2: find-and-replace edits on a stored code view.
+describe("applyOps: edit_code", () => {
+  const ROW = "22222222-2222-4222-8222-222222222222";
+  const OTHER_ROW = "33333333-3333-4333-8333-333333333333";
+  const DOC = '<div id="pay">Pay</div><script>host.onInit(function (data) { void data; });</script>';
+  const stored: SurfacePayloadV3 = { variant: 3, title: "Stored title", html: DOC, hostActions: [{ name: "application.prepare", jobId: B }] };
+  /** The row's own gathered data: it read B, which this turn did not. */
+  const rowRead = turn({ jobs: { [B]: job(B) } });
+  const viewBase = (): Base => ({
+    ...base(),
+    tabs: [...base().tabs, tab("calc", [{ id: "pay-view", type: "CodeView", title: "Pay", surfaceId: ROW }, callout("calc-note")], "Calc")],
+  });
+  const codeEnv = (over: Partial<OpsEnv> = {}) =>
+    env({ turn: turn({ jobs: { [A]: job(A) } }), codeRows: { [ROW]: { payload: stored, gathered: rowRead, mountable: true } }, ...over });
+  const edit = (edits: unknown[], elementId = "pay-view") => ({ op: "edit_code", elementId, edits });
+  const runEdit = (ops: unknown[], e: OpsEnv = codeEnv()) => run(ops, viewBase(), e);
+
+  it("replaces the one match and returns a code edit from the old row, the element pending its new row", () => {
+    const r = ok(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }])]));
+    expect(r.codeEdits).toEqual([
+      { elementId: "pay-view", fromSurfaceId: ROW, payload: { ...stored, html: DOC.replace(">Pay<", ">Salary<") } },
+    ]);
+    expect(r.codeViews).toEqual([]);
+    // The element keeps its own title; the row keeps the old row's title and host actions.
+    expect(element(r.next, "pay-view")).toEqual({ id: "pay-view", type: "CodeView", title: "Pay", surfaceId: PENDING_SURFACE_ID });
+    expect(r.changes).toMatchObject({ changedTabIds: ["calc"], elementIds: ["pay-view"] });
+    expect(r.next.focusTabId).toBe("calc");
+  });
+
+  it("fails on zero and two matches with the count, prefixed with the op, and never echoes the text", () => {
+    expect(errs(runEdit([edit([{ find: "Nowhere-to-be-found", replace: "x" }])]))).toEqual([`ops.0.${codeEditMatchLine(0, 0)}`]);
+    const twice = errs(runEdit([edit([{ find: "data", replace: "rows-secret" }])]));
+    expect(twice).toEqual([`ops.0.${codeEditMatchLine(0, 2)}`]);
+    expect(twice.join()).not.toContain("secret");
+  });
+
+  it("the second edit sees the first's result", () => {
+    const r = ok(runEdit([edit([{ find: ">Pay<", replace: ">Net pay<" }, { find: "Net pay", replace: "Take-home pay" }])]));
+    expect(r.codeEdits[0]?.payload.html).toBe(DOC.replace(">Pay<", ">Take-home pay<"));
+  });
+
+  it("refuses a result over 60,000 bytes, and one that fails the static check", () => {
+    const big = errs(runEdit([edit([{ find: ">Pay<", replace: `>${"é".repeat(30_000)}<` }])]));
+    expect(big[0]).toMatch(/^ops\.0\.html: \d+ bytes is over the 60000 byte cap$/);
+    expect(errs(runEdit([edit([{ find: ">Pay<", replace: ">https://example.com<" }])]))).toContain("ops.0.html: an http: or https: URL is not allowed");
+  });
+
+  it("refuses a row that cannot be mounted, a missing row, and a row of another thread alike", () => {
+    const failed = codeEnv({ codeRows: { [ROW]: { payload: stored, gathered: rowRead, mountable: false } } });
+    expect(errs(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }])], failed))).toEqual([`ops.0.elementId: ${CODE_VIEW_NOT_EDITABLE_MESSAGE}`]);
+    expect(CODE_VIEW_NOT_EDITABLE_MESSAGE).toBe("This code view failed and cannot be edited. Replace it with a new one.");
+    // Not loaded: the row is missing, or of another thread or user (the store loads none of those).
+    const missing = codeEnv({ codeRows: { [OTHER_ROW]: { payload: stored, gathered: rowRead, mountable: true } } });
+    expect(errs(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }])], missing))).toEqual([`ops.0.elementId: ${CODE_VIEW_NOT_EDITABLE_MESSAGE}`]);
+  });
+
+  it("is refused with code views off, whatever the schema showed, and accepted once they are back on", () => {
+    const ops = [edit([{ find: ">Pay<", replace: ">Salary<" }])];
+    expect(errs(runEdit(ops, codeEnv({ codeViewsEnabled: false })))).toEqual([`ops.0.op: ${CODE_EDIT_OFF_MESSAGE}`]);
+    ok(runEdit(ops, codeEnv({ codeViewsEnabled: true })));
+  });
+
+  it("refuses an element that is not a code view, or not there", () => {
+    expect(errs(runEdit([edit([{ find: "a", replace: "b" }], "calc-note")]))).toEqual(["ops.0.elementId: calc-note is a Callout; edit_code changes only a CodeView"]);
+    expect(errs(runEdit([edit([{ find: "a", replace: "b" }], "nope")]))).toEqual(["ops.0.elementId: no element nope"]);
+  });
+
+  it("allows at most 8 edits per op and refuses an empty find or a no-op edit", () => {
+    const nine = Array.from({ length: 9 }, (_, i) => ({ find: `f${i}`, replace: `r${i}` }));
+    expect(WORKSPACE_LIMITS.codeEditsPerOp).toBe(8);
+    expect(errs(runEdit([edit(nine)]))[0]).toMatch(/^ops\.0\.edits: /);
+    expect(errs(runEdit([edit([])]))[0]).toMatch(/^ops\.0\.edits: /);
+    expect(errs(runEdit([edit([{ find: "", replace: "b" }])]))).toEqual(["ops.0.edits.0.find: must not be empty"]);
+    expect(errs(runEdit([edit([{ find: ">Pay<", replace: ">Pay<" }])]))).toEqual(["ops.0.edits.0.replace: is the same as find; the edit changes nothing"]);
+  });
+
+  it("validates host actions against the old row's gathered data, not this turn's", () => {
+    // B is bound by the stored row and is not in this turn's reads: still valid.
+    ok(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }])]));
+    const unread = codeEnv({ codeRows: { [ROW]: { payload: stored, gathered: turn({ jobs: {} }), mountable: true } } });
+    expect(errs(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }])], unread))).toEqual([`ops.0.hostActions.0.jobId: job ${B} was not read this turn`]);
+  });
+
+  it("two edit_code ops on one element apply in order and make one code edit", () => {
+    const r = ok(runEdit([edit([{ find: ">Pay<", replace: ">Net<" }]), { op: "rename_tab", tabId: "calc", label: "Calculator" }, edit([{ find: ">Net<", replace: ">Gross<" }])]));
+    expect(r.codeEdits).toEqual([{ elementId: "pay-view", fromSurfaceId: ROW, payload: { ...stored, html: DOC.replace(">Pay<", ">Gross<") } }]);
+  });
+
+  it("an edit_code on a code view added earlier in the call edits the pending document: one code view, no code edit", () => {
+    const r = ok(runEdit([
+      { op: "add_element", tabId: "compare", element: { id: "fresh", type: "CodeView", title: "Fresh", html: "<div>Draft</div>" } },
+      edit([{ find: "Draft", replace: "Final" }], "fresh"),
+    ]));
+    expect(r.codeViews).toEqual([{ elementId: "fresh", payload: { variant: 3, title: "Fresh", html: "<div>Final</div>" } }]);
+    expect(r.codeEdits).toEqual([]);
+  });
+
+  it("an edited view removed later in the call, or replaced by a new view of the same id, makes no code edit", () => {
+    const removed = ok(runEdit([edit([{ find: ">Pay<", replace: ">Net<" }]), { op: "remove_element", elementId: "pay-view" }]));
+    expect(removed.codeEdits).toEqual([]);
+    const replaced = ok(runEdit([
+      edit([{ find: ">Pay<", replace: ">Net<" }]),
+      { op: "remove_element", elementId: "pay-view" },
+      { op: "add_element", tabId: "calc", element: { id: "pay-view", type: "CodeView", title: "New", html: "<div>New</div>" } },
+    ]));
+    expect(replaced.codeEdits).toEqual([]);
+    expect(replaced.codeViews).toEqual([{ elementId: "pay-view", payload: { variant: 3, title: "New", html: "<div>New</div>" } }]);
+  });
+
+  it("a request sent from a view may edit a code view", () => {
+    ok(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }])], codeEnv({ fromView: true })));
   });
 });
 

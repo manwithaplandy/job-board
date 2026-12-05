@@ -4,6 +4,10 @@
 // live-run check, the head read, the pure reducer, the new code view rows, then the workspace row.
 // Server-only: it reaches the database.
 //
+// An `edit_code` op (Task 4.1, S7.2) starts from the base's code view rows, read inside the same
+// transaction by id and filtered on the user and the thread; each edited view is stored as a new
+// variant 3 row that supersedes the edited row and carries its gathered data and fallback unchanged.
+//
 // The head is the thread's workspace row with the highest `rev` whose payload parses, never the
 // newest `created_at` (the transaction's start time, shared by a code view row stored with it).
 // With no workspace row the base is the projection of the thread's legacy chains (S6.3), so the
@@ -14,7 +18,7 @@ import type { TransactionSql } from "postgres";
 import { withUserSql } from "@/lib/db";
 import type { ToolCtx } from "@/lib/agent/tools/index";
 import { groupChains, parseStoredSurface } from "@/lib/agent/surfaces/host";
-import { listLegacyChainRowsTx, parseSurfaceRow, saveSurface, type StoredSurface } from "@/lib/agent/surfaces/store";
+import { listLegacyChainRowsTx, listReferencedRowsTx, parseSurfaceRow, saveSurface, type StoredSurface } from "@/lib/agent/surfaces/store";
 import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
 import { V1_TITLE_MAX } from "@/lib/agent/surfaces/v1/blocks";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
@@ -22,6 +26,7 @@ import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { legacyBasePayload } from "@/lib/agent/workspace/legacy";
 import { WORKSPACE_LOCK_PREFIX } from "@/lib/agent/workspace/lockKey";
+import { editableCodeRows } from "@/lib/agent/workspace/codeEdit";
 import { applyOps } from "@/lib/agent/workspace/ops";
 import {
   STORED_GATHERED_MAX_BYTES,
@@ -130,7 +135,20 @@ function codeViewFallbackText(payload: SurfacePayloadV3): string {
   return Array.from(payload.title).slice(0, V1_TITLE_MAX).join("");
 }
 
-/** `doc` with each new code view element pointed at its stored row. */
+/** True when the raw call holds an `edit_code` op, so the base's code view rows are worth reading. */
+function hasCodeEdit(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null || !("ops" in raw) || !Array.isArray(raw.ops)) return false;
+  return raw.ops.some((op: unknown) => typeof op === "object" && op !== null && "op" in op && op.op === "edit_code");
+}
+
+/** The base's code view rows of this user and thread, by id (the referenced-row reader filters on both). */
+async function baseCodeRows(tx: TransactionSql, userId: string, threadId: string, base: Doc | null): Promise<StoredSurface[]> {
+  const ids = (base?.tabs ?? []).flatMap((t) => t.elements.flatMap((e) => (e.type === "CodeView" ? [e.surfaceId] : [])));
+  if (ids.length === 0) return [];
+  return (await listReferencedRowsTx(tx, userId, threadId, ids)).rows;
+}
+
+/** `doc` with each new or edited code view element pointed at its stored row. */
 function withSurfaceIds(doc: Doc, ids: ReadonlyMap<string, string>): Doc {
   return {
     ...doc,
@@ -149,7 +167,7 @@ function withSurfaceIds(doc: Doc, ids: ReadonlyMap<string, string>): Doc {
  * large, or null. Checked here, not in the reducer: the store builds the fallbacks and holds the
  * turn's gathered data, and measures what it will actually send (stage 3 review F4).
  */
-function overStoredCaps(w: { workspace: unknown; codeViews: unknown[]; fallbacks: unknown[]; gathered: unknown }): string | null {
+function overStoredCaps(w: { workspace: unknown; codeViews: unknown[]; fallbacks: unknown[]; gathered: unknown[] }): string | null {
   const workspace = storedJsonBytes(w.workspace);
   if (workspace > STORED_PAYLOAD_MAX_BYTES) return workspaceTooLargeLine(workspace);
   for (const view of w.codeViews) {
@@ -160,8 +178,11 @@ function overStoredCaps(w: { workspace: unknown; codeViews: unknown[]; fallbacks
     const bytes = storedJsonBytes(fallback);
     if (bytes > STORED_PAYLOAD_MAX_BYTES) return fallbackTooLargeLine(bytes);
   }
-  const gathered = storedJsonBytes(w.gathered);
-  return gathered > STORED_GATHERED_MAX_BYTES ? gatheredTooLargeLine(gathered) : null;
+  for (const g of w.gathered) {
+    const bytes = storedJsonBytes(g);
+    if (bytes > STORED_GATHERED_MAX_BYTES) return gatheredTooLargeLine(bytes);
+  }
+  return null;
 }
 
 /**
@@ -191,24 +212,33 @@ export async function commitWorkspaceEdit(
     if (liveRun.length !== 1) return { ok: false, reason: "run_not_live" };
     // 3. The head, or the projection.
     const base = await readWorkspaceBase(tx, ctx.userId, threadId);
-    // 4. The pure reducer.
+    // 4. The pure reducer, with the base's code view rows when the call edits one.
+    const codeRows = hasCodeEdit(rawOps) ? await baseCodeRows(tx, ctx.userId, threadId, base?.payload ?? null) : [];
     const result = applyOps(base?.payload ?? null, rawOps, {
       turn: ctx.gathered,
       fromView: ctx.fromView,
       codeViewsEnabled: env.codeViewsEnabled,
+      codeRows: editableCodeRows(codeRows),
     });
     if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors, index: baseIndex(base) };
     const outcome = env.repaired ? "repaired" : "valid";
     const fallbackPayload = fallbackSurface(ctx.gathered);
     const viewFallbacks = result.codeViews.map((view) => fallbackSurface(ctx.gathered, codeViewFallbackText(view.payload)));
+    // An edited view's row is the row it edits, carried over: never this turn's reads (S7.2).
+    const rowOf = new Map(codeRows.map((r) => [r.id, r]));
+    const edits = result.codeEdits.map((edit) => {
+      const from = rowOf.get(edit.fromSurfaceId);
+      if (from === undefined) throw new Error("workspace: an edited code view has no row");
+      return { ...edit, from };
+    });
     // 4b. The database's byte caps, checked on exactly what each write will send (spec S6.4).
     const rev = (base?.rev ?? 0) + 1;
     const tooLarge = overStoredCaps({
       // A pending code view id is a uuid's length, so the size is the stored row's.
       workspace: { ...result.next, rev },
-      codeViews: result.codeViews.map((v) => v.payload),
-      fallbacks: [fallbackPayload, ...viewFallbacks],
-      gathered: ctx.gathered,
+      codeViews: [...result.codeViews, ...edits].map((v) => v.payload),
+      fallbacks: [fallbackPayload, ...viewFallbacks, ...edits.map((e) => e.from.fallbackPayload)],
+      gathered: [ctx.gathered, ...edits.map((e) => e.from.gathered)],
     });
     if (tooLarge !== null) return { ok: false, reason: "invalid", errors: [tooLarge], index: baseIndex(base) };
     const common = {
@@ -229,6 +259,20 @@ export async function commitWorkspaceEdit(
       ids.set(
         view.elementId,
         await saveSurface(tx, { ...common, variant: 3, payload: view.payload, fallbackPayload: viewFallbacks[k], supersedes: null }),
+      );
+    }
+    // 5b. Each edited code view as a new variant 3 row superseding the one it edits, which is never changed.
+    for (const edit of edits) {
+      ids.set(
+        edit.elementId,
+        await saveSurface(tx, {
+          ...common,
+          variant: 3,
+          payload: edit.payload,
+          fallbackPayload: edit.from.fallbackPayload,
+          gathered: edit.from.gathered,
+          supersedes: edit.fromSurfaceId,
+        }),
       );
     }
     // 6. The workspace row, numbered after the base.

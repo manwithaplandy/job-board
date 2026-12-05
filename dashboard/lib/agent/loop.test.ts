@@ -76,7 +76,7 @@ vi.mock("@/lib/agent/workspace/store", async () => {
     commitWorkspaceEdit: vi.fn(async (ctx: { gathered: never; fromView: boolean }, raw: unknown, env: { codeViewsEnabled: boolean; repaired: boolean }) => {
       const base = h.workspace === null ? null : parseWorkspacePayload(h.workspace);
       const { rev: baseRev = 0, ...doc } = base ?? { rev: 0 };
-      const result = applyOps(base === null ? null : (doc as never), raw, { turn: ctx.gathered, fromView: ctx.fromView, codeViewsEnabled: env.codeViewsEnabled });
+      const result = applyOps(base === null ? null : (doc as never), raw, { turn: ctx.gathered, fromView: ctx.fromView, codeViewsEnabled: env.codeViewsEnabled, codeRows: {} });
       if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors, index: workspaceIndex(parseWorkspacePayload(base ?? empty)!) };
       const payload = parseWorkspacePayload({ ...result.next, rev: baseRev + 1 })!;
       h.workspace = payload;

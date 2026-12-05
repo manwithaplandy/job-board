@@ -48,7 +48,11 @@ export interface SaveSurfaceArgs {
   variant: Variant;
   payload: unknown;
   fallbackPayload: unknown;
-  gathered: GatheredData;
+  /**
+   * The turn's reads, or a stored row's `gathered` carried over unchanged to the row that supersedes
+   * it (an `edit_code` edit, Task 4.1): what a frame is handed never grows through an edit.
+   */
+  gathered: GatheredData | StoredSurface["gathered"];
   outcome: SurfaceOutcome;
   supersedes: string | null;
   rerenderOf: string | null;

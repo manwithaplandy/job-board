@@ -15,6 +15,8 @@ const m = vi.hoisted(() => ({
   /** Holds each commit until released, so two calls can be in flight at once. */
   gate: null as null | Promise<void>,
   codeViews: false,
+  /** The stored code view rows the stand-in hands the reducer, as the store reads them. */
+  codeRows: {} as Record<string, unknown>,
   /** The next commit throws, as a failed transaction does. */
   throwOnce: false,
 }));
@@ -36,7 +38,7 @@ vi.mock("@/lib/agent/workspace/store", async () => {
       if (m.notLive) return { ok: false, reason: "run_not_live" };
       const base = m.head === null ? null : parseWorkspacePayload(m.head);
       const { rev: baseRev = 0, ...doc } = base ?? { rev: 0 };
-      const result = applyOps(base === null ? null : (doc as never), raw, { turn: ctx.gathered, fromView: ctx.fromView, codeViewsEnabled: env.codeViewsEnabled });
+      const result = applyOps(base === null ? null : (doc as never), raw, { turn: ctx.gathered, fromView: ctx.fromView, codeViewsEnabled: env.codeViewsEnabled, codeRows: m.codeRows as never });
       if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors, index: workspaceIndex(parseWorkspacePayload(base ?? empty)!) };
       const payload = parseWorkspacePayload({ ...result.next, rev: baseRev + 1 })!;
       m.head = payload;
@@ -54,6 +56,7 @@ import type { ToolCtx } from "@/lib/agent/tools";
 import { AGENT_LIMITS } from "@/lib/agent/config";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
+import { CODE_EDIT_OFF_MESSAGE } from "@/lib/agent/workspace/ops";
 import { EditWorkspaceOutputSchema } from "@/lib/agent/workspace/editOutput";
 import {
   EDIT_LIMIT_ERROR,
@@ -89,6 +92,7 @@ beforeEach(() => {
   m.notLive = false;
   m.gate = null;
   m.codeViews = false;
+  m.codeRows = {};
   m.throwOnce = false;
 });
 
@@ -290,6 +294,33 @@ describe("edit_workspace: the code view flag (Task 3.8)", () => {
     expect(out.outcome).toBe("valid");
     expect(m.commits).toEqual([{ codeViewsEnabled: true, repaired: false }]);
     expect(JSON.stringify(m.stored[0])).toContain("CodeView");
+  });
+
+  // Task 4.1: edit_code follows the same flag, shown with the turn's flag and judged by the call-time one.
+  const editCode = { ops: [{ op: "edit_code", elementId: "cv", edits: [{ find: "Hello", replace: "Hi" }] }] };
+  const storedRow = () => ({ [STORED_ROW]: { payload: { variant: 3, title: "Calculator", html: "<div>Hello</div>" }, gathered: emptyGathered(), mountable: true } });
+
+  test("edit_code is in the shown schema only when the turn started with the flag on", async () => {
+    expect(await shown(false)).not.toContain('"edit_code"');
+    expect(await shown(true)).toContain('"edit_code"');
+  });
+
+  test("edit_code, on then off: a turn that started with the flag on is refused when it is off at call time, and nothing is stored", async () => {
+    m.codeViews = false;
+    m.head = withCodeView();
+    m.codeRows = storedRow();
+    const out = await runEditWorkspace(ctx({ variant3Enabled: true }), editCode, inStep(2));
+    expect(out).toEqual({ outcome: "invalid", errors: [`ops.0.op: ${CODE_EDIT_OFF_MESSAGE}`], index: workspaceIndex(withCodeView() as never) });
+    expect(m.stored).toHaveLength(0);
+  });
+
+  test("edit_code, off then on: judged by the call-time flag, and accepted when it is on", async () => {
+    m.codeViews = true;
+    m.head = withCodeView();
+    m.codeRows = storedRow();
+    const out = await runEditWorkspace(ctx({ variant3Enabled: false }), editCode, inStep(2));
+    expect(out).toMatchObject({ outcome: "valid", rev: 6, receipt: { text: "Updated Mixed", elementIds: ["cv"] } });
+    expect(m.commits).toEqual([{ codeViewsEnabled: true, repaired: false }]);
   });
 
   test("behaviour 6: a workspace holding a CodeView still parses and accepts a set_element on another element with the flag off, leaving the code view untouched", async () => {

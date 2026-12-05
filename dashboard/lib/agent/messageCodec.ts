@@ -9,7 +9,7 @@
 // the message unparseable; a later task that needs one adds it here.
 //
 // Plan Task 3.6 (spec 10 S7.3): a code view's document is kept out of stored messages; it lives in
-// its variant 3 row only.
+// its variant 3 row only. Plan Task 4.1: so is the find and replace text of an edit_code op.
 //
 // Tool-part fields are kept, not stripped, where the SDK needs them on a round trip:
 // approval ids and signatures (Spike B: a signed approval part is patched and replayed)
@@ -192,31 +192,41 @@ type Part = AgentUIMessage["parts"][number];
 export const OMITTED_DOCUMENT = "[omitted]";
 
 /**
- * `value` with every string `html` property, at any depth, replaced by the omitted marker; the same
- * object when there is none. No edit_workspace field other than a new code view's document is named
- * `html`, so nothing waits for the element's `type` or its op's name: JSON properties arrive in any
- * order, and a call cut off mid-stream may hold a document with neither (stage 3 review F1).
+ * The edit_workspace fields that can hold a document: a new code view's `html`, and an `edit_code`
+ * edit's `find` and `replace` (Task 4.1). No other edit_workspace field has one of these names.
  */
-function withoutHtml(value: unknown): unknown {
+const DOCUMENT_KEYS: ReadonlySet<string> = new Set(["html", "find", "replace"]);
+
+/**
+ * `value` with every string `html`, `find` and `replace` property, at any depth, replaced by the
+ * omitted marker; the same object when there is none. Nothing waits for the element's `type` or the
+ * op's name: JSON properties arrive in any order, and a call cut off mid-stream may hold a document
+ * with neither (stage 3 review F1), or an edit's `find` before its op's `op`.
+ */
+function withoutDocuments(value: unknown): unknown {
   if (Array.isArray(value)) {
-    const items = value.map(withoutHtml);
+    const items = value.map(withoutDocuments);
     return items.some((v, i) => v !== value[i]) ? items : value;
   }
   if (!isRecord(value)) return value;
   const entries = Object.entries(value);
-  const next = entries.map(([key, v]): [string, unknown] => [key, key === "html" && typeof v === "string" ? OMITTED_DOCUMENT : withoutHtml(v)]);
+  const next = entries.map(([key, v]): [string, unknown] => [
+    key,
+    DOCUMENT_KEYS.has(key) && typeof v === "string" ? OMITTED_DOCUMENT : withoutDocuments(v),
+  ]);
   // fromEntries defines own properties, so a model-written "__proto__" key stays a plain key.
   return next.some(([, v], i) => v !== entries[i][1]) ? Object.fromEntries(next) : value;
 }
 
 /**
- * An edit_workspace input with every code view document replaced (`withoutHtml`). The input is
- * model output of any shape, possibly cut off mid-stream, so nothing is assumed about its structure.
+ * An edit_workspace input with every code view document and edit text replaced (`withoutDocuments`).
+ * The input is model output of any shape, possibly cut off mid-stream, so nothing is assumed about
+ * its structure.
  */
 function editInputWithoutDocuments(input: unknown): unknown {
   // Not a plain object (the raw text of a call whose JSON did not parse, a list): never parsed, replaced whole.
   if (input !== undefined && !isRecord(input)) return OMITTED_DOCUMENT;
-  return withoutHtml(input);
+  return withoutDocuments(input);
 }
 
 // A retired view call's title, where a payload (or a made-up call) puts it.

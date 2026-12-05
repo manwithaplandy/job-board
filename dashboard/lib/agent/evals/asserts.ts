@@ -28,7 +28,8 @@ import { SurfacePayloadV2Schema, type V2Node } from "@/lib/agent/surfaces/v2/tre
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { canonicalJson } from "@/lib/agent/canonicalJson";
 import { PENDING_SURFACE_ID, parseWorkspacePayload, type WorkspaceElement, type WorkspacePayload } from "@/lib/agent/workspace/schema";
-import { applyOps, OpsInputSchema, type OpsEnv } from "@/lib/agent/workspace/ops";
+import { applyOps, OpsInputSchema, type OpsEnv, type PendingCodeEdit } from "@/lib/agent/workspace/ops";
+import { editableCodeRows } from "@/lib/agent/workspace/codeEdit";
 import { EditWorkspaceOutputSchema } from "@/lib/agent/workspace/editOutput";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import type { GatheredData } from "@/lib/agent/gathered";
@@ -530,6 +531,87 @@ function withDocuments(input: unknown, stored: WorkspacePayload, rows: ReadonlyM
   return missing ? null : { ...input, ops };
 }
 
+/** A second stand-in document, for the one case where the first is the document an edit starts from. */
+const TRANSIENT_DOCUMENT_ALT = "<p>Edited in the same call.</p>";
+
+/** A recorded variant 3 row's document, or undefined. */
+function rowHtml(rows: ReadonlyMap<string, StoredRow>, id: string | undefined): string | undefined {
+  const row = id === undefined ? undefined : rows.get(id);
+  return row?.variant === 3 && typeof row.payload.html === "string" ? row.payload.html : undefined;
+}
+
+/** The ids of the elements an op adds, read loosely from model output. */
+function addedIds(op: Record<string, unknown>): string[] {
+  const elements = op.op === "add_tab" && Array.isArray(op.elements) ? op.elements : op.op === "add_element" ? [op.element] : [];
+  return elements.flatMap((e) => (isObject(e) && typeof e.id === "string" ? [e.id] : []));
+}
+
+/**
+ * The recorded input with each edit_code op's edits put back (Task 4.1). The message store keeps no
+ * find or replace text (messageCodec.ts), so the edits cannot be replayed as written; instead the
+ * first edit_code op on a stored view becomes one edit from the document of the row the base points
+ * at to the document of the row the stored workspace points at, and later edit_code ops on that
+ * element are dropped. The reducer then re-validates the whole result as it did the original. An
+ * edit_code on a view added earlier in the call is dropped too: withDocuments already restored the
+ * edited document into the add. A view edited and then removed, or replaced by a new view of the
+ * same id, gets TRANSIENT_DOCUMENT. When the document did not change overall, the one edit becomes
+ * two that pass through a stand-in. Null when an edited view's row is missing from the recording.
+ */
+function withCodeEdits(input: unknown, base: Doc | null, stored: WorkspacePayload, rows: ReadonlyMap<string, StoredRow>): unknown {
+  if (!isObject(input) || !Array.isArray(input.ops)) return input;
+  const viewRow = (doc: Doc | null, id: string) => {
+    const e = doc?.tabs.flatMap((t) => t.elements).find((x) => x.id === id);
+    return e?.type === "CodeView" ? e.surfaceId : undefined;
+  };
+  const addedInCall = new Set(input.ops.flatMap((op) => (isObject(op) ? addedIds(op) : [])));
+  const addedSoFar = new Set<string>();
+  const done = new Set<string>();
+  let missing = false;
+  const ops = input.ops.flatMap((op): unknown[] => {
+    if (!isObject(op)) return [op];
+    for (const id of addedIds(op)) addedSoFar.add(id);
+    if (op.op !== "edit_code" || typeof op.elementId !== "string") return [op];
+    const id = op.elementId;
+    if (addedSoFar.has(id) || done.has(id)) return [];
+    done.add(id);
+    const fromId = viewRow(base, id);
+    const before = rowHtml(rows, fromId);
+    // Not a stored view with a row: kept as recorded, so the re-run refuses it as the reducer would.
+    if (before === undefined) return [op];
+    const toId = addedInCall.has(id) ? undefined : viewRow(stored, id);
+    if (toId === fromId) {
+      missing = true;
+      return [op];
+    }
+    const after = toId === undefined ? TRANSIENT_DOCUMENT : rowHtml(rows, toId);
+    if (after === undefined) {
+      missing = true;
+      return [op];
+    }
+    const via = before === TRANSIENT_DOCUMENT ? TRANSIENT_DOCUMENT_ALT : TRANSIENT_DOCUMENT;
+    const edits = before !== after ? [{ find: before, replace: after }] : [{ find: before, replace: via }, { find: via, replace: after }];
+    return [{ op: "edit_code", elementId: id, edits }];
+  });
+  return missing ? null : { ...input, ops };
+}
+
+/**
+ * The first way an edited code view's stored row breaks the edit rules (spec S7.2), or null: it
+ * supersedes the row it edits, and carries that row's gathered data and fallback unchanged.
+ */
+function codeEditRowError(edit: PendingCodeEdit, stored: WorkspacePayload, rows: ReadonlyMap<string, StoredRow>): string | null {
+  const element = stored.tabs.flatMap((t) => t.elements).find((e) => e.id === edit.elementId);
+  const row = element?.type === "CodeView" ? rows.get(element.surfaceId) : undefined;
+  const from = rows.get(edit.fromSurfaceId);
+  if (row === undefined || from === undefined) return `the edited code view ${edit.elementId} has no row in the recording`;
+  if (row.supersedes !== from.id) return `the edited code view ${edit.elementId}'s row does not supersede the row it edits`;
+  const same = (a: unknown, b: unknown) => JSON.stringify(canonicalJson(a)) === JSON.stringify(canonicalJson(b));
+  if (!same(row.gathered, from.gathered) || !same(row.fallbackPayload, from.fallbackPayload)) {
+    return `the edited code view ${edit.elementId}'s row does not carry the edited row's gathered data and fallback`;
+  }
+  return null;
+}
+
 /** True when the reducer's `next` is the stored row: a new code view's placeholder id stands for the stored element's row id. */
 function sameWorkspace(next: Doc, stored: WorkspacePayload): boolean {
   const storedElements = new Map(stored.tabs.flatMap((t) => t.elements).map((e) => [e.id, e]));
@@ -634,12 +716,23 @@ function checkWorkspaceEdits(r: Recording, out: AssertFailure[]): void {
       fail(`the accepted edit's row is rev ${stored.rev} and supersedes no row`);
       continue;
     }
-    const input = withDocuments(edit.call.input, stored, rows);
-    if (input === null) {
+    const restored = withDocuments(edit.call.input, stored, rows);
+    if (restored === null) {
       fail("a code view the accepted edit added has no variant 3 row in the recording");
       continue;
     }
-    const env: OpsEnv = { turn, fromView: edit.call.userMessageId !== undefined && isViewMessageId(edit.call.userMessageId), codeViewsEnabled: true };
+    const input = withCodeEdits(restored, base, stored, rows);
+    if (input === null) {
+      fail("a code view the accepted edit changed has no new variant 3 row in the recording");
+      continue;
+    }
+    const env: OpsEnv = {
+      turn,
+      fromView: edit.call.userMessageId !== undefined && isViewMessageId(edit.call.userMessageId),
+      codeViewsEnabled: true,
+      // A scenario's recording is one thread of one user: every code view row in it is the thread's.
+      codeRows: editableCodeRows(r.surfaces),
+    };
     const result = applyOps(base, input, env);
     if (!result.ok) {
       fail(`the accepted edit does not re-validate on its base: ${result.errors[0] ?? "no error line"}`);
@@ -647,6 +740,11 @@ function checkWorkspaceEdits(r: Recording, out: AssertFailure[]): void {
     }
     if (!sameWorkspace(result.next, stored)) {
       fail(`the stored row ${row.id} is not the workspace its ops give on its base`);
+      continue;
+    }
+    const editError = result.codeEdits.map((e) => codeEditRowError(e, stored, rows)).find((e) => e !== null);
+    if (editError) {
+      fail(editError);
       continue;
     }
     const turnKey = edit.call.userMessageId ?? row.runId ?? "unknown";

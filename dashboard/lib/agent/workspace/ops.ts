@@ -5,7 +5,8 @@
 //
 // Imports: zod; the workspace schema, limits and `reviewFingerprint` (pure); the native section
 // schemas (pure); `validateSurfaceV3`, `HostActionIntentSchema` and `V3_LIMITS` from the variant 3
-// document module; `clamp` and `safeText` from `workspace/text.ts` (pure).
+// document module; `clamp` and `safeText` from `workspace/text.ts` (pure); the `edit_code` edits
+// and row shape from `workspace/codeEdit.ts` (pure).
 import { z } from "zod";
 import type { GatheredData } from "@/lib/agent/gathered";
 import { clamp, safeText } from "@/lib/agent/workspace/text";
@@ -20,6 +21,7 @@ import {
 } from "@/lib/agent/surfaces/native/schema";
 import { HostActionIntentSchema, V3_LIMITS, validateSurfaceV3, type SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import { applyCodeEdits, CodeEditSchema, type CodeRow } from "@/lib/agent/workspace/codeEdit";
 import { reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
 import {
   PENDING_SURFACE_ID,
@@ -35,6 +37,10 @@ import type { MetricSpec, ReviewFacts } from "@/lib/workspaces/types";
 
 export const REMOVE_FROM_VIEW_MESSAGE = "A request sent from a view cannot remove workspace content.";
 export const TABS_FULL_MESSAGE = `The workspace has ${WORKSPACE_LIMITS.tabs} tabs. Remove one in the same call to add another.`;
+/** An `edit_code` op while the code view flag is off (spec S12). */
+export const CODE_EDIT_OFF_MESSAGE = "code views are turned off; edit_code is not available";
+/** An `edit_code` op on a code view whose row cannot be mounted, or is not this conversation's (spec S7.2). */
+export const CODE_VIEW_NOT_EDITABLE_MESSAGE = "This code view failed and cannot be edited. Replace it with a new one.";
 
 const ERRORS_MAX = 20;
 const ERROR_CHARS_MAX = 200;
@@ -74,10 +80,20 @@ export const NewCodeViewSchema = z
 export const NewElementSchema = z.discriminatedUnion("type", [...NewNativeElementSchema.options, NewCodeViewSchema]);
 export type NewElement = z.infer<typeof NewElementSchema>;
 
-function opsSchemaWith<E extends z.ZodType>(element: E) {
+/** `edit_code` (S7.2): find-and-replace edits on a stored code view's document. */
+const EditCodeOpSchema = z
+  .object({
+    op: z.literal("edit_code"),
+    elementId: SlugSchema,
+    edits: z.array(CodeEditSchema).min(1).max(WORKSPACE_LIMITS.codeEditsPerOp),
+  })
+  .strict();
+
+/** Every op but `edit_code`, with `element` as the element an add takes. */
+function opSchemasWith<E extends z.ZodType>(element: E) {
   const label = z.string().max(RAW_TEXT_MAX);
   const jobIds = z.array(jobId).min(1).max(8);
-  const op = z.discriminatedUnion("op", [
+  return [
     z
       .object({
         op: z.literal("add_tab"),
@@ -106,7 +122,10 @@ function opsSchemaWith<E extends z.ZodType>(element: E) {
       .object({ op: z.literal("move_element"), elementId: SlugSchema, tabId: SlugSchema.optional(), after: SlugSchema.nullable().optional() })
       .strict(),
     z.object({ op: z.literal("remove_element"), elementId: SlugSchema }).strict(),
-  ]);
+  ] as const;
+}
+
+function opsListSchema<O extends z.ZodType>(op: O) {
   return z
     .object({
       ops: z
@@ -117,17 +136,18 @@ function opsSchemaWith<E extends z.ZodType>(element: E) {
     .strict();
 }
 
-/** The `edit_workspace` input (S7.1, without `edit_code`, which Task 4.1 adds). The server always checks with this one. */
-export const OpsInputSchema = opsSchemaWith(NewElementSchema);
+/** The `edit_workspace` input (S7.1, S7.2). The server always checks with this one. */
+export const OpsInputSchema = opsListSchema(z.discriminatedUnion("op", [...opSchemasWith(NewElementSchema), EditCodeOpSchema]));
 export type OpsInput = z.infer<typeof OpsInputSchema>;
 export type Op = OpsInput["ops"][number];
 
 /**
- * The JSON schema shown to the model. With `codeViews: false` the code view variant is left out of
- * what the model sees; the server check (`OpsInputSchema`, then `env.codeViewsEnabled`) is unchanged.
+ * The JSON schema shown to the model. With `codeViews: false` the code view variant and `edit_code`
+ * are left out of what the model sees; the server check (`OpsInputSchema`, then
+ * `env.codeViewsEnabled`) is unchanged.
  */
 export function opsInputJsonSchema(opts: { codeViews: boolean }) {
-  const schema = opts.codeViews ? OpsInputSchema : opsSchemaWith(NewNativeElementSchema);
+  const schema = opts.codeViews ? OpsInputSchema : opsListSchema(z.discriminatedUnion("op", opSchemasWith(NewNativeElementSchema)));
   const json = z.toJSONSchema(schema, { io: "input", target: "draft-7" });
   delete json.$schema;
   return json;
@@ -173,6 +193,11 @@ export interface OpsEnv {
   /** The turn was started from a view: it may not remove workspace content. */
   fromView: boolean;
   codeViewsEnabled: boolean;
+  /**
+   * The stored code view rows `edit_code` may start from, by row id: only rows of the conversation's
+   * own user and thread. An element whose row is absent is not editable.
+   */
+  codeRows: Readonly<Record<string, CodeRow>>;
 }
 
 /**
@@ -181,6 +206,16 @@ export interface OpsEnv {
  */
 export interface PendingCodeView {
   elementId: string;
+  payload: SurfacePayloadV3;
+}
+
+/**
+ * An edited stored code view to store as a new variant 3 row superseding `fromSurfaceId`, with that
+ * row's gathered data and fallback. Its element in `next` holds `PENDING_SURFACE_ID`, as a new one does.
+ */
+export interface PendingCodeEdit {
+  elementId: string;
+  fromSurfaceId: string;
   payload: SurfacePayloadV3;
 }
 
@@ -196,7 +231,7 @@ export interface ChangeSet {
 }
 
 export type ApplyResult =
-  | { ok: true; next: Omit<WorkspacePayload, "rev">; codeViews: PendingCodeView[]; changes: ChangeSet }
+  | { ok: true; next: Omit<WorkspacePayload, "rev">; codeViews: PendingCodeView[]; codeEdits: PendingCodeEdit[]; changes: ChangeSet }
   | { ok: false; errors: string[] };
 
 // ---------------------------------------------------------------------------
@@ -287,6 +322,8 @@ class Reducer {
   private readonly errors: string[] = [];
   /** By element id: the last code view added under an id is the one kept. */
   private readonly codeViews = new Map<string, SurfacePayloadV3>();
+  /** By element id: a stored code view edited in this call, its document as the edits so far left it. */
+  private readonly codeEdits = new Map<string, PendingCodeEdit & { gathered: GatheredData }>();
   private readonly added: string[] = [];
   private readonly changed: string[] = [];
   private readonly removed: Array<{ id: string; label: string }> = [];
@@ -327,8 +364,13 @@ class Reducer {
       ok: true,
       next,
       codeViews: elements.flatMap((e) => {
-        const payload = e.type === "CodeView" && e.surfaceId === PENDING_SURFACE_ID ? this.codeViews.get(e.id) : undefined;
+        const pending = e.type === "CodeView" && e.surfaceId === PENDING_SURFACE_ID && !this.codeEdits.has(e.id);
+        const payload = pending ? this.codeViews.get(e.id) : undefined;
         return payload ? [{ elementId: e.id, payload }] : [];
+      }),
+      codeEdits: elements.flatMap((e) => {
+        const edit = e.type === "CodeView" && e.surfaceId === PENDING_SURFACE_ID ? this.codeEdits.get(e.id) : undefined;
+        return edit ? [{ elementId: e.id, fromSurfaceId: edit.fromSurfaceId, payload: edit.payload }] : [];
       }),
       changes: {
         addedTabIds: addedIds,
@@ -434,6 +476,8 @@ class Reducer {
         this.changed.push(loc.tab.id);
         return;
       }
+      case "edit_code":
+        return this.editCode(op, at);
     }
   }
 
@@ -609,7 +653,53 @@ class Reducer {
       return null;
     }
     this.codeViews.set(input.id, checked.payload);
+    // A stored view of this id edited earlier in the call was removed; this new one replaces it.
+    this.codeEdits.delete(input.id);
     return this.stored({ id: input.id, type: "CodeView", title, surfaceId: PENDING_SURFACE_ID }, (path) => `${at}.${issuePath(path)}`);
+  }
+
+  /**
+   * `edit_code` (S7.2): the edits applied to the element's document as it stands in this call, and the
+   * whole result validated. A stored view's edited row keeps the old row's title, host actions and
+   * gathered data, so it is validated against that data, not this turn's; a view added earlier in the
+   * call is edited in place and stays one new row.
+   */
+  private editCode(op: Extract<Op, { op: "edit_code" }>, at: string): void {
+    if (!this.env.codeViewsEnabled) return this.fail(`${at}.op`, CODE_EDIT_OFF_MESSAGE);
+    const loc = this.locate(op.elementId);
+    if (!loc) return this.fail(`${at}.elementId`, `no element ${op.elementId}`);
+    const el = loc.tab.elements[loc.index];
+    if (el.type !== "CodeView") return this.fail(`${at}.elementId`, `${op.elementId} is a ${el.type}; edit_code changes only a CodeView`);
+
+    const edited = this.codeEdits.get(el.id);
+    const added = el.surfaceId === PENDING_SURFACE_ID && !edited ? this.codeViews.get(el.id) : undefined;
+    const row = el.surfaceId !== PENDING_SURFACE_ID && Object.hasOwn(this.env.codeRows, el.surfaceId) ? this.env.codeRows[el.surfaceId] : undefined;
+    const source =
+      el.surfaceId === PENDING_SURFACE_ID
+        ? (edited ?? (added ? { fromSurfaceId: null, payload: added, gathered: this.env.turn } : undefined))
+        : row?.mountable
+          ? { fromSurfaceId: el.surfaceId, payload: row.payload, gathered: row.gathered }
+          : undefined;
+    if (!source) return this.fail(`${at}.elementId`, CODE_VIEW_NOT_EDITABLE_MESSAGE);
+
+    const result = applyCodeEdits(source.payload.html, op.edits);
+    if (!result.ok) {
+      for (const e of result.errors) this.errors.push(line(`${at}.${e}`));
+      return;
+    }
+    const checked = validateSurfaceV3({ ...source.payload, html: result.html }, source.gathered);
+    if (!checked.ok) {
+      for (const e of checked.errors) this.errors.push(line(`${at}.${e}`));
+      return;
+    }
+    if (source.fromSurfaceId === null) {
+      this.codeViews.set(el.id, checked.payload);
+    } else {
+      this.codeEdits.set(el.id, { elementId: el.id, fromSurfaceId: source.fromSurfaceId, payload: checked.payload, gathered: source.gathered });
+      loc.tab.elements[loc.index] = { ...el, surfaceId: PENDING_SURFACE_ID };
+    }
+    this.changed.push(loc.tab.id);
+    this.touched.push(el.id);
   }
 
   private setElement(op: Extract<Op, { op: "set_element" }>, at: string): void {
@@ -680,7 +770,7 @@ class Reducer {
     if (!bound) return;
     loc.tab.elements[loc.index] = next;
     // A code view added earlier in this call: its row-to-be keeps the element's title.
-    if (next.type === "CodeView" && next.surfaceId === PENDING_SURFACE_ID) {
+    if (next.type === "CodeView" && next.surfaceId === PENDING_SURFACE_ID && !this.codeEdits.has(next.id)) {
       const pending = this.codeViews.get(next.id);
       if (pending) this.codeViews.set(next.id, { ...pending, title: next.title });
     }

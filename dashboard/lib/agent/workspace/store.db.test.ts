@@ -539,3 +539,114 @@ test("size: over 30 edits the last row's gathered data is no larger than the fir
   const [stored] = await db.sql`SELECT gathered FROM agent_surfaces WHERE id = ${rows[29]?.id}`;
   expect(Object.keys(parseGathered(stored?.gathered)?.jobs ?? {})).toEqual(["lever:fixture-co:size-30"]);
 });
+
+// Plan Task 4.1 (spec S7.2): edit_code stores a new variant 3 row that supersedes the edited one,
+// with the old row's gathered data and fallback carried over byte for byte; the old row is untouched.
+const PAY_JOB = "greenhouse:acme:1";
+const PAY_HTML = '<div id="pay">Pay</div><script>host.onInit(function (data, theme) { void data; void theme; });</script>';
+/** What the turn that built the view read: one job, plus a key no current reader knows, kept as stored. */
+const rowRead = {
+  ...emptyGathered(),
+  jobs: {
+    [PAY_JOB]: {
+      jobId: PAY_JOB, title: "Engineer", company: "Acme", location: null, remote: true,
+      url: "https://example.com", firstSeenAt: "2026-11-01", ageDays: 3, closed: false,
+    },
+  },
+  laterField: { kept: [1, 2.5, "x"] },
+};
+const PAY_FALLBACK = { variant: 1, blocks: [{ type: "Callout", tone: "info", text: "Pay" }] };
+
+/** A head with one tab: a stored code view (bound to PAY_JOB through a host action) and a note. */
+async function codeViewHead(over: { thread?: string; user?: string } = {}): Promise<{ code: string; head: string }> {
+  const code = await insertRow({
+    ...over,
+    variant: 3,
+    payload: { variant: 3, title: "Pay view", html: PAY_HTML, hostActions: [{ name: "application.prepare", jobId: PAY_JOB }] },
+    fallback: PAY_FALLBACK,
+    gathered: rowRead,
+  });
+  const head = await insertRow({
+    payload: workspace(1, [{ id: "calc", elements: [{ id: "pay-view", type: "CodeView", title: "Pay", surfaceId: code }, note("calc-note")] }]),
+  });
+  return { code, head };
+}
+const editPay = (find: string, replace: string) => ({ op: "edit_code", elementId: "pay-view", edits: [{ find, replace }] });
+const rowText = async (id: string) =>
+  (await db.sql`SELECT variant, payload::text AS payload, fallback_payload::text AS fallback, gathered::text AS gathered, supersedes, failure, outcome FROM agent_surfaces WHERE id = ${id}`)[0];
+
+test("edit_code stores a superseding variant 3 row carrying the old row's gathered data and fallback byte for byte", async () => {
+  const { code, head } = await codeViewHead();
+  const before = await rowText(code);
+  const run = await startRun();
+  // This turn read nothing: the host action is grounded in the row's own data, not the turn's.
+  const r = accepted(await commitWorkspaceEdit(ctxFor(run), { ops: [editPay(">Pay<", ">Salary<")] }, EDIT));
+  expect(r).toMatchObject({ rev: 2, receipt: { text: "Updated calc", tabId: "calc", elementIds: ["pay-view"] } });
+
+  const element = r.payload.tabs[0]?.elements[0];
+  if (element?.type !== "CodeView") throw new Error("expected the code view");
+  expect(element).toMatchObject({ id: "pay-view", title: "Pay" });
+  expect(element.surfaceId).not.toBe(code);
+  const after = await rowText(element.surfaceId);
+  expect(after).toMatchObject({ variant: "3", supersedes: code, failure: null, outcome: "valid" });
+  expect(after?.gathered).toBe(before?.gathered);
+  expect(after?.fallback).toBe(before?.fallback);
+  expect(JSON.parse(String(after?.payload))).toEqual({
+    variant: 3,
+    title: "Pay view",
+    html: PAY_HTML.replace(">Pay<", ">Salary<"),
+    hostActions: [{ name: "application.prepare", jobId: PAY_JOB }],
+  });
+  // The old row is never modified; the workspace row supersedes only the head.
+  expect(await rowText(code)).toEqual(before);
+  const [ws] = await db.sql`SELECT supersedes FROM agent_surfaces WHERE id = ${r.surfaceId}`;
+  expect(ws?.supersedes).toBe(head);
+  expect(await rowsOf()).toHaveLength(4);
+
+  // The page mounts the new row.
+  const page = await loadThreadWorkspace(USER_A, THREAD_A, ON);
+  const shown = page?.tabs[0]?.elements[0];
+  expect(shown?.kind === "stored" && shown.surface).toMatchObject({ id: element.surfaceId, degraded: false, view: { kind: "sandbox" } });
+});
+
+test("edit_code: two ops on one element store one new row; an invalid edit stores nothing", async () => {
+  const { code } = await codeViewHead();
+  const run = await startRun();
+  const missed = await commitWorkspaceEdit(ctxFor(run), { ops: [editPay("Nowhere", "x")] }, EDIT);
+  expect(missed).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.edits.0.find: matched 0 times; it must match exactly once"] });
+  expect(await rowsOf()).toHaveLength(2);
+
+  const r = accepted(await commitWorkspaceEdit(ctxFor(run), { ops: [editPay(">Pay<", ">Net<"), editPay(">Net<", ">Gross<")] }, EDIT));
+  const v3 = (await rowsOf()).filter((row) => row.variant === "3");
+  expect(v3.map((row) => row.supersedes)).toEqual([null, code]);
+  const element = r.payload.tabs[0]?.elements[0];
+  expect(element?.type === "CodeView" && element.surfaceId).toBe(v3[1]?.id);
+  expect(parseOrNull(SurfacePayloadV3Schema, v3[1]?.payload)?.html).toBe(PAY_HTML.replace(">Pay<", ">Gross<"));
+});
+
+test("edit_code is refused on a failed row, on a row of another thread or user, and with code views off; nothing is stored", async () => {
+  const run = await startRun();
+  const refused = async (ops: object[], env = EDIT) => {
+    const r = await commitWorkspaceEdit(ctxFor(run), { ops }, env);
+    if (r.ok || r.reason !== "invalid") throw new Error(`expected invalid, got ${JSON.stringify(r).slice(0, 200)}`);
+    return r.errors;
+  };
+  const notEditable = ["ops.0.elementId: This code view failed and cannot be edited. Replace it with a new one."];
+
+  const { code } = await codeViewHead();
+  expect(await refused([editPay(">Pay<", ">Salary<")], { ...EDIT, codeViewsEnabled: false })).toEqual([
+    "ops.0.op: code views are turned off; edit_code is not available",
+  ]);
+  await db.sql`UPDATE agent_surfaces SET failure = 'frame_error' WHERE id = ${code}`;
+  expect(await refused([editPay(">Pay<", ">Salary<")])).toEqual(notEditable);
+  expect((await rowsOf()).filter((row) => row.variant === "3")).toHaveLength(1);
+
+  // The head points at another thread's row, then at another user's: neither is loaded.
+  await db.sql`TRUNCATE agent_surfaces`;
+  await codeViewHead({ thread: THREAD_A2 });
+  expect(await refused([editPay(">Pay<", ">Salary<")])).toEqual(notEditable);
+  await db.sql`TRUNCATE agent_surfaces`;
+  await codeViewHead({ user: USER_B, thread: THREAD_B });
+  expect(await refused([editPay(">Pay<", ">Salary<")])).toEqual(notEditable);
+  expect(await rowsOf(THREAD_A)).toHaveLength(1);
+});

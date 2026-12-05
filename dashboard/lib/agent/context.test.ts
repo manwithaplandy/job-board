@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   buildInstructions,
   codeViewRules,
+  EDIT_CODE_RULE,
   fixedRules,
   scenarioRules,
   variantGrammar,
@@ -393,7 +394,17 @@ describe("buildInstructions: the code view rules (Task 3.7)", () => {
     expect(text).not.toMatch(/\bpresent\b/i);
     expect(text).not.toContain("{ variant: 3,");
     expect(text).not.toMatch(/340px|1400px/);
-    expect(text).not.toContain("edit_code");
+  });
+
+  test("they say to use edit_code for a small change, just before the width rule (Task 4.1)", () => {
+    expect(EDIT_CODE_RULE).toBe(
+      "Use edit_code for a small change to a code view: each find must match exactly once. Call read_workspace first if the document is not in the conversation.",
+    );
+    const rules = codeViewRules();
+    expect(rules.at(-2)).toBe(EDIT_CODE_RULE);
+    for (const rules of [fixedRules({ frozen: false, unattended: false, variant3Enabled: false }), fixedRules({ frozen: false, unattended: true, variant3Enabled: true })]) {
+      expect(rules.join("\n")).not.toContain("edit_code");
+    }
   });
 
   test("the prefix is byte-identical across two attended turns", () => {

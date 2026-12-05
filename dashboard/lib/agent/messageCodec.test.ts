@@ -264,6 +264,48 @@ describe("redactForStorage: edit_workspace inputs", () => {
     const m = { id: "a1", role: "assistant", parts: [{ type: "tool-present", toolCallId: "c1", state: "input-available", input }] } as AgentUIMessage;
     expect(redactForStorage(m)).toEqual(m);
   });
+
+  // Plan Task 4.1 (spec S7.3): an edit_code op's find and replace text can each hold a whole
+  // document, so every find and replace string is replaced, in every state, whatever the order of
+  // the properties or whether `op` has arrived (a partial stream can deliver `find` before `op`).
+  const FIND = "<div>secret find</div>";
+  const REPLACE = "<div>secret replace</div>";
+  const omitted = { find: "[omitted]", replace: "[omitted]" };
+  const codeEdits: Array<[string, unknown, unknown]> = [
+    [
+      "an edit_code op",
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [{ find: FIND, replace: REPLACE }, { find: FIND, replace: "" }] }, { op: "rename_tab", tabId: "pay", label: "Pay" }] },
+      { ops: [{ op: "edit_code", elementId: "pay", edits: [omitted, omitted] }, { op: "rename_tab", tabId: "pay", label: "Pay" }] },
+    ],
+    [
+      "find and replace before op",
+      { ops: [{ edits: [{ replace: REPLACE, find: FIND }], elementId: "pay", op: "edit_code" }] },
+      { ops: [{ edits: [{ replace: "[omitted]", find: "[omitted]" }], elementId: "pay", op: "edit_code" }] },
+    ],
+    ["a find whose op has not arrived yet", { ops: [{ edits: [{ find: FIND.slice(0, 15) }] }] }, { ops: [{ edits: [{ find: "[omitted]" }] }] }],
+    [
+      "edit_code beside a new code view",
+      { ops: [{ op: "add_element", tabId: "pay", element: view("chart") }, { op: "edit_code", elementId: "chart", edits: [{ find: FIND, replace: REPLACE }] }] },
+      { ops: [{ op: "add_element", tabId: "pay", element: { ...view("chart"), html: "[omitted]" } }, { op: "edit_code", elementId: "chart", edits: [omitted] }] },
+    ],
+  ];
+  test.each(codeEdits.flatMap(([name, input, expected]) => fourStates(input).map(([state, part]) => [name, state, part, expected] as const)))(
+    "%s (%s): no find or replace text reaches storage",
+    (_name, _state, part, expected) => {
+      for (const m of [message(part), { id: "a1", role: "assistant", parts: [{ type: "dynamic-tool", toolName: "edit_workspace", toolCallId: "c1", ...part }] } as AgentUIMessage]) {
+        const out = redactForStorage(m);
+        expect(JSON.stringify(out)).not.toContain("secret");
+        expect((out.parts[0] as Record<string, unknown>).input).toEqual(expected);
+        expect(out.parts[0]).not.toHaveProperty("rawInput");
+        expect(parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "failed" })).not.toBeNull();
+      }
+    },
+  );
+
+  test("a find or replace that is not a string is kept as it is", () => {
+    const m = message({ state: "input-available", input: { ops: [{ op: "edit_code", elementId: "pay", edits: [{ find: 7, replace: null }] }] } });
+    expect(redactForStorage(m)).toEqual(m);
+  });
 });
 
 // Follow-up (review minor 2): present_visual is retired, but a model can still call it by name; the

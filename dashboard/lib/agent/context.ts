@@ -185,6 +185,10 @@ export const WORKSPACE_RULES: readonly string[] = [
     "recommendation or a question.",
 ];
 
+/** The edit_code rule (Task 4.1, spec S7.6): a small change to a code view is an edit, not a rebuild. */
+export const EDIT_CODE_RULE =
+  "Use edit_code for a small change to a code view: each find must match exactly once. Call read_workspace first if the document is not in the conversation.";
+
 /**
  * The code view rules, added with the workspace rules when the turn was built with code views on.
  * They are the kit rules of variantGrammar(3), reworded for add_tab and add_element with
@@ -211,6 +215,7 @@ export function codeViewRules(): string[] {
     kit,
     actions,
     restrictions,
+    EDIT_CODE_RULE,
     "Write the document to work from 320px to 900px wide, and read every value from the data it is handed; never type one in.",
   ];
 }

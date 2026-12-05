@@ -4,12 +4,10 @@ import type { Variant } from "@/lib/agent/config";
 import { Button } from "@/components/ui/Button";
 
 // What stands at a present part when its view is not there to draw (spec 08 S4.1, S7.3,
-// S11): the sized placeholder while the view is built or loaded, the one line where an
-// updated view used to be, and the line with Try again when the row could not be loaded.
+// S11): the sized placeholder while the view is built or loaded, and the line with Try again
+// when the row could not be loaded.
 
 export const VIEW_BUILDING_TEXT = "Building a view…";
-export const VIEW_UPDATED_TEXT = "This view was updated below.";
-export const VIEW_UPDATED_GO = "Go to it";
 export const VIEW_RETRY = "Try again";
 /**
  * Fix wave M5: the line beside Try again when the stored row could not be loaded. Not
@@ -24,20 +22,6 @@ export function ViewPlaceholder({ variant }: { variant: Variant }) {
     <div className={variant === 3 ? "rf-view-placeholder rf-view-placeholder--code" : "rf-view-placeholder"} role="status">
       <span className="rf-view-placeholder__text">{VIEW_BUILDING_TEXT}</span>
     </div>
-  );
-}
-
-/** At an older row of a chain: the view moved to its latest row. "Go to it" only when that frame is on the page. */
-export function ViewUpdatedStub({ onGo }: { onGo?: () => void }) {
-  return (
-    <p className="rf-view-stub">
-      <span>{VIEW_UPDATED_TEXT}</span>
-      {onGo && (
-        <Button variant="ghost" size="sm" onClick={onGo}>
-          {VIEW_UPDATED_GO}
-        </Button>
-      )}
-    </p>
   );
 }
 

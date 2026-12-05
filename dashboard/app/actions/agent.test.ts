@@ -75,10 +75,8 @@ import {
   describeApprovalAction,
   describeFrameIntentAction,
   executeIntentAction,
-  loadSurfaceAction,
   loadWorkspaceAction,
   newThread,
-  reloadSurfaceRowsAction,
   renameThreadAction,
   reportSurfaceFailure,
   setDefaultVariantAction,
@@ -179,19 +177,7 @@ test("confirmIntentAction passes the token with the session user", async () => {
   expect(intents.confirmIntent).toHaveBeenCalledWith(USER, "a@example.com", "tok");
 });
 
-test("the surface and approval readers take the user from the session, never from the client", async () => {
-  const SURFACE = "22222222-2222-4222-8222-222222222222";
-  host.loadHostSurface.mockResolvedValue({ id: SURFACE, rows: { packages: {} } });
-  expect(await loadSurfaceAction(THREAD, SURFACE)).toEqual({ id: SURFACE, rows: { packages: {} } });
-  expect(host.loadHostSurface).toHaveBeenCalledWith(USER, THREAD, SURFACE, { variant3Enabled: true });
-  // With variant 3 switched off the host is told so, and mounts no frame (R15).
-  gates.variant3 = false;
-  await loadSurfaceAction(THREAD, SURFACE);
-  expect(host.loadHostSurface).toHaveBeenLastCalledWith(USER, THREAD, SURFACE, { variant3Enabled: false });
-  expect(await reloadSurfaceRowsAction(THREAD, SURFACE)).toEqual({ packages: {} });
-  host.loadHostSurface.mockResolvedValue(null);
-  expect(await reloadSurfaceRowsAction(THREAD, SURFACE)).toBeNull();
-
+test("the approval reader takes the user from the session, never from the client", async () => {
   host.describePendingApproval.mockResolvedValue({ status: "pending" });
   expect(await describeApprovalAction(THREAD, "ap1")).toEqual({ status: "pending" });
   expect(host.describePendingApproval).toHaveBeenCalledWith(USER, THREAD, "ap1", "a@example.com");

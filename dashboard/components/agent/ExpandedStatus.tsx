@@ -11,7 +11,6 @@
 // - "error": the turn's error sentence and Retry, when the turn can be resent.
 import { Button } from "@/components/ui/Button";
 import { formatElapsed } from "@/lib/agent/steps";
-import type { HostChain } from "@/lib/agent/surfaces/host";
 
 export const REPLY_READY = "Reply ready.";
 export const BACK_TO_CONVERSATION = "Back to conversation";
@@ -73,33 +72,9 @@ export function ExpandedStatus({
 }
 
 /**
- * What a turn that ended while a view was expanded produced, from the surfaces its present
- * calls stored (`surfaceIds`): a chain other than the expanded one is a new view (the last
- * one wins); only the expanded chain is an update, which needs no line; no surface is a
- * reply. A surface whose row is still loading says nothing yet, so the line does not read
- * "Reply ready." for a moment before "New view ready."; one that failed to load counts as
- * no view.
+ * What a finished turn produced, for the status line: a change to the workspace is a new view,
+ * anything else a reply.
  */
-export function turnOutcome({
-  surfaceIds,
-  chains,
-  failedLoads,
-  expandedChainId,
-}: {
-  surfaceIds: readonly string[];
-  chains: readonly HostChain[];
-  failedLoads: ReadonlySet<string>;
-  expandedChainId: string;
-}): { outcome: Exclude<ExpandedOutcome, "error">; newChainId: string | null } {
-  let newChainId: string | null = null;
-  let loading = false;
-  let updated = false;
-  for (const id of surfaceIds) {
-    const chain = chains.find((c) => c.memberIds.includes(id));
-    if (!chain) loading ||= !failedLoads.has(id);
-    else if (chain.chainId === expandedChainId) updated = true;
-    else newChainId = chain.chainId;
-  }
-  if (newChainId !== null) return { outcome: "new-view", newChainId };
-  return { outcome: loading || updated ? "none" : "reply", newChainId: null };
+export function turnOutcome({ workspaceChanged }: { workspaceChanged: boolean }): Extract<ExpandedOutcome, "reply" | "new-view"> {
+  return workspaceChanged ? "new-view" : "reply";
 }

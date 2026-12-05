@@ -2,9 +2,8 @@
 // The expanded view's turn status line (spec 08 S6.2, PR 3 Task 3.4): one line in the dock
 // while a view is expanded, saying what the running or finished turn did.
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ExpandedStatus, turnOutcome } from "./ExpandedStatus";
-import type { HostChain } from "@/lib/agent/surfaces/host";
 
 afterEach(cleanup);
 
@@ -72,20 +71,7 @@ test("a running turn wins over the last turn's outcome", () => {
   expect(screen.queryByText("Reply ready.")).toBeNull();
 });
 
-describe("turnOutcome", () => {
-  const chain = (chainId: string, ...more: string[]) => ({ chainId, memberIds: [chainId, ...more] }) as unknown as HostChain;
-  const chains = [chain("a", "a2"), chain("b")];
-  const of = (surfaceIds: string[], failed: string[] = []) => turnOutcome({ surfaceIds, chains, failedLoads: new Set(failed), expandedChainId: "a" });
-
-  test("no surface is a reply; only the expanded chain is an update with no line", () => {
-    expect(of([])).toEqual({ outcome: "reply", newChainId: null });
-    expect(of(["a2"])).toEqual({ outcome: "none", newChainId: null });
-  });
-  test("another chain is a new view, even beside an update", () => {
-    expect(of(["a2", "b"])).toEqual({ outcome: "new-view", newChainId: "b" });
-  });
-  test("a surface still loading says nothing yet; one that failed to load is no view", () => {
-    expect(of(["c"])).toEqual({ outcome: "none", newChainId: null });
-    expect(of(["c"], ["c"])).toEqual({ outcome: "reply", newChainId: null });
-  });
+test("turnOutcome: a turn that changed the workspace is a new view, any other a reply", () => {
+  expect(turnOutcome({ workspaceChanged: true })).toBe("new-view");
+  expect(turnOutcome({ workspaceChanged: false })).toBe("reply");
 });

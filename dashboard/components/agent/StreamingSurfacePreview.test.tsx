@@ -43,7 +43,9 @@ describe("StreamingSurfacePreview", () => {
         input={{ payload: { title: "Stripe Prep", sections: [{ type: "ApplicationWorkspace" }] } }}
       />,
     );
-    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
+    // The pane's header is the live region (plan Task 1.5); the preview is only marked busy.
+    expect(container.querySelector(".rf-view--streaming")?.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByText("Stripe Prep")).toBeTruthy();
     expect(container.querySelector("[data-preview-kind='workspace']")).toBeTruthy();
   });

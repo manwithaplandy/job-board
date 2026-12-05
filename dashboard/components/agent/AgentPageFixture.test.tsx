@@ -10,8 +10,7 @@ vi.mock("@/app/actions/agent", () => ({
   undoAgentAction: vi.fn(),
   executeIntentAction: vi.fn(),
   confirmIntentAction: vi.fn(),
-  loadSurfaceAction: vi.fn(async () => null),
-  reloadSurfaceRowsAction: vi.fn(),
+  loadWorkspaceAction: vi.fn(async () => null),
   describeApprovalAction: vi.fn(),
   describeFrameIntentAction: vi.fn(),
   reportSurfaceFailure: vi.fn(),
@@ -29,6 +28,7 @@ import { validateSurfaceV3 } from "@/lib/agent/surfaces/v3/document";
 import { AgentPageFixture, agentPageFixtureMessages, CODE_CHART_FIXTURE_DOCUMENT, CODE_FIXTURE_DOCUMENT } from "./AgentPageFixture";
 import { normalizeAskText } from "@/lib/agent/surfaces/v3/bridge";
 import { AGENT_PAGE_FIXTURE_STATES, ASK_PENDING_TEXT, CODE_CHART_STAGES } from "./agentPageFixtureStates";
+import { WORKSPACE_UPDATING } from "./workspace/WorkspacePane";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -71,25 +71,25 @@ test("agent-page-steps-open shows the same steps expanded, with a grouped count 
   expect(container.querySelector(".rf-steps__item--failed")?.textContent).toBe("Could not read a job review");
 });
 
-// PR 2 (spec 08 S14.2): the inline-view states.
-test("agent-page-view-building shows the streaming preview between two paragraphs while the turn works", () => {
+// PR 2 (spec 08 S14.2): the view states, with the views in the workspace pane since plan Task
+// 1.5 (Task 1.9 renames and reworks them).
+test("agent-page-view-building shows the streaming preview in the workspace pane while the turn works", () => {
   const { container } = render(<AgentPageFixture state="agent-page-view-building" />);
   const reply = [...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)!;
-  const order = [...reply.querySelectorAll(".rf-md, .rf-view--streaming")].map((el) => (el.classList.contains("rf-view--streaming") ? "preview" : "text"));
-  expect(order).toEqual(["text", "preview", "text"]);
-  expect(reply.querySelector(".rf-view--streaming")?.getAttribute("role")).toBe("status");
-  expect(reply.querySelector(".rf-view--streaming")?.textContent).toContain("Building view…");
+  expect(reply.querySelector(".rf-view--streaming")).toBeNull();
+  const pane = container.querySelector("aside.rf-workspace")!;
+  expect(pane.querySelector(".rf-view--streaming")?.textContent).toContain("Building view…");
+  expect(pane.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_UPDATING);
   expect(screen.getByRole("button", { name: /Building a view/ }).closest(".rf-steps--working")).not.toBeNull();
   expect(screen.queryByText("This reply was interrupted")).toBeNull();
 });
 
-test("agent-page-view-updated shows the updated-below stub at the older part and the view at the newer one", () => {
+test("agent-page-view-updated shows a receipt at each part and the one view in the pane", () => {
   const { container } = render(<AgentPageFixture state="agent-page-view-updated" />);
-  expect(screen.getByText("This view was updated below.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Go to it" })).toBeTruthy();
+  expect(container.querySelectorAll(".rf-agent-transcript .rf-workspace-receipt")).toHaveLength(2);
   const views = container.querySelectorAll(".rf-view");
   expect(views).toHaveLength(1);
-  expect([...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)?.contains(views[0])).toBe(true);
+  expect(views[0].closest("aside.rf-workspace")).not.toBeNull();
 });
 
 test("agent-page-view-degraded shows a layout view stored as blocks with the caption", () => {
@@ -99,33 +99,21 @@ test("agent-page-view-degraded shows a layout view stored as blocks with the cap
   expect(screen.getByText("Shown as blocks because the view could not be built.")).toBeTruthy();
 });
 
-// PR 3 (spec 08 S6, S14.2): the expanded states, through the chat's fixture seam.
-describe("the expanded states", () => {
-  afterEach(() => {
-    document.documentElement.classList.remove("rf-view-expanded");
-  });
-
-  test("agent-page-view-expanded shows the blocks view expanded, with the dock live and the rest inert", () => {
+// PR 3 (spec 08 S6, S14.2): the former expanded states. Expand is gone (plan Task 1.5); their
+// views show in the workspace pane until Task 1.9 replaces the states.
+describe("the former expanded states", () => {
+  test("agent-page-view-expanded shows the blocks view in the workspace pane, with the composer in the dock", () => {
     const { container } = render(<AgentPageFixture state="agent-page-view-expanded" />);
     const view = container.querySelector<HTMLElement>(".rf-view")!;
-    expect(view.dataset.expanded).toBe("true");
-    expect(view.getAttribute("role")).toBe("dialog");
-    expect(view.getAttribute("aria-modal")).toBe("false");
+    expect(view.closest("aside.rf-workspace")).not.toBeNull();
     expect(view.querySelector(".rf-agent-surface")?.getAttribute("data-surface-view")).toBe("blocks");
-    expect(screen.getByRole("button", { name: "Close expanded view" }).getAttribute("aria-expanded")).toBe("true");
-    const dock = container.querySelector<HTMLElement>(".rf-agent-dock")!;
-    expect(dock.dataset.expanded).toBe("true");
-    expect(dock.contains(screen.getByLabelText(/^Message/))).toBe(true);
-    expect(view.closest("[inert]")).toBeNull();
-    expect(dock.closest("[inert]")).toBeNull();
-    expect(screen.getByRole("navigation", { name: "Conversations" }).closest("[inert]")).not.toBeNull();
-    expect(document.documentElement.classList.contains("rf-view-expanded")).toBe(true);
+    expect(container.querySelector(".rf-agent-dock")?.contains(screen.getByLabelText(/^Message/))).toBe(true);
+    expect(container.querySelector("[inert]")).toBeNull();
   });
 
-  test("agent-page-code-expanded shows a variant 3 view expanded", () => {
+  test("agent-page-code-expanded shows a variant 3 view in the workspace pane", () => {
     const { container } = render(<AgentPageFixture state="agent-page-code-expanded" />);
     const view = container.querySelector<HTMLElement>(".rf-view")!;
-    expect(view.dataset.expanded).toBe("true");
     expect(view.dataset.variant).toBe("3");
     expect(view.querySelector("iframe.rf-sandbox__frame")).not.toBeNull();
   });
@@ -162,17 +150,15 @@ test.each(AGENT_PAGE_FIXTURE_STATES)("%s: every present output is payload-free, 
 });
 
 // PR 4 (spec 08 S4.1, S4.4): one reply with two views, each where it belongs in the text.
-test("agent-page-views-multi shows text, view, text, view, text in one reply, each view its own chain", () => {
+test("agent-page-views-multi shows text, receipt, text, receipt, text in one reply, each view its own tab", () => {
   const { container } = render(<AgentPageFixture state="agent-page-views-multi" />);
   const reply = [...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)!;
-  const order = [...reply.querySelectorAll(".rf-md, .rf-view")].map((el) => (el.classList.contains("rf-view") ? "view" : "text"));
-  expect(order).toEqual(["text", "view", "text", "view", "text"]);
-  const views = [...container.querySelectorAll<HTMLElement>(".rf-view")];
-  expect(views).toHaveLength(2);
-  expect(views.every((v) => reply.contains(v))).toBe(true);
-  expect(views.map((v) => v.dataset.variant)).toEqual(["1", "1"]);
-  expect(views.map((v) => v.getAttribute("aria-label"))).toEqual(["View: Two strong matches", "View: How your applications are going"]);
-  expect(screen.queryByText("This view was updated below.")).toBeNull();
+  const order = [...reply.querySelectorAll(".rf-md, .rf-workspace-receipt")].map((el) => (el.classList.contains("rf-workspace-receipt") ? "receipt" : "text"));
+  expect(order).toEqual(["text", "receipt", "text", "receipt", "text"]);
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Two strong matches", "How your applications are going"]);
+  // The newest tab is shown; the other mounts when selected.
+  expect([...container.querySelectorAll<HTMLElement>(".rf-view")].map((v) => v.getAttribute("aria-label"))).toEqual(["View: How your applications are going"]);
+  expect(reply.querySelector(".rf-view")).toBeNull();
 });
 
 // PR 6 (spec 08 S10.2): a view's ask waits on host chrome in the view's request region.
@@ -200,34 +186,16 @@ describe("Spec 09 adaptive hybrid fixtures", () => {
     expect(container.querySelectorAll('input[type="range"]').length).toBeGreaterThanOrEqual(3);
   });
 
-  test("agent-page-canvas-prep opens ApplicationWorkspace in Split-Pane Canvas at >= 1100px and renders inline below 1100px", () => {
-    // Narrow viewport (< 1100px): renders inline, no Split Canvas.
-    const narrow = render(<AgentPageFixture state="agent-page-canvas-prep" />);
-    expect(narrow.container.querySelector("aside.rf-agent-canvas")).toBeNull();
-    expect(narrow.container.querySelector("[data-surface-view='reactive']")).not.toBeNull();
-    narrow.unmount();
-
-    // Desktop viewport (>= 1100px): opens Split-Pane Canvas.
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(min-width: 1100px)",
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
-    try {
-      const desktop = render(<AgentPageFixture state="agent-page-canvas-prep" />);
-      expect(desktop.container.querySelector('.rf-agent-conversation[data-canvas-open="true"]')).not.toBeNull();
-      expect(desktop.container.querySelector("aside.rf-agent-canvas")).not.toBeNull();
-      expect(desktop.container.querySelector(".rf-canvas-anchor")).not.toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  test("agent-page-canvas-prep shows ApplicationWorkspace in the workspace pane", () => {
+    const { container } = render(<AgentPageFixture state="agent-page-canvas-prep" />);
+    expect(container.querySelector('.rf-agent-conversation[data-workspace-open="true"]')).not.toBeNull();
+    expect(container.querySelector("aside.rf-workspace [data-surface-view='reactive']")).not.toBeNull();
   });
 
   test("agent-page-funnel-diagnostic renders Reactive Native FunnelDiagnostic", () => {
     const { container } = render(<AgentPageFixture state="agent-page-funnel-diagnostic" />);
     expect(container.querySelector("[data-surface-view='reactive']")).not.toBeNull();
-    expect(screen.getByText("Search funnel diagnostic")).toBeTruthy();
+    expect(container.querySelector(".rf-view__title")?.textContent).toBe("Search funnel diagnostic");
   });
 
   test("agent-page-visual-pivot renders present_visual sandbox with hostActions", () => {

@@ -10,10 +10,9 @@ import {
   confirmIntentAction,
   describeApprovalAction,
   executeIntentAction,
-  loadSurfaceAction,
   newThread,
-  reloadSurfaceRowsAction,
   renameThreadAction,
+  type WorkspaceLoad,
 } from "@/app/actions/agent";
 import { useGenerationTracker } from "@/components/generation/GenerationToastProvider";
 import { Alert } from "@/components/ui/SystemStates";
@@ -24,7 +23,6 @@ import { compareMessage } from "@/lib/agent/actions/compareText";
 import type { PendingApproval } from "@/lib/agent/actions/approvalCard";
 import type { ActionIntent, ConfirmDescriptor, IntentOutcome } from "@/lib/agent/actions/intents";
 import { isViewMessageId, ViewSourceSchema, type AgentRequest } from "@/lib/agent/request";
-import type { HostChain } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { titleFromFirstMessage } from "@/lib/agent/titles";
 import { parseGenerationJob } from "@/lib/generationJobCodec";
@@ -35,20 +33,14 @@ import { ConfirmCard } from "./ConfirmCard";
 import { EmptyState } from "./EmptyState";
 import { stashFirstMessage, takeFirstMessage } from "./firstMessage";
 import { ReviewProgress } from "./ReviewProgress";
-import { mergeSurface, withBlocksView } from "./SurfaceHost";
-import { StreamingSurfacePreview } from "./StreamingSurfacePreview";
 import { showUndoToast, writeToastText } from "./UndoToast";
 import { currentStepLabel, summarizeSteps, type StepsState } from "@/lib/agent/steps";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { StepsRow } from "./StepsRow";
 import { ExpandedStatus, turnOutcome, type ExpandedOutcome } from "./ExpandedStatus";
-import { frameOfChain, useExpandedDock } from "./useExpandedDock";
-import { focusInPage, ViewFrame, viewTitle } from "./ViewFrame";
-import { ViewLoadFailed, ViewPlaceholder, ViewUpdatedStub } from "./ViewPlaceholder";
-import { useExpandedView } from "./useExpandedView";
-import { CanvasAnchorCard } from "./CanvasAnchorCard";
-import { CanvasPane } from "./CanvasPane";
-import { defaultDisplayMode, useIsSplitViewport, useSandboxCanvasDock } from "./useCanvasLayout";
+import { useWorkspace } from "./workspace/useWorkspace";
+import { SHOW_WORKSPACE, WorkspacePane } from "./workspace/WorkspacePane";
+import { RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspace/WorkspaceReceipt";
 
 // The agent chat (plan Tasks 0.14 and 1.20). The server owns history (D7): every request
 // carries only the thread id and either the new message's id, text and attached document
@@ -56,10 +48,10 @@ import { defaultDisplayMode, useIsSplitViewport, useSandboxCanvasDock } from "./
 // text is drawn as markdown by AgentMarkdown, as React elements only: no raw HTML, and no
 // links or images (spec section 10). The user's text stays plain. The one rich output is
 // a surface, and it is rendered only by SurfaceHost from the server-parsed surface row,
-// never from the tool part's own payload. Every view renders inline, in a ViewFrame, at
-// the present part that made it (spec 08 S4.1); there is no second column. Approvals and
-// high-risk intents show only the fixed ConfirmCard, built on the server from database
-// values.
+// never from the tool part's own payload. Every view lives in the workspace pane beside the
+// chat (spec 10 S9.1, S10.1); a present part leaves a one-line receipt where it was made.
+// Approvals and high-risk intents show only the fixed ConfirmCard, built on the server from
+// database values.
 
 const generateId = createIdGenerator({ prefix: "u", size: 16 });
 // PR 6 (spec 08 S10.4): the id of a message sent from a view's ask. Its "view-" prefix is the
@@ -259,7 +251,7 @@ const prepOutputSchema = z.object({ status: z.enum(["started", "already_running"
 // ask_user's questions, shown as plain text (the answer is the user's next message).
 const askUserInputSchema = z.object({ questions: z.array(z.object({ label: z.string(), options: z.array(z.string()).optional() })) });
 
-/** What stands at a present part (spec 08 S7.3): a placeholder while it is written, its stored row, or nothing. */
+/** What a present part stands for: a view still being written, its stored row, or nothing. */
 export type PresentView = { kind: "building" } | { kind: "none" } | { kind: "surface"; surfaceId: string };
 
 export function presentView(part: ToolPart): PresentView {
@@ -282,9 +274,11 @@ function presentedSurfaceId(part: ToolPart): string | null {
   return view.kind === "surface" ? view.surfaceId : null;
 }
 
-/** Every surface the messages' present parts produced. */
-function presentedIdsOf(messages: UIMessage[]): Set<string> {
-  return new Set(messages.flatMap((m) => toolPartsOf(m).map(presentedSurfaceId).filter((id): id is string => id !== null)));
+/** The last present part of a message that is still being written, or null. */
+function buildingPartOf(m: UIMessage | undefined): { toolName: string; input: unknown } | null {
+  if (!m || m.role !== "assistant") return null;
+  const part = toolPartsOf(m).findLast((p) => isPresentToolName(getToolName(p)) && presentView(p).kind === "building");
+  return part ? { toolName: getToolName(part), input: part.input } : null;
 }
 
 /** The first approval in the last assistant message that waits for the user (an automatic one never does). */
@@ -322,12 +316,8 @@ function MessageView({
   steps,
 }: {
   message: UIMessage;
-  /**
-   * What stands at a present part: its view, a placeholder, a stub, a load failure, or
-   * nothing. `state` is the message's steps state, so a part still being written shows the
-   * placeholder only while its turn is working.
-   */
-  renderPresent: (part: ToolPart, state: StepsState | null) => ReactNode;
+  /** What stands at a present part: its receipt, or nothing (spec 10 S9.1). */
+  renderPresent: (part: ToolPart) => ReactNode;
   /** Assistant messages only; null for the user's. */
   steps: StepsView | null;
 }) {
@@ -337,7 +327,7 @@ function MessageView({
   const hasSteps = steps !== null;
   const summary = useMemo(() => (hasSteps ? summarizeSteps(message.parts) : null), [hasSteps, message.parts]);
   // Parts render in stored order. A tool call is a step, shown only in the steps row,
-  // except present (its view renders where it was made) and ask_user (its questions
+  // except present (its receipt stands where it was made) and ask_user (its questions
   // are part of the answer).
   const shown = message.parts.flatMap((part, i): ReactNode[] => {
     if (part.type === "text") {
@@ -350,7 +340,7 @@ function MessageView({
     if (!isToolUIPart(part)) return [];
     const name = getToolName(part);
     if (isPresentToolName(name)) {
-      const view = renderPresent(part, steps?.state ?? null);
+      const view = renderPresent(part);
       return view ? [<Fragment key={i}>{view}</Fragment>] : [];
     }
     if (name === "ask_user" && askUserInputSchema.safeParse(part.input).success) return [<AskUserQuestions key={i} part={part} />];
@@ -431,10 +421,7 @@ const TIMER_TICK_MS = 1_000;
 export type AgentChatFixture = {
   working?: { elapsedMs: number };
   openStepsFor?: string;
-  expandedChainId?: string;
-  /** Spec 09: open this chain in the desktop Split-Pane Canvas at mount. */
-  canvasChainId?: string;
-  /** Spec 09: force split-viewport mode in tests/fixtures without stubbing matchMedia. */
+  /** Force split-viewport mode in tests and fixtures without stubbing matchMedia (read from Task 1.6). */
   splitViewport?: boolean;
   /** PR 6 (agent-page-ask-pending): the sandbox view of this surface id shows this ask pending at mount. */
   askFor?: { surfaceId: string; text: string };
@@ -443,12 +430,14 @@ export type AgentChatFixture = {
 // The provisional reply that holds the working row before the first part arrives.
 const PROVISIONAL_ID = "provisional";
 
+const EMPTY_WORKSPACE: WorkspaceLoad = { workspace: null, memo: null };
+
 export function AgentChat({
   threadId,
   initialMessages,
   notice,
   autoTitle = false,
-  surfaces = [],
+  workspace = EMPTY_WORKSPACE,
   approvalsEnabled = false,
   compare = null,
   hasProfile = true,
@@ -461,8 +450,8 @@ export function AgentChat({
   initialMessages: UIMessage[];
   notice: AgentBlockingNotice | null;
   autoTitle?: boolean;
-  /** The thread's surface chains, parsed on the server (lib/agent/surfaces/host.ts). */
-  surfaces?: HostChain[];
+  /** The thread's workspace and memo rows, read on the server as loadWorkspaceAction reads them. */
+  workspace?: WorkspaceLoad;
   /** False without AGENT_TOOL_APPROVAL_SECRET: no confirm card is ever shown for an approval. */
   approvalsEnabled?: boolean;
   /** Two validated job ids from ?compare=a,b: sent once as the structured compare message. */
@@ -482,7 +471,9 @@ export function AgentChat({
   // refusal took it back out and returned its text to the composer instead).
   const [problem, setProblem] = useState<{ text: string; retry: boolean } | null>(null);
   const [attached, setAttached] = useState<AttachedDocument[]>([]);
-  const [chains, setChains] = useState<HostChain[]>(surfaces);
+  // The workspace pane's state (spec 10 S11). The page keys AgentChat by thread id, which this
+  // relies on: useWorkspace does not reset on a new thread id.
+  const ws = useWorkspace({ threadId, initial: workspace });
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [approvalCards, setApprovalCards] = useState<Record<string, PendingApproval>>({});
@@ -496,14 +487,8 @@ export function AgentChat({
   // ?compare) counts from the mount.
   const [mountedAt] = useState(() => Date.now());
   const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
-  // The surfaces the transcript presented when the running turn was sent, so the expanded
-  // view's status line can tell what that turn added (spec 08 S6.2). A turn sent on mount
-  // starts from the stored history.
-  const [turnBase, setTurnBase] = useState<ReadonlySet<string>>(() => presentedIdsOf(initialMessages));
-  // How many turns have ended (finished or failed) in this chat, and the chain that was
-  // expanded when the last one ended (see the status line below).
+  // How many turns have ended (finished or failed) in this chat, for the status line below.
   const [turnsEnded, setTurnsEnded] = useState(0);
-  const [endedOn, setEndedOn] = useState<string | null>(null);
   // Which messages' steps panels are open, kept for the session; all start collapsed.
   const [openSteps, setOpenSteps] = useState<Record<string, boolean>>(() => (fixture?.openStepsFor ? { [fixture.openStepsFor]: true } : {}));
   // A turn that failed while the page was open: the user message it answered (null for an
@@ -570,8 +555,7 @@ export function AgentChat({
     const at = Date.now();
     setTurnStartedAt(at);
     setNow(at);
-    setTurnBase(presentedIdsOf(messages));
-    setEndedOn(null);
+    ws.startTurn();
   };
   const busy = status === "submitted" || status === "streaming";
   const interrupted = !busy && isInterrupted(messages, now);
@@ -693,36 +677,25 @@ export function AgentChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // A present result: load the stored row, parsed on the server, and fold it into its chain.
-  // A load that rejects or finds nothing is kept in failedLoads, so its part shows the
-  // fixed line with Try again instead of a placeholder that never resolves (spec 08 S7.3).
-  const loading = useRef(new Set<string>());
-  const [failedLoads, setFailedLoads] = useState<ReadonlySet<string>>(() => new Set());
-  const loadSurface = useCallback(
-    (surfaceId: string) => {
-      loading.current.add(surfaceId);
-      const failed = () => setFailedLoads((prev) => new Set(prev).add(surfaceId));
-      void loadSurfaceAction(threadId, surfaceId).then((surface) => {
-        if (surface) setChains((prev) => mergeSurface(prev, surface));
-        else failed();
-      }, failed);
-    },
-    [threadId],
-  );
-  const retryLoad = (surfaceId: string) => {
-    setFailedLoads((prev) => new Set([...prev].filter((id) => id !== surfaceId)));
-    loading.current.delete(surfaceId);
-    loadSurface(surfaceId);
-  };
+  // A present result that arrives while the page is open reloads the workspace, which now holds
+  // its row (spec 10 S11). Stored history does not: the page read the workspace with it.
+  const refreshWorkspace = ws.refresh;
+  const presentSeen = useRef<Set<string> | null>(null);
+  if (presentSeen.current === null) {
+    presentSeen.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
+  }
   useEffect(() => {
+    const seen = presentSeen.current as Set<string>;
+    let changed = false;
     for (const m of messages) {
       for (const part of toolPartsOf(m)) {
-        const surfaceId = presentedSurfaceId(part);
-        if (!surfaceId || loading.current.has(surfaceId) || chains.some((c) => c.memberIds.includes(surfaceId))) continue;
-        loadSurface(surfaceId);
+        if (part.state !== "output-available" || seen.has(part.toolCallId) || !isPresentToolName(getToolName(part))) continue;
+        seen.add(part.toolCallId);
+        changed ||= presentedSurfaceId(part) !== null;
       }
     }
-  }, [messages, chains, loadSurface]);
+    if (changed) void refreshWorkspace();
+  }, [messages, refreshWorkspace]);
 
   // A write tool's result with an actionId raises an Undo toast, once, for results that
   // arrive while the page is open (not for the stored history).
@@ -851,39 +824,11 @@ export function AgentChat({
     },
     [threadId],
   );
-  const onPrepSettled = useCallback(
-    (surfaceId: string) => {
-      void reloadSurfaceRowsAction(threadId, surfaceId).then(
-        (rows) => {
-          if (!rows) return;
-          setChains((prev) =>
-            prev.map((c) => {
-              if (c.surface.id === surfaceId) return { ...c, surface: { ...c.surface, rows } };
-              // A re-render's rows (Task 2.9).
-              if (c.rerenders?.some((r) => r.id === surfaceId)) {
-                return { ...c, rerenders: c.rerenders.map((r) => (r.id === surfaceId ? { ...r, rows } : r)) };
-              }
-              return c;
-            }),
-          );
-        },
-        () => {},
-      );
-    },
-    [threadId],
-  );
-  // A frame fell back: the surface shows its blocks for the rest of the session (R15).
-  const onFallback = useCallback((surfaceId: string) => setChains((prev) => withBlocksView(prev, surfaceId)), []);
-  // "Go to it": the latest frame of a chain, found in this chat when pressed, scrolled into
-  // view with its title focused.
+  // A settled prep changes the rows a view reads, and a frame that fell back shows its blocks
+  // from the stored row (R15): either way the workspace is read again.
+  const onPrepSettled = useCallback(() => void refreshWorkspace(), [refreshWorkspace]);
+  const onFallback = useCallback(() => void refreshWorkspace(), [refreshWorkspace]);
   const chatRef = useRef<HTMLElement>(null);
-  const goToChain = (chainId: string) => {
-    const frame = frameOfChain(chatRef.current, chainId);
-    const title = frame?.querySelector<HTMLElement>(".rf-view__title");
-    if (!frame || !title) return;
-    if (typeof frame.scrollIntoView === "function") frame.scrollIntoView({ block: "start" });
-    title.focus({ preventScroll: true });
-  };
 
   const approve = async (target: ConfirmState) => {
     setConfirmBusy(true);
@@ -914,21 +859,9 @@ export function AgentChat({
   const approvalProblem =
     waitingId === null ? null : !approvalsEnabled || approvalCard?.status === "unavailable" ? CONFIRMATIONS_UNAVAILABLE : approvalCard?.status === "invalid" ? APPROVAL_INVALID : null;
 
-  // The one expanded view (spec 08 S6), held here above the message list and keyed by chain,
-  // so a chain whose update lands in a newer message (a new frame there) stays expanded.
-  const { expandedChainId, expand, collapse, requestEscape } = useExpandedView({
-    chainIds: chains.map((c) => c.chainId),
-    blocked: () => shownConfirm !== null,
-    initial: fixture?.expandedChainId,
-  });
-  // Spec 09 S6: Contextual Split-Pane Canvas (>= 1100px).
-  const isSplitViewport = useIsSplitViewport(fixture?.splitViewport);
-  const [canvasChainId, setCanvasChainId] = useState<string | null>(() => fixture?.canvasChainId ?? null);
   const [reactiveStates, setReactiveStates] = useState<Record<string, ReactiveSurfaceState>>({});
-  const [seenChainIds, setSeenChainIds] = useState<string[]>(() => surfaces.map((c) => c.chainId));
-  const sandboxSlotRef = useRef<HTMLDivElement | null>(null);
   const transcriptRef = useRef<HTMLOListElement | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
 
   // Keep the latest reply visible above the bottom-pinned composer inside the desktop scroll pane.
   const messageCount = messages.length;
@@ -938,106 +871,11 @@ export function AgentChat({
     el.scrollTop = el.scrollHeight;
   }, [messageCount]);
 
-  // Auto-open newly arrived canvas-worthy surfaces on desktop split viewports (state adjusted during render).
-  const unseenChains = chains.filter((c) => !seenChainIds.includes(c.chainId));
-  if (unseenChains.length > 0) {
-    setSeenChainIds((prev) => [...prev, ...unseenChains.map((c) => c.chainId)]);
-    if (isSplitViewport) {
-      const autoOpen = [...unseenChains].reverse().find((c) => defaultDisplayMode(c.surface) === "canvas");
-      if (autoOpen) setCanvasChainId(autoOpen.chainId);
-    }
-  }
-
-  const splitCanvasChain = isSplitViewport && canvasChainId !== null ? (chains.find((c) => c.chainId === canvasChainId) ?? null) : null;
-  const sandboxDockedInCanvas = splitCanvasChain !== null && splitCanvasChain.surface.view.kind === "sandbox";
-  useSandboxCanvasDock(sandboxDockedInCanvas, sandboxSlotRef, rootRef);
-
-  // Escape closes Split-Pane Canvas when no confirmation card is open.
-  const canvasOpenId = splitCanvasChain?.chainId ?? null;
-  const hasConfirm = shownConfirm !== null;
-  useEffect(() => {
-    if (canvasOpenId === null) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || hasConfirm) return;
-      e.preventDefault();
-      setCanvasChainId(null);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [canvasOpenId, hasConfirm]);
-
-  // Move focus into CanvasPane on user-triggered open, and back to Expand on close.
-  const prevCanvasOpenId = useRef<string | null>(canvasOpenId);
-  useEffect(() => {
-    const prev = prevCanvasOpenId.current;
-    prevCanvasOpenId.current = canvasOpenId;
-    if (prev === canvasOpenId) return;
-    if (canvasOpenId !== null) {
-      const closeBtn = rootRef.current?.querySelector<HTMLElement>(
-        'aside.rf-agent-canvas button[aria-label="Hide canvas pane"], .rf-view[data-canvas-docked="true"] .rf-view__expand',
-      );
-      if (closeBtn) focusInPage(closeBtn);
-    } else if (prev !== null) {
-      const frame = frameOfChain(chatRef.current, prev);
-      const expandBtn = frame?.querySelector<HTMLElement>(".rf-view__expand");
-      if (expandBtn) focusInPage(expandBtn);
-    }
-  }, [canvasOpenId]);
-
-  const openView = (chainId: string) => {
-    if (isSplitViewport) {
-      if (expandedChainId !== null) collapse();
-      setCanvasChainId(chainId);
-    } else {
-      if (canvasChainId !== null) setCanvasChainId(null);
-      expand(chainId);
-    }
-  };
-  const closeView = () => {
-    if (canvasChainId !== null) setCanvasChainId(null);
-    if (expandedChainId !== null) collapse();
-  };
-
-  const dockRef = useExpandedDock({ expandedChainId, rootRef, chatRef });
-  // The chain that was expanded when the last turn ended, for the status line; cleared when
-  // the next turn starts or another view (or none) is expanded. A turn's end is counted by
-  // the chat's own callbacks (a fast reply may never render a busy status), and read here.
-  // State adjusted during render.
-  const [endsSeen, setEndsSeen] = useState(turnsEnded);
-  if (endsSeen !== turnsEnded) {
-    setEndsSeen(turnsEnded);
-    setEndedOn(expandedChainId);
-  }
-  if (endedOn !== null && endedOn !== expandedChainId) setEndedOn(null);
+  // The status line's outcome once a turn has ended. It shows only on the workspace pane, which
+  // Task 1.6 gives it; until then `expanded` is false and it renders nothing.
   const failedTurnText = blocking ? agentNoticeTitle(blocking) : problem ? problem.text : interrupted ? INTERRUPTED_TEXT : null;
-  const ended =
-    expandedChainId === null || endedOn !== expandedChainId
-      ? { outcome: "none" as ExpandedOutcome, newChainId: null }
-      : failedTurnText !== null
-        ? { outcome: "error" as ExpandedOutcome, newChainId: null }
-        : turnOutcome({ surfaceIds: [...presentedIdsOf(messages)].filter((id) => !turnBase.has(id)), chains, failedLoads, expandedChainId });
-  // "Back to conversation": the reply is scrolled into view once the view has collapsed.
-  const scrollAfterCollapse = useRef<string | null>(null);
-  const backToConversation = () => {
-    scrollAfterCollapse.current = [...messages].reverse().find((m) => m.role === "assistant")?.id ?? null;
-    collapse();
-  };
-  // A collapse whose view is gone (its chain left the page) leaves focus nowhere: the
-  // composer takes it (spec 08 S6.3). A view that is still there focuses its own Expand.
-  const lastExpanded = useRef<string | null>(expandedChainId);
-  useEffect(() => {
-    const was = lastExpanded.current;
-    lastExpanded.current = expandedChainId;
-    if (was === null || expandedChainId !== null) return;
-    const target = scrollAfterCollapse.current;
-    scrollAfterCollapse.current = null;
-    if (target !== null) {
-      const message = [...(chatRef.current?.querySelectorAll<HTMLElement>(".rf-agent-message") ?? [])].find((el) => el.dataset.messageId === target);
-      if (message && typeof message.scrollIntoView === "function") message.scrollIntoView({ block: "start" });
-    }
-    const textarea = dockRef.current?.querySelector<HTMLElement>("textarea");
-    if (textarea && !frameOfChain(chatRef.current, was)) focusInPage(textarea);
-  }, [expandedChainId, dockRef]);
+  const endedOutcome: ExpandedOutcome =
+    turnsEnded === 0 ? "none" : failedTurnText !== null ? "error" : turnOutcome({ workspaceChanged: ws.updatedElementIds.length > 0 });
   // Why a view's pending ask cannot be sent now (spec 08 S10.2), in this order; null when it can.
   const askDisabledReason = busy ? ASK_WAIT_REPLY : blocking ? agentNoticeTitle(blocking) : shownConfirm !== null ? ASK_ANSWER_CONFIRM : null;
   const askSink = useMemo(() => ({ send: sendFromView, disabledReason: askDisabledReason }), [sendFromView, askDisabledReason]);
@@ -1049,84 +887,36 @@ export function AgentChat({
     startTurn();
     void sendMessage({ text: prompt });
   };
-  const setChainReactiveState = (chainId: string, next: ReactiveSurfaceState) => {
-    setReactiveStates((prev) => ({ ...prev, [chainId]: next }));
-  };
-  // Keyed by chain, never by row: an update keeps the frame (spec 08 S5).
-  const chainView = (chain: HostChain) => {
-    const inSplitCanvas = splitCanvasChain?.chainId === chain.chainId;
-    const isSandbox = chain.surface.view.kind === "sandbox";
-    const title = viewTitle(chain.surface);
-    if (inSplitCanvas && !isSandbox) {
-      return (
-        <CanvasAnchorCard
-          key={chain.chainId}
-          chainId={chain.chainId}
-          title={title}
-          active
-          onFocusCanvas={() => setCanvasChainId(chain.chainId)}
-          onCloseCanvas={() => setCanvasChainId(null)}
-        />
-      );
-    }
-    const frame = (
-      <ViewFrame
-        key={chain.chainId}
-        chain={chain}
-        onIntent={onIntent}
-        onPrepSettled={onPrepSettled}
-        onFallback={onFallback}
-        onSteer={onSteer}
-        reactiveState={reactiveStates[chain.chainId]}
-        onReactiveStateChange={(next) => setChainReactiveState(chain.chainId, next)}
-        expanded={expandedChainId === chain.chainId}
-        canvasDocked={inSplitCanvas && isSandbox}
-        onExpand={() => openView(chain.chainId)}
-        onCollapse={closeView}
-        onEscape={inSplitCanvas ? closeView : requestEscape}
-        ask={askSink}
-        initialRequest={askFor ? { surfaceId: askFor.surfaceId, request: { kind: "ask", text: askFor.text } } : undefined}
+  const setTabReactiveState = useCallback((tabId: string, next: ReactiveSurfaceState) => {
+    setReactiveStates((prev) => ({ ...prev, [tabId]: next }));
+  }, []);
+
+  // A receipt (spec 10 S9.1): "Showed {tab}" with Show while the part's row is a tab of the
+  // workspace, "Showed a view" without it otherwise. A part still being written shows nothing
+  // here; its preview is in the pane.
+  const tabs = ws.workspace?.tabs;
+  const tabOfSurface = ws.workspace?.tabOfSurface;
+  const { setHidden, showElement } = ws;
+  const renderPresent = (part: ToolPart): ReactNode => {
+    const view = presentView(part);
+    if (view.kind !== "surface") return null;
+    const tabId = tabOfSurface?.[view.surfaceId];
+    const tab = tabId === undefined ? undefined : tabs?.find((t) => t.id === tabId);
+    if (!tab) return <WorkspaceReceipt text={RECEIPT_SHOWED_GONE} onShow={null} />;
+    return (
+      <WorkspaceReceipt
+        text={RECEIPT_SHOWED(tab.label)}
+        onShow={() => {
+          setHidden(false);
+          showElement(tab.id, tab.elements.slice(0, 1).map((e) => e.id));
+        }}
       />
     );
-    if (isSandbox) {
-      // Keep the exact same Fragment + child slots across inline <-> canvas-docked so React
-      // never unmounts or reparents the ViewFrame / sandbox iframe.
-      return (
-        <Fragment key={chain.chainId}>
-          {inSplitCanvas ? (
-            <CanvasAnchorCard
-              chainId={chain.chainId}
-              title={title}
-              active
-              onFocusCanvas={() => setCanvasChainId(chain.chainId)}
-              onCloseCanvas={() => setCanvasChainId(null)}
-            />
-          ) : null}
-          {frame}
-        </Fragment>
-      );
-    }
-    return frame;
   };
-
-  // Placement (spec 08 S4.1): each chain renders once, inline at the present / present_visual
-  // call that produced its latest row; an earlier row's call shows the "updated below" stub;
-  // a chain no call in the loaded history names renders after the transcript.
-  const presentedIds = presentedIdsOf(messages);
-  const orphans = chains.filter((c) => !presentedIds.has(c.surface.id));
-  const renderPresent = (part: ToolPart, state: StepsState | null): ReactNode => {
-    const toolName = getToolName(part) === "present_visual" ? "present_visual" : "present";
-    const view = presentView(part);
-    if (view.kind === "none") return null;
-    if (view.kind === "building") return state === "working" ? <StreamingSurfacePreview toolName={toolName} input={part.input} /> : null;
-    const id = view.surfaceId;
-    const latestOf = chains.find((c) => c.surface.id === id);
-    if (latestOf) return chainView(latestOf);
-    const memberOf = chains.find((c) => c.memberIds.includes(id));
-    if (memberOf) return <ViewUpdatedStub onGo={() => goToChain(memberOf.chainId)} />;
-    if (failedLoads.has(id)) return <ViewLoadFailed onRetry={() => retryLoad(id)} />;
-    return <ViewPlaceholder variant={toolName === "present_visual" ? 3 : 1} />;
-  };
+  // The view being written in the working turn, previewed in the pane.
+  const building = working ? buildingPartOf(last) : null;
+  const hasPane = (ws.workspace?.tabs.length ?? 0) > 0 || building !== null;
+  const paneShown = hasPane && !ws.hidden;
 
   const reviewWatch = messages.reduce(
     (n, m) => n + toolPartsOf(m).filter((p) => getToolName(p) === "request_review" && p.state === "output-available").length,
@@ -1156,93 +946,97 @@ export function AgentChat({
   );
 
   return (
-    <div ref={rootRef} className="rf-agent-conversation" data-canvas-open={splitCanvasChain ? "true" : undefined}>
-      {shownTitle && (
+    <div className="rf-agent-conversation" data-workspace-open={paneShown ? "true" : undefined} data-pane={hasPane ? "chat" : undefined}>
+      {(shownTitle || (hasPane && ws.hidden)) && (
         <div className="rf-agent-toolbar">
-          <h2 className="rf-agent-toolbar__title" title={shownTitle}>
-            {shownTitle}
-          </h2>
+          {shownTitle && (
+            <h2 className="rf-agent-toolbar__title" title={shownTitle}>
+              {shownTitle}
+            </h2>
+          )}
+          {hasPane && ws.hidden && (
+            <Button variant="outline" size="sm" className="rf-agent-toolbar__show" onClick={() => setHidden(false)}>
+              {SHOW_WORKSPACE}
+            </Button>
+          )}
         </div>
       )}
-      <div className="rf-agent-workspace">
+      <div className="rf-agent-panes">
         <section ref={chatRef} className="rf-agent-chat" aria-label="Conversation">
-        {messages.length > 0 && (
-          // aria-busy holds the live region's announcement while a reply streams, so a
-          // screen reader reads the finished reply once, not every token.
-          <ol ref={transcriptRef} className="rf-agent-transcript rf-scroll" aria-live="polite" aria-busy={busy}>
-            {messages.map((m, i) => (
-              <MessageView
-                key={m.id}
-                message={m}
-                renderPresent={renderPresent}
-                steps={m.role === "assistant" ? stepsFor(m, i === messages.length - 1) : null}
-              />
-            ))}
-            {/* Before the reply's first part arrives, a provisional reply holds the working row. */}
-            {working && last?.role === "user" && (
-              <MessageView
-                message={{ id: PROVISIONAL_ID, role: "assistant", parts: [] }}
-                renderPresent={renderPresent}
-                steps={stepsFor({ id: PROVISIONAL_ID, role: "assistant", parts: [] }, true)}
-              />
-            )}
-          </ol>
-        )}
-        {(Boolean(problem && !blocking) || Boolean(interrupted && !blocking) || orphans.length > 0 || reviewWatch > 0 || Boolean(blocking)) && (
-          <div className="rf-agent-chat__notices">
-            {/* One failure line, where the answer would have been: a failed send, or else a
-                stored reply that never finished. */}
-            {problem && !blocking ? (
-              <TurnError text={problem.text} onRetry={problem.retry ? retry : null} />
-            ) : (
-              interrupted && !blocking && <TurnError title={INTERRUPTED_TITLE} text={INTERRUPTED_TEXT} onRetry={retry} />
-            )}
-            {orphans.map((c) => (
-              <Fragment key={c.chainId}>{chainView(c)}</Fragment>
-            ))}
-            <ReviewProgress watch={reviewWatch} />
-            {blocking && <AgentNotice kind={blocking} />}
-          </div>
-        )}
-        {messages.length === 0 ? (
-          <>
-            {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}
-            {confirmCard}
-            <EmptyState hasProfile={hasProfile} composer={composer} />
-          </>
-        ) : (
-          // The bottom of the chat (spec 08 S6.2): in the flow inline, fixed over the
-          // expanded view's bottom edge while a view is expanded, never moved in the DOM.
-          <div ref={dockRef} className="rf-agent-dock" data-expanded={expandedChainId !== null ? "true" : undefined}>
-            <ExpandedStatus
-              expanded={expandedChainId !== null}
-              working={working ? { label: currentStepLabel(last?.role === "assistant" ? last.parts : []), elapsedMs } : null}
-              outcome={ended.outcome}
-              errorText={failedTurnText ?? undefined}
-              onBack={backToConversation}
-              onShow={() => ended.newChainId !== null && expand(ended.newChainId)}
-              onRetry={blocking ? null : problem ? (problem.retry ? retry : null) : retry}
-            />
-            {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}
-            {confirmCard}
-            {composer}
-          </div>
-        )}
+          {messages.length > 0 && (
+            // aria-busy holds the live region's announcement while a reply streams, so a
+            // screen reader reads the finished reply once, not every token.
+            <ol ref={transcriptRef} className="rf-agent-transcript rf-scroll" aria-live="polite" aria-busy={busy}>
+              {messages.map((m, i) => (
+                <MessageView
+                  key={m.id}
+                  message={m}
+                  renderPresent={renderPresent}
+                  steps={m.role === "assistant" ? stepsFor(m, i === messages.length - 1) : null}
+                />
+              ))}
+              {/* Before the reply's first part arrives, a provisional reply holds the working row. */}
+              {working && last?.role === "user" && (
+                <MessageView
+                  message={{ id: PROVISIONAL_ID, role: "assistant", parts: [] }}
+                  renderPresent={renderPresent}
+                  steps={stepsFor({ id: PROVISIONAL_ID, role: "assistant", parts: [] }, true)}
+                />
+              )}
+            </ol>
+          )}
+          {(Boolean(problem && !blocking) || Boolean(interrupted && !blocking) || reviewWatch > 0 || Boolean(blocking)) && (
+            <div className="rf-agent-chat__notices">
+              {/* One failure line, where the answer would have been: a failed send, or else a
+                  stored reply that never finished. */}
+              {problem && !blocking ? (
+                <TurnError text={problem.text} onRetry={problem.retry ? retry : null} />
+              ) : (
+                interrupted && !blocking && <TurnError title={INTERRUPTED_TITLE} text={INTERRUPTED_TEXT} onRetry={retry} />
+              )}
+              <ReviewProgress watch={reviewWatch} />
+              {blocking && <AgentNotice kind={blocking} />}
+            </div>
+          )}
+          {messages.length === 0 && (
+            <>
+              {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}
+              {confirmCard}
+              <EmptyState hasProfile={hasProfile} composer={composer} />
+            </>
+          )}
         </section>
-        {splitCanvasChain && (
-          <CanvasPane
-            chain={splitCanvasChain}
-            onClose={() => setCanvasChainId(null)}
-            onIntent={onIntent}
-            onPrepSettled={onPrepSettled}
-            onFallback={onFallback}
-            onSteer={onSteer}
-            reactiveState={reactiveStates[splitCanvasChain.chainId]}
-            onReactiveStateChange={(next) => setChainReactiveState(splitCanvasChain.chainId, next)}
-            sandboxSlotRef={sandboxSlotRef}
-          />
-        )}
+        <WorkspacePane
+          state={ws}
+          building={building}
+          onIntent={onIntent}
+          onPrepSettled={onPrepSettled}
+          onFallback={onFallback}
+          onSteer={onSteer}
+          ask={askSink}
+          reactiveStates={reactiveStates}
+          onReactiveStateChange={setTabReactiveState}
+          initialRequest={askFor ? { surfaceId: askFor.surfaceId, request: { kind: "ask", text: askFor.text } } : undefined}
+        />
       </div>
+      {messages.length > 0 && (
+        // The bottom of the conversation (spec 10 S10.2): a sibling of the panes, never inside
+        // one, so it serves both and is never made inert with either.
+        <div ref={dockRef} className="rf-agent-dock">
+          <ExpandedStatus
+            expanded={false}
+            working={working ? { label: currentStepLabel(last?.role === "assistant" ? last.parts : []), elapsedMs } : null}
+            outcome={endedOutcome}
+            errorText={failedTurnText ?? undefined}
+            onBack={() => {}}
+            onShow={() => setHidden(false)}
+            onRetry={blocking ? null : problem ? (problem.retry ? retry : null) : retry}
+          />
+          {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}
+          {confirmCard}
+          {composer}
+        </div>
+      )}
     </div>
   );
 }

@@ -5,7 +5,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createUIMessageStreamResponse, type UIMessage, type UIMessageChunk } from "ai";
+import type { WorkspaceLoad } from "@/app/actions/agent";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
+import { projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
 import type { ConfirmDescriptor } from "@/lib/agent/actions/intents";
 import { emptyGathered } from "@/lib/agent/gathered";
 import { gatheredFixture, JOB_A, JOB_B } from "@/lib/agent/surfaces/v1/testFixtures";
@@ -16,8 +18,7 @@ const actions = vi.hoisted(() => ({
   undoAgentAction: vi.fn(),
   executeIntentAction: vi.fn(),
   confirmIntentAction: vi.fn(),
-  loadSurfaceAction: vi.fn(),
-  reloadSurfaceRowsAction: vi.fn(),
+  loadWorkspaceAction: vi.fn(),
   describeApprovalAction: vi.fn(),
   describeFrameIntentAction: vi.fn(),
   reportSurfaceFailure: vi.fn(),
@@ -101,6 +102,9 @@ const presentPart = (callId: string, surfaceId: string) =>
     output: { surfaceId, variant: 1, outcome: "valid", payload: { variant: 1, blocks: [] } },
   }) as UIMessage["parts"][number];
 
+/** The page's server load for these chains: their projected workspace and no memo. */
+const wsOf = (chains: HostChain[]): WorkspaceLoad => ({ workspace: projectLegacyWorkspace(chains, { codeViewsEnabled: true }), memo: null });
+
 type FetchHandler = (url: string, init?: RequestInit) => Promise<Response> | Response;
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 let agentReply: FetchHandler;
@@ -109,7 +113,7 @@ let uploadReply: FetchHandler;
 beforeEach(() => {
   for (const f of Object.values(actions)) f.mockReset();
   actions.renameThreadAction.mockResolvedValue({ ok: true });
-  actions.loadSurfaceAction.mockResolvedValue(null);
+  actions.loadWorkspaceAction.mockResolvedValue(null);
   actions.undoAgentAction.mockResolvedValue({ ok: true });
   shortlist.refreshSuggestedAction.mockReset().mockResolvedValue(0);
   router.replace.mockReset();
@@ -147,21 +151,23 @@ describe("SurfaceHost", () => {
     ];
     // The server folded S1 and S2 into one chain at S2.
     const chains: HostChain[] = [{ chainId: S1, memberIds: [S1, S2], surface: surface(S2, "Version two", S1) }];
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={chains} />);
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf(chains)} />);
     expect(container.querySelectorAll(".rf-agent-surface")).toHaveLength(1);
     expect(screen.getByText("Version two")).toBeTruthy();
     // The tool part's own payload is never rendered.
     expect(screen.queryByText("MODEL PAYLOAD TEXT")).toBeNull();
+    const element = container.querySelector(".rf-workspace__element");
 
-    // A live update of the same chain: the new row replaces it in place.
-    actions.loadSurfaceAction.mockResolvedValue(surface(S3, "Version three", S2));
+    // A live update of the same chain: the reloaded workspace swaps the row in place, in the same element.
+    actions.loadWorkspaceAction.mockResolvedValue(wsOf([{ chainId: S1, memberIds: [S1, S2, S3], surface: surface(S3, "Version three", S2) }]));
     agentReply = () => stream(toolReply("present", { payload: {} }, { surfaceId: S3, variant: 1, outcome: "valid", payload: {} }, "c3"));
     fireEvent.change(composer(), { target: { value: "Again" } });
     fireEvent.click(sendButton());
     await screen.findByText("Version three");
-    expect(actions.loadSurfaceAction).toHaveBeenCalledWith(THREAD, S3);
+    expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD);
     expect(screen.queryByText("Version two")).toBeNull();
     expect(container.querySelectorAll(".rf-agent-surface")).toHaveLength(1);
+    expect(container.querySelector(".rf-workspace__element")).toBe(element);
   });
 
   test("a block that throws while rendering shows the fixed line, and the page stays up", () => {
@@ -169,7 +175,7 @@ describe("SurfaceHost", () => {
     const broken: HostSurface = { ...surface(S1, "x", null, [{ type: "JobCard", jobId: JOB_A }]), gathered: { ...emptyGathered(), jobs: null as never } };
     const messages: UIMessage[] = [{ id: "a1", role: "assistant", parts: [presentPart("c1", S1)] }];
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={[{ chainId: S1, memberIds: [S1], surface: broken }]} />);
+    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([{ chainId: S1, memberIds: [S1], surface: broken }])} />);
     spy.mockRestore();
     expect(screen.getByText(SURFACE_FAILED_TEXT)).toBeTruthy();
     expect(screen.getByLabelText(/^Message/)).toBeTruthy();
@@ -258,7 +264,7 @@ describe("confirm cards", () => {
       createdAt: "2026-11-25T00:00:00.000Z", updatedAt: "2026-11-25T00:00:00.000Z",
     };
     actions.confirmIntentAction.mockResolvedValue({ kind: "done", toast: "Preparing your application.", generation });
-    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={chains} />);
+    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf(chains)} />);
     fireEvent.click(screen.getByRole("button", { name: "Prepare application" }));
     await waitFor(() => expect(actions.executeIntentAction).toHaveBeenCalledWith(THREAD, S1, { name: "application.prepare", jobId: JOB_A }, "host"));
     fireEvent.click(await screen.findByRole("button", { name: "Prepare" }));
@@ -472,11 +478,12 @@ describe("empty state, compare and the test-data badge", () => {
   });
 });
 
-test("a surface no loaded message names still renders once, after the transcript", () => {
+test("a surface no loaded message names still renders once, in the workspace pane", () => {
   const orphan: HostSurface = { ...surface(S1, "Earlier view"), gathered: emptyGathered() };
   const { container } = render(
-    <AgentChat threadId={THREAD} initialMessages={[]} notice={null} surfaces={[{ chainId: S1, memberIds: [S1], surface: orphan }]} />,
+    <AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf([{ chainId: S1, memberIds: [S1], surface: orphan }])} />,
   );
+  expect(container.querySelector("aside.rf-workspace .rf-agent-surface")).not.toBeNull();
   expect(screen.getByText("Earlier view")).toBeTruthy();
   expect(container.querySelectorAll(".rf-agent-surface")).toHaveLength(1);
 });

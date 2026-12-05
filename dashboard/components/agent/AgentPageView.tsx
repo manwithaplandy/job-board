@@ -9,7 +9,7 @@ import type { ActivityItem } from "@/lib/workspaces/activity";
 /**
  * The agent workspace shell inside AppShell, shared by app/agent/page.tsx and
  * AgentPageFixture. On desktop (>= 900px) it fills 100vw × calc(100dvh - AppHeader)
- * with a flush-left collapsible sidebar and an edge-to-edge chat + canvas stage.
+ * with a flush-left collapsible sidebar and an edge-to-edge chat + workspace stage.
  */
 export function AgentPageView({
   badge,
@@ -29,7 +29,8 @@ export function AgentPageView({
   /** The conversation, the empty state or a notice. */
   children: ReactNode;
 }) {
-  // null = auto (expanded inline, auto-collapsed to 56px rail when Split Canvas opens);
+  // null = auto (expanded inline, auto-collapsed to the 56px rail while the conversation has
+  // data-workspace-open, by the agent.css rail rules);
   // true/false = explicit user toggle.
   const [sidebarPref, setSidebarPref] = useState<boolean | null>(null);
   const collapsed = sidebarPref === true;

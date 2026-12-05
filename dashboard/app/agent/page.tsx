@@ -8,7 +8,10 @@ import { JOB_ID_RE } from "@/lib/jobIdValidator";
 import { approvalSecret } from "@/lib/agent/approvalSecret";
 import { checkBudget, type BudgetState } from "@/lib/agent/budget";
 import { loadAppSettings } from "@/lib/appSettings";
-import { loadThreadSurfaces, type HostChain, type HostOptions } from "@/lib/agent/surfaces/host";
+import { memoRows, type HostOptions } from "@/lib/agent/surfaces/host";
+import { loadThreadWorkspace, type HostWorkspace } from "@/lib/agent/workspace/host";
+import { getMemo } from "@/lib/workspaces/memo";
+import type { WorkspaceLoad } from "@/app/actions/agent";
 import { getThread, listThreads, loadMessages } from "@/lib/agent/threads";
 import { DEFAULT_THREAD_TITLE } from "@/lib/agent/titles";
 import { readActivity } from "@/lib/workspaces/activity";
@@ -26,7 +29,7 @@ export const metadata: Metadata = { title: "Agent · Rolefit" };
 // thread id in ?t= is only ever read together with that user's id, so another user's
 // thread reads as not found. The plan, kill-switch and budget checks here only pick a
 // notice: POST /api/agent enforces them again on every send. The render writes nothing
-// (previews read the production database): surfaces, their rows and the activity panel
+// (previews read the production database): the workspace, its rows and the activity panel
 // are reads, and ?compare with no thread open, or the first Send on the empty page,
 // starts one from the browser.
 
@@ -39,14 +42,29 @@ async function readBudget(userId: string): Promise<BudgetState> {
   }
 }
 
-async function readSurfaces(userId: string, threadId: string, options: HostOptions): Promise<HostChain[]> {
+async function readWorkspace(userId: string, threadId: string, options: HostOptions): Promise<HostWorkspace | null> {
   try {
-    return await loadThreadSurfaces(userId, threadId, options);
+    return await loadThreadWorkspace(userId, threadId, options);
   } catch (e) {
-    // The conversation still shows; its surfaces are missing until a reload works.
-    console.error("agent page: surface read failed", e instanceof Error ? e.name : typeof e);
-    return [];
+    // The conversation still shows; its workspace is missing until a reload works.
+    console.error("agent page: workspace read failed", e instanceof Error ? e.name : typeof e);
+    return null;
   }
+}
+
+/**
+ * The thread's workspace and the memo rows its elements bind to: what loadWorkspaceAction
+ * returns, read here for the first render. A failed memo read leaves the memo out.
+ */
+async function readWorkspaceLoad(userId: string, threadId: string, options: HostOptions): Promise<WorkspaceLoad> {
+  const [workspace, memo] = await Promise.all([
+    readWorkspace(userId, threadId, options),
+    getMemo(userId).then(memoRows, (e) => {
+      console.error("agent page: memo read failed", e instanceof Error ? e.name : typeof e);
+      return null;
+    }),
+  ]);
+  return { workspace, memo };
 }
 
 /** ?compare=a,b: two different well-formed job ids, else null. */
@@ -84,9 +102,9 @@ export default async function AgentPage({
   ]);
   // A variant 3 surface mounts its frame only while the operator switch is on (R15).
   const variant3Enabled = settings.agentVariant3Enabled;
-  const [messages, surfaces] = thread
-    ? await Promise.all([loadMessages(userId, thread.id), readSurfaces(userId, thread.id, { variant3Enabled })])
-    : [[], []];
+  const [messages, workspace] = thread
+    ? await Promise.all([loadMessages(userId, thread.id), readWorkspaceLoad(userId, thread.id, { variant3Enabled })])
+    : [[], { workspace: null, memo: null }];
   const notice: AgentBlockingNotice | null = !plan ? "no_plan" : budget.ok ? null : budget.reason;
 
   const content = thread ? (
@@ -97,7 +115,7 @@ export default async function AgentPage({
       initialMessages={messages}
       notice={notice}
       autoTitle={messages.length === 0 && thread.title === DEFAULT_THREAD_TITLE}
-      surfaces={surfaces}
+      workspace={workspace}
       approvalsEnabled={approvalSecret() !== null}
       compare={compare}
       hasProfile={profile !== null}

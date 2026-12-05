@@ -12,7 +12,7 @@ const actions = vi.hoisted(() => ({
   reportSurfaceFailure: vi.fn(),
   setThreadVariantAction: vi.fn(),
   setDefaultVariantAction: vi.fn(),
-  loadSurfaceAction: vi.fn(),
+  loadWorkspaceAction: vi.fn(),
   describeApprovalAction: vi.fn(),
 }));
 vi.mock("@/app/actions/agent", () => actions);
@@ -24,20 +24,6 @@ vi.mock("@/lib/agent/steps", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/agent/steps")>();
   return { ...real, summarizeSteps: vi.fn(real.summarizeSteps) };
 });
-// The real SurfaceHost, which also records the view host its frame hands it, by surface id,
-// so a test can send the in-frame Escape a sandbox frame would send (spec 08 S6.3).
-const viewHosts = vi.hoisted(() => new Map<string, { onEscape: () => void }>());
-vi.mock("./SurfaceHost", async (importOriginal) => {
-  const real = await importOriginal<typeof import("./SurfaceHost")>();
-  const { createElement, useContext } = await import("react");
-  const { ViewHostContext } = await import("./ViewHostContext");
-  function SurfaceHost(props: Parameters<typeof real.SurfaceHost>[0]) {
-    const host = useContext(ViewHostContext);
-    if (host) viewHosts.set(props.surface.id, host);
-    return createElement(real.SurfaceHost, props);
-  }
-  return { ...real, SurfaceHost };
-});
 
 import {
   AgentChat,
@@ -47,11 +33,14 @@ import {
   UNAVAILABLE_PROBLEM,
   problemFromStreamError,
 } from "./AgentChat";
+import type { WorkspaceLoad } from "@/app/actions/agent";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
 import { gatheredFixture } from "@/lib/agent/surfaces/v1/testFixtures";
-import { sandboxChain, SURFACE_FAILED_TEXT } from "./SurfaceHost";
+import { projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
+import { sandboxChain } from "./SurfaceHost";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
-import { VIEW_LOAD_FAILED_TEXT, ViewUpdatedStub } from "./ViewPlaceholder";
+import { HIDE_WORKSPACE, SHOW_WORKSPACE, WORKSPACE_LOAD_FAILED, WORKSPACE_UPDATING } from "./workspace/WorkspacePane";
+import { RECEIPT_SHOW, RECEIPT_SHOWED, RECEIPT_SHOWED_GONE } from "./workspace/WorkspaceReceipt";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { STEPS_PENDING_LABEL, summarizeSteps } from "@/lib/agent/steps";
 import { Icon } from "@/components/ui/Icon";
@@ -689,8 +678,8 @@ test("a successful Retry of a failed reply reads done, though the server reuses 
 });
 
 
-// PR 2 Task 2.4: views render inline at their present part (spec 08 S4.1, S7.3, S11); the
-// surface column is gone.
+// Plan Task 1.5 (spec 10 S9.1, S10.1, S11): a present part no longer draws its view in the
+// transcript. It leaves a one-line receipt; the views live in the workspace pane beside the chat.
 const V1 = "aaaaaaaa-0000-4000-8000-0000000000a1";
 const V2 = "aaaaaaaa-0000-4000-8000-0000000000a2";
 const V3 = "aaaaaaaa-0000-4000-8000-0000000000a3";
@@ -713,6 +702,8 @@ function hostSurface(id: string, title: string, supersedes: string | null = null
 }
 
 const chainOf = (surface: HostSurface, memberIds: string[] = [surface.id]): HostChain => ({ chainId: memberIds[0], memberIds, surface });
+/** The page's server load for these chains: their projected workspace and no memo. */
+const wsOf = (chains: HostChain[]): WorkspaceLoad => ({ workspace: projectLegacyWorkspace(chains, { codeViewsEnabled: true }), memo: null });
 
 function presentPart(surfaceId: string | null, state = "output-available", output?: unknown): Part {
   call += 1;
@@ -729,57 +720,152 @@ const text = (t: string): Part => ({ type: "text", text: t });
 const reply = (id: string, parts: Part[], status: "complete" | "failed" = "complete"): UIMessage => ({ id, role: "assistant", parts, metadata: { status } });
 const ask = (id: string, t: string): UIMessage => ({ id, role: "user", parts: [text(t)], metadata: { status: "complete" } });
 
-function stubMatchMedia(matches: boolean) {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    onchange: null,
-    dispatchEvent: () => false,
-  }));
+/** A reply that presents one surface, then says a sentence. */
+function presentReply(messageId: string, surfaceId: string): Response {
+  return createUIMessageStreamResponse({
+    stream: new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: "start", messageId });
+        controller.enqueue({ type: "start-step" });
+        controller.enqueue({ type: "tool-input-available", toolCallId: `p-${messageId}`, toolName: "present", input: { payload: {} } });
+        controller.enqueue({ type: "tool-output-available", toolCallId: `p-${messageId}`, output: { surfaceId, variant: 1, outcome: "valid" } });
+        controller.enqueue({ type: "finish-step" });
+        controller.enqueue({ type: "text-start", id: "t" });
+        controller.enqueue({ type: "text-delta", id: "t", delta: "Done." });
+        controller.enqueue({ type: "text-end", id: "t" });
+        controller.enqueue({ type: "finish" });
+        controller.close();
+      },
+    }),
+  });
 }
+const sendText = (t: string) => {
+  fireEvent.change(composer(), { target: { value: t } });
+  fireEvent.click(sendButton());
+};
+const aside = (c: HTMLElement) => c.querySelector<HTMLElement>("aside.rf-workspace");
+const activePanel = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>(".rf-workspace__panel")].find((p) => !p.hidden) ?? null;
 
-describe("inline views", () => {
+describe("receipts and the workspace pane", () => {
   beforeEach(() => {
-    actions.loadSurfaceAction.mockReset().mockResolvedValue(null);
+    actions.loadWorkspaceAction.mockReset().mockResolvedValue(null);
+    actions.describeApprovalAction.mockReset();
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
 
-  test.each([true, false])("there is no surface column (wide %s); the newest chain renders in the transcript at its part", (wide) => {
-    stubMatchMedia(wide);
-    const messages = [ask("u1", "Show me"), reply("a1", [text("Here they are."), presentPart(V1)])];
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={[chainOf(hostSurface(V1, "Top matches"))]} />);
-    expect(container.querySelector(".rf-agent-surface-column")).toBeNull();
-    expect(container.querySelector(".rf-agent-workspace--split")).toBeNull();
-    const view = container.querySelector<HTMLElement>(`.rf-view[data-chain-id="${V1}"]`);
-    expect(view?.closest(".rf-agent-transcript")).not.toBeNull();
-    expect(view?.closest("li")?.textContent).toContain("Here they are.");
-    expect(container.querySelectorAll(".rf-view")).toHaveLength(1);
+  test("a stored present part renders no view in the transcript, only a receipt; Show selects its tab", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [text("Here they are."), presentPart(V1)]), ask("u2", "Another"), reply("a2", [presentPart(V2)])];
+    const { container } = render(
+      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "Top matches")), chainOf(hostSurface(V2, "Pipeline"))])} />,
+    );
+    const transcript = container.querySelector(".rf-agent-transcript")!;
+    expect(transcript.querySelector(".rf-view")).toBeNull();
+    const receipt = screen.getByText(RECEIPT_SHOWED("Top matches"));
+    expect(receipt.closest("li")?.textContent).toContain("Here they are.");
+    expect(screen.getByText(RECEIPT_SHOWED("Pipeline"))).toBeTruthy();
+    // The pane opened on the newest tab.
+    expect(screen.getByRole("tab", { name: "Pipeline" }).getAttribute("aria-selected")).toBe("true");
+    const show = receipt.closest(".rf-workspace-receipt")!.querySelector("button")!;
+    expect(show.textContent).toBe(RECEIPT_SHOW);
+    fireEvent.click(show);
+    expect(screen.getByRole("tab", { name: "Top matches" }).getAttribute("aria-selected")).toBe("true");
+    expect(activePanel(container)?.textContent).toContain("Top matches body");
   });
 
-  test("a message's parts render text, view, text, view in stored order", () => {
+  test("a receipt for an older row of a chain names the chain's tab", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)]), ask("u2", "Change it"), reply("a2", [presentPart(V2)])];
+    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V2, "Updated view", V1), [V1, V2])])} />);
+    expect(screen.getAllByText(RECEIPT_SHOWED("Updated view"))).toHaveLength(2);
+  });
+
+  test("a present part whose surface is not in the workspace says it showed a view, with no button", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [text("Here."), presentPart(V3)])];
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
+    const receipt = screen.getByText(RECEIPT_SHOWED_GONE).closest(".rf-workspace-receipt")!;
+    expect(receipt.querySelector("button")).toBeNull();
+    expect(aside(container)).toBeNull();
+    expect(container.querySelector(".rf-agent-conversation")?.hasAttribute("data-workspace-open")).toBe(false);
+  });
+
+  test("a message's parts render text, receipt, text, receipt in stored order", () => {
     const messages = [ask("u1", "Compare"), reply("a1", [text("First paragraph."), presentPart(V1), text("Second paragraph."), presentPart(V2)])];
-    const chains = [chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "View B"))];
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={chains} />);
+    const { container } = render(
+      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "View B"))])} />,
+    );
     const li = container.querySelectorAll(".rf-agent-transcript > li")[1];
-    const order = [...li.querySelectorAll(".rf-md, .rf-view")].map((el) => (el.classList.contains("rf-view") ? `view:${el.getAttribute("data-chain-id")}` : `text:${el.textContent}`));
-    expect(order).toEqual(["text:First paragraph.", `view:${V1}`, "text:Second paragraph.", `view:${V2}`]);
+    const order = [...li.querySelectorAll(".rf-md, .rf-workspace-receipt")].map((el) => (el.classList.contains("rf-workspace-receipt") ? el.querySelector(".rf-workspace-receipt__text")?.textContent : el.textContent));
+    expect(order).toEqual(["First paragraph.", RECEIPT_SHOWED("View A"), "Second paragraph.", RECEIPT_SHOWED("View B")]);
   });
 
-  test("a present part still being written in the working turn shows the streaming preview", () => {
+  test("the DOM contract: toolbar, panes holding the chat and the workspace, and the dock outside the panes", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    const { container } = render(<AgentChat threadId={THREAD} title="A thread" initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
+    const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
+    expect(root.dataset.workspaceOpen).toBe("true");
+    expect(root.dataset.pane).toBe("chat");
+    const children = [...root.children].map((el) => el.className.split(" ")[0]);
+    expect(children).toEqual(["rf-agent-toolbar", "rf-agent-panes", "rf-agent-dock"]);
+    const panes = root.querySelector(".rf-agent-panes")!;
+    expect(panes.querySelector(':scope > section.rf-agent-chat[aria-label="Conversation"]')).not.toBeNull();
+    expect(panes.querySelector(':scope > aside.rf-workspace[aria-label="Workspace"]')).not.toBeNull();
+    const dock = root.querySelector(".rf-agent-dock")!;
+    expect(panes.contains(dock)).toBe(false);
+    expect(dock.contains(composer())).toBe(true);
+    const panel = activePanel(container)!;
+    expect(panel.dataset.tabId).toBe(wsOf([chainOf(hostSurface(V1, "View A"))]).workspace!.tabs[0].id);
+    expect(panel.querySelector(".rf-workspace__element[data-element-id] .rf-view")).not.toBeNull();
+  });
+
+  test("Hide hides the pane and the toolbar offers Show workspace, which brings back the same nodes", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
+    const element = container.querySelector(".rf-workspace__element")!;
+    expect(screen.queryByRole("button", { name: SHOW_WORKSPACE })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: HIDE_WORKSPACE }));
+    expect(aside(container)!.hidden).toBe(true);
+    expect(container.querySelector(".rf-agent-conversation")?.hasAttribute("data-workspace-open")).toBe(false);
+    // With no title the toolbar still renders, for the button.
+    const show = screen.getByRole("button", { name: SHOW_WORKSPACE });
+    expect(show.closest(".rf-agent-toolbar")).not.toBeNull();
+    fireEvent.click(show);
+    expect(aside(container)!.hidden).toBe(false);
+    expect(container.querySelector(".rf-workspace__element")).toBe(element);
+    expect(screen.queryByRole("button", { name: SHOW_WORKSPACE })).toBeNull();
+  });
+
+  test("a receipt's Show also brings back a hidden pane", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
+    fireEvent.click(screen.getByRole("button", { name: HIDE_WORKSPACE }));
+    fireEvent.click(screen.getByRole("button", { name: RECEIPT_SHOW }));
+    expect(aside(container)!.hidden).toBe(false);
+  });
+
+  test("with no workspace the conversation is the single column: no pane, no open mark", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Hello"), reply("a1", [text("Hi.")])]} notice={null} />);
+    expect(aside(container)).toBeNull();
+    const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
+    expect(root.hasAttribute("data-workspace-open")).toBe(false);
+    expect(root.hasAttribute("data-pane")).toBe(false);
+  });
+
+  test("a present part still being written shows nothing in the chat; the pane opens for its preview and says it is updating", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [text("Before."), presentPart(null, "input-available"), text("After.")])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />);
-    const li = container.querySelectorAll(".rf-agent-transcript > li")[1];
-    const preview = li.querySelector(".rf-view--streaming");
-    expect(preview?.getAttribute("role")).toBe("status");
-    expect(preview?.textContent).toContain("Building view…");
-    // Between the two paragraphs.
-    const order = [...li.querySelectorAll(".rf-md, .rf-view--streaming")].map((el) => (el.classList.contains("rf-view--streaming") ? "preview" : el.textContent));
-    expect(order).toEqual(["Before.", "preview", "After."]);
-    expect(actions.loadSurfaceAction).not.toHaveBeenCalled();
+    const transcript = container.querySelector(".rf-agent-transcript")!;
+    expect(transcript.querySelector(".rf-view--streaming, .rf-workspace-receipt")).toBeNull();
+    expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-workspace-open")).toBe("true");
+    expect(aside(container)?.querySelector(".rf-view--streaming")?.textContent).toContain("Building view…");
+    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_UPDATING);
+    expect(actions.loadWorkspaceAction).not.toHaveBeenCalled();
+  });
+
+  test("streaming present_visual shows the visual preview skeleton with its streamed title in the pane", () => {
+    const visualPart = { type: "tool-present_visual" as const, toolCallId: "pv-1", state: "input-streaming" as const, input: { payload: { variant: 3, title: "Career Pivot Map" } } };
+    const messages = [ask("u1", "Show me"), reply("a1", [visualPart as never])];
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />);
+    expect(aside(container)?.querySelector("[data-preview-kind='visual']")).not.toBeNull();
+    expect(screen.getByText("Career Pivot Map")).toBeTruthy();
   });
 
   test("an invalid or limit result shows nothing", () => {
@@ -789,46 +875,27 @@ describe("inline views", () => {
       ask("u3", "More"),
       reply("a3", [text("Full."), presentPart(null, "output-available", { variant: 1, outcome: "limit", errors: ["This turn already has 3 views. Finish the answer in text."] })]),
     ];
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />);
-    for (const li of container.querySelectorAll(".rf-agent-transcript > li")) {
-      expect(li.querySelector(".rf-view-placeholder")).toBeNull();
-      expect(li.querySelector(".rf-view")).toBeNull();
-    }
-    expect(actions.loadSurfaceAction).not.toHaveBeenCalled();
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
+    expect(container.querySelector(".rf-workspace-receipt")).toBeNull();
+    expect(aside(container)).toBeNull();
   });
 
-  test("streaming present_visual shows the visual preview skeleton with streamed title", () => {
-    const visualPart = {
-      type: "tool-present_visual" as const,
-      toolCallId: "pv-1",
-      state: "input-streaming" as const,
-      input: { payload: { variant: 3, title: "Career Pivot Map" } },
-    };
-    const messages = [ask("u1", "Show me"), reply("a1", [visualPart as never])];
-    const { container } = render(
-      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />,
-    );
-    expect(container.querySelector("[data-preview-kind='visual']")).not.toBeNull();
-    expect(screen.getByText("Career Pivot Map")).toBeTruthy();
-  });
-
-  test("a building part in a reply that is not working (an older reply, or a finished one) shows nothing", () => {
+  test("a building part in a reply that is not working shows nothing anywhere", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [text("Cut off."), presentPart(null, "input-available")]), ask("u2", "Again"), reply("a2", [text("Working.")])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />);
-    expect(container.querySelector(".rf-view-placeholder")).toBeNull();
-    expect(screen.queryByText("Building a view…")).toBeNull();
+    expect(container.querySelector(".rf-view--streaming")).toBeNull();
+    expect(aside(container)).toBeNull();
   });
 
-  test("a stored failed reply that died mid-present shows no placeholder, only the interruption (Important 2)", () => {
+  test("a stored failed reply that died mid-present shows no preview, only the interruption (Important 2)", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [text("Starting."), presentPart(null, "input-available")], "failed")];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-    expect(container.querySelector(".rf-view-placeholder")).toBeNull();
-    expect(screen.queryByText("Building a view…")).toBeNull();
+    expect(container.querySelector(".rf-view--streaming")).toBeNull();
     expect(screen.getByText("This reply was interrupted")).toBeTruthy();
     expect(stepsToggle().textContent).toContain("Stopped");
   });
 
-  test("a stream error after present's input arrived leaves no placeholder (Important 2)", async () => {
+  test("a stream error after present's input arrived leaves no preview (Important 2)", async () => {
     fetchMock.mockImplementationOnce(async () =>
       createUIMessageStreamResponse({
         stream: new ReadableStream<UIMessageChunk>({
@@ -846,181 +913,78 @@ describe("inline views", () => {
       }),
     );
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
-    fireEvent.change(composer(), { target: { value: "Show me" } });
-    fireEvent.click(sendButton());
+    sendText("Show me");
     await screen.findByText(PROVIDER_DOWN_PROBLEM);
     await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped"));
     expect(screen.getByText("Building it.")).toBeTruthy();
-    expect(container.querySelector(".rf-view-placeholder")).toBeNull();
-    expect(screen.queryByText("Building a view…")).toBeNull();
-    expect(actions.loadSurfaceAction).not.toHaveBeenCalled();
+    expect(container.querySelector(".rf-view--streaming")).toBeNull();
+    expect(actions.loadWorkspaceAction).not.toHaveBeenCalled();
   });
 
-  test("an updated view's older part says it was updated below; Go to it focuses the latest frame's title", () => {
+  test("a stored failed reply whose view was stored keeps its receipt, with Stopped after 1 step (Review Focus 1)", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [text("Here is the start."), presentPart(V1)], "failed")];
+    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "Kept view"))])} />);
+    expect(screen.getByText(RECEIPT_SHOWED("Kept view"))).toBeTruthy();
+    expect(stepsToggle().textContent).toContain("Stopped after 1 step");
+    expect(screen.getByText("This reply was interrupted")).toBeTruthy();
+  });
+
+  test("a present result in the session reloads the workspace, which then shows the new tab", async () => {
+    actions.loadWorkspaceAction.mockResolvedValue(wsOf([chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "New view"))]));
+    fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
+    sendText("Another one");
+    await screen.findByText(RECEIPT_SHOWED("New view"));
+    expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD);
+    expect(screen.getByRole("tab", { name: "New view" }).getAttribute("aria-selected")).toBe("true");
+    expect(activePanel(container)?.querySelector('.rf-workspace__element[data-updated="true"]')).not.toBeNull();
+    expect(container.querySelector(".rf-agent-transcript .rf-view")).toBeNull();
+  });
+
+  test("Review Focus 1: a failed reload shows the load line and keeps the old tab; Retry loads it, and the receipt's Show then selects the new tab", async () => {
+    actions.loadWorkspaceAction
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(wsOf([chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "New view"))]));
+    fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
+    sendText("Another one");
+    await screen.findByText(WORKSPACE_LOAD_FAILED);
+    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
+    expect(activePanel(container)?.textContent).toContain("View A body");
+    // Not yet a tab: the new receipt has no button.
+    expect(screen.getByText(RECEIPT_SHOWED_GONE).closest(".rf-workspace-receipt")?.querySelector("button")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("tab", { name: "New view" });
+    expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "View A" }));
+    const receipt = screen.getByText(RECEIPT_SHOWED("New view")).closest(".rf-workspace-receipt")!;
+    fireEvent.click(receipt.querySelector("button")!);
+    expect(screen.getByRole("tab", { name: "New view" }).getAttribute("aria-selected")).toBe("true");
+    expect(activePanel(container)?.textContent).toContain("New view body");
+  });
+
+  test("Show scrolls the tab's first element into view", () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;
     try {
-      const messages = [ask("u1", "Show me"), reply("a1", [text("First."), presentPart(V1)]), ask("u2", "Change it"), reply("a2", [text("Changed."), presentPart(V2)])];
-      const chains = [chainOf(hostSurface(V2, "Updated view", V1), [V1, V2])];
-      const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={chains} />);
-      const items = container.querySelectorAll(".rf-agent-transcript > li");
-      expect(items[1].textContent).toContain("This view was updated below.");
-      expect(items[1].querySelector(".rf-view")).toBeNull();
-      expect(items[3].querySelector(`.rf-view[data-chain-id="${V1}"]`)).not.toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Go to it" }));
-      const title = items[3].querySelector(".rf-view__title");
-      expect(document.activeElement).toBe(title);
-      expect(scrolled).toHaveBeenCalled();
+      const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)]), ask("u2", "More"), reply("a2", [presentPart(V2)])];
+      const { container } = render(
+        <AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "View B"))])} />,
+      );
+      fireEvent.click(screen.getByText(RECEIPT_SHOWED("View A")).closest(".rf-workspace-receipt")!.querySelector("button")!);
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(scrolled.mock.contexts[0]).toBe(activePanel(container)?.querySelector(".rf-workspace__element"));
     } finally {
       // @ts-expect-error jsdom has no scrollIntoView of its own; restore that.
       delete Element.prototype.scrollIntoView;
     }
   });
 
-  test("Go to it reaches the latest frame when only an orphan shows it (Review Focus 2)", () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [text("First."), presentPart(V1)])];
-    // V2 updated V1, and no loaded message names V2: the chain renders after the transcript.
-    const chains = [chainOf(hostSurface(V2, "Updated view", V1), [V1, V2])];
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={chains} />);
-    const orphan = container.querySelector<HTMLElement>(`.rf-view[data-chain-id="${V1}"]`);
-    expect(orphan?.closest(".rf-agent-transcript")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Go to it" }));
-    expect(document.activeElement).toBe(orphan?.querySelector(".rf-view__title"));
-  });
-
-  test("without a frame to go to the stub has no button (Review Focus 2)", () => {
-    render(<ViewUpdatedStub />);
-    expect(screen.getByText("This view was updated below.")).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-  });
-
-  test("a view that cannot be loaded says so with Try again, which loads it again", async () => {
-    actions.loadSurfaceAction.mockRejectedValueOnce(new Error("offline"));
-    const messages = [ask("u1", "Show me"), reply("a1", [text("Here."), presentPart(V3)])];
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-    expect(container.querySelector(".rf-view-placeholder")).not.toBeNull();
-    await screen.findByText(VIEW_LOAD_FAILED_TEXT);
-    // Fix wave M5: its own line, not the render failure's "Ask again to see it." beside Try again.
-    expect(VIEW_LOAD_FAILED_TEXT).toBe("This view could not be loaded.");
-    expect(screen.queryByText(SURFACE_FAILED_TEXT)).toBeNull();
-    expect(container.querySelector(".rf-view-placeholder")).toBeNull();
-    expect(actions.loadSurfaceAction).toHaveBeenCalledTimes(1);
-    actions.loadSurfaceAction.mockResolvedValueOnce(hostSurface(V3, "Loaded at last"));
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByRole("heading", { level: 3, name: "Loaded at last" });
-    expect(actions.loadSurfaceAction).toHaveBeenCalledTimes(2);
-    expect(actions.loadSurfaceAction).toHaveBeenLastCalledWith(THREAD, V3);
-    expect(screen.queryByText(VIEW_LOAD_FAILED_TEXT)).toBeNull();
-    expect(container.querySelector(`.rf-agent-transcript .rf-view[data-chain-id="${V3}"]`)).not.toBeNull();
-  });
-
-  test("a load that returns nothing shows the same line", async () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V3)])];
-    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-    await screen.findByText(VIEW_LOAD_FAILED_TEXT);
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-  });
-
-  test("a stored failed reply whose view was stored still shows it, with Stopped after 1 step (Review Focus 1)", () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [text("Here is the start."), presentPart(V1)], "failed")];
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={[chainOf(hostSurface(V1, "Kept view"))]} />);
-    const li = container.querySelectorAll(".rf-agent-transcript > li")[1];
-    expect(li.querySelector(`.rf-view[data-chain-id="${V1}"]`)).not.toBeNull();
-    expect(stepsToggle().textContent).toContain("Stopped after 1 step");
-    expect(screen.getByText("This reply was interrupted")).toBeTruthy();
-  });
-
-  test("a reply that fails in the session after its view was stored keeps the view and reads Stopped (Review Focus 1)", async () => {
-    actions.loadSurfaceAction.mockResolvedValue(hostSurface(V1, "Streamed view"));
-    fetchMock.mockImplementationOnce(async () =>
-      createUIMessageStreamResponse({
-        stream: new ReadableStream<UIMessageChunk>({
-          start(controller) {
-            controller.enqueue({ type: "start", messageId: "msg-view-failed" });
-            controller.enqueue({ type: "start-step" });
-            controller.enqueue({ type: "tool-input-available", toolCallId: "p-1", toolName: "present", input: { payload: {} } });
-            controller.enqueue({ type: "tool-output-available", toolCallId: "p-1", output: { surfaceId: V1, variant: 1, outcome: "valid" } });
-            controller.enqueue({ type: "finish-step" });
-            controller.enqueue({ type: "error", errorText: "model_error:503" });
-            controller.close();
-          },
-        }),
-      }),
-    );
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
-    fireEvent.change(composer(), { target: { value: "Show me" } });
-    fireEvent.click(sendButton());
-    await screen.findByText(PROVIDER_DOWN_PROBLEM);
-    await screen.findByRole("heading", { level: 3, name: "Streamed view" });
-    await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped after 1 step"));
-    expect(container.querySelector(`.rf-agent-transcript .rf-view[data-chain-id="${V1}"]`)).not.toBeNull();
-  });
-
-  test("a chain no loaded message names renders after the transcript", () => {
-    const messages = [ask("u1", "Hello"), reply("a1", [text("Hi.")])];
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={[chainOf(hostSurface(V1, "Earlier view"))]} />);
-    const view = container.querySelector(`.rf-view[data-chain-id="${V1}"]`)!;
-    const transcript = container.querySelector(".rf-agent-transcript")!;
-    expect(transcript.contains(view)).toBe(false);
-    expect(transcript.compareDocumentPosition(view) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-});
-
-// PR 3 Task 3.4: the dock, inert and the status line (spec 08 S6.2, S6.3, S8). The expanded
-// state is held here, keyed by chain, so it survives a chain moving to a newer message.
-describe("an expanded view", () => {
-  let back: { mockRestore(): void } | null = null;
-  beforeEach(() => {
-    // jsdom's history.back() traverses asynchronously, so a collapse's back() could land in a
-    // later test and collapse that test's view. Here it lands at once: the entry below is
-    // the plain one, and its popstate arrives (the hook swallows it as its own back).
-    back = vi.spyOn(window.history, "back").mockImplementation(() => {
-      window.history.replaceState(null, "");
-      window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
-    });
-    actions.loadSurfaceAction.mockReset().mockResolvedValue(null);
-    actions.describeApprovalAction.mockReset();
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    window.history.replaceState(null, "");
-  });
-  afterEach(() => {
-    back?.mockRestore();
-    document.documentElement.classList.remove("rf-view-expanded");
-  });
-
-  const descriptor: ConfirmDescriptor = { title: "Prepare this application?", lines: ["Engineer at Acme"], proposed: [], confirmLabel: "Prepare", danger: false };
-  const approvalPart = (id: string): Part =>
-    ({ type: "tool-start_application_prep", toolCallId: `c-${id}`, state: "approval-requested", input: { jobId: "j" }, approval: { id } }) as Part;
-  const dock = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-dock")!;
-  const frameOf = (c: HTMLElement, chainId: string) => [...c.querySelectorAll<HTMLElement>(".rf-view")].find((el) => el.dataset.chainId === chainId) ?? null;
-  const isInert = (el: Element) => el.closest("[inert]") !== null;
-  const expandButton = (title: string) => screen.getByRole("button", { name: `Expand view: ${title}` });
-
-  /** A reply that presents one surface, then says a sentence. */
-  function presentReply(messageId: string, surfaceId: string): Response {
-    return createUIMessageStreamResponse({
-      stream: new ReadableStream<UIMessageChunk>({
-        start(controller) {
-          controller.enqueue({ type: "start", messageId });
-          controller.enqueue({ type: "start-step" });
-          controller.enqueue({ type: "tool-input-available", toolCallId: `p-${messageId}`, toolName: "present", input: { payload: {} } });
-          controller.enqueue({ type: "tool-output-available", toolCallId: `p-${messageId}`, output: { surfaceId, variant: 1, outcome: "valid" } });
-          controller.enqueue({ type: "finish-step" });
-          controller.enqueue({ type: "text-start", id: "t" });
-          controller.enqueue({ type: "text-delta", id: "t", delta: "Done." });
-          controller.enqueue({ type: "text-end", id: "t" });
-          controller.enqueue({ type: "finish" });
-          controller.close();
-        },
-      }),
-    });
-  }
-  const sendText = (t: string) => {
-    fireEvent.change(composer(), { target: { value: t } });
-    fireEvent.click(sendButton());
-  };
-
   test("the approval alert, the confirm card and the composer sit in the dock; the empty state does not", async () => {
+    const descriptor: ConfirmDescriptor = { title: "Prepare this application?", lines: ["Engineer at Acme"], proposed: [], confirmLabel: "Prepare", danger: false };
+    const approvalPart = (id: string): Part =>
+      ({ type: "tool-start_application_prep", toolCallId: `c-${id}`, state: "approval-requested", input: { jobId: "j" }, approval: { id } }) as Part;
+    const dock = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-dock")!;
     const withoutSecret = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Prepare it"), reply("a1", [approvalPart("ap-1")])]} notice={null} />);
     const alert = await screen.findByText(CONFIRMATIONS_UNAVAILABLE);
     expect(dock(withoutSecret.container).contains(alert)).toBe(true);
@@ -1038,164 +1002,10 @@ describe("an expanded view", () => {
     expect(composer()).toBeTruthy();
   });
 
-  test("with the fixture's expanded chain, everything but the frame, the dock and the toasts is inert", () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [text("First."), presentPart(V1)]), ask("u2", "And another"), reply("a2", [text("Second."), presentPart(V2)])];
-    const chains = [chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "View B"))];
-    const { container } = render(
-      <>
-        <nav aria-label="Threads" />
-        <AgentChat threadId={THREAD} title="A thread" initialMessages={messages} notice={null} surfaces={chains} fixture={{ expandedChainId: V2 }} />
-        <section aria-label="Notifications alt+T" />
-      </>,
-    );
-    const expanded = frameOf(container, V2)!;
-    expect(expanded.dataset.expanded).toBe("true");
-    expect(isInert(expanded)).toBe(false);
-    expect(isInert(dock(container))).toBe(false);
-    expect(isInert(screen.getByRole("navigation", { name: "Threads" }))).toBe(true);
-    expect(isInert(container.querySelector(".rf-agent-toolbar")!)).toBe(true);
-    expect(isInert(frameOf(container, V1)!)).toBe(true);
-    expect(isInert(screen.getByText("And another"))).toBe(true);
-    expect(isInert(screen.getByText("Second."))).toBe(true);
-    expect(isInert(screen.getByRole("region", { name: "Notifications alt+T" }))).toBe(false);
-    expect(document.documentElement.classList.contains("rf-view-expanded")).toBe(true);
-  });
-
-  test("a commit that changes no structure re-walks nothing; a message added while expanded is made inert (polish M9)", async () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [text("First."), presentPart(V1)])];
-    const props = { threadId: THREAD, title: "A thread", initialMessages: messages, notice: null, surfaces: [chainOf(hostSurface(V1, "View A"))] };
-    const { container, rerender } = render(<AgentChat {...props} fixture={{ expandedChainId: V1 }} />);
-    expect(isInert(container.querySelector(".rf-agent-toolbar")!)).toBe(true);
-    const set = vi.spyOn(Element.prototype, "setAttribute");
-    const removed = vi.spyOn(Element.prototype, "removeAttribute");
-    const inertCalls = () => [...set.mock.calls, ...removed.mock.calls].filter(([name]) => name === "inert").length;
-    try {
-      // A new commit with the same structure (what the 1 s timer tick does): no restore, no apply.
-      rerender(<AgentChat {...props} fixture={{ expandedChainId: V1 }} title="A thread, renamed" />);
-      await act(async () => {});
-      expect(inertCalls()).toBe(0);
-      // A turn appends the user's message and the reply after the expanded frame's message.
-      sendText("And another");
-      await screen.findByText("Here are two roles.");
-      await act(async () => {});
-      expect(isInert(screen.getByText("Here are two roles."))).toBe(true);
-      expect(isInert(frameOf(container, V1)!)).toBe(false);
-      expect(isInert(dock(container))).toBe(false);
-    } finally {
-      set.mockRestore();
-      removed.mockRestore();
-    }
-  });
-
-  test("collapsing restores what was made inert", () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [text("First."), presentPart(V1)])];
-    const { container } = render(<AgentChat threadId={THREAD} title="A thread" initialMessages={messages} notice={null} surfaces={[chainOf(hostSurface(V1, "View A"))]} />);
-    fireEvent.click(expandButton("View A"));
-    expect(isInert(container.querySelector(".rf-agent-toolbar")!)).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Close expanded view" }));
-    expect(container.querySelector("[inert]")).toBeNull();
-    expect(frameOf(container, V1)!.dataset.expanded).toBeUndefined();
-  });
-
-  test("Escape does nothing while a confirm card shows; the card is in the dock and live", async () => {
-    actions.describeApprovalAction.mockResolvedValue({ status: "ready", descriptor });
-    const messages = [ask("u1", "Prepare it"), reply("a1", [presentPart(V1), approvalPart("ap-3")])];
-    const { container } = render(
-      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} approvalsEnabled surfaces={[chainOf(hostSurface(V1, "View A"))]} fixture={{ expandedChainId: V1 }} />,
-    );
-    const card = await screen.findByRole("group", { name: "Prepare this application?" });
-    expect(isInert(card)).toBe(false);
-    act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(frameOf(container, V1)!.dataset.expanded).toBe("true");
-  });
-
-  test("Escape from inside the frame goes through the same gate: nothing while a confirm card shows", async () => {
-    actions.describeApprovalAction.mockResolvedValue({ status: "ready", descriptor });
-    const messages = [ask("u1", "Prepare it"), reply("a1", [presentPart(V1), approvalPart("ap-4")])];
-    const { container } = render(
-      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} approvalsEnabled surfaces={[chainOf(hostSurface(V1, "View A"))]} fixture={{ expandedChainId: V1 }} />,
-    );
-    await screen.findByRole("group", { name: "Prepare this application?" });
-    expect(frameOf(container, V1)!.dataset.expanded).toBe("true");
-    act(() => viewHosts.get(V1)!.onEscape());
-    expect(frameOf(container, V1)!.dataset.expanded).toBe("true");
-  });
-
-  test("Escape from inside the frame collapses when no confirm card shows", () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
-    const { container } = render(
-      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={[chainOf(hostSurface(V1, "View A"))]} fixture={{ expandedChainId: V1 }} />,
-    );
-    expect(frameOf(container, V1)!.dataset.expanded).toBe("true");
-    act(() => viewHosts.get(V1)!.onEscape());
-    expect(frameOf(container, V1)!.dataset.expanded).toBeUndefined();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expand view: View A" }));
-  });
-
-  test("a collapse whose view is gone puts focus in the composer (spec 08 S6.3)", () => {
-    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
-    const { container } = render(
-      <AgentChat threadId={THREAD} initialMessages={messages} notice={null} surfaces={[chainOf(hostSurface(V1, "View A"))]} fixture={{ expandedChainId: V1 }} />,
-    );
-    // Within one mount a chain never leaves the page (chains only grow, and each renders
-    // somewhere), so the frame stands in for a view that went: it no longer answers to its
-    // chain when the collapse looks for it.
-    frameOf(container, V1)!.dataset.chainId = "gone";
-    act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(container.querySelector('.rf-view[data-expanded="true"]')).toBeNull();
-    expect(document.activeElement).toBe(composer());
-  });
-
-  test('a turn that adds a new view while one is expanded says "New view ready."; Show it expands it in place of the first, with one history entry', async () => {
-    actions.loadSurfaceAction.mockResolvedValue(hostSurface(V2, "New view"));
-    fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} surfaces={[chainOf(hostSurface(V1, "View A"))]} />);
-    const before = window.history.length;
-    fireEvent.click(expandButton("View A"));
-    expect(window.history.length).toBe(before + 1);
-    sendText("Another one");
-    const status = await screen.findByText("New view ready.");
-    expect(dock(container).contains(status)).toBe(true);
-    // The first view is still the expanded one until Show it.
-    expect(frameOf(container, V1)!.dataset.expanded).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Show it" }));
-    expect(frameOf(container, V2)!.dataset.expanded).toBe("true");
-    expect(frameOf(container, V1)!.dataset.expanded).toBeUndefined();
-    expect(window.history.state).toEqual({ rfView: V2 });
-    expect(window.history.length).toBe(before + 1);
-    expect(screen.queryByText("New view ready.")).toBeNull();
-  });
-
-  test('a turn with only an answer says "Reply ready."; Back to conversation collapses the view', async () => {
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} surfaces={[chainOf(hostSurface(V1, "View A"))]} />);
-    fireEvent.click(expandButton("View A"));
-    sendText("Thanks, what next?");
-    await screen.findByText("Reply ready.");
-    fireEvent.click(screen.getByRole("button", { name: "Back to conversation" }));
-    expect(frameOf(container, V1)!.dataset.expanded).toBeUndefined();
-    expect(screen.queryByText("Reply ready.")).toBeNull();
-    expect(screen.getByText("Here are two roles.")).toBeTruthy();
-  });
-
-  test("an update that lands in a newer message keeps its chain expanded there, with no status line", async () => {
-    actions.loadSurfaceAction.mockResolvedValue(hostSurface(V2, "View A, updated", V1));
-    fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
-    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} surfaces={[chainOf(hostSurface(V1, "View A"))]} />);
-    fireEvent.click(expandButton("View A"));
-    sendText("Make it shorter");
-    await screen.findByRole("heading", { level: 3, name: "View A, updated" });
-    await waitFor(() => expect(container.querySelector(".rf-steps--done")).not.toBeNull());
-    const frames = [...container.querySelectorAll<HTMLElement>(".rf-view")];
-    expect(frames).toHaveLength(1);
-    const [frame] = frames;
-    expect(frame.dataset.chainId).toBe(V1);
-    expect(frame.dataset.expanded).toBe("true");
-    // It is the newer message's frame now; the older part says it was updated below.
-    expect(frame.closest(".rf-agent-message")!.textContent).toContain("Done.");
-    expect(isInert(frame)).toBe(false);
-    expect(document.documentElement.classList.contains("rf-view-expanded")).toBe(true);
-    expect(container.querySelector(".rf-agent-dock .rf-expanded-status")).toBeNull();
-    expect(window.history.state).toEqual({ rfView: V1 });
+  test("a workspace with no messages still shows its pane beside the empty state", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "Earlier view"))])} />);
+    expect(container.querySelector(".rf-agent-empty")).not.toBeNull();
+    expect(aside(container)?.textContent).toContain("Earlier view body");
   });
 });
 
@@ -1226,7 +1036,7 @@ describe("a view's ask", () => {
   });
 
   test("Send posts the ask as a view message with the view's source, and the composer keeps its half-typed draft (Review Focus 5)", async () => {
-    render(<AgentChat threadId={THREAD} initialMessages={history()} notice={null} surfaces={[codeChain()]} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />);
+    render(<AgentChat threadId={THREAD} initialMessages={history()} notice={null} workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />);
     fireEvent.change(composer(), { target: { value: "half typed" } });
     fireEvent.click(askSend());
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -1261,7 +1071,7 @@ describe("a view's ask", () => {
 
   test("Send is disabled while a turn runs, with the reason as its description", async () => {
     fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
-    render(<AgentChat threadId={THREAD} initialMessages={history()} notice={null} surfaces={[codeChain()]} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />);
+    render(<AgentChat threadId={THREAD} initialMessages={history()} notice={null} workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />);
     expect(askSend().disabled).toBe(false);
     fireEvent.change(composer(), { target: { value: "Another question" } });
     fireEvent.click(sendButton());
@@ -1272,7 +1082,7 @@ describe("a view's ask", () => {
   });
 
   test("a blocking notice disables Send with the notice's own sentence", () => {
-    render(<AgentChat threadId={THREAD} initialMessages={history()} notice="daily_ceiling" surfaces={[codeChain()]} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />);
+    render(<AgentChat threadId={THREAD} initialMessages={history()} notice="daily_ceiling" workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />);
     expect(askSend().disabled).toBe(true);
     expect(describedBy(askSend())).toBe("Today's agent budget is used up");
   });
@@ -1280,7 +1090,7 @@ describe("a view's ask", () => {
   test("a refused view message is taken back out and its text does not go to the composer", async () => {
     fetchMock.mockResolvedValue(Response.json({ error: "view_source_invalid" }, { status: 400 }));
     const { container } = render(
-      <AgentChat threadId={THREAD} initialMessages={history()} notice={null} surfaces={[codeChain()]} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />,
+      <AgentChat threadId={THREAD} initialMessages={history()} notice={null} workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />,
     );
     fireEvent.click(askSend());
     await screen.findByText(GENERIC_PROBLEM);
@@ -1294,7 +1104,7 @@ describe("a view's ask", () => {
   test("a network failure puts the ask back too; a failure after the server accepted it does not", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const { container, unmount } = render(
-      <AgentChat threadId={THREAD} initialMessages={history()} notice={null} surfaces={[codeChain()]} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />,
+      <AgentChat threadId={THREAD} initialMessages={history()} notice={null} workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />,
     );
     fireEvent.click(askSend());
     await waitFor(() => expect(container.querySelector("[data-sandbox-ask] .rf-ask__text")?.textContent).toBe(ASK_TEXT));
@@ -1303,7 +1113,7 @@ describe("a view's ask", () => {
     // A 5xx may come after the server stored the message: it stays, and the ask is not shown again.
     fetchMock.mockResolvedValueOnce(Response.json({ error: "internal" }, { status: 500 }));
     const again = render(
-      <AgentChat threadId={THREAD} initialMessages={history()} notice={null} surfaces={[codeChain()]} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />,
+      <AgentChat threadId={THREAD} initialMessages={history()} notice={null} workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />,
     );
     fireEvent.click(askSend());
     await waitFor(() => expect(again.container.querySelector('[data-message-id^="view-"]')).not.toBeNull());

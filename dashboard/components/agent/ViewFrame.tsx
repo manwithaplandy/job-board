@@ -1,26 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useMemo, useState, type ReactNode, type Ref } from "react";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
-import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
+import type { HostSurface } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { Button } from "@/components/ui/Button";
 import { DEGRADED_CAPTION, showsDegradedCaption, SurfaceHost } from "./SurfaceHost";
 import { ViewHostContext, type ViewHost } from "./ViewHostContext";
 
-// The view frame (spec 08 S5, updated in Spec 09): the one wrapper every chain renders in,
-// inline at the present / present_visual part that made it. It owns the title, the Expand/Close
-// (or Canvas) toggle, the host-rendered action bar, and for a sandbox view the region its
-// ask chip portals into (ViewHostContext). Keyed by chain id so updates keep this <section>
-// and swap only the SurfaceHost inside it.
-
-export const EXPAND_TEXT = "Expand";
-export const CLOSE_TEXT = "Close";
-export const CLOSE_LABEL = "Close expanded view";
-/** How long a closing view keeps its fixed layout: the 120ms fade out and a little slack. */
-export const CLOSE_FADE_MS = 150;
-
-type Fade = "open" | "close" | null;
+// The view frame (spec 08 S5; spec 10 plan Task 1.5): the chrome of a stored view inside a
+// workspace element. It owns the title, the host-rendered action bar, and for a sandbox view the
+// region its ask chip portals into (ViewHostContext). The element that holds it is keyed by
+// element id, so an update keeps this <section> and swaps only the SurfaceHost inside it. There
+// is no Expand any more: the workspace pane is where a view is seen at size.
 
 /**
  * Focuses a control in this page, also when focus is inside a view's sandbox iframe (an
@@ -28,7 +20,7 @@ type Fade = "open" | "close" | null;
  * element.focus() alone; Firefox keeps the frame's browsing context focused, so the page's
  * activeElement stays the iframe. Blurring the iframe gives focus back to this document,
  * and focusing the window makes it the focused browsing context, before the control takes
- * focus. With focus already in the page (Close, Escape on the page) this is a plain focus.
+ * focus. With focus already in the page this is a plain focus.
  */
 export function focusInPage(el: HTMLElement): void {
   const active = document.activeElement;
@@ -37,10 +29,6 @@ export function focusInPage(el: HTMLElement): void {
     window.focus();
   }
   el.focus({ preventScroll: true });
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /** The heading of a view: its payload's title when it has one, else "View". */
@@ -57,27 +45,15 @@ export function viewTitle(surface: HostSurface): string {
 }
 
 export interface ViewFrameProps {
-  chain: HostChain;
+  surface: HostSurface;
   onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   onFallback?: (surfaceId: string) => void;
   onSteer?: (prompt: string) => void;
-  /** Optional controlled state for Reactive Native surfaces (shared with Split Canvas). */
+  /** Optional controlled state for Reactive Native surfaces (kept per tab by the page). */
   reactiveState?: ReactiveSurfaceState;
   onReactiveStateChange?: (next: ReactiveSurfaceState) => void;
-  /** This frame is the expanded one (spec 08 S6). */
-  expanded: boolean;
-  /** Desktop split-pane canvas dock mode (Spec 09 S6): keeps the iframe mounted without reparenting. */
-  canvasDocked?: boolean;
-  onExpand: () => void;
-  onCollapse: () => void;
-  /**
-   * Escape from inside the view (the sandbox frame's in-frame Escape). The page passes its
-   * gated path (useExpandedView's requestEscape), so a confirm card blocks it as it blocks
-   * Escape on the page; without it, onCollapse.
-   */
-  onEscape?: () => void;
-  /** The title heading, so "Go to it" can focus it. */
+  /** The title heading. */
   headerRef?: Ref<HTMLHeadingElement>;
   /** PR 6 (spec 08 S10): where a sandbox view's pending ask goes on Send; none disables Send. */
   ask?: ViewHost["ask"];
@@ -91,79 +67,31 @@ export interface ViewFrameProps {
   children?: ReactNode;
 }
 
+const NOOP = () => {};
+
 export function ViewFrame({
-  chain,
+  surface: shown,
   onIntent,
   onPrepSettled,
   onFallback,
   onSteer,
   reactiveState,
   onReactiveStateChange,
-  expanded,
-  canvasDocked = false,
-  onExpand,
-  onCollapse,
-  onEscape,
   headerRef,
   ask,
   initialRequest,
   children,
 }: ViewFrameProps) {
-  const shown = chain.surface;
   // The requests element goes to the renderer through state, so a sandbox frame portals its
   // chip there once the element exists.
   const [requestsEl, setRequestsEl] = useState<HTMLDivElement | null>(null);
-  const escape = onEscape ?? onCollapse;
   const askSink = ask ?? null;
-  const isOpen = expanded || canvasDocked;
-  const host = useMemo<ViewHost>(
-    () => ({ requestsEl, expanded: isOpen, onEscape: isOpen ? escape : () => {}, ask: askSink }),
-    [requestsEl, isOpen, escape, askSink],
-  );
-  // The fade. State adjusted during render.
-  const [prevExpanded, setPrevExpanded] = useState(expanded);
-  const [fade, setFade] = useState<Fade>(null);
-  if (prevExpanded !== expanded) {
-    setPrevExpanded(expanded);
-    setFade(expanded ? "open" : prefersReducedMotion() ? null : "close");
-  }
-  useEffect(() => {
-    if (fade !== "close") return;
-    const timer = window.setTimeout(() => setFade(null), CLOSE_FADE_MS);
-    return () => window.clearTimeout(timer);
-  }, [fade]);
-  const sectionRef = useRef<HTMLElement>(null);
+  // A frame is never expanded now, so a sandbox frame's in-frame Escape does nothing.
+  const host = useMemo<ViewHost>(() => ({ requestsEl, expanded: false, onEscape: NOOP, ask: askSink }), [requestsEl, askSink]);
   const title = viewTitle(shown);
 
-  // Focus follows the change (spec 08 S6.3): Close on expand, the same button (now Expand)
-  // on collapse.
-  const wasExpanded = useRef<boolean | null>(null);
-  useEffect(() => {
-    const before = wasExpanded.current;
-    wasExpanded.current = expanded;
-    const button = sectionRef.current?.querySelector<HTMLButtonElement>(".rf-view__expand");
-    if (!button) return;
-    if (before === null) {
-      const active = document.activeElement;
-      if (expanded && (active === null || active === document.body)) button.focus({ preventScroll: true });
-      return;
-    }
-    if (before !== expanded) focusInPage(button);
-  }, [expanded]);
-
   return (
-    <section
-      ref={sectionRef}
-      className="rf-view"
-      data-chain-id={chain.chainId}
-      data-variant={shown.variant}
-      data-expanded={expanded ? "true" : undefined}
-      data-canvas-docked={canvasDocked ? "true" : undefined}
-      data-fade={fade ?? undefined}
-      role={expanded ? "dialog" : undefined}
-      aria-modal={expanded ? "false" : undefined}
-      aria-label={expanded ? `Expanded view: ${title}` : `View: ${title}`}
-    >
+    <section className="rf-view" data-variant={shown.variant} aria-label={`View: ${title}`}>
       <header className="rf-view__header">
         <div className="rf-view__heading">
           <h3 ref={headerRef} className="rf-view__title" tabIndex={-1}>
@@ -171,16 +99,6 @@ export function ViewFrame({
           </h3>
           {showsDegradedCaption(shown) && <p className="rf-view__caption">{DEGRADED_CAPTION}</p>}
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="rf-view__expand"
-          aria-expanded={isOpen}
-          aria-label={isOpen ? CLOSE_LABEL : `Expand view: ${title}`}
-          onClick={isOpen ? onCollapse : onExpand}
-        >
-          {isOpen ? CLOSE_TEXT : EXPAND_TEXT}
-        </Button>
       </header>
       <div className="rf-view__body">
         <ViewHostContext.Provider value={host}>

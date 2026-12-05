@@ -1,0 +1,54 @@
+// The projection of a thread's legacy surface chains into a workspace (spec 10 S6.3): one tab per
+// chain. Pure, with no database import, so client code (the gallery fixtures) can build a
+// workspace too; host.ts re-exports it beside the server-side reader.
+import { emptyGathered } from "@/lib/agent/gathered";
+import type { HostChain } from "@/lib/agent/surfaces/host";
+import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import type { HostWorkspace, HostWorkspaceTab } from "./host";
+
+export const LEGACY_TAB_PREFIX = "v-";
+
+/** "v-" plus the chain id without hyphens: 34 characters, so the element id (`-view` added) is 39. */
+export function legacyTabId(chainId: string): string {
+  return LEGACY_TAB_PREFIX + chainId.replaceAll("-", "").toLowerCase();
+}
+
+/** The title cut to the label limit with an ellipsis, or "View <n>" (n is one-based) when there is none. */
+export function legacyTabLabel(title: string | null, index: number): string {
+  const text = title?.trim();
+  if (!text) return `View ${index + 1}`;
+  const chars = Array.from(text);
+  const max = WORKSPACE_LIMITS.labelMax;
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+}
+
+/** One tab per chain, oldest first, focused on the newest. Null when there are no chains. */
+export function projectLegacyWorkspace(chains: HostChain[], opts: { codeViewsEnabled: boolean }): HostWorkspace | null {
+  if (chains.length === 0) return null;
+  const tabOfSurface: Record<string, string> = {};
+  const tabs = chains.map((chain, index): HostWorkspaceTab => {
+    const id = legacyTabId(chain.chainId);
+    const title = chain.surface.payload.title ?? null;
+    for (const memberId of chain.memberIds) tabOfSurface[memberId] = id;
+    tabOfSurface[chain.surface.id] = id;
+    for (const r of chain.rerenders ?? []) tabOfSurface[r.id] = id;
+    const label = legacyTabLabel(title, index);
+    const view = chain.surface.view;
+    return {
+      id,
+      label,
+      ...(view.kind === "reactive" && view.reactive.state ? { state: view.reactive.state } : {}),
+      elements: [{ id: `${id}-view`, kind: "stored", type: "LegacyView", title: title ?? label, surface: chain.surface }],
+    };
+  });
+  return {
+    surfaceId: null,
+    rev: 0,
+    focusTabId: tabs[tabs.length - 1]?.id ?? null,
+    tabs,
+    gathered: emptyGathered(),
+    rows: {},
+    codeViewsEnabled: opts.codeViewsEnabled,
+    tabOfSurface,
+  };
+}

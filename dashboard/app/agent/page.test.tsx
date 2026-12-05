@@ -22,7 +22,8 @@ vi.mock("@/lib/queries", () => ({ getProfile: async () => knobs.profile }));
 vi.mock("@/lib/catalogClock", () => ({ catalogNow: async () => ({ now: new Date("2026-11-25T00:00:00Z"), frozen: false }) }));
 vi.mock("@/lib/agent/budget", () => ({ checkBudget: async () => knobs.budget }));
 vi.mock("@/lib/agent/approvalSecret", () => ({ approvalSecret: () => null, CONFIRMATIONS_UNAVAILABLE: "Confirmations aren't available yet." }));
-vi.mock("@/lib/agent/surfaces/host", () => ({ loadThreadSurfaces: async () => [] }));
+vi.mock("@/lib/agent/surfaces/host", () => ({ loadThreadSurfaces: async () => [], memoRows: () => null }));
+vi.mock("@/lib/workspaces/memo", () => ({ getMemo: async () => null }));
 vi.mock("@/lib/agent/threads", () => ({ listThreads: async () => [], getThread: async () => null, loadMessages: async () => [] }));
 vi.mock("@/lib/workspaces/activity", () => ({ readActivity: async () => [] }));
 vi.mock("@/app/actions/agent", () => ({
@@ -31,8 +32,7 @@ vi.mock("@/app/actions/agent", () => ({
   undoAgentAction: vi.fn(),
   executeIntentAction: vi.fn(),
   confirmIntentAction: vi.fn(),
-  loadSurfaceAction: vi.fn(),
-  reloadSurfaceRowsAction: vi.fn(),
+  loadWorkspaceAction: vi.fn(),
   describeApprovalAction: vi.fn(),
   describeFrameIntentAction: vi.fn(),
   reportSurfaceFailure: vi.fn(),

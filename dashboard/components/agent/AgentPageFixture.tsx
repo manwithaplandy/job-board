@@ -15,6 +15,7 @@ import { TestDataBadge } from "./TestDataBadge";
 import type { ThreadSummary } from "./ThreadList";
 import { FIXTURE_GATHERED, JOBS_FIXTURE_PAYLOAD, JOBS_FIXTURE_ROWS, PREP_FIXTURE_GATHERED, PREP_FIXTURE_ROWS } from "./blocks/AgentBlocksFixture";
 import { sandboxChain } from "./SurfaceHost";
+import { projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
 
 // The gallery's agent page fixtures (ui-gallery/states/agent-page-*): the production agent
 // page layout and chat with fixed threads, messages and a surface, and no session or
@@ -430,18 +431,15 @@ const CHAINS_OF: Partial<Record<AgentPageFixtureState, HostChain[]>> = {
   "agent-page-visual-pivot": VISUAL_PIVOT_CHAINS,
 };
 
-// The chat's gallery seam: a frozen working timer, one message's steps open, a view
-// expanded with the dock (no history entry is pushed for it), or a view's ask pending.
+// The chat's gallery seam: a frozen working timer, one message's steps open, or a view's ask
+// pending. The expanded and canvas states lost their seam with Expand (plan Task 1.5); Task 1.9
+// reworks these states for the workspace pane.
 const CHAT_FIXTURE_OF: Partial<Record<AgentPageFixtureState, AgentChatFixture>> = {
   "agent-page-steps-working": { working: { elapsedMs: 65_000 } },
   "agent-page-steps-open": { openStepsFor: "a2" },
   "agent-page-view-building": { working: { elapsedMs: 12_000 } },
-  "agent-page-view-expanded": { expandedChainId: SURFACE },
-  "agent-page-code-expanded": { expandedChainId: SURFACE_CODE },
   // PR 6: the code view's ask, pending on host chrome (armed at once: a fixture has no arm wait).
   "agent-page-ask-pending": { askFor: { surfaceId: SURFACE_CODE, text: ASK_PENDING_TEXT } },
-  // Spec 09: Split-Pane Canvas open for ApplicationWorkspace at desktop (>= 1100px); renders inline on mobile.
-  "agent-page-canvas-prep": { canvasChainId: SURFACE_CANVAS_PREP },
 };
 
 /** The messages a state's chat starts with (exported for its test). */
@@ -467,7 +465,7 @@ export function AgentPageFixture({ state }: { state: AgentPageFixtureState }) {
             title={LONG_TITLE}
             initialMessages={messages}
             notice={null}
-            surfaces={CHAINS_OF[state] ?? []}
+            workspace={{ workspace: projectLegacyWorkspace(CHAINS_OF[state] ?? [], { codeViewsEnabled: true }), memo: null }}
             hasProfile
             fixture={CHAT_FIXTURE_OF[state]}
           />

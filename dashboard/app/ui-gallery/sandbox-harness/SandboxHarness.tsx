@@ -9,15 +9,16 @@
 // What the frames did is written into <output data-sandbox-log="..."> elements as JSON for
 // tests/sandbox/sandbox.spec.ts to read: the intents the user's presses ran, the
 // fallbacks with their reasons, the failure reports the stub received, and every load
-// event of every iframe (PR 3: expanding a view must not reload its document, so the
-// expand-no-reload case counts them), and every ask the user sent from a view's pending
+// event of every iframe (a view must never reload its document, so a case can count them),
+// and every ask the user sent from a view's pending
 // message (PR 6): the view frame's ask sink is a fake that logs "ask-sent:<text>" and sends
 // nothing anywhere.
 //
 // Each frame sits in the page's view frame (ViewFrame, spec 08 S5, plan D9), so its chip
 // lands in the frame's requests region as on the agent page. The frame is the view frame's
-// body seam, so the stub server and the logged reasons stay the harness's own.
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+// body seam, so the stub server and the logged reasons stay the harness's own. Frames render
+// in place: there is no Expand any more (spec 10 plan Task 1.5).
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ViewHost } from "@/components/agent/ViewHostContext";
 import type { FrameChip } from "@/app/actions/agent";
 import { FIXTURE_GATHERED } from "@/components/agent/blocks/AgentBlocksFixture";
@@ -83,10 +84,6 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
     stack.addEventListener("load", onLoad, true);
     return () => stack.removeEventListener("load", onLoad, true);
   }, []);
-  // The one expanded frame (spec 08 S6), held here as the agent page holds it, without the
-  // history entry: the harness tests the restyle in place, not Back.
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const collapse = useCallback(() => setExpanded(null), []);
 
   const surfaces = useMemo<SandboxSurface[]>(
     () =>
@@ -126,15 +123,7 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
       <div ref={stackRef} className="rf-gallery__stack">
         {surfaces.map((s) => (
           <div key={s.id} data-sandbox-surface={s.id}>
-            <ViewFrame
-              chain={sandboxChain(s)}
-              onIntent={NO_INTENT}
-              onPrepSettled={NO_PREP}
-              expanded={expanded === s.id}
-              onExpand={() => setExpanded(s.id)}
-              onCollapse={collapse}
-              ask={ask}
-            >
+            <ViewFrame surface={sandboxChain(s).surface} onIntent={NO_INTENT} onPrepSettled={NO_PREP} ask={ask}>
               <SandboxFrame
                 surface={s}
                 server={server}

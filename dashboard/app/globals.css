@@ -3,6 +3,7 @@
 @import "../components/rolefit/board.css";
 @import "../components/secondary-surfaces.css";
 @import "../components/agent/agent.css";
+@import "../components/agent/workspace/workspace.css";
 @import "../components/workspaces/workspaces.css";
 @import "../components/agent/blocks/blocks.css";
 @import "../components/agent/native/native.css";

@@ -63,10 +63,11 @@ export function StreamingSurfacePreview({
   const preview = parsePartialSurfacePreview(input, toolName);
   const heading = preview.title ?? (preview.isVisual ? "Building interactive visual…" : "Building view…");
 
+  // Drawn in the workspace pane (spec 10 plan Task 1.5), whose header is the live region that
+  // says the workspace is updating; this section is not a second one.
   return (
     <section
       className="rf-view rf-view--streaming"
-      role="status"
       aria-busy="true"
       aria-label={heading}
       data-preview-kind={preview.skeleton}

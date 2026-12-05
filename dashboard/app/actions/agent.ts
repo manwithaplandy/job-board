@@ -17,7 +17,7 @@ import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfa
 import { isFrameFailure } from "@/lib/agent/surfaces/v3/bridge";
 import { parseOrNull } from "@/lib/zodParse";
 import { describePendingApproval, type PendingApproval } from "@/lib/agent/actions/approvalCard";
-import { loadHostSurface, memoRows, type HostSurface } from "@/lib/agent/surfaces/host";
+import { memoRows } from "@/lib/agent/surfaces/host";
 import { loadThreadWorkspace, type HostWorkspace } from "@/lib/agent/workspace/host";
 import { getMemo } from "@/lib/workspaces/memo";
 import type { BlockRows } from "@/components/agent/blocks/types";
@@ -218,17 +218,8 @@ export async function confirmIntentAction(token: string): Promise<IntentOutcome>
   return outcome;
 }
 
-// Reads for the agent page's surface host (plan Task 1.20). They write nothing; the ids
-// are only ever matched together with the session user (lib/agent/surfaces/host.ts).
-
-/** A surface the turn just presented, parsed for BlockList, or null when it is not the caller's in this thread. */
-export async function loadSurfaceAction(threadId: string, surfaceId: string): Promise<HostSurface | null> {
-  const userId = await requireUserId();
-  if (typeof threadId !== "string" || typeof surfaceId !== "string") return null;
-  // A variant 3 surface mounts its frame only while the operator switch is on (R15).
-  const { agentVariant3Enabled } = await loadAppSettings();
-  return loadHostSurface(userId, threadId, surfaceId, { variant3Enabled: agentVariant3Enabled });
-}
+// Reads for the agent page's workspace pane (plan Task 1.20, spec 10). They write nothing;
+// the ids are only ever matched together with the session user (lib/agent/surfaces/host.ts).
 
 /** What the workspace pane shows for a thread: its views and the memo rows its elements bind to. */
 export interface WorkspaceLoad {
@@ -253,12 +244,6 @@ export async function loadWorkspaceAction(threadId: string): Promise<WorkspaceLo
     }),
   ]);
   return { workspace, memo };
-}
-
-/** A shown surface's database rows again (after a prep settles), keyed by the stored payload's ids. */
-export async function reloadSurfaceRowsAction(threadId: string, surfaceId: string): Promise<BlockRows | null> {
-  const surface = await loadSurfaceAction(threadId, surfaceId);
-  return surface?.rows ?? null;
 }
 
 /** The fixed confirm card for a pending tool approval, built from the stored part (never the client's copy). */

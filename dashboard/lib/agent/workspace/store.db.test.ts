@@ -44,7 +44,7 @@ import { parseWorkspacePayload, PENDING_SURFACE_ID } from "@/lib/agent/workspace
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { parseOrNull } from "@/lib/zodParse";
-import { commitWorkspaceEdit, loadWorkspaceBase, readWorkspaceHead, type CommitResult } from "@/lib/agent/workspace/store";
+import { commitWorkspaceEdit, loadReadableCodeDocuments, loadWorkspaceBase, readWorkspaceHead, type CommitResult } from "@/lib/agent/workspace/store";
 import { startRun as startTurn } from "@/lib/agent/runs";
 import { STORED_PAYLOAD_MAX_BYTES, storedJsonBytes, workspaceTooLargeLine } from "@/lib/agent/workspace/storedSize";
 import type { JobFacts, ReviewFacts } from "@/lib/workspaces/types";
@@ -661,4 +661,22 @@ test("a document that is not well-formed text is refused with a line, never a da
   const added = await commitWorkspaceEdit(ctxFor(run), { ops: [{ op: "add_element", tabId: "calc", element: fresh }] }, EDIT);
   expect(added).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.element.html: is not well-formed text (an unpaired surrogate)"] });
   expect(await rowsOf()).toHaveLength(2);
+});
+
+// Task 4.2: a document is readable exactly when edit_code could edit it, for this user and thread only.
+test("loadReadableCodeDocuments returns the documents edit_code could edit, and no other row's", async () => {
+  const { code } = await codeViewHead();
+  const legacy = await insertRow({ variant: 1, payload: V1_PAYLOAD });
+  const ids = [code, legacy];
+  expect(await loadReadableCodeDocuments(USER_A, THREAD_A, ids)).toEqual({ [code]: PAY_HTML });
+  // Another thread, another user, and an empty or malformed id list read nothing.
+  expect(await loadReadableCodeDocuments(USER_A, THREAD_A2, ids)).toEqual({});
+  expect(await loadReadableCodeDocuments(USER_B, THREAD_A, ids)).toEqual({});
+  expect(await loadReadableCodeDocuments(USER_A, THREAD_A, [])).toEqual({});
+  expect(await loadReadableCodeDocuments(USER_A, THREAD_A, ["nope"])).toEqual({});
+  // The same failure edit_code refuses (no fallback, a failure recorded) hides the document.
+  await db.sql`UPDATE agent_surfaces SET failure = 'frame_error' WHERE id = ${code}`;
+  expect(await loadReadableCodeDocuments(USER_A, THREAD_A, ids)).toEqual({});
+  await db.sql`UPDATE agent_surfaces SET failure = NULL, fallback_payload = NULL WHERE id = ${code}`;
+  expect(await loadReadableCodeDocuments(USER_A, THREAD_A, ids)).toEqual({});
 });

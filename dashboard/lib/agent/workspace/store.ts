@@ -123,6 +123,19 @@ export async function loadWorkspaceBase(userId: string, threadId: string): Promi
   return payload;
 }
 
+/**
+ * The documents of the code view rows `surfaceIds` name, by row id, for read_workspace: only rows of
+ * this user and thread (the referenced-row reader filters on both) that `edit_code` could start
+ * from (`editableCodeRows`), so a document is readable exactly when it is editable.
+ */
+export async function loadReadableCodeDocuments(userId: string, threadId: string, surfaceIds: readonly string[]): Promise<Record<string, string>> {
+  if (!UUID_RE.test(userId) || !UUID_RE.test(threadId) || surfaceIds.length === 0) return {};
+  const rows = await withUserSql(userId, async (tx) => (await listReferencedRowsTx(tx, userId, threadId, surfaceIds)).rows);
+  const out: Record<string, string> = {};
+  for (const [id, row] of Object.entries(editableCodeRows(rows))) if (row.mountable) out[id] = row.payload.html;
+  return out;
+}
+
 /** The index of a base for the model (an empty workspace when there is none). Always of a parsed payload. */
 function baseIndex(base: { payload: Doc; rev: number } | null): string {
   const parsed = parseWorkspacePayload(base === null ? { variant: 1, version: 3, rev: 0, focusTabId: null, tabs: [] } : { ...base.payload, rev: base.rev });

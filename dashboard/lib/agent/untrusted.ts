@@ -6,17 +6,19 @@
 // is left unchanged (it does not neutralize, promptPolicy.ts) so its callers are too.
 import { untrustedJobDescriptionBlock } from "@/lib/rolefit/promptPolicy";
 
-export type UntrustedKind = "job_description" | "document" | "company_blurb";
+export type UntrustedKind = "job_description" | "document" | "company_blurb" | "code_view";
 
 const TAG: Record<UntrustedKind, string> = {
   job_description: "job_description",
   document: "uploaded_document",
   company_blurb: "company_blurb",
+  code_view: "code_view",
 };
 
 const NOUN: Record<Exclude<UntrustedKind, "job_description">, string> = {
   document: "uploaded document",
   company_blurb: "company description",
+  code_view: "code view document",
 };
 
 /**

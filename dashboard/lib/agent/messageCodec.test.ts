@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
+import { untrustedBlock } from "@/lib/agent/untrusted";
 import { parseStoredMessage, PRESENT_INPUT_MAX_BYTES, redactForStorage, StoredMessageSchema, type AgentUIMessage } from "@/lib/agent/messageCodec";
 
 const row = (parts: unknown, extra: Record<string, unknown> = {}) => ({
@@ -397,5 +399,89 @@ describe("redactForStorage: dynamic-tool parts", () => {
       parts: [{ type: "dynamic-tool", toolName: "get_job", toolCallId: "c1", state: "output-available", input: {}, output: { jobId: "x", description: "secret dynamic" } }],
     } as unknown as AgentUIMessage;
     expect(JSON.stringify(redactForStorage(m))).not.toContain("secret dynamic");
+  });
+});
+
+// Task 4.2 (spec S7.3): a code view document a read_workspace call returned was sent to the model in
+// that turn, but is never stored; a later turn replays the result with the document omitted.
+describe("redactForStorage: read_workspace outputs", () => {
+  const DOC = "<div>secret read document</div>";
+  const SID = "55555555-5555-4555-8555-555555555555";
+  const cv = { id: "cv", type: "CodeView", title: "Calc", surfaceId: SID };
+  const note = { id: "tip", type: "Callout", tone: "info", text: "Hi" };
+  const output = {
+    rev: 3,
+    index: "<workspace_index rev=\"3\">\n</workspace_index>",
+    elements: [
+      { id: "tip", tabId: "calc", element: note },
+      { id: "cv", tabId: "calc", element: cv, html: untrustedBlock("code_view", DOC) },
+    ],
+  };
+  const redacted = {
+    ...output,
+    elements: [
+      { id: "tip", tabId: "calc", element: note },
+      { id: "cv", tabId: "calc", element: cv, html: null, htmlOmitted: true },
+    ],
+  };
+  const message = (part: Record<string, unknown>, type = "tool-read_workspace"): AgentUIMessage =>
+    ({ id: "a1", role: "assistant", parts: [{ type, toolCallId: "c1", ...part }, { type: "text", text: "Done." }] }) as AgentUIMessage;
+  const stored = (out: AgentUIMessage) => parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "complete" });
+
+  test("the stored output holds no document, every other field is unchanged, and it still parses with the output schema", () => {
+    const out = redactForStorage(message({ state: "output-available", input: { elementIds: ["cv"] }, output }));
+    expect(JSON.stringify(out)).not.toContain("secret read document");
+    expect(out.parts[0]).toMatchObject({ state: "output-available", input: { elementIds: ["cv"] }, output: redacted });
+    expect(ReadWorkspaceOutputSchema.safeParse((out.parts[0] as { output: unknown }).output).success).toBe(true);
+    expect(stored(out)).not.toBeNull();
+  });
+
+  test("the same for a dynamic-tool part, and in any state that carries an output", () => {
+    const dyn = redactForStorage(message({ toolName: "read_workspace", state: "output-available", input: {}, output }, "dynamic-tool"));
+    expect(dyn.parts[0]).toMatchObject({ output: redacted });
+    const preliminary = redactForStorage(message({ state: "output-available", input: {}, output, preliminary: true }));
+    expect(JSON.stringify(preliminary)).not.toContain("secret read document");
+  });
+
+  test("a document omitted already (htmlOmitted, with or without a reason) stays omitted; non code view elements gain nothing", () => {
+    const o = { ...output, elements: [{ id: "cv", tabId: "calc", element: cv, htmlOmitted: true, htmlOmittedReason: "why" }, output.elements[0]] };
+    const out = redactForStorage(message({ state: "output-available", input: {}, output: o }));
+    expect((out.parts[0] as { output: unknown }).output).toEqual({
+      ...o,
+      elements: [{ id: "cv", tabId: "calc", element: cv, html: null, htmlOmitted: true, htmlOmittedReason: "why" }, output.elements[0]],
+    });
+  });
+
+  test("any other string property named html, at any depth, is replaced", () => {
+    const drift = { rev: 1, index: "x", elements: [{ id: "cv", tabId: "t", element: { id: "cv", type: "CodeView", html: DOC } }], extra: { deep: [{ html: DOC }] }, html: DOC };
+    const out = redactForStorage(message({ state: "output-available", input: {}, output: drift }));
+    expect(JSON.stringify(out)).not.toContain("secret read document");
+    expect(out.parts[0]).toMatchObject({ output: { rev: 1, extra: { deep: [{ html: "[omitted]" }] }, html: "[omitted]" } });
+  });
+
+  test("malformed outputs never throw and never drop the part", () => {
+    for (const bad of [null, "text", 5, [], { elements: "no" }, { elements: [null, 3, "x", { html: 4 }] }, { elements: [{ element: null, html: DOC }] }]) {
+      const out = redactForStorage(message({ state: "output-available", input: {}, output: bad }));
+      expect(out.parts).toHaveLength(2);
+      expect(out.parts[0]).toMatchObject({ type: "tool-read_workspace", state: "output-available" });
+      expect(JSON.stringify(out)).not.toContain("secret read document");
+    }
+  });
+
+  test("a call with no output yet, or an error, is untouched", () => {
+    for (const part of [{ state: "input-available", input: {} }, { state: "output-error", input: {}, errorText: "boom" }]) {
+      const m = message(part);
+      expect(redactForStorage(m)).toEqual(m);
+    }
+  });
+
+  // Spec S7.3 accepts this: the turn that read the document sent it to the model, the next turn sends
+  // the stored result without it, so the prompt differs from that message on (one cache miss per read).
+  test("what a later turn replays differs from what the reading turn sent: the document is gone and the result says so", () => {
+    const sent = message({ state: "output-available", input: {}, output });
+    const replayed = redactForStorage(sent);
+    expect(JSON.stringify(sent)).toContain("secret read document");
+    expect(JSON.stringify(replayed)).not.toContain("secret read document");
+    expect(JSON.stringify(replayed)).toContain('"htmlOmitted":true');
   });
 });

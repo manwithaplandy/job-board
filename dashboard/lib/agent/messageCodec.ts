@@ -203,16 +203,16 @@ const DOCUMENT_KEYS: ReadonlySet<string> = new Set(["html", "find", "replace"]);
  * op's name: JSON properties arrive in any order, and a call cut off mid-stream may hold a document
  * with neither (stage 3 review F1), or an edit's `find` before its op's `op`.
  */
-function withoutDocuments(value: unknown): unknown {
+function withoutDocuments(value: unknown, keys: ReadonlySet<string> = DOCUMENT_KEYS): unknown {
   if (Array.isArray(value)) {
-    const items = value.map(withoutDocuments);
+    const items = value.map((v) => withoutDocuments(v, keys));
     return items.some((v, i) => v !== value[i]) ? items : value;
   }
   if (!isRecord(value)) return value;
   const entries = Object.entries(value);
   const next = entries.map(([key, v]): [string, unknown] => [
     key,
-    DOCUMENT_KEYS.has(key) && typeof v === "string" ? OMITTED_DOCUMENT : withoutDocuments(v),
+    keys.has(key) && typeof v === "string" ? OMITTED_DOCUMENT : withoutDocuments(v, keys),
   ]);
   // fromEntries defines own properties, so a model-written "__proto__" key stays a plain key.
   return next.some(([, v], i) => v !== entries[i][1]) ? Object.fromEntries(next) : value;
@@ -227,6 +227,26 @@ function editInputWithoutDocuments(input: unknown): unknown {
   // Not a plain object (the raw text of a call whose JSON did not parse, a list): never parsed, replaced whole.
   if (input !== undefined && !isRecord(input)) return OMITTED_DOCUMENT;
   return withoutDocuments(input);
+}
+
+const HTML_KEY: ReadonlySet<string> = new Set(["html"]);
+
+/**
+ * A stored read_workspace output without any document (Task 4.2, spec S7.3). By structure: each entry
+ * of `elements` that carries an `html` or is a code view gets `html: null` and `htmlOmitted: true`.
+ * Then any other string `html` property, at any depth, becomes the omitted marker, so a change in the
+ * output's shape cannot leak a document. An output that is not a plain object is returned as it is.
+ */
+function readOutputWithoutDocuments(output: unknown): unknown {
+  if (!isRecord(output)) return output;
+  const elements = Array.isArray(output.elements)
+    ? output.elements.map((entry: unknown) => {
+        if (!isRecord(entry)) return entry;
+        const isView = isRecord(entry.element) && entry.element.type === "CodeView";
+        return "html" in entry || isView ? { ...entry, html: null, htmlOmitted: true } : entry;
+      })
+    : output.elements;
+  return withoutDocuments("elements" in output ? { ...output, elements } : output, HTML_KEY);
 }
 
 // A retired view call's title, where a payload (or a made-up call) puts it.
@@ -281,6 +301,11 @@ function redactPart(part: Part): Part {
   // stores as dynamic) are treated alike.
   const key = isToolUIPart(part) ? `tool-${getToolName(part)}` : part.type;
   if (key === "tool-edit_workspace") return redactDocumentInput(part, editInputWithoutDocuments);
+  if (key === "tool-read_workspace") {
+    if (!("output" in part)) return part;
+    const output = readOutputWithoutDocuments(part.output);
+    return output === part.output ? part : ({ ...part, output } as Part);
+  }
   if (key === "tool-present_visual") return redactDocumentInput(part, visualInputWithoutDocument);
   if (key === "tool-present") {
     const capped = "input" in part ? presentInputCapped(part.input) : undefined;
@@ -293,8 +318,8 @@ function redactPart(part: Part): Part {
 }
 
 /**
- * A copy of `m` safe to store: get_job descriptions, read_document text, and the documents in
- * edit_workspace and present_visual inputs removed.
+ * A copy of `m` safe to store: get_job descriptions, read_document text, the documents in
+ * edit_workspace and present_visual inputs, and the documents in read_workspace outputs removed.
  */
 export function redactForStorage(m: AgentUIMessage): AgentUIMessage {
   return { ...m, parts: m.parts.map(redactPart) };

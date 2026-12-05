@@ -21,6 +21,7 @@ import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { legacyBasePayload } from "@/lib/agent/workspace/legacy";
+import { WORKSPACE_LOCK_PREFIX } from "@/lib/agent/workspace/lockKey";
 import { applyOps } from "@/lib/agent/workspace/ops";
 import { receiptFor, type Receipt } from "@/lib/agent/workspace/receipt";
 import { hasPendingSurface, parseWorkspacePayload, type WorkspacePayload } from "@/lib/agent/workspace/schema";
@@ -151,7 +152,8 @@ export async function commitWorkspaceEdit(
   return withUserSql(ctx.userId, async (tx): Promise<CommitResult> => {
     // 1. One edit per conversation at a time; the second waits and then reads the first's result.
     // The key is built from the canonical text of the uuid, so differently cased ids share one lock.
-    await tx`SELECT pg_advisory_xact_lock(hashtextextended('agent-workspace:' || ${threadId}::uuid::text, 0))`;
+    // startRun (lib/agent/runs.ts) takes the same lock before it aborts a stale turn and starts its replacement.
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${WORKSPACE_LOCK_PREFIX} || ${threadId}::uuid::text, 0))`;
     // 2. A late call from a run that was aborted as stale writes nothing.
     const liveRun = await tx`
       SELECT 1 FROM agent_runs

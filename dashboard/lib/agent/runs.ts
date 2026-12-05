@@ -15,6 +15,7 @@ import { acquireLifecycleGate } from "@/lib/jobLifecycle";
 import { parseOrNull } from "@/lib/zodParse";
 import { AGENT_LIMITS, USAGE_KIND_AGENT, type RunKind, type RunStatus, type Variant } from "@/lib/agent/config";
 import { STEP_COST_MAX_MICROS } from "@/lib/agent/budget";
+import { WORKSPACE_LOCK_PREFIX } from "@/lib/agent/workspace/lockKey";
 import {
   MESSAGE_STATUSES,
   StoredMessageSchema,
@@ -76,6 +77,16 @@ export async function startRun(
   if (a.threadId !== null) assertUuid(a.threadId, "thread");
   try {
     return await serviceSql.begin(async (tx) => {
+      if (a.kind === "interactive" && a.threadId !== null) {
+        // The conversation's workspace lock, the key commitWorkspaceEdit takes (workspace/store.ts),
+        // built the same canonical way. Held until this transaction ends, so aborting a stale turn and
+        // starting its replacement cannot interleave with an edit's live check and commit: an edit in
+        // flight commits first (and the new turn reads its head) or finds its run no longer live
+        // (spec S6.2, stage 3 review F3). Taken first, before the thread row lock below: an edit
+        // holds this lock while its insert takes a key-share lock on the thread row, so the reverse
+        // order could deadlock. An advisory lock needs no table privilege.
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${WORKSPACE_LOCK_PREFIX} || ${a.threadId}::uuid::text, 0))`;
+      }
       if (a.threadId !== null) {
         const owned = await tx`
           SELECT 1 FROM agent_threads WHERE id = ${a.threadId}::uuid AND user_id = ${userId}::uuid FOR UPDATE

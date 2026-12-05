@@ -85,10 +85,20 @@ describe("startRun for a re-render", () => {
     expect(await startRun(USER, rerender)).toBe(RUN);
   });
 
-  test("an interactive turn takes no re-render lock", async () => {
+  test("an interactive turn takes no re-render lock; it takes the thread's workspace lock first, before the thread row and the stale abort", async () => {
     const statements = stubTx([{ "?column?": 1 }]);
     expect(await startRun(USER, { ...rerender, kind: "interactive" })).toBe(RUN);
-    expect(statements.some((s) => s.includes("pg_advisory_xact_lock"))).toBe(false);
+    const locks = statements.filter((s) => s.includes("pg_advisory_xact_lock"));
+    expect(locks).toEqual(["SELECT pg_advisory_xact_lock(hashtextextended(? || ?::uuid::text, 0))"]);
+    expect(statements[0]).toBe(locks[0]);
+    expect(statements.findIndex((s) => s.includes("FOR UPDATE"))).toBeGreaterThan(0);
+    expect(statements.findIndex((s) => s.includes("'stale_turn'"))).toBeGreaterThan(0);
+  });
+
+  test("a re-render takes no workspace lock", async () => {
+    const statements = stubTx([]);
+    await startRun(USER, rerender);
+    expect(statements.filter((s) => s.includes("pg_advisory_xact_lock"))).toEqual(["SELECT pg_advisory_xact_lock(hashtextextended(?, 0))"]);
   });
 });
 

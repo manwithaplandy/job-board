@@ -44,7 +44,8 @@ import { parseWorkspacePayload, PENDING_SURFACE_ID } from "@/lib/agent/workspace
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { parseOrNull } from "@/lib/zodParse";
-import { commitWorkspaceEdit, readWorkspaceHead, type CommitResult } from "@/lib/agent/workspace/store";
+import { commitWorkspaceEdit, loadWorkspaceBase, readWorkspaceHead, type CommitResult } from "@/lib/agent/workspace/store";
+import { startRun as startTurn } from "@/lib/agent/runs";
 
 const THREAD_A = "11111111-1111-4111-8111-111111111111";
 const THREAD_A2 = "11111111-1111-4111-8111-222222222222";
@@ -251,6 +252,53 @@ test("a call from a run that is no longer live, or of another thread, stores not
     reason: "run_not_live",
   });
   expect(await rowsOf()).toHaveLength(0);
+});
+
+// Stage 3 review F3 (spec S6.2: only a live run writes): aborting a stale run and starting its
+// replacement takes the same per-thread lock as an edit, so an edit in flight either commits before
+// the abort (and the replacement's first read sees it) or finds its run no longer live.
+async function staleRun(thread = THREAD_A): Promise<string> {
+  const rows = await db.sql`
+    INSERT INTO agent_runs (user_id, thread_id, kind, status, model, variant, started_at)
+    VALUES (${USER_A}, ${thread}, 'interactive', 'running', 'test-model', 1, now() - interval '1 hour')
+    RETURNING id`;
+  return String(rows[0]?.id);
+}
+const runStatus = async (id: string) => String((await db.sql`SELECT status FROM agent_runs WHERE id = ${id}`)[0]?.status);
+
+test("an edit in flight while a replacement run starts: the replacement's first read sees the committed head", async () => {
+  const old = await staleRun();
+  // The edit holds the thread's lock, past its live check, while the replacement starts.
+  pause.ms = 400;
+  const edit = commitWorkspaceEdit(ctxFor(old), { ops: [addTab("late")] }, EDIT);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const replacement = await startTurn(USER_A, { threadId: THREAD_A, kind: "interactive", model: "test-model", variant: 1 });
+  const firstRead = await loadWorkspaceBase(USER_A, THREAD_A);
+  const result = await edit;
+  expect(await runStatus(old)).toBe("aborted");
+  expect(await runStatus(replacement)).toBe("running");
+  // Never an edit committed by a run that was replaced before the replacement read the head.
+  expect(result.ok).toBe(true);
+  expect(firstRead?.rev).toBe(1);
+  expect(firstRead?.tabs.map((t) => t.id)).toEqual(["late"]);
+});
+
+test("an edit from a run that a replacement already aborted is refused and stores nothing", async () => {
+  const old = await staleRun();
+  await startTurn(USER_A, { threadId: THREAD_A, kind: "interactive", model: "test-model", variant: 1 });
+  expect(await commitWorkspaceEdit(ctxFor(old), { ops: [addTab("late")] }, EDIT)).toEqual({ ok: false, reason: "run_not_live" });
+  expect(await rowsOf()).toHaveLength(0);
+});
+
+test("a replacement starting while an edit of another thread holds its lock does not wait for it", async () => {
+  await staleRun(THREAD_A2);
+  pause.ms = 1500;
+  const edit = commitWorkspaceEdit(ctxFor(await startRun()), { ops: [addTab("slow")] }, EDIT);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const started = Date.now();
+  await startTurn(USER_A, { threadId: THREAD_A2, kind: "interactive", model: "test-model", variant: 1 });
+  expect(Date.now() - started).toBeLessThan(1000);
+  accepted(await edit);
 });
 
 test("a new code view stores a variant 3 row and the workspace row, or neither when the document is invalid", async () => {

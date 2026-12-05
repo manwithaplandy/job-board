@@ -493,9 +493,18 @@ function opNames(input: unknown): string[] {
 }
 
 /**
+ * The document a code view gets in the re-run when it was added and removed in the same call: it is
+ * in no stored row (none was written for it), and the call is replayed with this in its place. It
+ * passes validateSurfaceV3; whatever the view held, the final workspace does not show it.
+ */
+const TRANSIENT_DOCUMENT = "<p>Removed in the same call.</p>";
+
+/**
  * The recorded input with each new code view's document put back. The message store keeps an
  * edit_workspace input without its documents (messageCodec.ts), so each comes from the variant 3
- * row the stored element points at. Null when such a row is not in the recording.
+ * row the stored element points at. A code view that is not in the stored workspace was removed
+ * later in the same call and has no row: it gets TRANSIENT_DOCUMENT (stage 3 review F9). Null when
+ * a code view the stored workspace holds has no row in the recording.
  */
 function withDocuments(input: unknown, stored: WorkspacePayload, rows: ReadonlyMap<string, StoredRow>): unknown {
   if (!isObject(input) || !Array.isArray(input.ops)) return input;
@@ -503,7 +512,8 @@ function withDocuments(input: unknown, stored: WorkspacePayload, rows: ReadonlyM
   const restore = (element: unknown): unknown => {
     if (!isObject(element) || element.type !== "CodeView") return element;
     const kept = stored.tabs.flatMap((t) => t.elements).find((e) => e.id === element.id && e.type === "CodeView");
-    const row = kept && "surfaceId" in kept ? rows.get(kept.surfaceId) : undefined;
+    if (kept === undefined) return { ...element, html: TRANSIENT_DOCUMENT };
+    const row = "surfaceId" in kept ? rows.get(kept.surfaceId) : undefined;
     const html = row?.variant === 3 ? row.payload.html : undefined;
     if (typeof html !== "string") {
       missing = true;

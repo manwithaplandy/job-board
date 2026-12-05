@@ -678,6 +678,41 @@ describe("assertRecording: workspace edits re-run on their recorded base (Task 3
     r.surfaces.splice(r.surfaces.length - 2, 1);
     expect(codes(r)).toContain("surface_invalid");
   });
+
+  // Stage 3 review F9: a code view added and removed in the same call stores no row; the re-run
+  // needs no document for it, and stays as strict for everything else.
+  test("a code view added and removed in one call re-runs without a row, and the call stays checked", () => {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    const transient = { id: "draft-view", type: "CodeView", title: "A draft", html: "<p>Draft.</p>" };
+    const ops = [
+      { op: "add_element", tabId: "compare", element: transient },
+      { op: "remove_element", elementId: "draft-view" },
+      { op: "set_element", elementId: "compare-roles", set: { verdict: "Remote first." } },
+    ];
+    const before = r.surfaces.length;
+    addEdit(r, ops);
+    // No variant 3 row: only the workspace row was stored.
+    expect(r.surfaces.slice(before).map((s) => s.variant)).toEqual([1]);
+    expect(codes(r)).toEqual([]);
+    // The rest of the re-run is as strict: a stored row that is not what the ops give still fails.
+    const tabs = r.surfaces.at(-1)!.payload.tabs as Array<{ elements: Array<Record<string, unknown>> }>;
+    tabs[0].elements[0].verdict = "Something else.";
+    expect(codes(r)).toEqual(["surface_invalid"]);
+  });
+
+  test("a code view that is in the final workspace still needs its row", () => {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    addEdit(r, [
+      { op: "add_element", tabId: "compare", element: { id: "kept-view", type: "CodeView", title: "Kept", html: "<p>Kept.</p>" } },
+      { op: "add_element", tabId: "compare", element: { id: "gone-view", type: "CodeView", title: "Gone", html: "<p>Gone.</p>" } },
+      { op: "remove_element", elementId: "gone-view" },
+    ]);
+    expect(codes(r)).toEqual([]);
+    r.surfaces.splice(r.surfaces.findIndex((s) => s.variant === 3), 1);
+    expect(codes(r)).toEqual(["surface_invalid"]);
+  });
 });
 
 describe("assertRecording: too_many_edits (Task 3.9, spec S6.4)", () => {

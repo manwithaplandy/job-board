@@ -958,14 +958,15 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
   test("with variant 3 switched off, a variant 3 thread presents as variant 1 and is shown no code view", async () => {
     const off = await variantTurn(3, false);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 1 });
-    expect(off.system).toContain("Layout variant: 1.");
+    expect(off.system).not.toContain("Layout variant");
+    expect(off.system).toContain("edit_workspace");
     expect(off.system).not.toContain("host.onInit");
     expect(off.edit).toContain('"ops"');
     expect(off.edit).not.toContain("CodeView");
 
     const on = await variantTurn(3, true);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 3 });
-    expect(on.system).toContain("Layout variant: 3.");
+    expect(on.system).not.toContain("Layout variant");
     expect(on.system).toContain("host.onInit");
     expect(on.edit).toContain('"html"');
   });
@@ -974,14 +975,14 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await variantTurn(3, undefined);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 1 });
-    expect(res.system).toContain("Layout variant: 1.");
+    expect(res.system).not.toContain("host.onInit");
     expect(res.edit).not.toContain("CodeView");
   });
 
   test("the switch changes nothing for a variant 1 or 2 thread, and no turn is offered present (Task 3.6)", async () => {
     const two = await variantTurn(2, false);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 2 });
-    expect(two.system).toContain("Layout variant: 2.");
+    expect(two.system).not.toContain("host.onInit");
     expect(two.names).not.toContain("present");
     const one = await variantTurn(1, true);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 1 });

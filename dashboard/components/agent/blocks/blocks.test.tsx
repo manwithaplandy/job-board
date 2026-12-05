@@ -78,7 +78,9 @@ function emitted(onIntent: ReturnType<typeof vi.fn>): ActionIntent[] {
   });
 }
 
-const selectButtons = () => screen.getAllByRole("button", { name: /^Select .+ to compare$/ });
+const selectButtons = () => screen.getAllByRole("button", { name: /^Select(ed)? to compare: / });
+// The button's name starts with the words it shows, which change once it is pressed.
+const selectButton = (title: string) => screen.getByRole("button", { name: new RegExp(`^Select(ed)? to compare: ${title}$`) });
 
 describe("job blocks", () => {
   test("JobCard shows title, company, fit and pay from gathered data, not from the payload", () => {
@@ -146,18 +148,20 @@ describe("job blocks", () => {
   test("each Select to compare names its job", () => {
     renderBlocks([{ type: "ShortlistQueue", jobIds: [JOB_A, JOB_B] }]);
     expect(selectButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Select Staff Platform Engineer to compare",
-      "Select Backend Engineer to compare",
+      "Select to compare: Staff Platform Engineer",
+      "Select to compare: Backend Engineer",
     ]);
-    fireEvent.click(screen.getByRole("button", { name: "Select Backend Engineer to compare" }));
-    expect(screen.getByRole("button", { name: "Select Backend Engineer to compare" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(selectButton("Backend Engineer"));
+    expect(selectButton("Backend Engineer").getAttribute("aria-pressed")).toBe("true");
+    expect(selectButton("Backend Engineer").getAttribute("aria-label")).toBe("Selected to compare: Backend Engineer");
+    expect(selectButton("Backend Engineer").textContent).toBe("Selected to compare");
   });
 
   test("a selected job that becomes unavailable no longer counts toward Compare selected", () => {
     const blocks: V1Block[] = [{ type: "ShortlistQueue", jobIds: [JOB_A, JOB_B] }];
     const { rerender, onIntent } = renderBlocks(blocks);
-    fireEvent.click(screen.getByRole("button", { name: "Select Staff Platform Engineer to compare" }));
-    fireEvent.click(screen.getByRole("button", { name: "Select Backend Engineer to compare" }));
+    fireEvent.click(selectButton("Staff Platform Engineer"));
+    fireEvent.click(selectButton("Backend Engineer"));
     const compare = () => screen.getByRole("button", { name: "Compare selected" });
     expect(compare().hasAttribute("disabled")).toBe(false);
     // A refresh: JOB_B is now excluded, so the live data no longer holds it.
@@ -176,13 +180,13 @@ describe("job blocks", () => {
     const g = gathered();
     g.jobs[C] = { ...jobFacts(C), title: "Data Engineer", company: "Initech" };
     const { rerender, onIntent } = renderBlocks(blocks, g);
-    fireEvent.click(screen.getByRole("button", { name: "Select Staff Platform Engineer to compare" }));
-    fireEvent.click(screen.getByRole("button", { name: "Select Backend Engineer to compare" }));
+    fireEvent.click(selectButton("Staff Platform Engineer"));
+    fireEvent.click(selectButton("Backend Engineer"));
     const live = { ...g, jobs: { ...g.jobs } };
     delete live.jobs[JOB_B];
     rerender(<BlockList surfaceKey={SURFACE} payload={payload(...blocks)} gathered={live} onIntent={onIntent} rows={{ missingJobs: [JOB_B] }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Select Data Engineer to compare" }));
-    expect(screen.getByRole("button", { name: "Select Staff Platform Engineer to compare" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(selectButton("Data Engineer"));
+    expect(selectButton("Staff Platform Engineer").getAttribute("aria-pressed")).toBe("true");
     const compare = screen.getByRole("button", { name: "Compare selected" });
     expect(compare.hasAttribute("disabled")).toBe(false);
     fireEvent.click(compare);

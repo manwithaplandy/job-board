@@ -38,12 +38,14 @@ export function ShortlistQueueBlock({ block, gathered, onIntent }: { block: Shor
             );
           }
           const on = selected.includes(jobId);
+          const compareText = on ? "Selected to compare" : "Select to compare";
           return (
             <li key={jobId} className="rf-block-queue__item">
               <JobHeadline job={job} review={own(gathered.reviews, jobId)} />
               <div className="rf-block__actions">
-                <Button variant="ghost" size="sm" aria-pressed={on} aria-label={`Select ${job.title} to compare`} onClick={() => toggle(jobId)}>
-                  {on ? "Selected to compare" : "Select to compare"}
+                {/* The name starts with the words on the button, so speech control can press it by what it shows. */}
+                <Button variant="ghost" size="sm" aria-pressed={on} aria-label={`${compareText}: ${job.title}`} onClick={() => toggle(jobId)}>
+                  {compareText}
                 </Button>
               </div>
               <JobActions jobId={jobId} title={job.title} onIntent={onIntent} />

@@ -536,12 +536,10 @@ export function yearsOfExperience(dates: string[], now: Date): number | null {
   return years <= 60 ? years : null;
 }
 
-export async function getProfileSummary(ctx: ToolCtx): Promise<ProfileSummary> {
-  const row = await getProfile(ctx.userId);
-  if (!row) {
-    ctx.gathered.profile = { ...EMPTY_PROFILE };
-    return ctx.gathered.profile;
-  }
+/** The user's profile summary as the agent sees it (and as a live view reloads it). */
+export async function readProfileSummary(userId: string): Promise<ProfileSummary> {
+  const row = await getProfile(userId);
+  if (!row) return { ...EMPTY_PROFILE };
   const parsed = parseProfileText(row.resume_text ?? null);
   const titles: string[] = [];
   for (const role of parsed.experience) {
@@ -557,7 +555,7 @@ export async function getProfileSummary(ctx: ToolCtx): Promise<ProfileSummary> {
   const locations = Array.isArray(row.preferred_locations)
     ? row.preferred_locations.filter((l): l is string => typeof l === "string").slice(0, 20)
     : [];
-  const summary: ProfileSummary = {
+  return {
     name: safeName(row.full_name) ?? safeName(parsed.name),
     titles,
     yearsOfExperience: yearsOfExperience(
@@ -569,6 +567,10 @@ export async function getProfileSummary(ctx: ToolCtx): Promise<ProfileSummary> {
     workAuthorized: typeof row.work_authorized === "boolean" ? row.work_authorized : null,
     needsSponsorship: typeof row.needs_sponsorship === "boolean" ? row.needs_sponsorship : null,
   };
+}
+
+export async function getProfileSummary(ctx: ToolCtx): Promise<ProfileSummary> {
+  const summary = await readProfileSummary(ctx.userId);
   ctx.gathered.profile = summary;
   return summary;
 }

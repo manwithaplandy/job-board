@@ -128,7 +128,7 @@ const metricSpecSchema = z.object({
   window: z.enum(METRIC_WINDOWS),
 }) satisfies z.ZodType<MetricSpec>;
 
-const metricResultSchema = z.union([
+export const metricResultSchema = z.union([
   z.object({ spec: metricSpecSchema, n: z.number(), kind: z.literal("value"), value: z.number().nullable(), delta: z.number().optional() }),
   z.object({ spec: metricSpecSchema, n: z.number(), kind: z.literal("series"), points: z.array(z.object({ x: z.string(), y: z.number() })) }),
   z.object({
@@ -154,4 +154,35 @@ export const GatheredDataSchema = z.object({
 /** A total parse of stored gathered data; anything that does not match is null. */
 export function parseGathered(raw: unknown): GatheredData | null {
   return parseOrNull(GatheredDataSchema, raw);
+}
+
+/** A fixed, schema-valid definition that fills a metric slot whose stored or live result is unusable. */
+export const PLACEHOLDER_METRIC_SPEC: MetricSpec = { metric: "applications_by_stage", window: "all" };
+
+/** A stored `gathered` read for what it names; `badMetricRefs` are the metric slots that no longer validate. */
+export interface StoredBindings {
+  gathered: GatheredData;
+  badMetricRefs: number[];
+}
+
+const storedRestSchema = GatheredDataSchema.omit({ metrics: true });
+const storedMetricsSchema = z.object({ metrics: z.array(z.unknown()) });
+
+/**
+ * A stored `gathered` parsed for its bindings. Everything but `metrics` must match; `metrics` is
+ * parsed slot by slot, so one retired metric does not fail the record: its slot holds an empty
+ * placeholder result (so indexes stay valid) and its index is in `badMetricRefs`.
+ */
+export function parseStoredBindings(raw: unknown): StoredBindings | null {
+  const rest = parseOrNull(storedRestSchema, raw);
+  const slots = parseOrNull(storedMetricsSchema, raw);
+  if (rest === null || slots === null) return null;
+  const badMetricRefs: number[] = [];
+  const metrics = slots.metrics.map((slot, i): MetricResult => {
+    const parsed = parseOrNull(metricResultSchema, slot);
+    if (parsed !== null) return parsed;
+    badMetricRefs.push(i);
+    return { spec: PLACEHOLDER_METRIC_SPEC, n: 0, kind: "value", value: null };
+  });
+  return { gathered: { ...rest, metrics }, badMetricRefs };
 }

@@ -65,17 +65,31 @@ export async function getMemoTool(ctx: ToolCtx): Promise<{ version: number; doc:
   return out;
 }
 
-export async function listShortlistTool(
-  ctx: ToolCtx,
-  input: z.infer<typeof listShortlistInput>,
-): Promise<{ rows: ShortlistRow[]; total: number }> {
-  const all = await listShortlist(ctx.userId, input.states);
-  const rows = all.slice(0, LIST_ROWS_MAX).map((r) => ({
+/** At most LIST_ROWS_MAX shortlist rows, with the text caps the list_shortlist tool applies. */
+export function capShortlistRows(all: readonly ShortlistRow[]): ShortlistRow[] {
+  return all.slice(0, LIST_ROWS_MAX).map((r) => ({
     ...r,
     briefWhy: capOrNull(r.briefWhy, TEXT_CAPS.listItem),
     briefRisk: capOrNull(r.briefRisk, TEXT_CAPS.listItem),
     job: capJobFacts(r.job),
   }));
+}
+
+/** At most LIST_ROWS_MAX application rows, events cut to the latest EVENTS_PER_APPLICATION_MAX, as list_applications does. */
+export function capApplicationRows(all: readonly ApplicationRow[]): ApplicationRow[] {
+  return all.slice(0, LIST_ROWS_MAX).map((r) => ({
+    ...r,
+    job: capJobFacts(r.job),
+    events: r.events.slice(-EVENTS_PER_APPLICATION_MAX),
+  }));
+}
+
+export async function listShortlistTool(
+  ctx: ToolCtx,
+  input: z.infer<typeof listShortlistInput>,
+): Promise<{ rows: ShortlistRow[]; total: number }> {
+  const all = await listShortlist(ctx.userId, input.states);
+  const rows = capShortlistRows(all);
   for (const r of rows) ctx.gathered.jobs[r.jobId] = r.job;
   ctx.gathered.shortlist = rows;
   return { rows, total: all.length };
@@ -86,11 +100,7 @@ export async function listApplicationsTool(
   input: z.infer<typeof listApplicationsInput>,
 ): Promise<{ rows: ApplicationRow[]; total: number }> {
   const all = await listApplications(ctx.userId, input.stages);
-  const rows = all.slice(0, LIST_ROWS_MAX).map((r) => ({
-    ...r,
-    job: capJobFacts(r.job),
-    events: r.events.slice(-EVENTS_PER_APPLICATION_MAX),
-  }));
+  const rows = capApplicationRows(all);
   for (const r of rows) ctx.gathered.jobs[r.jobId] = r.job;
   ctx.gathered.applications = rows;
   return { rows, total: all.length };

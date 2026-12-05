@@ -54,4 +54,10 @@ export interface BlockRows {
   questions?: Record<string, unknown>;
   /** The catalog clock's now (catalogNow), ISO 8601, for StaleList's ages. */
   now?: string;
+  /** Job ids whose posting is gone (the live loader found no row): shown as "no longer available". */
+  missingJobs?: string[];
+  /** Indexes of `gathered.metrics` whose live run failed: an error line replaces the chart. */
+  metricErrors?: number[];
+  /** Job ids whose live review is not the one the evidence notes were written against. */
+  staleEvidence?: string[];
 }

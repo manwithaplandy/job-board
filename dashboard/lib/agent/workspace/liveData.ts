@@ -1,0 +1,123 @@
+// The live loader (spec section 8): turns what stored views name (LiveBindings) into data read
+// from the database now, never from a stored snapshot. Server-only (it imports the readers).
+// The pure parts, LiveBindings, bindingsOfGathered and reviewFingerprint, live in liveBindings.ts
+// and PLACEHOLDER_METRIC_SPEC, StoredBindings and parseStoredBindings in gatheredSchema.ts; they
+// are re-exported here so the loader's surface is one import for server code.
+import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
+import { PLACEHOLDER_METRIC_SPEC } from "@/lib/agent/gatheredSchema";
+import { readProfileSummary } from "@/lib/agent/tools/read";
+import { capApplicationRows, capShortlistRows } from "@/lib/agent/tools/workspaceRead";
+import { canonicalJson } from "@/lib/agent/cache";
+import { emptyMemoDoc } from "@/lib/workspaces/memoSchema";
+import { listApplications } from "@/lib/workspaces/applications";
+import { listDocuments } from "@/lib/workspaces/documents";
+import { readJobFactsByIds, readReviewFactsByIds } from "@/lib/workspaces/liveFacts";
+import { getMemo } from "@/lib/workspaces/memo";
+import { runMetric } from "@/lib/workspaces/metrics/queries";
+import { listShortlist } from "@/lib/workspaces/shortlist";
+import type { DocumentMeta, JobFacts, MemoDoc, MetricResult, MetricSpec, ProfileSummary, ReviewFacts } from "@/lib/workspaces/types";
+import type { LiveBindings } from "./liveBindings";
+
+export { PLACEHOLDER_METRIC_SPEC, parseStoredBindings, type StoredBindings } from "@/lib/agent/gatheredSchema";
+export { bindingsOfGathered, reviewFingerprint, type LiveBindings } from "./liveBindings";
+
+export interface LiveData {
+  gathered: GatheredData;
+  missingJobIds: string[];
+  failedMetricRefs: number[];
+}
+
+/** The database pool holds three connections: at most this many reads of one call run at a time. */
+const READ_CONCURRENCY = 2;
+
+/** Runs `tasks` with at most `limit` in flight; each task handles its own failure or the first one rejects the call. */
+async function runLimited(tasks: Array<() => Promise<void>>, limit: number): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) await tasks[next++]();
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+}
+
+const metricKey = (spec: MetricSpec): string => JSON.stringify(canonicalJson(spec));
+
+function wanted(bindings: readonly LiveBindings[], pick: (b: LiveBindings) => string[] | "all"): boolean {
+  return bindings.some((b) => {
+    const v = pick(b);
+    return v === "all" || v.length > 0;
+  });
+}
+
+function keep<T>(rows: readonly T[], ids: string[] | "all", idOf: (row: T) => string): T[] {
+  if (ids === "all") return [...rows];
+  const set = new Set(ids);
+  return rows.filter((r) => set.has(idOf(r)));
+}
+
+/** One read for many views: the union is read once, then projected back per binding, in order. */
+export async function loadLiveData(userId: string, bindings: readonly LiveBindings[]): Promise<LiveData[]> {
+  const jobIds = [...new Set(bindings.flatMap((b) => b.jobIds))];
+  const reviewIds = [...new Set(bindings.flatMap((b) => b.reviewJobIds))];
+  const specs = new Map<string, MetricSpec>();
+  for (const b of bindings) for (const s of b.metricSpecs) if (s) specs.set(metricKey(s), s);
+
+  let jobs: Record<string, JobFacts> = {};
+  let reviews: Record<string, ReviewFacts> = {};
+  let shortlist: Awaited<ReturnType<typeof listShortlist>> = [];
+  let applications: Awaited<ReturnType<typeof listApplications>> = [];
+  let documents: DocumentMeta[] = [];
+  let profile: ProfileSummary | null = null;
+  let memo: MemoDoc | null = null;
+  const results = new Map<string, MetricResult | null>();
+
+  const tasks: Array<() => Promise<void>> = [];
+  if (jobIds.length > 0) tasks.push(async () => void (jobs = await readJobFactsByIds(userId, jobIds)));
+  if (reviewIds.length > 0) tasks.push(async () => void (reviews = await readReviewFactsByIds(userId, reviewIds)));
+  if (wanted(bindings, (b) => b.shortlistJobIds)) tasks.push(async () => void (shortlist = await listShortlist(userId)));
+  if (wanted(bindings, (b) => b.applicationJobIds)) tasks.push(async () => void (applications = await listApplications(userId)));
+  if (wanted(bindings, (b) => b.documentIds)) tasks.push(async () => void (documents = await listDocuments(userId)));
+  if (bindings.some((b) => b.profile)) tasks.push(async () => void (profile = await readProfileSummary(userId)));
+  if (bindings.some((b) => b.memo)) {
+    tasks.push(async () => {
+      const read = await getMemo(userId);
+      memo = read === null ? emptyMemoDoc() : read.doc;
+    });
+  }
+  for (const [key, spec] of specs) {
+    tasks.push(async () => {
+      try {
+        results.set(key, await runMetric(userId, spec));
+      } catch {
+        results.set(key, null);
+      }
+    });
+  }
+  await runLimited(tasks, READ_CONCURRENCY);
+
+  return bindings.map((b): LiveData => {
+    const gathered = emptyGathered();
+    const missingJobIds: string[] = [];
+    for (const id of new Set(b.jobIds)) {
+      const facts = jobs[id];
+      if (facts) gathered.jobs[id] = facts;
+      else missingJobIds.push(id);
+    }
+    for (const id of new Set(b.reviewJobIds)) {
+      const review = reviews[id];
+      if (review) gathered.reviews[id] = review;
+    }
+    gathered.shortlist = capShortlistRows(keep(shortlist, b.shortlistJobIds, (r) => r.jobId));
+    gathered.applications = capApplicationRows(keep(applications, b.applicationJobIds, (r) => r.jobId));
+    gathered.documents = keep(documents, b.documentIds, (d) => d.id);
+    gathered.profile = b.profile ? profile : null;
+    gathered.memo = b.memo ? memo : null;
+    const failedMetricRefs: number[] = [];
+    gathered.metrics = b.metricSpecs.map((spec, i): MetricResult => {
+      const result = spec === null ? null : (results.get(metricKey(spec)) ?? null);
+      if (result !== null) return result;
+      failedMetricRefs.push(i);
+      return { spec: spec ?? PLACEHOLDER_METRIC_SPEC, n: 0, kind: "value", value: null };
+    });
+    return { gathered, missingJobIds, failedMetricRefs };
+  });
+}

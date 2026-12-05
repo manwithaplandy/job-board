@@ -23,9 +23,15 @@
 // path (assembleStoredWorkspace): a native element's tab first, then the frames as CodeView
 // elements of that stored workspace. Hide hides the pane; the harness's own Show workspace button
 // brings it back, as the agent page's does.
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+//
+// The pane's reloads (refresh, the window regaining focus) read through useWorkspace's `load`
+// seam, not the server action: the page has no session, and the action answers a signed-out
+// caller with null. The stub answers with the case's own workspace, built again at the same rev,
+// as a reload with nothing new does, and logs each read in <output data-sandbox-log="reloads">,
+// so a case can show a reload ran and its frames did not load again.
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ViewHost } from "@/components/agent/ViewHostContext";
-import type { FrameChip } from "@/app/actions/agent";
+import type { FrameChip, WorkspaceLoad } from "@/app/actions/agent";
 import { FIXTURE_GATHERED } from "@/components/agent/blocks/AgentBlocksFixture";
 import { SandboxFrame, type SandboxFrameServer, type SandboxSurface } from "@/components/agent/sandbox/SandboxFrame";
 import { sandboxChain } from "@/components/agent/SurfaceHost";
@@ -133,6 +139,7 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
   const [reports, setReports] = useState<LogEntry[]>([]);
   const [loads, setLoads] = useState<LogEntry[]>([]);
   const [asks, setAsks] = useState<LogEntry[]>([]);
+  const [reloads, setReloads] = useState<LogEntry[]>([]);
   // The page's send(text) stands here as a log line: what Send would have sent, and from which view.
   const ask = useMemo<NonNullable<ViewHost["ask"]>>(
     () => ({ send: (text, surfaceId) => setAsks((l) => [...l, { surface: surfaceId, value: `ask-sent:${text}` }]), disabledReason: null }),
@@ -166,11 +173,19 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
     [c],
   );
 
-  // The case is fixed for the page's life, so the first workspace is the only one.
-  const ws = useWorkspace({
-    threadId: THREAD_ID,
-    initial: { workspace: c.secondTab === true ? storedHarnessWorkspace(surfaces) : harnessWorkspace(surfaces), memo: null },
-  });
+  // The case is fixed for the page's life, so every read gives the same workspace at the same rev.
+  const buildWorkspace = useCallback(
+    (): HostWorkspace => (c.secondTab === true ? storedHarnessWorkspace(surfaces) : harnessWorkspace(surfaces)),
+    [c, surfaces],
+  );
+  const load = useCallback(
+    async (threadId: string): Promise<WorkspaceLoad | null> => {
+      setReloads((l) => [...l, { surface: threadId, value: "reload" }]);
+      return { workspace: buildWorkspace(), memo: null };
+    },
+    [buildWorkspace],
+  );
+  const ws = useWorkspace({ threadId: THREAD_ID, initial: { workspace: buildWorkspace(), memo: null }, load });
 
   const server = useMemo<SandboxFrameServer>(
     () => ({
@@ -232,6 +247,7 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
       <output data-sandbox-log="reports">{JSON.stringify(reports)}</output>
       <output data-sandbox-log="loads">{JSON.stringify(loads)}</output>
       <output data-sandbox-log="asks">{JSON.stringify(asks)}</output>
+      <output data-sandbox-log="reloads">{JSON.stringify(reloads)}</output>
     </main>
   );
 }

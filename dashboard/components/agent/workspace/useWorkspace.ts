@@ -147,11 +147,20 @@ export function useWorkspace({
   threadId,
   initial,
   initialMarkedTabIds,
+  load = loadWorkspaceAction,
 }: {
   threadId: string;
   initial: WorkspaceLoad;
   /** Gallery seam only: these tabs start marked, as if changed while another tab showed. The active tab never is. */
   initialMarkedTabIds?: readonly string[];
+  /**
+   * Reads the thread's workspace for every reload (refresh, the focus reload, the mount retry),
+   * with loadWorkspaceAction's contract: null is a failed read, and a rejection counts as one.
+   * Defaults to loadWorkspaceAction. A page with no session, such as the sandbox harness, passes
+   * its own so the reloads still run there without the server action. Pass a stable function: a
+   * new one makes a new `refresh`.
+   */
+  load?: (threadId: string) => Promise<WorkspaceLoad | null>;
 }): WorkspaceState {
   const [core, dispatch] = useReducer(reduce, initial, (load: WorkspaceLoad): Core => {
     const core = initialCore(load);
@@ -179,25 +188,25 @@ export function useWorkspace({
     /** One read, applied unless an answer issued later was applied first. Never rejects. */
     const loadOnce = async (): Promise<boolean> => {
       const request = ++issued.current;
-      let load: WorkspaceLoad | null = null;
+      let answer: WorkspaceLoad | null = null;
       try {
-        load = await loadWorkspaceAction(threadId);
+        answer = await load(threadId);
       } catch {
-        load = null;
+        answer = null;
       }
       // An answer older than one already applied is dropped, failure included. With one load in
       // flight at a time this cannot happen for the hook's own calls; it stays as a guard.
       if (request < applied.current) return false;
       applied.current = request;
-      if (!load) {
+      if (!answer) {
         setLoadError(true);
         return false;
       }
       setLoadError(false);
-      dispatch({ type: "loaded", load });
+      dispatch({ type: "loaded", load: answer });
       // True only when the reducer applies this answer; a discarded lower rev is false.
-      const ok = loadApplies(held.current, load.workspace);
-      if (ok && load.workspace !== null) held.current = load.workspace;
+      const ok = loadApplies(held.current, answer.workspace);
+      if (ok && answer.workspace !== null) held.current = answer.workspace;
       return ok;
     };
     /** Starts a load; when it ends, the queued load (if any) starts at once, in the same step. */
@@ -225,7 +234,7 @@ export function useWorkspace({
       queued.current = { promise, resolve };
     }
     return queued.current.promise;
-  }, [threadId]);
+  }, [threadId, load]);
 
   const retriedOnMount = useRef(false);
   useEffect(() => {

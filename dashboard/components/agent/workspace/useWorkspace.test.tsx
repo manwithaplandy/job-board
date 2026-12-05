@@ -403,3 +403,39 @@ describe("focus", () => {
     expect(loadWorkspaceAction).not.toHaveBeenCalled();
   });
 });
+
+describe("an injected loader", () => {
+  test("refresh, the focus reload and the mount retry read through it, never the server action", async () => {
+    const loader = vi.fn(async (_threadId: string): Promise<WorkspaceLoad | null> => load(ws([tab("a"), tab("b")], 1)));
+    const { result } = renderHook(() => useWorkspace({ threadId: "t1", initial: { workspace: null, memo: null, failed: true }, load: loader }));
+    // The failed initial read's automatic retry.
+    await act(async () => {});
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(loader).toHaveBeenLastCalledWith("t1");
+    expect(result.current.workspace?.tabs.map((t) => t.id)).toEqual(["a", "b"]);
+    expect(result.current.loadError).toBe(false);
+    await act(async () => void (await result.current.refresh()));
+    expect(loader).toHaveBeenCalledTimes(2);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(loader).toHaveBeenCalledTimes(3);
+    expect(loadWorkspaceAction).not.toHaveBeenCalled();
+  });
+
+  test("an answer at the same rev keeps the active tab, marks nothing and flags no element as updated", async () => {
+    const loader = vi.fn(async (): Promise<WorkspaceLoad | null> => load(ws([tab("a"), tab("b")], 2, "b")));
+    const { result } = renderHook(() => useWorkspace({ threadId: "t1", initial: load(ws([tab("a"), tab("b")], 2, "b")), load: loader }));
+    expect(await act(() => result.current.refresh())).toBe(true);
+    expect(result.current.activeTabId).toBe("b");
+    expect(result.current.markedTabIds).toEqual([]);
+    expect(result.current.updatedElementIds).toEqual([]);
+    expect(result.current.loadError).toBe(false);
+  });
+
+  test("a null from it is a failed refresh, as from the server action", async () => {
+    const loader = vi.fn(async (): Promise<WorkspaceLoad | null> => null);
+    const { result } = renderHook(() => useWorkspace({ threadId: "t1", initial: load(ws([tab("a")])), load: loader }));
+    expect(await act(() => result.current.refresh())).toBe(false);
+    expect(result.current.loadError).toBe(true);
+    expect(result.current.workspace?.tabs.map((t) => t.id)).toEqual(["a"]);
+  });
+});

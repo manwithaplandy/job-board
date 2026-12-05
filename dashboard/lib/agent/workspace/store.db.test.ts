@@ -59,7 +59,15 @@ import { NOT_WELL_FORMED_INPUT_LINE, NUL_CHARACTER_LINE } from "@/lib/agent/work
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { parseOrNull } from "@/lib/zodParse";
-import { commitWorkspaceEdit, loadReadableCodeDocuments, loadWorkspaceBase, readWorkspaceHead, type CommitResult } from "@/lib/agent/workspace/store";
+import {
+  commitWorkspaceEdit,
+  loadReadableCodeDocuments,
+  loadWorkspaceBase,
+  readWorkspaceHead,
+  WORKSPACE_UNREADABLE_LINE,
+  WorkspaceUnreadableError,
+  type CommitResult,
+} from "@/lib/agent/workspace/store";
 import { startRun as startTurn } from "@/lib/agent/runs";
 import { STORED_PAYLOAD_MAX_BYTES, storedJsonBytes, workspaceTooLargeLine } from "@/lib/agent/workspace/storedSize";
 import type { JobFacts, ReviewFacts } from "@/lib/workspaces/types";
@@ -217,16 +225,85 @@ test("the head is the highest rev that parses, never the newest created_at", asy
   await insertRow({ payload: { ...workspace(9, []), tabs: "nope" }, createdAt: "2026-11-03T00:00:00Z" });
   await insertRow({ payload: { ...workspace(8, [{ id: "dup", elements: [note("d")] }]), focusTabId: "missing" } });
 
-  const head = await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_A));
-  expect(head?.row.id).toBe(two);
-  expect(head?.payload.rev).toBe(2);
-  expect(head?.payload.tabs.map((t) => t.id)).toEqual(["two"]);
+  // The two numbered higher are skipped, each with a warning (final review I2).
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const head = await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_A));
+    expect(head?.id).toBe(two);
+    expect(head?.payload.rev).toBe(2);
+    expect(head?.payload.tabs.map((t) => t.id)).toEqual(["two"]);
+    expect(warn.mock.calls.map((c) => c[1])).toMatchObject([{ rev: 9, issuePath: "tabs" }, { rev: 8, issuePath: "focusTabId" }]);
 
-  const next = accepted(await commitWorkspaceEdit(ctxFor(await startRun()), { ops: [addTab("three")] }, EDIT));
-  expect(next.rev).toBe(3);
-  expect(next.payload.tabs.map((t) => t.id)).toEqual(["two", "three"]);
-  const [stored] = await db.sql`SELECT supersedes FROM agent_surfaces WHERE id = ${next.surfaceId}`;
-  expect(stored?.supersedes).toBe(two);
+    const next = accepted(await commitWorkspaceEdit(ctxFor(await startRun()), { ops: [addTab("three")] }, EDIT));
+    expect(next.rev).toBe(3);
+    expect(next.payload.tabs.map((t) => t.id)).toEqual(["two", "three"]);
+    const [stored] = await db.sql`SELECT supersedes FROM agent_surfaces WHERE id = ${next.surfaceId}`;
+    expect(stored?.supersedes).toBe(two);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Final review I2: a stored workspace the schema no longer reads is never silently dropped.
+/** A workspace payload the schema refuses (a callout over its text cap) that holds text no log may show. */
+const unreadable = (rev: number) => workspace(rev, [{ id: "bad", elements: [{ ...note("b"), text: `SECRET-NOTE ${"x".repeat(500)}` }] }]);
+
+test("I2: a newer unparseable workspace row is skipped and logged with its id, rev and first issue path, never its content", async () => {
+  const good = await insertRow({ payload: workspace(1, [{ id: "good", elements: [note("g")] }]) });
+  const bad = await insertRow({ payload: unreadable(2) });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const head = await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_A));
+    expect(head?.id).toBe(good);
+    expect(head?.payload.rev).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(warn.mock.calls[0]);
+    expect(logged).toContain(bad);
+    expect(warn.mock.calls[0]?.[1]).toMatchObject({ id: bad, rev: 2, issuePath: "tabs.0.elements.0.text" });
+    expect(logged).not.toContain("SECRET-NOTE");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("I2: ten unparseable rows above a good one still find it, and the next edit builds on it", async () => {
+  const good = await insertRow({ payload: workspace(1, [{ id: "good", elements: [note("g")] }]) });
+  for (let rev = 2; rev <= 11; rev++) await insertRow({ payload: unreadable(rev) });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect((await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_A)))?.id).toBe(good);
+    expect(warn).toHaveBeenCalledTimes(10);
+    const next = accepted(await commitWorkspaceEdit(ctxFor(await startRun()), { ops: [addTab("more")] }, EDIT));
+    expect(next.payload.tabs.map((t) => t.id)).toEqual(["good", "more"]);
+    const [stored] = await db.sql`SELECT supersedes FROM agent_surfaces WHERE id = ${next.surfaceId}`;
+    expect(stored?.supersedes).toBe(good);
+    const page = await loadThreadWorkspace(USER_A, THREAD_A, ON);
+    expect(page?.tabs.map((t) => t.id)).toEqual(["good", "more"]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("I2: a thread whose every workspace row is unparseable refuses an edit, stores nothing and loads as failed; one with none still projects", async () => {
+  // A brand-new thread has no workspace; a thread with only a legacy view projects it.
+  expect(await loadThreadWorkspace(USER_A, THREAD_A2, ON)).toBeNull();
+  await insertRow({ thread: THREAD_A2, payload: V1_PAYLOAD, fallback: V1_PAYLOAD });
+  expect((await loadThreadWorkspace(USER_A, THREAD_A2, ON))?.rev).toBe(0);
+  // Rows that a later schema refuses, a legacy view beside them: never projected as if there were no workspace.
+  await insertRow({ payload: V1_PAYLOAD, fallback: V1_PAYLOAD });
+  await insertRow({ payload: unreadable(1) });
+  await insertRow({ payload: unreadable(2) });
+  const before = await rowsOf();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const r = await commitWorkspaceEdit(ctxFor(await startRun()), { ops: [addTab("fresh")] }, EDIT);
+    expect(r).toMatchObject({ ok: false, reason: "invalid", errors: [WORKSPACE_UNREADABLE_LINE] });
+    expect(await rowsOf()).toEqual(before);
+    await expect(loadThreadWorkspace(USER_A, THREAD_A, ON)).rejects.toBeInstanceOf(WorkspaceUnreadableError);
+    await expect(loadWorkspaceBase(USER_A, THREAD_A)).rejects.toBeInstanceOf(WorkspaceUnreadableError);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test("two edits started together both succeed, one after the other, the second on the first's result", async () => {
@@ -512,7 +589,7 @@ test("isolation: readWorkspaceHead for thread A never returns another thread's o
   const mine = await insertRow({ payload: workspace(1, [{ id: "mine", elements: [note("m")] }]) });
   await insertRow({ thread: THREAD_A2, payload: workspace(50, [{ id: "a2", elements: [note("a")] }]) });
   await insertRow({ user: USER_B, thread: THREAD_B, payload: workspace(99, [{ id: "b", elements: [note("b")] }]) });
-  expect((await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_A)))?.row.id).toBe(mine);
+  expect((await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_A)))?.id).toBe(mine);
   // B's thread read as A, and A's thread read as B, find nothing.
   expect(await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_B))).toBeNull();
   expect(await withUserSql(USER_B, (tx) => readWorkspaceHead(tx, USER_B, THREAD_A))).toBeNull();

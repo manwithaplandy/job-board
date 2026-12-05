@@ -1,0 +1,42 @@
+{
+  "variant": 1,
+  "version": 3,
+  "rev": 2,
+  "focusTabId": "stripe-prep-tab",
+  "tabs": [
+    {
+      "id": "stripe-prep-tab",
+      "label": "Stripe prep",
+      "state": {
+        "activePrepTab": "evidence"
+      },
+      "elements": [
+        {
+          "id": "stripe-prep",
+          "type": "ApplicationWorkspace",
+          "jobId": "greenhouse:stripe:6123456",
+          "defaultTab": "evidence",
+          "highlights": [
+            {
+              "section": "Experience",
+              "rationale": "Lead with the payments migration: it matches their ledger work."
+            }
+          ],
+          "evidenceRows": [
+            {
+              "requirementIndex": 0,
+              "evidence": "Five years of TypeScript across two product teams.",
+              "gap": false
+            },
+            {
+              "requirementIndex": 2,
+              "evidence": "No Kafka in production yet.",
+              "gap": true
+            }
+          ],
+          "reviewFingerprint": "q1H4lC0m0T3uYbXgP8sW2rVd6kZ9aNf5JtLx7EoRiMc="
+        }
+      ]
+    }
+  ]
+}

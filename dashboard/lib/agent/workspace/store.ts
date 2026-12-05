@@ -11,14 +11,17 @@
 // The head is the thread's workspace row with the highest `rev` whose payload parses, never the
 // newest `created_at` (the transaction's start time, shared by a code view row stored with it).
 // With no workspace row the base is the projection of the thread's legacy chains (S6.3), so the
-// first edit keeps the old views as LegacyView tabs. `supersedes` is only ever the head's id or
+// first edit keeps the old views as LegacyView tabs. With workspace rows of which none parses, the
+// workspace is unreadable (final review I2): the page shows it as failed to load and an edit is
+// refused, never a restart at rev 1 over rows a later schema stopped reading. `supersedes` is only ever the head's id or
 // null: a workspace row that superseded a legacy row would make that chain vanish from the legacy
 // reader.
 import type { TransactionSql } from "postgres";
+import { z } from "zod";
 import { withUserSql } from "@/lib/db";
 import type { ToolCtx } from "@/lib/agent/tools/index";
 import { groupChains, parseStoredSurface } from "@/lib/agent/surfaces/host";
-import { listLegacyChainRowsTx, listReferencedRowsTx, parseSurfaceRow, saveSurface, type StoredSurface } from "@/lib/agent/surfaces/store";
+import { listLegacyChainRowsTx, listReferencedRowsTx, saveSurface, type StoredSurface } from "@/lib/agent/surfaces/store";
 import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
 import { V1_TITLE_MAX } from "@/lib/agent/surfaces/v1/blocks";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
@@ -38,11 +41,30 @@ import {
   workspaceTooLargeLine,
 } from "@/lib/agent/workspace/storedSize";
 import { receiptFor, type Receipt } from "@/lib/agent/workspace/receipt";
-import { hasPendingSurface, parseWorkspacePayload, type WorkspacePayload } from "@/lib/agent/workspace/schema";
+import { hasPendingSurface, parseWorkspacePayload, WorkspacePayloadSchema, type WorkspacePayload } from "@/lib/agent/workspace/schema";
+import { parseOrNull } from "@/lib/zodParse";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** How many of the highest-numbered workspace rows are tried, in order, for one that parses. */
-const HEAD_CANDIDATES = 5;
+/** Workspace rows read per page while looking for the head, highest `rev` first. */
+const HEAD_PAGE_ROWS = 5;
+/** The most workspace rows tried for one that parses; a warning is logged when it is reached. */
+export const HEAD_CANDIDATES_MAX = 200;
+
+/** The one line an edit gets when the thread's stored workspace cannot be read (final review I2). */
+export const WORKSPACE_UNREADABLE_LINE =
+  "workspace: the stored workspace could not be read, so nothing was changed. Do not edit the workspace this turn; answer in text.";
+
+/**
+ * The thread has workspace rows but none of them parses (within HEAD_CANDIDATES_MAX): a schema change
+ * stopped reading them. Thrown by the head read, so a page load fails and an edit is refused, rather
+ * than the thread being treated as having no workspace.
+ */
+export class WorkspaceUnreadableError extends Error {
+  constructor() {
+    super("workspace: the thread has workspace rows but none parses");
+    this.name = "WorkspaceUnreadableError";
+  }
+}
 
 type Doc = Omit<WorkspacePayload, "rev">;
 
@@ -51,32 +73,65 @@ export type CommitResult =
   | { ok: false; reason: "invalid"; errors: string[]; index: string }
   | { ok: false; reason: "run_not_live" };
 
+/** What choosing the head reads of a candidate row; `payload` is parsed after, `rev` only logged. */
+const headCandidateSchema = z.object({ id: z.string(), rev: z.unknown(), payload: z.unknown() });
+
+/** The thread's workspace head: its row id and its parsed payload. */
+export type WorkspaceHead = { id: string; payload: WorkspacePayload };
+
+/** A schema issue path for a log: indexes and field names only, any other key (model text) as "*". */
+function logPath(path: readonly PropertyKey[]): string {
+  return path.map((p) => (typeof p === "number" || (typeof p === "string" && /^[A-Za-z]{1,40}$/.test(p)) ? String(p) : "*")).join(".");
+}
+
 /**
- * The thread's stored workspace: the row with the highest numeric `payload.rev` among its
- * workspace rows whose payload parses, or null. Malformed rows are skipped, never trusted.
+ * The thread's stored workspace: the row with the highest numeric `payload.rev` among its workspace
+ * rows whose payload parses, or null when the thread has no workspace row. Malformed rows are
+ * skipped, never trusted, and each one skipped is logged (its id, rev and first issue path, never its
+ * content). Candidates are read in pages, highest `rev` first, up to HEAD_CANDIDATES_MAX; only `id`,
+ * `rev` and `payload` are read. Throws WorkspaceUnreadableError when rows exist and none parses.
  */
-export async function readWorkspaceHead(
-  tx: TransactionSql,
-  userId: string,
-  threadId: string,
-): Promise<{ row: StoredSurface; payload: WorkspacePayload } | null> {
+export async function readWorkspaceHead(tx: TransactionSql, userId: string, threadId: string): Promise<WorkspaceHead | null> {
   if (!UUID_RE.test(userId) || !UUID_RE.test(threadId)) return null;
-  // Ordered by the number only where it is one, so a row with a non-numeric rev cannot fail the query.
-  const rows = await tx`
-    SELECT id, thread_id, run_id, variant, payload, fallback_payload, gathered, outcome, failure,
-           supersedes, rerender_of, model, latency_ms, created_at
-    FROM agent_surfaces
-    WHERE user_id = ${userId}::uuid AND thread_id = ${threadId}::uuid
-      AND variant = 1 AND payload->>'version' = '3'
-      AND jsonb_typeof(payload->'rev') = 'number'
-    ORDER BY CASE WHEN jsonb_typeof(payload->'rev') = 'number' THEN (payload->'rev')::numeric END DESC NULLS LAST, id DESC
-    LIMIT ${HEAD_CANDIDATES}`;
-  for (const raw of rows) {
-    const row = parseSurfaceRow(raw);
-    const payload = row === null ? null : parseWorkspacePayload(row.payload);
-    if (row && payload) return { row, payload };
+  let seen = 0;
+  while (seen < HEAD_CANDIDATES_MAX) {
+    // Ordered by the number only where it is one, so a row with a non-numeric rev cannot fail the
+    // query; such a row comes last and fails the parse.
+    const rows = await tx`
+      SELECT id, payload->'rev' AS rev, payload
+      FROM agent_surfaces
+      WHERE user_id = ${userId}::uuid AND thread_id = ${threadId}::uuid
+        AND variant = 1 AND payload->>'version' = '3'
+      ORDER BY CASE WHEN jsonb_typeof(payload->'rev') = 'number' THEN (payload->'rev')::numeric END DESC NULLS LAST, id DESC
+      LIMIT ${Math.min(HEAD_PAGE_ROWS, HEAD_CANDIDATES_MAX - seen)} OFFSET ${seen}`;
+    for (const raw of rows) {
+      const row = parseOrNull(headCandidateSchema, raw);
+      const parsed = row === null ? null : WorkspacePayloadSchema.safeParse(row.payload);
+      if (row !== null && parsed?.success) return { id: row.id, payload: parsed.data };
+      console.warn("workspace: skipped a workspace version that does not parse", {
+        id: row?.id ?? null,
+        rev: typeof row?.rev === "number" ? row.rev : null,
+        issuePath: parsed && !parsed.success ? logPath(parsed.error.issues[0]?.path ?? []) : null,
+      });
+    }
+    seen += rows.length;
+    if (rows.length < HEAD_PAGE_ROWS) break;
   }
-  return null;
+  if (seen === 0) return null;
+  if (seen >= HEAD_CANDIDATES_MAX) console.warn(`workspace: none of the newest ${HEAD_CANDIDATES_MAX} workspace versions parses; older ones were not tried`);
+  throw new WorkspaceUnreadableError();
+}
+
+const createdAtRowSchema = z.object({ created_at: z.coerce.date() });
+
+/** The head row's created_at (ISO), read by id for this user and thread, for the page's placeholders. */
+export async function readWorkspaceHeadCreatedAt(tx: TransactionSql, userId: string, threadId: string, id: string): Promise<string> {
+  const rows = await tx`
+    SELECT created_at FROM agent_surfaces
+    WHERE id = ${id}::uuid AND user_id = ${userId}::uuid AND thread_id = ${threadId}::uuid`;
+  const row = parseOrNull(createdAtRowSchema, rows[0]);
+  if (row === null) throw new Error("workspace: the head row was not found");
+  return row.created_at.toISOString();
 }
 
 /**
@@ -91,7 +146,7 @@ export async function readWorkspaceBase(
   const head = await readWorkspaceHead(tx, userId, threadId);
   if (head) {
     const { rev, ...payload } = head.payload;
-    return { payload, rev, headId: head.row.id };
+    return { payload, rev, headId: head.id };
   }
   const chains = groupChains(await listLegacyChainRowsTx(tx, userId, threadId));
   const base = legacyBasePayload(
@@ -223,8 +278,14 @@ export async function commitWorkspaceEdit(
       WHERE id = ${ctx.runId}::uuid AND thread_id = ${threadId}::uuid AND user_id = ${ctx.userId}::uuid
         AND kind = 'interactive' AND status = 'running'`;
     if (liveRun.length !== 1) return { ok: false, reason: "run_not_live" };
-    // 3. The head, or the projection.
-    const base = await readWorkspaceBase(tx, ctx.userId, threadId);
+    // 3. The head, or the projection. Rows that no longer parse are not "no workspace": refused.
+    let base: Awaited<ReturnType<typeof readWorkspaceBase>>;
+    try {
+      base = await readWorkspaceBase(tx, ctx.userId, threadId);
+    } catch (e) {
+      if (e instanceof WorkspaceUnreadableError) return { ok: false, reason: "invalid", errors: [WORKSPACE_UNREADABLE_LINE], index: WORKSPACE_UNREADABLE_LINE };
+      throw e;
+    }
     // 4. The pure reducer, with the base's code view rows when the call edits one.
     const codeRows = hasCodeEdit(rawOps) ? await baseCodeRows(tx, ctx.userId, threadId, base?.payload ?? null) : [];
     const result = applyOps(base?.payload ?? null, rawOps, {

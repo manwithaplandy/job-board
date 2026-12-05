@@ -16,7 +16,7 @@ import {
 } from "@/lib/agent/surfaces/host";
 import { listReferencedRowsTx, type ReferencedRows, type StoredSurface } from "@/lib/agent/surfaces/store";
 import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
-import { readWorkspaceHead } from "@/lib/agent/workspace/store";
+import { readWorkspaceHead, readWorkspaceHeadCreatedAt } from "@/lib/agent/workspace/store";
 import type { LiveData } from "@/lib/agent/workspace/liveData";
 import { bindingsOfWorkspace, isNativeElement, staleEvidenceElements, type HostNativeElement } from "./native";
 import { assembleStoredWorkspace } from "./assemble";
@@ -64,10 +64,15 @@ export { LEGACY_TAB_PREFIX, legacyTabId, legacyTabLabel, projectLegacyWorkspace 
 
 /** The thread's workspace for the caller: the stored head, else the projection of its legacy chains. */
 export async function loadThreadWorkspace(userId: string, threadId: string, options: HostOptions): Promise<HostWorkspace | null> {
+  // A thread whose workspace rows no longer parse throws (WorkspaceUnreadableError): the page shows
+  // the load failure, never the legacy projection in their place (final review I2).
   const stored = await withUserSql(userId, async (tx) => {
     const head = await readWorkspaceHead(tx, userId, threadId);
     if (head === null) return null;
-    return { head, refs: await listReferencedRowsTx(tx, userId, threadId, viewSurfaceIds(head.payload)) };
+    return {
+      head: { ...head, createdAt: await readWorkspaceHeadCreatedAt(tx, userId, threadId, head.id) },
+      refs: await listReferencedRowsTx(tx, userId, threadId, viewSurfaceIds(head.payload)),
+    };
   });
   if (stored !== null) return hostStoredWorkspace(userId, threadId, stored.head, stored.refs, options);
   const chains = await loadThreadSurfaces(userId, threadId, options);
@@ -124,7 +129,7 @@ async function nativeRows(userId: string, payload: WorkspacePayload, live: LiveD
 async function hostStoredWorkspace(
   userId: string,
   threadId: string,
-  head: { row: StoredSurface; payload: WorkspacePayload },
+  head: { id: string; createdAt: string; payload: WorkspacePayload },
   refs: ReferencedRows,
   options: HostOptions,
 ): Promise<HostWorkspace> {
@@ -152,7 +157,7 @@ async function hostStoredWorkspace(
   ]);
   const surfaceOf = new Map(shown.map((row, i) => [row.id, surfaces[i]]));
   return assembleStoredWorkspace({
-    head: { id: head.row.id, threadId, createdAt: head.row.createdAt, payload: head.payload },
+    head: { id: head.id, threadId, createdAt: head.createdAt, payload: head.payload },
     view: (type, surfaceId) => {
       const row = usable(type, surfaceId);
       const surface = row ? surfaceOf.get(row.id) : undefined;

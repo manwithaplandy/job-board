@@ -1,0 +1,20 @@
+{
+  "variant": 1,
+  "version": 3,
+  "rev": 1,
+  "focusTabId": "notes",
+  "tabs": [
+    {
+      "id": "notes",
+      "label": "Notes",
+      "elements": [
+        {
+          "id": "tip",
+          "type": "Callout",
+          "tone": "info",
+          "text": "Ask me to compare any two of these."
+        }
+      ]
+    }
+  ]
+}

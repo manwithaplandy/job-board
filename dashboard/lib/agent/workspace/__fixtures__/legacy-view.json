@@ -1,0 +1,20 @@
+{
+  "variant": 1,
+  "version": 3,
+  "rev": 1,
+  "focusTabId": "v-0b9a8c7d6e5f4a3b9c2d1e0f9a8b7c6d",
+  "tabs": [
+    {
+      "id": "v-0b9a8c7d6e5f4a3b9c2d1e0f9a8b7c6d",
+      "label": "Top matches this week",
+      "elements": [
+        {
+          "id": "v-0b9a8c7d6e5f4a3b9c2d1e0f9a8b7c6d-view",
+          "type": "LegacyView",
+          "title": "Top matches this week",
+          "surfaceId": "0b9a8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d"
+        }
+      ]
+    }
+  ]
+}

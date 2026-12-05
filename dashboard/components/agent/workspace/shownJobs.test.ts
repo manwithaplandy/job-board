@@ -49,3 +49,14 @@ describe("shownJobIds", () => {
     expect([...shownJobIds(w)]).toEqual([JOB_A]);
   });
 });
+
+// Plan Task 3.5: a native element shows the jobs it names, even one the live read did not return.
+test("a native element's job ids are shown", () => {
+  const w = workspaceOf([]);
+  w.tabs[0].elements = [
+    { id: "m", kind: "native", section: { type: "TradeoffMatrix", jobIds: [JOB_A, JOB_B] }, metricSpecs: [] },
+    { id: "p", kind: "native", section: { type: "ApplicationWorkspace", jobId: "lever:initech:303" }, metricSpecs: [] },
+    { id: "c", kind: "native", section: { type: "Callout", tone: "info", text: "Hi." }, metricSpecs: [] },
+  ];
+  expect([...shownJobIds(w)].sort()).toEqual([JOB_A, JOB_B, "lever:initech:303"].sort());
+});

@@ -9,7 +9,7 @@ import { SLUG_RE, VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
 import { legacyBasePayload } from "@/lib/agent/workspace/legacy";
 import { WorkspacePayloadSchema } from "@/lib/agent/workspace/schema";
 import { UNSAFE_CHARS } from "@/lib/agent/workspace/text";
-import { legacyTabId, legacyTabLabel, projectLegacyWorkspace } from "@/lib/agent/workspace/host";
+import { legacyTabId, legacyTabLabel, projectLegacyWorkspace, type HostWorkspaceElement } from "@/lib/agent/workspace/host";
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
 const ID = (n: number) => `00000000-0000-4000-8000-0000000000b${n}`;
@@ -30,6 +30,12 @@ function surface(id: string, extra: Partial<HostSurface> = {}): HostSurface {
     outcome: "valid",
     ...extra,
   };
+}
+
+/** A projected element is always a stored view. */
+function storedOf(e: HostWorkspaceElement | undefined): Extract<HostWorkspaceElement, { kind: "stored" }> {
+  if (e?.kind !== "stored") throw new Error("expected a stored element");
+  return e;
 }
 
 function chain(chainId: string, memberIds: string[] = [chainId], extra: Partial<HostSurface> = {}): HostChain {
@@ -68,7 +74,7 @@ test("three chains project to three tabs, oldest first, focused on the newest", 
 test("a degraded surface still projects", () => {
   const ws = projectLegacyWorkspace([chain(ID(1), [ID(1)], { degraded: true })], { codeViewsEnabled: false });
   expect(ws?.tabs).toHaveLength(1);
-  expect(ws?.tabs[0]?.elements[0]?.surface.degraded).toBe(true);
+  expect(storedOf(ws?.tabs[0]?.elements[0]).surface.degraded).toBe(true);
 });
 
 test("no chains is null", () => {
@@ -92,16 +98,16 @@ test("reactive, tree, sandbox and blocks views project to tabs labelled with the
     { codeViewsEnabled: true },
   );
   expect(ws?.tabs.map((t) => t.label)).toEqual(["Compare offers", "Pipeline tree", "Career map", "Top matches"]);
-  expect(ws?.tabs.map((t) => t.elements[0]?.title)).toEqual(["Compare offers", "Pipeline tree", "Career map", "Top matches"]);
+  expect(ws?.tabs.map((t) => storedOf(t.elements[0]).title)).toEqual(["Compare offers", "Pipeline tree", "Career map", "Top matches"]);
   // The heading the frame draws is the same title.
-  for (const tab of ws?.tabs ?? []) expect(surfaceTitle(tab.elements[0]!.surface)).toBe(tab.label);
+  for (const tab of ws?.tabs ?? []) expect(surfaceTitle(storedOf(tab.elements[0]).surface)).toBe(tab.label);
 });
 
 test("a view with no title anywhere is still View n", () => {
   const reactive = { variant: 1, version: 2, sections: [] } as unknown as ReactiveSurfacePayload;
   const ws = projectLegacyWorkspace([chain(ID(1)), chain(ID(2), [ID(2)], { view: { kind: "reactive", reactive } })], { codeViewsEnabled: true });
   expect(ws?.tabs.map((t) => t.label)).toEqual(["View 1", "View 2"]);
-  expect(ws?.tabs.map((t) => surfaceTitle(t.elements[0]!.surface))).toEqual([null, null]);
+  expect(ws?.tabs.map((t) => surfaceTitle(storedOf(t.elements[0]).surface))).toEqual([null, null]);
 });
 
 // Task 3.4: the projection as the first edit's base must be a valid stored payload, whatever the

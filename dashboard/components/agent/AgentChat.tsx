@@ -50,6 +50,7 @@ import { shownJobIds } from "./workspace/shownJobs";
 import { useWorkspace } from "./workspace/useWorkspace";
 import { SHOW_WORKSPACE, WorkspacePane } from "./workspace/WorkspacePane";
 import { RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspace/WorkspaceReceipt";
+import { acceptedEditReceipt } from "@/lib/agent/workspace/editOutput";
 
 // The agent chat (plan Tasks 0.14 and 1.20). The server owns history (D7): every request
 // carries only the thread id and either the new message's id, text and attached document
@@ -58,8 +59,9 @@ import { RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspa
 // links or images (spec section 10). The user's text stays plain. The one rich output is
 // a surface, and it is rendered only by SurfaceHost from the server-parsed surface row,
 // never from the tool part's own payload. Every view lives in the workspace pane beside the
-// chat (spec 10 S9.1, S10.1); a present part leaves a one-line receipt where it was made. Below
-// 1100px the chat and the workspace are two swipeable panes with a switch above them (S10.2).
+// chat (spec 10 S9.1, S10.1); a present or accepted edit_workspace part leaves a one-line
+// receipt where it was made. Below 1100px the chat and the workspace are two swipeable panes
+// with a switch above them (S10.2).
 // Approvals and high-risk intents show only the fixed ConfirmCard, built on the server from
 // database values.
 
@@ -288,10 +290,24 @@ function presentedSurfaceId(part: ToolPart): string | null {
   return view.kind === "surface" ? view.surfaceId : null;
 }
 
-/** The last present part of a message that is still being written, or null. */
+/** The receipt of an edit_workspace part whose output is an accepted edit (spec 10 S9.1), or null. */
+function editReceipt(part: ToolPart) {
+  if (getToolName(part) !== "edit_workspace" || part.state !== "output-available") return null;
+  return acceptedEditReceipt(part.output);
+}
+
+/** A completed part that stored something the workspace shows: a view, or an accepted workspace edit. */
+function storedForWorkspace(part: ToolPart): boolean {
+  return presentedSurfaceId(part) !== null || editReceipt(part) !== null;
+}
+
+/** The last present or edit_workspace part of a message that is still being written, or null. */
 function buildingPartOf(m: UIMessage | undefined): { toolName: string; input: unknown } | null {
   if (!m || m.role !== "assistant") return null;
-  const part = toolPartsOf(m).findLast((p) => isPresentToolName(getToolName(p)) && presentView(p).kind === "building");
+  const part = toolPartsOf(m).findLast((p) => {
+    const name = getToolName(p);
+    return (isPresentToolName(name) || name === "edit_workspace") && presentView(p).kind === "building";
+  });
   return part ? { toolName: getToolName(part), input: part.input } : null;
 }
 
@@ -331,7 +347,7 @@ function MessageView({
   steps,
 }: {
   message: UIMessage;
-  /** What stands at a present part: its receipt, or nothing (spec 10 S9.1). */
+  /** What stands at a present or edit_workspace part: its receipt, or nothing (spec 10 S9.1). */
   renderPresent: (part: ToolPart) => ReactNode;
   /** The chat card of an ask_user or propose_memo_change part, or null (spec 10 S9.2). */
   renderCard: (part: ToolPart, message: UIMessage) => ReactNode;
@@ -344,7 +360,7 @@ function MessageView({
   const hasSteps = steps !== null;
   const summary = useMemo(() => (hasSteps ? summarizeSteps(message.parts) : null), [hasSteps, message.parts]);
   // Parts render in stored order. A tool call is a step, shown only in the steps row,
-  // except present (its receipt stands where it was made), ask_user (its questions are a card)
+  // except present and edit_workspace (a receipt stands where it was made), ask_user (its questions are a card)
   // and propose_memo_change (its proposal is a card).
   const shown = message.parts.flatMap((part, i): ReactNode[] => {
     if (part.type === "text") {
@@ -356,7 +372,7 @@ function MessageView({
     }
     if (!isToolUIPart(part)) return [];
     const name = getToolName(part);
-    if (isPresentToolName(name)) {
+    if (isPresentToolName(name) || name === "edit_workspace") {
       const view = renderPresent(part);
       return view ? [<Fragment key={i}>{view}</Fragment>] : [];
     }
@@ -724,8 +740,16 @@ export function AgentChat({
   // the reload starting in which a workspace on its way is treated as absent (F1: that commit sent
   // a phone user back to the chat, and made the desktop pane flicker).
   const awaitingReload = messages.some((m) =>
-    toolPartsOf(m).some((p) => !historyCallIds.has(p.toolCallId) && !reloadSettled.has(p.toolCallId) && presentedSurfaceId(p) !== null),
+    toolPartsOf(m).some((p) => !historyCallIds.has(p.toolCallId) && !reloadSettled.has(p.toolCallId) && storedForWorkspace(p)),
   );
+  // The receipt of this session's newest accepted edit whose reload has settled, for the pane's
+  // polite live region (spec 10 S11): announced once its change can be seen.
+  const announcement =
+    messages
+      .flatMap((m) => toolPartsOf(m))
+      .filter((p) => !historyCallIds.has(p.toolCallId) && reloadSettled.has(p.toolCallId))
+      .map(editReceipt)
+      .findLast((r) => r !== null)?.text ?? "";
   // Tool calls whose output this session has seen, for clearing `covering`. The stored history is seen.
   const outputsSeen = useRef<Set<string> | null>(null);
   if (outputsSeen.current === null) {
@@ -760,9 +784,11 @@ export function AgentChat({
           memoChanged ||= proposeMemoOutputSchema.safeParse(part.output).success;
           continue;
         }
-        if (!isPresentToolName(getToolName(part))) continue;
+        if (!isPresentToolName(getToolName(part)) && getToolName(part) !== "edit_workspace") continue;
         seen.add(part.toolCallId);
-        if (presentedSurfaceId(part) !== null) presented.push(part.toolCallId);
+        // An accepted edit is a new stored version, read like a present result's view; a refused
+        // one stored nothing.
+        if (storedForWorkspace(part)) presented.push(part.toolCallId);
       }
     }
     if (!memoChanged && presented.length === 0) return;
@@ -1087,22 +1113,26 @@ export function AgentChat({
   }, [shell, paneShown]);
   useLayoutEffect(() => () => shell?.setWorkspaceOpen(false), [shell]);
 
+  const showChange = (tabId: string, elementIds: string[]) => {
+    setHidden(false);
+    showElement(tabId, elementIds);
+    setPane("workspace");
+  };
   const renderPresent = (part: ToolPart): ReactNode => {
+    if (getToolName(part) === "edit_workspace") {
+      // An accepted edit's server-written receipt; Show while its tab is still there. A refused edit
+      // shows nothing: the steps row reports it.
+      const receipt = editReceipt(part);
+      if (!receipt) return null;
+      const tab = receipt.tabId === null ? undefined : tabs?.find((t) => t.id === receipt.tabId);
+      return <WorkspaceReceipt text={receipt.text} onShow={tab ? () => showChange(tab.id, receipt.elementIds) : null} />;
+    }
     const view = presentView(part);
     if (view.kind !== "surface") return null;
     const tabId = tabOfSurface?.[view.surfaceId];
     const tab = tabId === undefined ? undefined : tabs?.find((t) => t.id === tabId);
     if (!tab) return <WorkspaceReceipt text={RECEIPT_SHOWED_GONE} onShow={null} />;
-    return (
-      <WorkspaceReceipt
-        text={RECEIPT_SHOWED(tab.label)}
-        onShow={() => {
-          setHidden(false);
-          showElement(tab.id, tab.elements.slice(0, 1).map((e) => e.id));
-          setPane("workspace");
-        }}
-      />
-    );
+    return <WorkspaceReceipt text={RECEIPT_SHOWED(tab.label)} onShow={() => showChange(tab.id, tab.elements.slice(0, 1).map((e) => e.id))} />;
   };
   // The cards that stay in the chat (spec 10 S9.2). A question card is live only while its message
   // is the last one: a later user message, a running turn or a blocking notice disables it.
@@ -1232,6 +1262,7 @@ export function AgentChat({
         <WorkspacePane
           state={ws}
           building={building}
+          announcement={announcement}
           awaitingReload={awaitingReload}
           onIntent={onIntent}
           onPrepSettled={onPrepSettled}

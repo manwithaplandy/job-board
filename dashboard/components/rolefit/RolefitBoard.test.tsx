@@ -92,6 +92,9 @@ function mockFetch(prepare: { status: number; body: Record<string, unknown> }) {
 beforeEach(() => {
   refresh.mockClear();
   stubMatchMedia();
+  // A narrow viewport scrolls the window to the top on a selection change; jsdom does not
+  // implement window.scrollTo and logs to stderr when it is called.
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   // Deep-link the fixture job so the detail pane (and its Prepare button) mounts.
   window.history.replaceState({}, "", "/?job=job-1");
 });

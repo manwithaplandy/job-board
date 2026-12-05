@@ -41,8 +41,8 @@ import type { ActionIntent } from "@/lib/agent/actions/intents";
 import { getMemo, type MemoRead } from "@/lib/workspaces/memo";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { parseGathered, parseStoredBindings, type StoredBindings } from "@/lib/agent/gatheredSchema";
-import { bindingsOfGathered, reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
-import { loadLiveData } from "@/lib/agent/workspace/liveData";
+import { bindingsOfGathered, reviewFingerprint, type LiveBindings } from "@/lib/agent/workspace/liveBindings";
+import { loadLiveData, type LiveData } from "@/lib/agent/workspace/liveData";
 import { getSurface, listLegacyChainRows, type StoredSurface, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
 import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
@@ -342,11 +342,26 @@ function staleReviews(record: GatheredData, live: GatheredData): string[] {
  * reads for the page). A row whose record does not parse is null and adds nothing to the read.
  */
 export async function hydrateSurfaces(userId: string, rows: readonly StoredSurface[]): Promise<Array<LiveSurface | null>> {
+  return (await hydrateSurfacesWith(userId, rows, [])).surfaces;
+}
+
+/**
+ * hydrateSurfaces with more bindings in the same loadLiveData call (a stored workspace's native
+ * elements, plan Task 3.5): still one read for the page. Each row gets its own record's projection
+ * and each extra binding its own, so a row never sees what another binding names.
+ */
+export async function hydrateSurfacesWith(
+  userId: string,
+  rows: readonly StoredSurface[],
+  extra: readonly LiveBindings[],
+): Promise<{ surfaces: Array<LiveSurface | null>; extra: LiveData[] }> {
   const records = rows.map((r) => parseStoredBindings(r.gathered));
   const parsed = records.filter((r): r is StoredBindings => r !== null);
-  const live = parsed.length === 0 ? [] : await loadLiveData(userId, parsed.map(bindingsOfGathered));
+  const bindings = [...parsed.map(bindingsOfGathered), ...extra];
+  const all = bindings.length === 0 ? [] : await loadLiveData(userId, bindings);
+  const live = all.slice(0, parsed.length);
   let next = 0;
-  return records.map((record): LiveSurface | null => {
+  const surfaces = records.map((record): LiveSurface | null => {
     if (record === null) return null;
     const data = live[next++];
     const metricErrors = [...new Set([...data.failedMetricRefs, ...record.badMetricRefs])].sort((a, b) => a - b);
@@ -360,6 +375,7 @@ export async function hydrateSurfaces(userId: string, rows: readonly StoredSurfa
       shortlistStates: data.shortlistStates,
     };
   });
+  return { surfaces, extra: all.slice(parsed.length) };
 }
 
 /** A row ready for its renderer, drawn from `live` (hydrateSurfaces); it reads no gathered data itself. */

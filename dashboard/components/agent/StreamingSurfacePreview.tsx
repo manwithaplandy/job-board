@@ -18,11 +18,59 @@ const KNOWN_SECTION_SKELETONS: Record<string, PreviewSkeletonKind> = {
   JobSpotlight: "spotlight",
 };
 
+export type PreviewToolName = "present" | "present_visual" | "edit_workspace";
+
+const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+const nonBlank = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+
+/** The ops of a partial edit_workspace input that have arrived as objects, with their positions. */
+function partialOps(input: unknown): Array<{ op: Record<string, unknown>; at: number }> {
+  const ops = asRecord(input)?.ops;
+  if (!Array.isArray(ops)) return [];
+  return ops.flatMap((item, at) => {
+    const op = asRecord(item);
+    return op ? [{ op, at }] : [];
+  });
+}
+
 /**
- * Safely parses partially streamed tool input from `present` or `present_visual`.
- * Never throws on malformed, partial, or primitive inputs.
+ * The tabs a streaming edit_workspace call is adding, for pending tabs in the bar (spec 10 S7.7):
+ * each add_tab op whose label has arrived, in order. The id is by the op's position, so it never
+ * matches a real tab's id. Never throws.
  */
-export function parsePartialSurfacePreview(input: unknown, toolName: "present" | "present_visual"): PartialSurfacePreview {
+export function pendingTabsOf(input: unknown): Array<{ id: string; label: string }> {
+  return partialOps(input).flatMap(({ op, at }) => {
+    const label = op.op === "add_tab" ? nonBlank(op.label) : null;
+    return label ? [{ id: `rf-pending-${at}`, label }] : [];
+  });
+}
+
+/** The partial input of edit_workspace: the first added tab's label, and the types of the elements it adds. */
+function parsePartialEdit(input: unknown): PartialSurfacePreview {
+  let title: string | null = null;
+  const sectionTypes: string[] = [];
+  for (const { op } of partialOps(input)) {
+    if (op.op === "add_tab") {
+      title ??= nonBlank(op.label);
+      for (const e of Array.isArray(op.elements) ? op.elements : []) {
+        const type = asRecord(e)?.type;
+        if (typeof type === "string") sectionTypes.push(type);
+      }
+    } else if (op.op === "add_element") {
+      const type = asRecord(op.element)?.type;
+      if (typeof type === "string") sectionTypes.push(type);
+    }
+  }
+  const firstKnown = sectionTypes.find((t) => Object.hasOwn(KNOWN_SECTION_SKELETONS, t));
+  return { title, sectionTypes, skeleton: firstKnown ? KNOWN_SECTION_SKELETONS[firstKnown] : "generic", isVisual: false };
+}
+
+/**
+ * Safely parses partially streamed tool input from `present`, `present_visual` or
+ * `edit_workspace`. Never throws on malformed, partial, or primitive inputs.
+ */
+export function parsePartialSurfacePreview(input: unknown, toolName: PreviewToolName): PartialSurfacePreview {
+  if (toolName === "edit_workspace") return parsePartialEdit(input);
   const isVisual = toolName === "present_visual";
   const base: PartialSurfacePreview = {
     title: null,
@@ -47,7 +95,7 @@ export function parsePartialSurfacePreview(input: unknown, toolName: "present" |
       }
     }
   }
-  const firstKnown = sectionTypes.find((t) => t in KNOWN_SECTION_SKELETONS);
+  const firstKnown = sectionTypes.find((t) => Object.hasOwn(KNOWN_SECTION_SKELETONS, t));
   const skeleton: PreviewSkeletonKind = firstKnown ? KNOWN_SECTION_SKELETONS[firstKnown] : "generic";
 
   return { title, sectionTypes, skeleton, isVisual: false };
@@ -57,7 +105,7 @@ export function StreamingSurfacePreview({
   toolName,
   input,
 }: {
-  toolName: "present" | "present_visual";
+  toolName: PreviewToolName;
   input: unknown;
 }) {
   const preview = parsePartialSurfacePreview(input, toolName);

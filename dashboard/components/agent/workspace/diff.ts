@@ -1,17 +1,33 @@
 // What changed between two workspaces, by ids (spec 10 S11). A stored element counts as changed
-// when its surface id differs; a tab when its label, its element order or any element changed.
-import type { HostWorkspace, HostWorkspaceTab } from "@/lib/agent/workspace/host";
+// when its surface id differs; a native element when its section or its metric definitions differ
+// (plan Task 3.5); a tab when its label, its element order or any element changed.
+import { canonicalJson } from "@/lib/agent/canonicalJson";
+import type { HostWorkspace, HostWorkspaceElement, HostWorkspaceTab } from "@/lib/agent/workspace/host";
 
 export interface WorkspaceDiff {
   addedTabIds: string[];
   changedTabIds: string[];
-  /** Elements that are new or whose surface changed, including every element of an added tab. */
+  /** Elements that are new or whose content changed, including every element of an added tab. */
   changedElementIds: string[];
   removedTabIds: string[];
 }
 
 function sameOrder(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
+const METRIC_REFS = ["stageMetricRef", "trendMetricRef", "responseRateMetricRef"] as const;
+
+/**
+ * What an element's content is, for comparing. A native section's metric refs are indexes into the
+ * workspace's metric list, which move when another element's definition comes first, so each ref is
+ * compared by which slot it fills and the definitions by value (in slot order, `metricSpecs`).
+ */
+function contentKey(e: HostWorkspaceElement): string {
+  if (e.kind === "stored") return `stored:${e.surface.id}`;
+  const section: Record<string, unknown> = { ...e.section };
+  for (const ref of METRIC_REFS) if (section[ref] !== undefined) section[ref] = true;
+  return `native:${JSON.stringify(canonicalJson({ section, metricSpecs: e.metricSpecs }))}`;
 }
 
 export function diffWorkspace(prev: HostWorkspace | null, next: HostWorkspace | null): WorkspaceDiff {
@@ -27,8 +43,8 @@ export function diffWorkspace(prev: HostWorkspace | null, next: HostWorkspace | 
       diff.changedElementIds.push(...tab.elements.map((e) => e.id));
       continue;
     }
-    const beforeSurface = new Map(before.elements.map((e) => [e.id, e.surface.id]));
-    const changed = tab.elements.filter((e) => beforeSurface.get(e.id) !== e.surface.id).map((e) => e.id);
+    const beforeContent = new Map(before.elements.map((e) => [e.id, contentKey(e)]));
+    const changed = tab.elements.filter((e) => beforeContent.get(e.id) !== contentKey(e)).map((e) => e.id);
     diff.changedElementIds.push(...changed);
     const orderChanged = !sameOrder(
       before.elements.map((e) => e.id),

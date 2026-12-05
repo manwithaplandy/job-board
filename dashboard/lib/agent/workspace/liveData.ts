@@ -21,6 +21,7 @@ import type { LiveListName } from "@/components/agent/blocks/types";
 
 export { PLACEHOLDER_METRIC_SPEC, parseStoredBindings, type StoredBindings } from "@/lib/agent/gatheredSchema";
 export { bindingsOfGathered, reviewFingerprint, type LiveBindings } from "./liveBindings";
+export { bindingsOfWorkspace } from "./native";
 
 export interface LiveData {
   gathered: GatheredData;

@@ -3,11 +3,13 @@
 // The workspace on the client (spec 10 S11): the workspace and memo the pane shows, which tab is
 // active, which tabs and elements carry a marker, and the reload that keeps them current. Nothing
 // here renders; the pane reads this state.
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { loadWorkspaceAction, type WorkspaceLoad } from "@/app/actions/agent";
 import type { BlockRows } from "@/components/agent/blocks/types";
+import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import type { HostWorkspace } from "@/lib/agent/workspace/host";
 import { diffWorkspace } from "./diff";
+import { dropAgentSetKeys, effectiveTabState, recordUserChange } from "./tabState";
 
 export interface WorkspaceState {
   workspace: HostWorkspace | null;
@@ -22,6 +24,14 @@ export interface WorkspaceState {
   markedTabIds: string[];
   /** Added and changed elements since the turn started. */
   updatedElementIds: string[];
+  /**
+   * Each tab's reactive state for its native elements, by tab id: `tab.state` with the user's own
+   * changes over it (spec 10 S11 "User state wins"). A key the user changed keeps their value across
+   * reloads unless an accepted edit set that key for the tab (`set_tab_state`).
+   */
+  tabStates: Record<string, ReactiveSurfaceState>;
+  /** A change by hand to a tab's reactive state, from one of its native elements. */
+  changeTabState(tabId: string, patch: Partial<ReactiveSurfaceState>): void;
   startTurn(): void;
   hidden: boolean;
   setHidden(v: boolean): void;
@@ -44,12 +54,15 @@ interface Core {
   markedTabIds: string[];
   updatedElementIds: string[];
   shown: WorkspaceState["shown"];
+  /** The keys of each tab's reactive state the user changed by hand, by tab id. */
+  userStates: Record<string, ReactiveSurfaceState>;
 }
 
 type Action =
   | { type: "loaded"; load: WorkspaceLoad }
   | { type: "select"; id: string }
   | { type: "show"; tabId: string | null; elementIds: string[] }
+  | { type: "tabState"; tabId: string; patch: Partial<ReactiveSurfaceState> }
   | { type: "startTurn" };
 
 const hasTab = (w: HostWorkspace | null, id: string | null): boolean => id !== null && !!w?.tabs.some((t) => t.id === id);
@@ -57,7 +70,7 @@ const without = (ids: string[], id: string) => ids.filter((x) => x !== id);
 
 function initialCore({ workspace, memo }: WorkspaceLoad): Core {
   const focus = workspace && hasTab(workspace, workspace.focusTabId) ? workspace.focusTabId : (workspace?.tabs[0]?.id ?? null);
-  return { workspace, memo, activeTabId: focus, markedTabIds: [], updatedElementIds: [], shown: null };
+  return { workspace, memo, activeTabId: focus, markedTabIds: [], updatedElementIds: [], shown: null, userStates: {} };
 }
 
 /**
@@ -83,7 +96,23 @@ function applyLoad(core: Core, { workspace: next, memo }: WorkspaceLoad): Core {
 
   const markedTabIds = [...new Set([...core.markedTabIds, ...diff.changedTabIds])].filter((id) => tabIds.includes(id) && id !== activeTabId);
   const updatedElementIds = [...new Set([...core.updatedElementIds, ...diff.changedElementIds])];
-  return { ...core, workspace: next, memo, activeTabId, markedTabIds, updatedElementIds };
+  return { ...core, workspace: next, memo, activeTabId, markedTabIds, updatedElementIds, userStates: keepUserStates(core, next) };
+}
+
+/**
+ * The user's keys once `next` is applied: a removed tab's go, and a key whose stored value changed
+ * for its tab (the edit set it) is dropped so the agent's value shows. A tab id that was removed and
+ * added again in between is the same tab here.
+ */
+function keepUserStates(core: Core, next: HostWorkspace): Record<string, ReactiveSurfaceState> {
+  const before = new Map((core.workspace?.tabs ?? []).map((t) => [t.id, t.state]));
+  const kept: Record<string, ReactiveSurfaceState> = {};
+  for (const tab of next.tabs) {
+    if (!Object.hasOwn(core.userStates, tab.id)) continue;
+    const user = dropAgentSetKeys(core.userStates[tab.id], before.get(tab.id), tab.state);
+    if (user) kept[tab.id] = user;
+  }
+  return kept;
 }
 
 function reduce(core: Core, action: Action): Core {
@@ -98,6 +127,13 @@ function reduce(core: Core, action: Action): Core {
       const shown = { tabId: action.tabId, elementIds: action.elementIds, request };
       if (!hasTab(core.workspace, action.tabId)) return { ...core, shown };
       return { ...core, shown, activeTabId: action.tabId, markedTabIds: without(core.markedTabIds, action.tabId ?? "") };
+    }
+    case "tabState": {
+      const tab = core.workspace?.tabs.find((t) => t.id === action.tabId);
+      if (!tab) return core;
+      const user = Object.hasOwn(core.userStates, tab.id) ? core.userStates[tab.id] : undefined;
+      const shown = effectiveTabState(tab.state, user);
+      return { ...core, userStates: { ...core.userStates, [tab.id]: recordUserChange(shown, user, action.patch) } };
     }
     case "startTurn":
       return core.updatedElementIds.length === 0 ? core : { ...core, updatedElementIds: [] };
@@ -222,6 +258,14 @@ export function useWorkspace({
   const selectTab = useCallback((id: string) => dispatch({ type: "select", id }), []);
   const showElement = useCallback((tabId: string | null, elementIds: string[]) => dispatch({ type: "show", tabId, elementIds }), []);
   const startTurn = useCallback(() => dispatch({ type: "startTurn" }), []);
+  const changeTabState = useCallback((tabId: string, patch: Partial<ReactiveSurfaceState>) => dispatch({ type: "tabState", tabId, patch }), []);
+  const { workspace, userStates } = core;
+  const tabStates = useMemo(() => {
+    const states: Record<string, ReactiveSurfaceState> = {};
+    for (const tab of workspace?.tabs ?? []) states[tab.id] = effectiveTabState(tab.state, Object.hasOwn(userStates, tab.id) ? userStates[tab.id] : undefined);
+    return states;
+  }, [workspace, userStates]);
 
-  return { ...core, selectTab, showElement, startTurn, hidden, setHidden, loadError, refreshing: busy, refresh };
+  const { userStates: _userStates, ...shown } = core;
+  return { ...shown, tabStates, changeTabState, selectTab, showElement, startTurn, hidden, setHidden, loadError, refreshing: busy, refresh };
 }

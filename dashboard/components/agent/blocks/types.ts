@@ -65,6 +65,11 @@ export interface BlockRows {
   /** Job ids whose live review is not the one the evidence notes were written against. */
   staleEvidence?: string[];
   /**
+   * A stored workspace's ApplicationWorkspace elements whose evidence notes were written against
+   * another review than the live one, by element id: two elements for one job are judged apart.
+   */
+  staleEvidenceElements?: string[];
+  /**
    * The stored record's lists that lost a member it names (deleted, or a posting that fails
    * the gates). A position into such a list no longer means what the view was written
    * against, so a tree node bound by position into it shows its placeholder.

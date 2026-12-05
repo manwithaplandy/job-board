@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, test } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { parsePartialSurfacePreview, StreamingSurfacePreview } from "./StreamingSurfacePreview";
+import { parsePartialSurfacePreview, pendingTabsOf, StreamingSurfacePreview } from "./StreamingSurfacePreview";
 
 describe("parsePartialSurfacePreview", () => {
   test("extracts streamed title and matrix skeleton from partial present input", () => {
@@ -54,5 +54,39 @@ describe("StreamingSurfacePreview", () => {
     const { container } = render(<StreamingSurfacePreview toolName="present_visual" input={undefined} />);
     expect(screen.getByText("Building interactive visual…")).toBeTruthy();
     expect(container.querySelector("[data-preview-kind='visual']")).toBeTruthy();
+  });
+});
+
+// Plan Task 3.5 (spec S7.7): the edit_workspace input shape, while it streams.
+describe("edit_workspace partial input", () => {
+  test("the first add_tab label is the title and its element types pick the skeleton", () => {
+    const p = parsePartialSurfacePreview(
+      { ops: [{ op: "set_element", elementId: "x", set: {} }, { op: "add_tab", tabId: "compare", label: "Compare", elements: [{ id: "m", type: "TradeoffMatrix" }] }] },
+      "edit_workspace",
+    );
+    expect(p).toEqual({ title: "Compare", sectionTypes: ["TradeoffMatrix"], skeleton: "matrix", isVisual: false });
+  });
+
+  test("an added element's type counts too; half-formed ops are skipped", () => {
+    const p = parsePartialSurfacePreview({ ops: [null, "x", { op: "add_element", tabId: "t", element: { id: "f", type: "FunnelDiagnostic" } }, { op: "add_tab" }] }, "edit_workspace");
+    expect(p).toEqual({ title: null, sectionTypes: ["FunnelDiagnostic"], skeleton: "funnel", isVisual: false });
+  });
+
+  test("pending tabs: each add_tab whose label has arrived, in order", () => {
+    expect(
+      pendingTabsOf({
+        ops: [
+          { op: "add_tab", tabId: "compare", label: "Compare" },
+          { op: "add_tab", tabId: "half" },
+          { op: "add_tab", label: "  " },
+          { op: "rename_tab", tabId: "x", label: "Renamed" },
+          { op: "add_tab", label: "No id yet" },
+        ],
+      }),
+    ).toEqual([
+      { id: "rf-pending-0", label: "Compare" },
+      { id: "rf-pending-4", label: "No id yet" },
+    ]);
+    for (const junk of [undefined, null, 3, "ops", { ops: "x" }, { ops: [1] }]) expect(pendingTabsOf(junk)).toEqual([]);
   });
 });

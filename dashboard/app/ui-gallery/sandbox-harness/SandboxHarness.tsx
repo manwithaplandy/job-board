@@ -191,6 +191,7 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
           reactiveStates={NO_REACTIVE_STATES}
           onReactiveStateChange={NO_INTENT}
           renderBody={(element) => {
+            if (element.kind !== "stored") return undefined;
             const s = surfaces.find((x) => x.id === element.surface.id);
             if (!s) return undefined;
             return (

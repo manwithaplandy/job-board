@@ -6,7 +6,7 @@ import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import type { HostWorkspaceElement } from "@/lib/agent/workspace/host";
 import { Button } from "@/components/ui/Button";
 import { TabList } from "@/components/ui/Navigation";
-import { StreamingSurfacePreview } from "../StreamingSurfacePreview";
+import { pendingTabsOf, StreamingSurfacePreview, type PreviewToolName } from "../StreamingSurfacePreview";
 import type { ViewHost } from "../ViewHostContext";
 import type { WorkspaceState } from "./useWorkspace";
 import { WorkspaceElementView } from "./WorkspaceElementView";
@@ -17,7 +17,10 @@ export { ELEMENT_UPDATED } from "./WorkspaceElementView";
 // view of the thread, one tab each. One tab shows its label as the title; two or more show a tab
 // list. A tab's panel mounts the first time it is shown and is only hidden after that, and Hide
 // hides the whole aside, so no frame inside ever reloads. While a view is being written its
-// preview shows here, and the header says the workspace is updating.
+// preview shows here, and the header says the workspace is updating. While an edit_workspace call
+// streams (spec 10 S7.7), each tab it adds shows as a pending tab once its label has arrived, and
+// the skeleton shows only when there is no workspace yet: content changes only when the stored
+// version has loaded.
 
 export const WORKSPACE_LABEL = "Workspace";
 export const HIDE_WORKSPACE = "Hide";
@@ -28,14 +31,16 @@ export const WORKSPACE_RETRY = "Retry";
 
 export const workspacePanelId = (tabId: string) => `rf-workspace-panel-${tabId}`;
 
-function isPresentTool(name: string): name is "present" | "present_visual" {
-  return name === "present" || name === "present_visual";
+function isPreviewTool(name: string): name is PreviewToolName {
+  return name === "present" || name === "present_visual" || name === "edit_workspace";
 }
 
 export interface WorkspacePaneProps {
   state: WorkspaceState;
-  /** A present or present_visual part still being written in the working turn. */
+  /** A present, present_visual or edit_workspace part still being written in the working turn. */
   building: { toolName: string; input: unknown } | null;
+  /** The newest accepted edit's receipt text, for the polite live region (spec 10 S11). */
+  announcement?: string;
   /** A present result is stored and the reload that brings its tab has not settled: the pane stays. */
   awaitingReload?: boolean;
   onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
@@ -61,6 +66,7 @@ export interface WorkspacePaneProps {
 export function WorkspacePane({
   state,
   building,
+  announcement = "",
   awaitingReload = false,
   onIntent,
   onPrepSettled,
@@ -100,9 +106,19 @@ export function WorkspacePane({
   // drop the pane between its preview and its tab, and a failed load can say so with Retry.
   if (tabs.length === 0 && building === null && !awaitingReload && !state.refreshing && !state.loadError) return null;
 
-  const single = tabs.length < 2;
-  const title = tabs.length === 1 ? tabs[0].label : WORKSPACE_LABEL;
-  const previewTool = building && isPresentTool(building.toolName) ? building.toolName : "present";
+  const editing = building?.toolName === "edit_workspace";
+  const pending = editing ? pendingTabsOf(building.input) : [];
+  const items = [
+    ...tabs.map((t) => ({ id: t.id, label: t.label, marked: state.markedTabIds.includes(t.id) })),
+    ...pending.map((p) => ({ id: p.id, label: p.label, pending: true })),
+  ];
+  const single = items.length < 2;
+  const title = items.length === 1 ? items[0].label : WORKSPACE_LABEL;
+  const previewTool = building && isPreviewTool(building.toolName) ? building.toolName : "present";
+  // An edit streaming over a workspace that shows changes nothing until it is stored and loaded.
+  const showSkeleton = building !== null && (!editing || tabs.length === 0);
+  const workspace = state.workspace;
+  const workspaceId = workspace?.surfaceId ?? null;
 
   return (
     <aside ref={asideRef} className="rf-workspace" aria-label={WORKSPACE_LABEL} hidden={state.hidden} inert={inert}>
@@ -115,7 +131,7 @@ export function WorkspacePane({
           <TabList
             label={WORKSPACE_LABEL}
             className="rf-workspace__tabs"
-            items={tabs.map((t) => ({ id: t.id, label: t.label, marked: state.markedTabIds.includes(t.id) }))}
+            items={items}
             value={active ?? ""}
             onChange={state.selectTab}
             panelId={workspacePanelId}
@@ -136,41 +152,55 @@ export function WorkspacePane({
           {HIDE_WORKSPACE}
         </Button>
       </header>
-      {building !== null && (
+      <span className="rf-workspace__announcement sr-only" role="status">
+        {announcement}
+      </span>
+      {showSkeleton && (
         <div className="rf-workspace__building">
           <StreamingSurfacePreview toolName={previewTool} input={building.input} />
         </div>
       )}
-      {tabs
-        .filter((t) => mounted.includes(t.id))
-        .map((tab) => (
-          <div
-            key={tab.id}
-            id={workspacePanelId(tab.id)}
-            className="rf-workspace__panel rf-scroll"
-            role="tabpanel"
-            aria-labelledby={single ? titleId : `tab-${tab.id}`}
-            hidden={tab.id !== active}
-            data-tab-id={tab.id}
-          >
-            {tab.elements.map((element) => (
-              <WorkspaceElementView
-                key={element.id}
-                element={element}
-                updated={state.updatedElementIds.includes(element.id)}
-                onIntent={onIntent}
-                onPrepSettled={onPrepSettled}
-                onFallback={onFallback}
-                onSteer={onSteer}
-                ask={ask}
-                reactiveState={reactiveStates[tab.id]}
-                onReactiveStateChange={(next) => onReactiveStateChange(tab.id, next)}
-                initialRequest={initialRequest}
-                body={renderBody?.(element)}
-              />
-            ))}
-          </div>
-        ))}
+      {workspace !== null &&
+        tabs
+          .filter((t) => mounted.includes(t.id))
+          .map((tab) => (
+            <div
+              key={tab.id}
+              id={workspacePanelId(tab.id)}
+              className="rf-workspace__panel rf-scroll"
+              role="tabpanel"
+              aria-labelledby={single ? titleId : `tab-${tab.id}`}
+              hidden={tab.id !== active}
+              data-tab-id={tab.id}
+            >
+              {tab.elements.map((element) => (
+                <WorkspaceElementView
+                  key={element.id}
+                  element={element}
+                  updated={state.updatedElementIds.includes(element.id)}
+                  onIntent={onIntent}
+                  onPrepSettled={onPrepSettled}
+                  onFallback={onFallback}
+                  onSteer={onSteer}
+                  ask={ask}
+                  reactiveState={reactiveStates[tab.id]}
+                  onReactiveStateChange={(next) => onReactiveStateChange(tab.id, next)}
+                  initialRequest={initialRequest}
+                  body={renderBody?.(element)}
+                  native={{
+                    gathered: workspace.gathered,
+                    rows: workspace.rows,
+                    state: state.tabStates[tab.id] ?? {},
+                    initialState: tab.state,
+                    onStateChange: (patch) => state.changeTabState(tab.id, patch),
+                    // A native element's press is sent for the workspace head's row (S11).
+                    onIntent: (intent) => (workspaceId === null ? undefined : onIntent(workspaceId, intent, "host")),
+                    onSteer,
+                  }}
+                />
+              ))}
+            </div>
+          ))}
     </aside>
   );
 }

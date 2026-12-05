@@ -6,10 +6,12 @@ import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import type { HostWorkspaceElement } from "@/lib/agent/workspace/host";
 import { ViewFrame } from "../ViewFrame";
 import type { ViewHost } from "../ViewHostContext";
+import { NativeElement } from "./NativeElement";
 
 // One element of a workspace tab (spec 10 S11). The pane keys it by element id, never by row id,
 // so an edit that swaps its row keeps this node, its scroll and its frame chrome; ViewFrame then
-// remounts only the SurfaceHost inside. A stored element is a stored view in its ViewFrame.
+// remounts only the SurfaceHost inside. A stored element is a stored view in its ViewFrame; a native
+// element (plan Task 3.5) is drawn by the app, from the workspace's live data.
 
 export const ELEMENT_UPDATED = "Updated";
 
@@ -28,6 +30,8 @@ export interface WorkspaceElementViewProps {
   initialRequest?: { surfaceId: string; request: { kind: "ask"; text: string } };
   /** Gallery seam only (the sandbox harness): drawn in the view frame's body in place of SurfaceHost. */
   body?: ReactNode;
+  /** What a native element draws from and sends with; unused by a stored one. */
+  native: Omit<Parameters<typeof NativeElement>[0], "element">;
 }
 
 export function WorkspaceElementView({
@@ -42,23 +46,28 @@ export function WorkspaceElementView({
   onReactiveStateChange,
   initialRequest,
   body,
+  native,
 }: WorkspaceElementViewProps) {
   return (
     <div className="rf-workspace__element" data-element-id={element.id} data-updated={updated ? "true" : undefined}>
       {updated && <p className="rf-workspace__updated">{ELEMENT_UPDATED}</p>}
-      <ViewFrame
-        surface={element.surface}
-        onIntent={onIntent}
-        onPrepSettled={onPrepSettled}
-        onFallback={onFallback}
-        onSteer={onSteer}
-        reactiveState={reactiveState}
-        onReactiveStateChange={onReactiveStateChange}
-        ask={ask}
-        initialRequest={initialRequest}
-      >
-        {body}
-      </ViewFrame>
+      {element.kind === "native" ? (
+        <NativeElement element={element} {...native} />
+      ) : (
+        <ViewFrame
+          surface={element.surface}
+          onIntent={onIntent}
+          onPrepSettled={onPrepSettled}
+          onFallback={onFallback}
+          onSteer={onSteer}
+          reactiveState={reactiveState}
+          onReactiveStateChange={onReactiveStateChange}
+          ask={ask}
+          initialRequest={initialRequest}
+        >
+          {body}
+        </ViewFrame>
+      )}
     </div>
   );
 }

@@ -31,7 +31,7 @@ import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { loadHostSurface, loadThreadSurfaces } from "@/lib/agent/surfaces/host";
 import { sandboxSnapshot } from "@/lib/agent/surfaces/v3/document";
 import { loadThreadWorkspace } from "@/lib/agent/workspace/host";
-import { loadLiveData, type LiveBindings } from "@/lib/agent/workspace/liveData";
+import { loadLiveData, reviewFingerprint, type LiveBindings } from "@/lib/agent/workspace/liveData";
 import { executeIntent } from "@/lib/agent/actions/handlers";
 import type { MetricSpec } from "@/lib/workspaces/types";
 
@@ -402,4 +402,100 @@ test("a stored matrix with no shortlist row for J shows J shortlisted after the 
   const handed = sandboxSnapshot(frame!.gathered);
   expect(handed.shortlist).toEqual([]);
   expect(JSON.stringify(handed)).not.toContain("shortlisted");
+});
+
+// Plan Task 3.5: a stored workspace's native elements, drawn by the app from the same single live
+// read as its views. A view keeps its record's membership; a native element sees the current lists.
+function workspacePayload(tabs: Array<{ id: string; elements: object[] }>): object {
+  return { variant: 1, version: 3, rev: 1, focusTabId: null, tabs: tabs.map((t) => ({ id: t.id, label: t.id, elements: t.elements })) };
+}
+
+test("a stored workspace with a native matrix and a code view: the frame is handed what its record names, the matrix the user's current lists", async () => {
+  await db.sql`DELETE FROM shortlist_items WHERE user_id = ${USER_A}`;
+  await db.sql`INSERT INTO shortlist_items (user_id, job_id, state, set_by) VALUES (${USER_A}, ${K}, 'shortlisted', 'user'), (${USER_A}, ${UNRELATED[0]}, 'later', 'user')`;
+  const code = await store({ variant: 3, payload: V3_PAYLOAD, fallback: V1_FALLBACK, gathered: onlyJ() });
+  await store({
+    variant: 1,
+    payload: workspacePayload([
+      {
+        id: "compare",
+        elements: [
+          { id: "matrix", type: "TradeoffMatrix", jobIds: [J, K] },
+          { id: "picks", type: "CodeView", title: "Picks", surfaceId: code },
+        ],
+      },
+    ]),
+    gathered: emptyGathered(),
+  });
+
+  const ws = await loadThreadWorkspace(USER_A, THREAD, ON);
+  const elements = ws!.tabs[0].elements;
+  const view = elements.find((e) => e.id === "picks");
+  if (view?.kind !== "stored") throw new Error("the code view is a stored element");
+  expect(view.surface.view.kind).toBe("sandbox");
+  const handed = sandboxSnapshot(view.surface.gathered);
+  expect(Object.keys(handed.jobs)).toEqual([J]);
+  expect(handed.shortlist).toEqual([]);
+  expect(handed.applications).toEqual([]);
+
+  expect(elements.find((e) => e.id === "matrix")).toEqual({ id: "matrix", kind: "native", section: { type: "TradeoffMatrix", jobIds: [J, K] }, metricSpecs: [] });
+  expect(Object.keys(ws!.gathered.jobs).sort()).toEqual([J, K].sort());
+  expect(ws!.gathered.reviews[J]).toMatchObject({ fitScore: 70 });
+  expect(ws!.gathered.shortlist.map((r) => r.jobId).sort()).toEqual([K, UNRELATED[0]].sort());
+  expect(ws!.gathered.applications.map((r) => r.id).sort()).toEqual([APP_A, APP_B].sort());
+  // Host-drawn controls read the named jobs' states; the unrelated row is in the list, not here.
+  expect(ws!.rows.shortlistStates).toEqual({ [K]: "shortlisted" });
+});
+
+test("native funnel definitions run live into the metric list; a prep element reads its package; stale evidence is judged per element", async () => {
+  const resume = { name: "Avery Example", headline: "", contact: "", summary: "Platform engineer", skills: [], experience: [], education: [], certifications: [] };
+  await db.sql`INSERT INTO application_packages (user_id, job_id, resume_json) VALUES (${USER_A}, ${J}, ${db.sql.json(resume)})`;
+  const RATE: MetricSpec = { metric: "response_rate", window: "30d" };
+  const evidence = [{ requirementIndex: 0, evidence: "Wrote SQL reports", gap: false }];
+  await store({
+    variant: 1,
+    payload: workspacePayload([
+      { id: "funnel", elements: [{ id: "f", type: "FunnelDiagnostic", trendMetric: M, responseRateMetric: RATE }] },
+      {
+        id: "prep",
+        elements: [
+          { id: "prep-noted", type: "ApplicationWorkspace", jobId: J, evidenceRows: evidence, reviewFingerprint: reviewFingerprint(snapshot.reviews[J]) },
+          { id: "prep-plain", type: "ApplicationWorkspace", jobId: J },
+        ],
+      },
+    ]),
+    gathered: emptyGathered(),
+  });
+
+  const ws = await loadThreadWorkspace(USER_A, THREAD, ON);
+  const funnel = ws!.tabs[0].elements[0];
+  if (funnel.kind !== "native" || funnel.section.type !== "FunnelDiagnostic") throw new Error("native funnel");
+  expect(funnel.metricSpecs).toEqual([M, RATE]);
+  expect(ws!.gathered.metrics[funnel.section.trendMetricRef!]).toMatchObject({ spec: M, kind: "value", value: 3 });
+  expect(ws!.gathered.metrics[funnel.section.responseRateMetricRef!]?.spec).toEqual(RATE);
+  expect(ws!.rows.metricErrors).toEqual([]);
+  expect(typeof ws!.rows.now).toBe("string");
+  expect(ws!.rows.packages?.[J]).toMatchObject({ status: "prepared", resume: { name: "Avery Example" } });
+  expect(ws!.rows.staleEvidenceElements).toEqual([]);
+
+  await db.sql`UPDATE job_reviews SET requirements = ${db.sql.json([{ text: "SQL", met: true }])} WHERE user_id = ${USER_A} AND job_id = ${J}`;
+  const after = await loadThreadWorkspace(USER_A, THREAD, ON);
+  // Only the element written against the earlier review; one with no evidence rows is never stale.
+  expect(after!.rows.staleEvidenceElements).toEqual(["prep-noted"]);
+});
+
+test("a native element's intent, sent for the workspace row, is carried out; one naming a gone posting is refused", async () => {
+  await db.sql`DELETE FROM shortlist_items WHERE user_id = ${USER_A}`;
+  const head = await store({ variant: 1, payload: workspacePayload([{ id: "compare", elements: [{ id: "matrix", type: "TradeoffMatrix", jobIds: [J, K] }] }]), gathered: emptyGathered() });
+  const press = (jobId: string) =>
+    executeIntent(USER_A, { threadId: THREAD, surfaceId: head, raw: { name: "shortlist.set", jobId, state: "shortlisted" }, source: "host", email: null });
+
+  expect(await press(J)).toMatchObject({ kind: "done", toast: "Shortlist updated." });
+  expect((await loadThreadWorkspace(USER_A, THREAD, ON))!.rows.shortlistStates).toEqual({ [J]: "shortlisted" });
+
+  await db.sql`DELETE FROM jobs WHERE id = ${K}`;
+  expect(await press(K)).toMatchObject({ kind: "done", refused: true });
+  const ws = await loadThreadWorkspace(USER_A, THREAD, ON);
+  expect(ws!.rows.missingJobs).toEqual([K]);
+  expect(ws!.rows.shortlistStates).toEqual({ [J]: "shortlisted" });
 });

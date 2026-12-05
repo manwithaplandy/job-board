@@ -71,3 +71,51 @@ describe("diffWorkspace", () => {
     expect(d).toEqual({ ...none, removedTabIds: ["b"] });
   });
 });
+
+// Plan Task 3.5: a native element is compared by its section and its metric definitions.
+describe("diffWorkspace, native elements", () => {
+  const STAGE = { metric: "applications_by_stage" as const, groupBy: "stage" as const, window: "all" as const };
+  const OTHER = { metric: "applications_by_stage" as const, groupBy: "stage" as const, window: "30d" as const };
+  const RATE = { metric: "response_rate" as const, window: "30d" as const };
+  const native = (id: string, section: Extract<HostWorkspaceElement, { kind: "native" }>["section"], metricSpecs: Extract<HostWorkspaceElement, { kind: "native" }>["metricSpecs"] = []): HostWorkspaceElement => ({
+    id,
+    kind: "native",
+    section,
+    metricSpecs,
+  });
+  const matrix = (over: Record<string, unknown> = {}) => native("m", { type: "TradeoffMatrix", jobIds: ["greenhouse:acme:1", "lever:b:2"], ...over });
+
+  test("an equal section, written in another key order, is unchanged", () => {
+    const a = native("m", { type: "TradeoffMatrix", jobIds: ["greenhouse:acme:1", "lever:b:2"], showWeightSliders: true });
+    const b = native("m", { showWeightSliders: true, jobIds: ["greenhouse:acme:1", "lever:b:2"], type: "TradeoffMatrix" });
+    expect(diffWorkspace(ws([tab("a", [a])]), ws([tab("a", [b])]))).toEqual(none);
+  });
+
+  test("a section field that changed marks the element and its tab", () => {
+    const d = diffWorkspace(ws([tab("a", [matrix()])]), ws([tab("a", [matrix({ showWeightSliders: false })])]));
+    expect(d).toEqual({ ...none, changedTabIds: ["a"], changedElementIds: ["m"] });
+  });
+
+  test("a funnel whose stage metric is another definition is changed, though its refs are the same", () => {
+    const before = native("f", { type: "FunnelDiagnostic", stageMetricRef: 0 }, [STAGE]);
+    const after = native("f", { type: "FunnelDiagnostic", stageMetricRef: 0 }, [OTHER]);
+    expect(diffWorkspace(ws([tab("a", [before])]), ws([tab("a", [after])])).changedElementIds).toEqual(["f"]);
+  });
+
+  test("a funnel whose refs moved only because another element's metric came first is unchanged", () => {
+    const before = native("f", { type: "FunnelDiagnostic", responseRateMetricRef: 0 }, [RATE]);
+    const after = native("f", { type: "FunnelDiagnostic", responseRateMetricRef: 1 }, [RATE]);
+    expect(diffWorkspace(ws([tab("a", [before])]), ws([tab("a", [after])]))).toEqual(none);
+  });
+
+  test("a definition moved to another slot is a change", () => {
+    const before = native("f", { type: "FunnelDiagnostic", stageMetricRef: 0 }, [STAGE]);
+    const after = native("f", { type: "FunnelDiagnostic", trendMetricRef: 0 }, [STAGE]);
+    expect(diffWorkspace(ws([tab("a", [before])]), ws([tab("a", [after])])).changedElementIds).toEqual(["f"]);
+  });
+
+  test("a stored element replaced by a native one with the same id is changed", () => {
+    const d = diffWorkspace(ws([tab("a", [el("m")])]), ws([tab("a", [matrix()])]));
+    expect(d.changedElementIds).toEqual(["m"]);
+  });
+});

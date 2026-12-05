@@ -321,10 +321,11 @@ test("on a thread with two legacy chains, the first edit keeps them as LegacyVie
   const ws = await loadThreadWorkspace(USER_A, THREAD_A, ON);
   expect(ws).toMatchObject({ surfaceId: r.surfaceId, rev: 1, focusTabId: "compare" });
   expect(ws?.tabs.map((t) => t.id)).toEqual([legacyTabId(oldest), legacyTabId(other), "compare"]);
-  expect(ws?.tabs[0]?.elements.map((e) => [e.type, e.surface.id, e.surface.degraded])).toEqual([["LegacyView", updated, false]]);
-  expect(ws?.tabs[1]?.elements.map((e) => [e.type, e.surface.id, e.surface.degraded])).toEqual([["LegacyView", other, false]]);
-  // A native element is Task 3.5's: the tab is there, its element is not drawn yet.
-  expect(ws?.tabs[2]?.elements).toEqual([]);
+  const viewOf = (e: NonNullable<typeof ws>["tabs"][number]["elements"][number]) => (e.kind === "stored" ? [e.type, e.surface.id, e.surface.degraded] : null);
+  expect(ws?.tabs[0]?.elements.map(viewOf)).toEqual([["LegacyView", updated, false]]);
+  expect(ws?.tabs[1]?.elements.map(viewOf)).toEqual([["LegacyView", other, false]]);
+  // The native element is drawn as its section (Task 3.5).
+  expect(ws?.tabs[2]?.elements.map((e) => e.kind)).toEqual(["native"]);
   expect(ws?.tabOfSurface).toEqual({ [oldest]: legacyTabId(oldest), [updated]: legacyTabId(oldest), [other]: legacyTabId(other) });
   expect(live.calls).toBe(1);
 });
@@ -370,7 +371,10 @@ test("isolation: a referenced row of another thread or another user loads as fai
 
   const ws = await loadThreadWorkspace(USER_A, THREAD_A, ON);
   expect(ws?.surfaceId).toBe(head);
-  const el = (id: string) => ws?.tabs.flatMap((t) => t.elements).find((e) => e.id === id);
+  const el = (id: string) => {
+    const e = ws?.tabs.flatMap((t) => t.elements).find((x) => x.id === id);
+    return e?.kind === "stored" ? e : undefined;
+  };
   expect(el("good-view")?.surface).toMatchObject({ id: mine, degraded: false });
   expect(el("code")?.surface).toMatchObject({ id: myCode, degraded: false, view: { kind: "sandbox" } });
   for (const id of ["foreign-code", "foreign-legacy", "b-view"]) {

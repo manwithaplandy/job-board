@@ -428,7 +428,7 @@ Removed outright: `blocks`, `layout`.
     reviewJobIds: string[];                // reviews to read (a subset of or equal to jobIds)
     metricSpecs: Array<MetricSpec | null>; // null: a stored definition that no longer validates
     shortlistJobIds: string[] | "all";     // shortlist rows to keep, by job id
-    applicationJobIds: string[] | "all";   // application rows to keep, by job id
+    applicationIds: string[] | "all";      // application rows to keep, by the application's own id (a re-created application for the same job is not a member)
     profile: boolean; memo: boolean;
     documentIds: string[] | "all";        // document metadata to keep, by id
   }
@@ -445,12 +445,12 @@ Removed outright: `blocks`, `layout`.
   // blocks/types.ts BlockRows gains:
   //   missingJobs?: string[]; metricErrors?: number[]; staleEvidence?: string[]   (job ids whose review is not the one the notes were written against)
   ```
-- **Membership is fixed for a stored record; values are live (S8.1, S8.3).** `bindingsOfGathered`: `jobIds` are the keys of `stored.jobs`; `reviewJobIds` the keys of `stored.reviews`; `shortlistJobIds` the job ids of `stored.shortlist`; `applicationJobIds` the job ids of `stored.applications`; `metricSpecs[i]` is `stored.metrics[i].spec`, or `null` for an index in `badMetricRefs`, so stored `metricRef` indexes stay valid. `documentIds` are the ids of `stored.documents` (a file uploaded after the turn never reaches an old view or a frame); `profile` and `memo` are true only when the record held one. A list that was empty in the record stays empty. `"all"` is used only by native workspace elements (Task 3.5). This is also what keeps a code view's frame from being handed more of the account than the turn that built it read: its `sandboxSnapshot` is built from this projection.
+- **Membership is fixed for a stored record; values are live (S8.1, S8.3).** `bindingsOfGathered`: `jobIds` are the keys of `stored.jobs`; `reviewJobIds` the keys of `stored.reviews`; `shortlistJobIds` the job ids of `stored.shortlist`; `applicationIds` the ids of `stored.applications` (an application's own id, never its job id: a later application for the same job is a different member); `metricSpecs[i]` is `stored.metrics[i].spec`, or `null` for an index in `badMetricRefs`, so stored `metricRef` indexes stay valid. `documentIds` are the ids of `stored.documents` (a file uploaded after the turn never reaches an old view or a frame); `profile` and `memo` are true only when the record held one. A list that was empty in the record stays empty. `"all"` is used only by native workspace elements (Task 3.5). This is also what keeps a code view's frame from being handed more of the account than the turn that built it read: its `sandboxSnapshot` is built from this projection.
 - The tools' caps still apply to what a projection returns: at most `LIST_ROWS_MAX` shortlist and application rows, each application's events cut to `EVENTS_PER_APPLICATION_MAX`, text capped as `listShortlistTool` and `listApplicationsTool` cap it (`lib/agent/tools/workspaceRead.ts`). Export those two mappers and reuse them.
 - `loadLiveData`: every distinct job id, review id and metric definition across all bindings is read once. Shortlist and application rows are read once (`listShortlist`, `listApplications`) when any binding needs them, then filtered per binding. Distinct metrics run two at a time for the whole call (the pool holds three connections). For a binding, `gathered.metrics[i]` is its result; a `null` definition or a throw puts `{ spec, n: 0, kind: "value", value: null }` there and `i` in `failedMetricRefs`; the spec is the stored one, or `PLACEHOLDER_METRIC_SPEC` for `null`, because a slot must pass `GatheredDataSchema` and have a label (`METRIC_LABELS`). A failed slot is told apart from a real empty result only by `failedMetricRefs`, never by its value (Task 2.4 makes every renderer check). A job id with no row goes in `missingJobIds` and is absent from `gathered.jobs`.
 - `reviewFingerprint` hashes, with `sha256Base64` (`lib/agent/surfaces/v3/sha256.ts`; there is no hex variant) over `canonicalJson` (`lib/agent/cache.ts`), the canonical JSON of the review's requirements (text and `met`), verdict, the four scores and reasoning; `""` for no review. Any re-run of a review that changes its assessment changes it.
 
-- [ ] **Step 1: Write the failing tests** with the readers mocked: bindings of a stored record (a record with jobs and no shortlist yields `shortlistJobIds: []`); a record whose second metric no longer validates parses with `badMetricRefs: [1]` and its jobs intact; two bindings sharing a job read it once; a binding with `applicationJobIds: ["a"]` gets only that application though the account has three; a binding with `documentIds: []` gets no document though the account has two; two metrics where the second throws; a missing job; metrics never more than two in flight across five bindings (count concurrent calls in the mock); the fingerprint changes when a requirement's text, its `met`, or the fit score changes.
+- [ ] **Step 1: Write the failing tests** with the readers mocked: bindings of a stored record (a record with jobs and no shortlist yields `shortlistJobIds: []`); a record whose second metric no longer validates parses with `badMetricRefs: [1]` and its jobs intact; two bindings sharing a job read it once; a binding with `applicationIds: ["a"]` gets only that application though the account has three; a binding with `documentIds: []` gets no document though the account has two; two metrics where the second throws; a missing job; metrics never more than two in flight across five bindings (count concurrent calls in the mock); the fingerprint changes when a requirement's text, its `met`, or the fit score changes.
 - [ ] **Step 2: Run** `npm test -- lib/agent/workspace/liveData.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
@@ -670,7 +670,7 @@ Three places where the data is silently dropped today and must not be: `computeW
 - `HostWorkspaceElement` gains `| { id: string; kind: "native"; section: ReactiveSection; metricSpecs: MetricSpec[] }`. `metricSpecs` are the element's stored definitions: `section` holds only `*MetricRef` indexes, which do not change when the agent swaps one metric for another, so `diffWorkspace` compares `metricSpecs` as well. The host turns a stored `FunnelDiagnostic` back into the shape the section component takes: its definitions are collected into the workspace's `gathered.metrics`, and the element gets the matching `*MetricRef` indexes.
 - Produces:
   ```ts
-  export function bindingsOfWorkspace(w: WorkspacePayload): LiveBindings      // liveData.ts: job ids and metric definitions from native elements, by element type (S8.1 table); reviewJobIds equals jobIds; profile is true when a ProfileSummary element is present; shortlistJobIds, applicationJobIds and documentIds are "all" when any native element is present, since the app draws them and they show the user's current lists
+  export function bindingsOfWorkspace(w: WorkspacePayload): LiveBindings      // liveData.ts: job ids and metric definitions from native elements, by element type (S8.1 table); reviewJobIds equals jobIds; profile is true when a ProfileSummary element is present; shortlistJobIds, applicationIds and documentIds are "all" when any native element is present, since the app draws them and they show the user's current lists
   export function NativeElement(p: { element: Extract<HostWorkspaceElement, { kind: "native" }>; gathered: GatheredData; rows: BlockRows; state: ReactiveSurfaceState; initialState?: ReactiveSurfaceState; onStateChange(patch: Partial<ReactiveSurfaceState>): void; onIntent: OnIntent; onSteer?: (t: string) => void }): JSX.Element
   ```
 - `HostWorkspace.rows` for native elements is loaded as `loadBlockRows` loads a view's: `packages` and `questions` from `loadPackageRows(userId, jobIds of ApplicationWorkspace elements)` and `now` from `catalogNow()`. `ApplicationWorkspaceSection` reads the tailored documents from `rows.packages[jobId]` and `FunnelDiagnosticSection` reads `rows.now`; without this a native prep tab shows no documents.
@@ -878,6 +878,20 @@ The switch label becomes "Code views", with the help line "Lets the assistant bu
 - [ ] **Step 5: Commit** `test(agent): code view frames under edits and moves`. Regenerate baselines with the workflow.
 
 ---
+
+## Changed during execution
+
+Decisions made while building, each recorded with its reason in the run ledger. Where one differs from the task text above, this section and the code are right.
+
+- **Stage 1 (after Astra's stage review, seven findings fixed).** The pane stays mounted from a view's first streamed part until its reload settles; a failed first read of the workspace is reported to the page as failed, not as "no workspace", and retried once; a projected tab is labelled with the title its frame shows; a question card checks the combined answer length before it locks.
+- **Stage 2 (after Astra's stage review, nine findings fixed, and a tenth added).**
+  - A stored record binds applications by the application's own id (`LiveBindings.applicationIds`), not by job id (Task 2.2 said job ids; spec S8.1 wins).
+  - A shortlist or application row is returned by `loadLiveData` only if its posting passes the same gates as `get_job`; a row that fails is dropped and its job reported missing.
+  - A stored record's lists come back in the record's order, by identity. `BlockRows.shrunkLists` names a list that lost a member, and a tree node bound by position into such a list shows its unavailable text.
+  - `useWorkspace.refresh()` is single flight with one trailing load, and resolves `true` only when its answer was applied. The turn-end reload stands down only behind a reload issued after the turn's last tool output.
+  - Optimistic state in the native sections lasts only until the next live read.
+  - The server refuses an agent intent that names a posting failing the gates, and an apply or prep intent for a closed posting, at execution and when a confirm token is redeemed (`lib/agent/actions/postingGate.ts`).
+- **Node 26** is the runtime for every command (the plan's commands are unchanged).
 
 ## Spec coverage
 

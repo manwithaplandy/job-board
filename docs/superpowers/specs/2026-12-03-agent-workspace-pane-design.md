@@ -589,3 +589,14 @@ Carbon reviewed the plan after Astra's findings were folded in and raised twenty
 - **The index goes on the last user message of the messages sent (7.3),** which also covers a turn that continues after an approval. Skipping the index there would have changed an already-sent message and left the agent without it.
 - **The index block says it is data, and the agent's rules name it (7.3).**
 - **Redaction covers a call cut off mid-stream and the text of `edit_code` (7.3).**
+
+### After the stage reviews (2026-12-04)
+
+The build was reviewed by Astra after each stage. Its findings that sharpen this spec:
+
+- **A stored record's applications are members by their own identity (8.1).** A later application for the same job is not a member of an old view or a code view.
+- **A list row is shown only if its posting passes the gates (8.1).** A shortlist or application row whose posting is gone is not handed to any view or frame, and its job is reported as gone.
+- **A stored record's lists keep the record's order (8.1).** When a list loses a member, a value bound to a position in it is shown as unavailable, never as another row's value.
+- **The server enforces "gone" and "closed" (8.1).** An action sent from a view, a frame or an earlier confirmation is refused when it names a posting that is gone, or asks to apply to or prepare for one that has closed.
+- **Reloads are single flight (8.2).** At most one load runs and one waits; a turn's end always reads again unless a read already started after the turn's last change.
+

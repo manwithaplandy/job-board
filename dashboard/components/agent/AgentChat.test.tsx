@@ -1210,13 +1210,14 @@ describe("receipts and the workspace pane", () => {
 // Final review I1: a watched review that settles reloads the workspace, so its scores are current
 // beside "Review finished" (ReviewProgress.test.tsx covers when it settles).
 test("a settled review reloads the workspace through the hook's refresh", async () => {
+  const props = () => review.props;
   review.props = null;
   const requested = { type: "tool-request_review", toolCallId: "rr-1", state: "output-available", input: {}, output: { status: "queued" } } as Part;
   render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Review my board"), reply("a1", [requested, text("Started.")])]} notice={null} />);
   expect(actions.loadWorkspaceAction).not.toHaveBeenCalled();
-  expect(review.props?.watch).toBe(1);
-  expect(review.props?.onSettled).toBeTypeOf("function");
-  await act(async () => review.props?.onSettled?.());
+  expect(props()?.watch).toBe(1);
+  expect(props()?.onSettled).toBeTypeOf("function");
+  await act(async () => props()?.onSettled?.());
   expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1);
   expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD);
 });
@@ -1232,7 +1233,18 @@ describe("background reloads on a conversation with no workspace (C1)", () => {
     actions.loadWorkspaceAction.mockReset().mockImplementation(() => new Promise<WorkspaceLoad | null>((resolve, reject) => held.push({ resolve, reject })));
     return held;
   }
-  const focusWindow = () => act(async () => void window.dispatchEvent(new Event("focus")));
+  // SWR, under the AI SDK's chat hook, listens to focus with `setTimeout.bind(undefined, revalidate)`, so
+  // the event lands as the delay and Node warns (TimeoutNaNWarning). That warning is the library's, so it
+  // is kept out of the test output, for the dispatch only.
+  const focusWindow = () =>
+    act(async () => {
+      const quiet = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+      try {
+        window.dispatchEvent(new Event("focus"));
+      } finally {
+        quiet.mockRestore();
+      }
+    });
   const root = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-conversation")!;
   /** Every value `data-workspace-open` took and every pane node added under the root, even for one commit. */
   function watchPane(c: HTMLElement) {
@@ -1300,18 +1312,16 @@ describe("background reloads on a conversation with no workspace (C1)", () => {
       await focusWindow();
       await act(async () => held[0].reject(new Error("offline")));
       expectNoPane(container);
-      // A signed-out answer (null) is a failed read too.
-      // Past the focus reload's 5 second window.
-      const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
-      try {
-        await focusWindow();
-        expect(held).toHaveLength(2);
-        await act(async () => held[1].resolve(null));
-      } finally {
-        later.mockRestore();
-      }
-      expectNoPane(container);
       expect(stop()).toEqual([]);
+      cleanup();
+      // A signed-out answer (null) is a failed read too.
+      const again = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} fixture={{ splitViewport }} />);
+      const stopAgain = watchPane(again.container);
+      await focusWindow();
+      expect(held).toHaveLength(2);
+      await act(async () => held[1].resolve(null));
+      expectNoPane(again.container);
+      expect(stopAgain()).toEqual([]);
     });
   }
 

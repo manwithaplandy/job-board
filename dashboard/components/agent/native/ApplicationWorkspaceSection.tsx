@@ -132,7 +132,9 @@ export function ApplicationWorkspaceSection({
                 size="sm"
                 onClick={() => {
                   setMarkedAgainst(gathered);
-                  onIntent({ name: "application.set_stage", jobId: section.jobId, stage: "applied" });
+                  const carried = onIntent({ name: "application.set_stage", jobId: section.jobId, stage: "applied" });
+                  // Refused, dropped or failed: not marked, whatever the reload after it does.
+                  if (carried) void carried.then((ok) => ok || setMarkedAgainst((prev) => (prev === gathered ? null : prev)));
                 }}
               >
                 {markedApplied ? "Marked applied" : "Mark applied"}

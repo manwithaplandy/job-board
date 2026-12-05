@@ -91,8 +91,11 @@ export interface ConfirmDescriptor {
 }
 
 export type IntentOutcome =
-  /** `generation`: the prep job a confirmed application.prepare started or found running, for the page's generation tracker. */
-  | { kind: "done"; actionId?: number; toast: string; generation?: GenerationJobView }
+  /**
+   * `generation`: the prep job a confirmed application.prepare started or found running, for the page's generation tracker.
+   * `refused`: nothing was written because the change is not allowed (or no longer possible); the toast says why.
+   */
+  | { kind: "done"; actionId?: number; toast: string; generation?: GenerationJobView; refused?: true }
   | { kind: "confirm"; confirm: ConfirmDescriptor; token: string }
   | { kind: "send"; text: string }
   | { kind: "navigate"; href: string }

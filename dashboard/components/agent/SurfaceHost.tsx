@@ -115,7 +115,7 @@ export function SurfaceHost({
   initialRequest,
 }: {
   surface: HostSurface;
-  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void;
+  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   /** A frame fell back (the server stored the failure): show this surface as blocks from now on. */
   onFallback?: (surfaceId: string) => void;

@@ -39,7 +39,7 @@ export function viewTitle(surface: HostSurface): string {
 
 export interface ViewFrameProps {
   surface: HostSurface;
-  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void;
+  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   onFallback?: (surfaceId: string) => void;
   onSteer?: (prompt: string) => void;

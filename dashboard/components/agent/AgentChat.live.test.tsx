@@ -450,3 +450,30 @@ describe("a reload keeps what the user is doing", () => {
     expect(container.querySelectorAll(".rf-workspace__panel")).toHaveLength(2);
   });
 });
+
+describe("an action's outcome ends its optimistic state (F5, round 2)", () => {
+  const payload: ReactiveSurfacePayload = {
+    variant: 1,
+    version: 2,
+    sections: [{ type: "TradeoffMatrix", jobIds: [JOB_A], showWeightSliders: false }],
+  };
+  const matrix = () => surface(S1, { ...emptyGathered(), jobs: { [JOB_A]: jobFacts(JOB_A) }, reviews: { [JOB_A]: reviewFacts(JOB_A) } }, payload);
+
+  for (const [label, arrange] of [
+    ["refused", () => actions.executeIntentAction.mockResolvedValueOnce({ kind: "done", toast: "That change isn't allowed here.", refused: true })],
+    ["dropped", () => actions.executeIntentAction.mockResolvedValueOnce({ kind: "dropped" })],
+    ["failed", () => actions.executeIntentAction.mockRejectedValueOnce(new Error("network"))],
+  ] as const) {
+    test(`a ${label} shortlist shows the database state even when the reload after it fails`, async () => {
+      arrange();
+      actions.loadWorkspaceAction.mockRejectedValue(new Error("offline"));
+      render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(matrix())} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Shortlist" }));
+      expect(screen.getByRole("button", { name: "Shortlisted" })).toBeTruthy();
+      await waitFor(() => expect(loads()).toBe(1));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Shortlist" })).toBeTruthy());
+      expect(screen.queryByRole("button", { name: "Shortlisted" })).toBeNull();
+    });
+  }
+});
+

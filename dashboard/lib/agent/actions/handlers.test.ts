@@ -530,15 +530,15 @@ describe("the live posting gate", () => {
   test("application.prepare for a company-excluded (gone) job is refused with no card, no token and no generation", async () => {
     m.gone.add(JOB);
     m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
-    expect(await run({ name: "application.prepare", jobId: JOB })).toEqual({ kind: "done", toast: POSTING_GONE });
+    expect(await run({ name: "application.prepare", jobId: JOB })).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
     expect(m.startApplicationPrep).not.toHaveBeenCalled();
     expect(m.readJobFactsByIds).toHaveBeenCalledWith(USER, [JOB]);
   });
 
   test("application.prepare and application.set_stage to applied for a closed job are refused; other stages still run", async () => {
     m.closed.add(JOB);
-    expect(await run({ name: "application.prepare", jobId: JOB })).toEqual({ kind: "done", toast: POSTING_CLOSED });
-    expect(await run({ name: "application.set_stage", jobId: JOB, stage: "applied" })).toEqual({ kind: "done", toast: POSTING_CLOSED });
+    expect(await run({ name: "application.prepare", jobId: JOB })).toEqual({ kind: "done", toast: POSTING_CLOSED, refused: true });
+    expect(await run({ name: "application.set_stage", jobId: JOB, stage: "applied" })).toEqual({ kind: "done", toast: POSTING_CLOSED, refused: true });
     expect(writers()).toEqual([]);
     // Withdrawing, or shortlisting, a closed posting is not an apply or prep action.
     expect(await run({ name: "application.set_stage", jobId: JOB, stage: "closed", closedReason: "withdrawn" })).toMatchObject({ actionId: 8 });
@@ -550,10 +550,10 @@ describe("the live posting gate", () => {
     const out = await run({ name: "application.prepare", jobId: JOB });
     if (out.kind !== "confirm") throw new Error("expected a confirm");
     m.closed.add(JOB);
-    expect(await confirmIntent(USER, null, out.token)).toEqual({ kind: "done", toast: POSTING_CLOSED });
+    expect(await confirmIntent(USER, null, out.token)).toEqual({ kind: "done", toast: POSTING_CLOSED, refused: true });
     m.closed.delete(JOB);
     m.gone.add(JOB);
-    expect(await confirmIntent(USER, null, out.token)).toEqual({ kind: "done", toast: POSTING_GONE });
+    expect(await confirmIntent(USER, null, out.token)).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
     expect(m.startApplicationPrep).not.toHaveBeenCalled();
   });
 
@@ -567,13 +567,13 @@ describe("the live posting gate", () => {
       { name: "compare", jobIds: [JOB, OTHER_JOB] },
       { name: "open", target: "posting", jobId: OTHER_JOB },
     ]) {
-      expect(await run(raw), raw.name).toEqual({ kind: "done", toast: POSTING_GONE });
+      expect(await run(raw), raw.name).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
     }
     m.getSurface.mockImplementation(async () => ({ id: SURFACE, threadId: THREAD, variant: 3 }));
     const fromFrame = await executeIntent(USER, {
       threadId: THREAD, surfaceId: SURFACE, raw: { name: "shortlist.set", jobId: OTHER_JOB, state: "shortlisted" }, source: "frame", email: null,
     });
-    expect(fromFrame).toEqual({ kind: "done", toast: POSTING_GONE });
+    expect(fromFrame).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
     expect(writers()).toEqual([]);
     expect(m.startApplicationPrep).not.toHaveBeenCalled();
   });

@@ -80,7 +80,7 @@ function refused(error: unknown): IntentOutcome {
     error instanceof ApplicationInputError ||
     error instanceof TileLayoutError
   ) {
-    return { kind: "done", toast: NOT_ALLOWED };
+    return { kind: "done", toast: NOT_ALLOWED, refused: true };
   }
   throw error;
 }
@@ -157,7 +157,7 @@ export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
         setBy: "user",
         audit: ctx.audit,
       });
-      if ("skipped" in out) return { kind: "done", toast: NOT_ALLOWED };
+      if ("skipped" in out) return { kind: "done", toast: NOT_ALLOWED, refused: true };
       return { kind: "done", toast: "Shortlist updated.", ...(out.actionId === null ? {} : { actionId: out.actionId }) };
     } catch (error) {
       return refused(error);
@@ -265,7 +265,7 @@ export async function executeIntent(
   }
   // The live posting rule, before any write, confirm card or token (postingGate.ts).
   const refusal = await postingRefusal(userId, parsed.data);
-  if (refusal !== null) return { kind: "done", toast: refusal };
+  if (refusal !== null) return { kind: "done", toast: refusal, refused: true };
   return dispatch(
     { userId, email: a.email ?? null, threadId: a.threadId, surfaceId: a.surfaceId, audit: auditFor(userId, a.threadId) },
     parsed.data,
@@ -329,7 +329,7 @@ export async function confirmIntent(userId: string, email: string | null, token:
       // Checked again at redemption: a token issued while the posting was open is refused once
       // it is gone or closed, before any paid work.
       const refusal = await postingRefusal(userId, confirmed.intent);
-      if (refusal !== null) return { kind: "done", toast: refusal };
+      if (refusal !== null) return { kind: "done", toast: refusal, refused: true };
       if (await prepCreatedSince(userId, confirmed.intent.jobId, confirmed.issuedAt)) {
         logDropped("confirm_token_used", confirmed.surfaceId);
         return { kind: "done", toast: CONFIRM_ALREADY_USED };

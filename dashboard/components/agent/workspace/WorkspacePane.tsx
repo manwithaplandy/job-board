@@ -38,7 +38,7 @@ export interface WorkspacePaneProps {
   building: { toolName: string; input: unknown } | null;
   /** A present result is stored and the reload that brings its tab has not settled: the pane stays. */
   awaitingReload?: boolean;
-  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void;
+  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   onFallback: (surfaceId: string) => void;
   onSteer: (prompt: string) => void;

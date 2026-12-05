@@ -76,6 +76,26 @@ export function TradeoffMatrixSection({
   const optimisticShortlist = optimistic.base === gathered ? optimistic.states : NO_OPTIMISTIC;
   const setOptimisticShortlist = (jobId: string, next: "shortlisted" | "later" | "skipped") =>
     setOptimistic((prev) => ({ base: gathered, states: { ...(prev.base === gathered ? prev.states : {}), [jobId]: next } }));
+  /** Sends a shortlist intent; an action that was not carried out drops its optimistic state at once. */
+  const sendShortlist = (
+    jobId: string,
+    next: "shortlisted" | "later" | "skipped",
+    extra: { reasonCode?: string; reasonText?: string } = {},
+  ) => {
+    setOptimisticShortlist(jobId, next);
+    const carried = onIntent({ name: "shortlist.set", jobId, state: next, ...extra });
+    if (!carried) return;
+    void carried.then((ok) => {
+      if (ok) return;
+      setOptimistic((prev) => {
+        if (prev.states[jobId] !== next) return prev;
+        const states = { ...prev.states };
+        delete states[jobId];
+        return { ...prev, states };
+      });
+    });
+  };
+
   const [pickingSkipFor, setPickingSkipFor] = useState<string | null>(null);
   const [memoPromptDismissed, setMemoPromptDismissed] = useState(false);
 
@@ -113,8 +133,7 @@ export function TradeoffMatrixSection({
   };
 
   const handleShortlist = (jobId: string, nextState: "shortlisted" | "later") => {
-    setOptimisticShortlist(jobId, nextState);
-    onIntent({ name: "shortlist.set", jobId, state: nextState });
+    sendShortlist(jobId, nextState);
   };
 
   return (
@@ -292,14 +311,7 @@ export function TradeoffMatrixSection({
                     onCancel={() => setPickingSkipFor(null)}
                     onPick={(reasonCode, reasonText) => {
                       setPickingSkipFor(null);
-                      setOptimisticShortlist(row.jobId, "skipped");
-                      onIntent({
-                        name: "shortlist.set",
-                        jobId: row.jobId,
-                        state: "skipped",
-                        reasonCode,
-                        ...(reasonText ? { reasonText } : {}),
-                      });
+                      sendShortlist(row.jobId, "skipped", { reasonCode, ...(reasonText ? { reasonText } : {}) });
                     }}
                   />
                 ) : (

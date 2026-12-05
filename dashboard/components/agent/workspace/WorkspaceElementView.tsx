@@ -17,7 +17,7 @@ export interface WorkspaceElementViewProps {
   element: HostWorkspaceElement;
   /** Added or changed since the turn started: carries the Updated marker. */
   updated: boolean;
-  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void;
+  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   onFallback: (surfaceId: string) => void;
   onSteer: (prompt: string) => void;

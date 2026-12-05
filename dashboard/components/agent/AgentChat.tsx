@@ -922,13 +922,20 @@ export function AgentChat({
   useEffect(() => {
     handlers.current = { handleOutcome, handleFailure };
   });
+  // Resolves whether the action was carried out (false when refused, dropped or failed), so a
+  // control drops its optimistic state at once, whatever the reload after it does.
   const onIntent = useCallback(
-    (surfaceId: string, intent: ActionIntent, source: "host" | "frame" = "host") => {
-      void executeIntentAction(threadId, surfaceId, intent, source).then(
-        (outcome) => handlers.current.handleOutcome(outcome),
-        () => handlers.current.handleFailure(),
-      );
-    },
+    (surfaceId: string, intent: ActionIntent, source: "host" | "frame" = "host"): Promise<boolean> =>
+      executeIntentAction(threadId, surfaceId, intent, source).then(
+        (outcome) => {
+          handlers.current.handleOutcome(outcome);
+          return outcome.kind !== "dropped" && !(outcome.kind === "done" && outcome.refused === true);
+        },
+        () => {
+          handlers.current.handleFailure();
+          return false;
+        },
+      ),
     [threadId],
   );
   // A settled prep changes the rows a view reads, and a frame that fell back shows its blocks

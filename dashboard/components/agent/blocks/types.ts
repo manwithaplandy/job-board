@@ -6,8 +6,12 @@
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { MemoDoc, MemoProposal } from "@/lib/workspaces/types";
 
-/** A press on a block: one intent from the closed enum, executed by the host. */
-export type OnIntent = (intent: ActionIntent) => void;
+/**
+ * A press on a block: one intent from the closed enum, executed by the host. The page's host
+ * resolves true when the action was carried out and false when it was refused, dropped or
+ * failed, so a control can drop an optimistic state at once; a host that cannot tell returns nothing.
+ */
+export type OnIntent = (intent: ActionIntent) => void | Promise<boolean>;
 
 /** The fixed line a block shows when its job is not in the turn's gathered data. */
 export const UNAVAILABLE_TEXT = "This posting is no longer available";

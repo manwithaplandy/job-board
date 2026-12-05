@@ -54,24 +54,24 @@ beforeEach(async () => {
 const run = (raw: unknown) => executeIntent(USER_A, { threadId: THREAD, surfaceId: SURFACE, raw, source: "host", email: null });
 
 test("application.prepare for a company-excluded job is refused and starts no generation", async () => {
-  expect(await run({ name: "application.prepare", jobId: EXCLUDED })).toEqual({ kind: "done", toast: POSTING_GONE });
+  expect(await run({ name: "application.prepare", jobId: EXCLUDED })).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
   // A token for it (a stale card) is refused at redemption too.
   const token = signConfirmToken(USER_A, { intent: { name: "application.prepare", jobId: EXCLUDED }, threadId: THREAD, surfaceId: SURFACE });
-  expect(await confirmIntent(USER_A, null, token)).toEqual({ kind: "done", toast: POSTING_GONE });
+  expect(await confirmIntent(USER_A, null, token)).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
   expect(m.startApplicationPrep).not.toHaveBeenCalled();
 });
 
 test("a token issued while the job was open is refused once it closed; mark applied for it is refused and writes nothing", async () => {
   const token = signConfirmToken(USER_A, { intent: { name: "application.prepare", jobId: OPEN }, threadId: THREAD, surfaceId: SURFACE });
   await db.sql`UPDATE jobs SET closed_at = '2026-01-01T00:00:00Z' WHERE id = ${OPEN}`;
-  expect(await confirmIntent(USER_A, null, token)).toEqual({ kind: "done", toast: POSTING_CLOSED });
+  expect(await confirmIntent(USER_A, null, token)).toEqual({ kind: "done", toast: POSTING_CLOSED, refused: true });
   expect(m.startApplicationPrep).not.toHaveBeenCalled();
-  expect(await run({ name: "application.set_stage", jobId: OPEN, stage: "applied" })).toEqual({ kind: "done", toast: POSTING_CLOSED });
+  expect(await run({ name: "application.set_stage", jobId: OPEN, stage: "applied" })).toEqual({ kind: "done", toast: POSTING_CLOSED, refused: true });
   expect(await db.sql`SELECT 1 FROM applications WHERE job_id = ${OPEN}`).toHaveLength(0);
 });
 
 test("an unreviewed job is refused; the same press on an open, visible job still writes", async () => {
-  expect(await run({ name: "shortlist.set", jobId: UNREVIEWED, state: "shortlisted" })).toEqual({ kind: "done", toast: POSTING_GONE });
+  expect(await run({ name: "shortlist.set", jobId: UNREVIEWED, state: "shortlisted" })).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
   expect(await db.sql`SELECT 1 FROM shortlist_items WHERE job_id = ${UNREVIEWED}`).toHaveLength(0);
   expect(await run({ name: "shortlist.set", jobId: OPEN, state: "shortlisted" })).toMatchObject({ kind: "done", toast: "Shortlist updated." });
   expect(await db.sql`SELECT state FROM shortlist_items WHERE user_id = ${USER_A} AND job_id = ${OPEN}`).toEqual([{ state: "shortlisted" }]);

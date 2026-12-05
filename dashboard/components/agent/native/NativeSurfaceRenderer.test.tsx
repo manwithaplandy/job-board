@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import type { BlockRows } from "@/components/agent/blocks/types";
@@ -199,6 +199,31 @@ describe("NativeSurfaceRenderer", () => {
     // Applied elsewhere: the database value shows.
     rerender(draw(fixtureGathered(), pkg("applied")));
     expect(screen.getByRole("button", { name: "Marked applied" })).toBeTruthy();
+  });
+
+  test("an action that was not carried out ends its optimistic state at once, with no new live data", async () => {
+    const payload: ReactiveSurfacePayload = { variant: 1, version: 2, sections: [{ type: "TradeoffMatrix", jobIds: [ACME], showWeightSliders: false }] };
+    let settle!: (carriedOut: boolean) => void;
+    const onIntent = vi.fn(() => new Promise<boolean>((r) => (settle = r)));
+    render(<NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} surfaceKey="s1" onIntent={onIntent} />);
+    fireEvent.click(screen.getByRole("button", { name: "Shortlist" }));
+    expect(screen.getByRole("button", { name: "Shortlisted" })).toBeTruthy();
+    await act(async () => settle(false));
+    expect(screen.getByRole("button", { name: "Shortlist" })).toBeTruthy();
+  });
+
+  test("a Mark applied that was not carried out does not stay marked", async () => {
+    const payload: ReactiveSurfacePayload = { variant: 1, version: 2, sections: [{ type: "ApplicationWorkspace", jobId: CHRONO }] };
+    let settle!: (carriedOut: boolean) => void;
+    const onIntent = vi.fn(() => new Promise<boolean>((r) => (settle = r)));
+    const rows: BlockRows = {
+      packages: { [CHRONO]: { status: "prepared", resume: null, coverLetter: null, coverLetterEditedText: null, prefilledAnswers: null, applyUrl: null, ats: null } },
+    };
+    render(<NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} rows={rows} surfaceKey="s3" onIntent={onIntent} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mark applied" }));
+    expect(screen.getByRole("button", { name: "Marked applied" })).toBeTruthy();
+    await act(async () => settle(false));
+    expect(screen.getByRole("button", { name: "Mark applied" })).toBeTruthy();
   });
 
   test("TradeoffMatrix keeps the weight sliders in the DOM behind an Adjust priorities toggle", () => {

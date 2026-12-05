@@ -106,8 +106,15 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
   // One gate for a posting (spec S8.1): a shortlist or application row is returned only when its
   // job passes the gates readJobFactsByIds applies (get_job's, a closed posting still readable).
   // The jobs already read above carry that answer; the rest are read the same way, in the limiter.
+  // Only rows some binding keeps are gated: every row for an "all" binding, the named ones otherwise.
+  const kept = <T>(rows: readonly T[], pick: (b: LiveBindings) => string[] | "all", idOf: (row: T) => string): T[] => {
+    if (bindings.some((b) => pick(b) === "all")) return [...rows];
+    const named = new Set(bindings.flatMap((b) => pick(b)).filter((id) => id !== "all"));
+    return rows.filter((r) => named.has(idOf(r)));
+  };
   const readIds = new Set(jobIds);
-  const unread = [...new Set([...shortlist, ...applications].map((r) => r.jobId))].filter((id) => !readIds.has(id));
+  const keptRows = [...kept(shortlist, (b) => b.shortlistJobIds, (r) => r.jobId), ...kept(applications, (b) => b.applicationIds, (r) => r.id)];
+  const unread = [...new Set(keptRows.map((r) => r.jobId))].filter((id) => !readIds.has(id));
   let listJobs: Record<string, JobFacts> = {};
   if (unread.length > 0) await runLimited([async () => void (listJobs = await readJobFactsByIds(userId, unread))], READ_CONCURRENCY);
   const visible = (jobId: string): boolean => Object.hasOwn(jobs, jobId) || Object.hasOwn(listJobs, jobId);

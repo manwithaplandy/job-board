@@ -232,6 +232,18 @@ describe("loadLiveData", () => {
     expect(out[1].shrunkLists).toEqual(["documents"]);
   });
 
+  test("the posting gate reads only the rows some binding keeps: one named application of 300 gates one id", async () => {
+    m.listApplications.mockResolvedValue(Array.from({ length: 300 }, (_, i) => appRow(`j${i}`)));
+    m.listShortlist.mockResolvedValue(Array.from({ length: 300 }, (_, i) => shortlistRow(`s${i}`)));
+    await loadLiveData("u", [{ ...none, applicationIds: ["app-j7"], shortlistJobIds: ["s3"] }]);
+    const gated = m.readJobFactsByIds.mock.calls.flatMap((c) => [...c[1]]);
+    expect(gated.sort()).toEqual(["j7", "s3"]);
+    // An "all" binding keeps, and so gates, every row.
+    m.readJobFactsByIds.mockClear();
+    await loadLiveData("u", [{ ...none, applicationIds: "all" }]);
+    expect(m.readJobFactsByIds.mock.calls.flatMap((c) => [...c[1]])).toHaveLength(300);
+  });
+
   test("a missing job is reported and absent", async () => {
     const out = await loadLiveData("u", [{ ...none, jobIds: ["a", "gone"], reviewJobIds: ["gone"] }]);
     expect(out[0].missingJobIds).toEqual(["gone"]);

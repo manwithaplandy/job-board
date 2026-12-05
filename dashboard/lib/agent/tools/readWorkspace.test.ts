@@ -31,7 +31,7 @@ import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
 import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
 import { READ_WORKSPACE_DOCUMENTS_PER_RUN, READ_WORKSPACE_RUN_BUDGET_REASON, READ_WORKSPACE_DOCUMENTS_MAX, READ_WORKSPACE_DOCUMENTS_CAP_REASON, READ_WORKSPACE_CLOSING_TAG_REASON } from "@/lib/agent/workspace/readOutput";
 import { untrustedBlock } from "@/lib/agent/untrusted";
-import { READ_WORKSPACE_IDS_MAX, readWorkspaceTool, runReadWorkspace } from "@/lib/agent/tools/readWorkspace";
+import { READ_WORKSPACE_DESCRIPTION, READ_WORKSPACE_IDS_MAX, readWorkspaceTool, runReadWorkspace } from "@/lib/agent/tools/readWorkspace";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const THREAD = "11111111-1111-4111-8111-111111111111";
@@ -205,7 +205,7 @@ describe("read_workspace: code views", () => {
       const body = html.slice(lines[0].length + 1 + lines[1].length + 1, html.length - "\n</code_view>".length);
       expect(body).toBe(doc);
     }
-    expect(String(readWorkspaceTool(ctx()).description)).toContain("up to, not including, the newline before the closing tag");
+    expect(String(readWorkspaceTool({ ...ctx(), variant3Enabled: true }).description)).toContain("up to, not including, the newline before the closing tag");
   });
 
   test("the turn's budget: at most 4 documents over all calls, then htmlOmitted with the budget reason", async () => {
@@ -222,7 +222,7 @@ describe("read_workspace: code views", () => {
     expect(c.documentsRead.n).toBe(4);
     // A new turn has a new budget.
     expect((await runReadWorkspace(ctx(), { elementIds: ["c"] })).elements[0].html).toBe(untrustedBlock("code_view", "C"));
-    expect(String(readWorkspaceTool(ctx()).description)).toContain(`${READ_WORKSPACE_DOCUMENTS_PER_RUN} per turn`);
+    expect(String(readWorkspaceTool({ ...ctx(), variant3Enabled: true }).description)).toContain(`${READ_WORKSPACE_DOCUMENTS_PER_RUN} per turn`);
   });
 
   test("two calls started together share the budget: together they return at most 4", async () => {
@@ -241,9 +241,15 @@ describe("read_workspace: code views", () => {
   });
 
   test("the tool description states the cap, the framing and what to do after an edit or a later turn", () => {
-    const d = String(readWorkspaceTool(ctx()).description);
+    const d = String(readWorkspaceTool({ ...ctx(), variant3Enabled: true }).description);
     expect(d).toContain(`at most ${READ_WORKSPACE_DOCUMENTS_MAX} code view documents`);
     expect(d).toContain("htmlOmitted");
     expect(d).toContain("edit_code");
+    // A turn built with code views off is told none of it (spec 12, stage 4 review F5).
+    for (const off of [ctx(), { ...ctx(), variant3Enabled: false }]) {
+      const plain = String(readWorkspaceTool(off).description);
+      expect(plain).toBe(READ_WORKSPACE_DESCRIPTION);
+      expect(plain).not.toMatch(/edit_code|code view|code_view|html/i);
+    }
   });
 });

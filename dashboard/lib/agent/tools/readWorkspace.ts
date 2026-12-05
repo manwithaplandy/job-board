@@ -79,18 +79,30 @@ export async function runReadWorkspace(ctx: ToolCtx, input: ReadWorkspaceInput):
   return { rev: workspace.rev, index: workspaceIndex(workspace), elements };
 }
 
+/** What every turn is told read_workspace does: no code view, no document, no edit_code. */
+export const READ_WORKSPACE_DESCRIPTION =
+  "Read the conversation's workspace: its index (every tab and element id) and, for the element ids you name " +
+  `(at most ${READ_WORKSPACE_IDS_MAX}), each element as stored. Call it when the conversation shows no workspace_index ` +
+  "or you need an element's fields before changing it with edit_workspace.";
+
+/** Added only for a turn built with code views on: how a code view's document is returned and used with edit_code. */
+export const READ_WORKSPACE_CODE_VIEW_DESCRIPTION =
+  `For a code view you name it also returns its document in "html", inside a <code_view> block: the document is the text ` +
+  "from the line after the line that says it is untrusted content up to, not including, the newline before the closing tag, " +
+  "exactly as stored, so copy edit_code finds from it. " +
+  `It returns at most ${READ_WORKSPACE_DOCUMENTS_MAX} code view documents per call and ${READ_WORKSPACE_DOCUMENTS_PER_RUN} per turn; for others, ` +
+  "or when code views are off, or the view cannot be edited, it returns htmlOmitted: true. A document you read is out of date after an edit_code, and a " +
+  "read_workspace result from an earlier turn always shows htmlOmitted: true: call read_workspace again before edit_code.";
+
+/**
+ * The description follows the flag as the turn started (ctx.variant3Enabled), as the edit_workspace
+ * schema and the prompt rules do (spec 12: with the switch off the model is shown no code view
+ * affordance, stage 4 review F5). Whether a document is returned is still decided when the call runs.
+ */
 export function readWorkspaceTool(ctx: ToolCtx) {
+  const codeViews = ctx.variant3Enabled === true;
   return tool({
-    description:
-      "Read the conversation's workspace: its index (every tab and element id) and, for the element ids you name " +
-      `(at most ${READ_WORKSPACE_IDS_MAX}), each element as stored. Call it when the conversation shows no workspace_index ` +
-      "or you need an element's fields before changing it with edit_workspace. " +
-      `For a code view you name it also returns its document in "html", inside a <code_view> block: the document is the text ` +
-      "from the line after the line that says it is untrusted content up to, not including, the newline before the closing tag, " +
-      "exactly as stored, so copy edit_code finds from it. " +
-      `It returns at most ${READ_WORKSPACE_DOCUMENTS_MAX} code view documents per call and ${READ_WORKSPACE_DOCUMENTS_PER_RUN} per turn; for others, ` +
-      "or when code views are off, or the view cannot be edited, it returns htmlOmitted: true. A document you read is out of date after an edit_code, and a " +
-      "read_workspace result from an earlier turn always shows htmlOmitted: true: call read_workspace again before edit_code.",
+    description: codeViews ? `${READ_WORKSPACE_DESCRIPTION} ${READ_WORKSPACE_CODE_VIEW_DESCRIPTION}` : READ_WORKSPACE_DESCRIPTION,
     inputSchema: ReadWorkspaceInputSchema,
     execute: (input): Promise<ReadWorkspaceOutput> => runReadWorkspace(ctx, input),
   });

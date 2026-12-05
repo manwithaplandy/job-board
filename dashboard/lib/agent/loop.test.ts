@@ -929,9 +929,16 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
     await drain(res);
     await Promise.all(h.afterTasks);
     const call = model.doStreamCalls[0];
-    const edit = (call.tools ?? []).find((t) => t.name === "edit_workspace") as { inputSchema?: unknown } | undefined;
+    const edit = (call.tools ?? []).find((t) => t.name === "edit_workspace") as { inputSchema?: unknown; description?: string } | undefined;
+    const read = (call.tools ?? []).find((t) => t.name === "read_workspace") as { description?: string } | undefined;
     const names = (call.tools ?? []).map((t) => t.name);
-    return { system: JSON.stringify(call.prompt[0].content), edit: JSON.stringify(edit?.inputSchema ?? null), names };
+    return {
+      system: JSON.stringify(call.prompt[0].content),
+      edit: JSON.stringify(edit?.inputSchema ?? null),
+      editDescription: edit?.description ?? "",
+      readDescription: read?.description ?? "",
+      names,
+    };
   }
 
   test("Spec 09: turns with present_visual enabled (or variant 3) get 8000 output tokens; variant 1 without variant3Enabled gets 4000", async () => {
@@ -994,6 +1001,14 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
       html: offered,
       prompt: offered,
     });
+    // Stage 4 review F5 (spec 12): both tool descriptions and the prompt follow the same turn-start value.
+    const mentions = (text: string) => /edit_code|code view|code_view|"html"/i.test(text);
+    expect({
+      read: mentions(turn.readDescription),
+      edit: mentions(turn.editDescription),
+      editCodeRule: turn.system.includes("edit_code"),
+    }).toEqual({ read: offered, edit: false, editCodeRule: offered });
+    expect(turn.readDescription).toContain("Read the conversation's workspace");
   });
 
   test("the switch changes nothing for a variant 1 or 2 thread, and no turn is offered present (Task 3.6)", async () => {

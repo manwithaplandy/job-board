@@ -27,8 +27,10 @@ import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { titleFromFirstMessage } from "@/lib/agent/titles";
 import { parseGenerationJob } from "@/lib/generationJobCodec";
 import { AgentNotice, agentNoticeTitle, type AgentBlockingNotice } from "./AgentNotice";
+import { AskUserCard, askUserQuestionsSchema } from "./AskUserCard";
 import { AttachButton, type AttachedDocument } from "./AttachButton";
 import { Composer } from "./Composer";
+import { MemoProposalCard } from "./MemoProposalCard";
 import { ConfirmCard } from "./ConfirmCard";
 import { EmptyState } from "./EmptyState";
 import { stashFirstMessage, takeFirstMessage } from "./firstMessage";
@@ -253,7 +255,11 @@ const writeOutputSchema = z.object({ status: z.literal("done"), actionId: z.numb
 // The approval tools that start a generation, and the outputs that mean one is running.
 const PREP_TOOLS: ReadonlySet<string> = new Set(["start_application_prep", "refine_documents"]);
 const prepOutputSchema = z.object({ status: z.enum(["started", "already_running"]), generation: z.unknown().optional() });
-// ask_user's questions, shown as plain text (the answer is the user's next message).
+// propose_memo_change's result: the proposal's id, which is all the card reads (the diff it draws
+// comes from the workspace's memo rows, not from the tool's output).
+const proposeMemoOutputSchema = z.object({ proposalId: z.uuid() });
+// The loose reading of ask_user's questions, for a stored part the card cannot draw (no ids or
+// kinds): they are shown as plain text.
 const askUserInputSchema = z.object({ questions: z.array(z.object({ label: z.string(), options: z.array(z.string()).optional() })) });
 
 /** What a present part stands for: a view still being written, its stored row, or nothing. */
@@ -318,11 +324,14 @@ type StepsView = { state: StepsState; elapsedMs: number; open: boolean; onToggle
 function MessageView({
   message,
   renderPresent,
+  renderCard,
   steps,
 }: {
   message: UIMessage;
   /** What stands at a present part: its receipt, or nothing (spec 10 S9.1). */
   renderPresent: (part: ToolPart) => ReactNode;
+  /** The chat card of an ask_user or propose_memo_change part, or null (spec 10 S9.2). */
+  renderCard: (part: ToolPart, message: UIMessage) => ReactNode;
   /** Assistant messages only; null for the user's. */
   steps: StepsView | null;
 }) {
@@ -332,8 +341,8 @@ function MessageView({
   const hasSteps = steps !== null;
   const summary = useMemo(() => (hasSteps ? summarizeSteps(message.parts) : null), [hasSteps, message.parts]);
   // Parts render in stored order. A tool call is a step, shown only in the steps row,
-  // except present (its receipt stands where it was made) and ask_user (its questions
-  // are part of the answer).
+  // except present (its receipt stands where it was made), ask_user (its questions are a card)
+  // and propose_memo_change (its proposal is a card).
   const shown = message.parts.flatMap((part, i): ReactNode[] => {
     if (part.type === "text") {
       if (part.text.trim() === "") return [];
@@ -348,7 +357,10 @@ function MessageView({
       const view = renderPresent(part);
       return view ? [<Fragment key={i}>{view}</Fragment>] : [];
     }
-    if (name === "ask_user" && askUserInputSchema.safeParse(part.input).success) return [<AskUserQuestions key={i} part={part} />];
+    if (name === "ask_user" || name === "propose_memo_change") {
+      const card = renderCard(part, message);
+      return card ? [<Fragment key={i}>{card}</Fragment>] : [];
+    }
     return [];
   });
   const row =
@@ -696,7 +708,14 @@ export function AgentChat({
     let changed = false;
     for (const m of messages) {
       for (const part of toolPartsOf(m)) {
-        if (part.state !== "output-available" || seen.has(part.toolCallId) || !isPresentToolName(getToolName(part))) continue;
+        if (part.state !== "output-available" || seen.has(part.toolCallId)) continue;
+        // A new memo proposal is in the memo rows only after a reload, and its card draws from them.
+        if (getToolName(part) === "propose_memo_change") {
+          seen.add(part.toolCallId);
+          changed ||= proposeMemoOutputSchema.safeParse(part.output).success;
+          continue;
+        }
+        if (!isPresentToolName(getToolName(part))) continue;
         seen.add(part.toolCallId);
         changed ||= presentedSurfaceId(part) !== null;
       }
@@ -953,6 +972,35 @@ export function AgentChat({
       />
     );
   };
+  // The cards that stay in the chat (spec 10 S9.2). A question card is live only while its message
+  // is the last one: a later user message, a running turn or a blocking notice disables it.
+  const lastMessageId = messages.at(-1)?.id;
+  const renderCard = (part: ToolPart, message: UIMessage): ReactNode => {
+    if (getToolName(part) === "ask_user") {
+      const strict = askUserQuestionsSchema.safeParse(part.input);
+      if (!strict.success) return askUserInputSchema.safeParse(part.input).success ? <AskUserQuestions part={part} /> : null;
+      return (
+        <AskUserCard
+          questions={strict.data.questions}
+          disabled={busy || blocking !== null || message.id !== lastMessageId}
+          onSend={send}
+        />
+      );
+    }
+    if (part.state !== "output-available") return null;
+    const out = proposeMemoOutputSchema.safeParse(part.output);
+    if (!out.success) return null;
+    return (
+      <MemoProposalCard
+        threadId={threadId}
+        proposalId={out.data.proposalId}
+        memo={ws.memo}
+        onOutcome={handleOutcome}
+        onFailed={() => toast(INTENT_FAILED)}
+        refresh={refreshWorkspace}
+      />
+    );
+  };
   const reviewWatch = messages.reduce(
     (n, m) => n + toolPartsOf(m).filter((p) => getToolName(p) === "request_review" && p.state === "output-available").length,
     0,
@@ -1008,6 +1056,7 @@ export function AgentChat({
                   key={m.id}
                   message={m}
                   renderPresent={renderPresent}
+                  renderCard={renderCard}
                   steps={m.role === "assistant" ? stepsFor(m, i === messages.length - 1) : null}
                 />
               ))}
@@ -1016,6 +1065,7 @@ export function AgentChat({
                 <MessageView
                   message={{ id: PROVISIONAL_ID, role: "assistant", parts: [] }}
                   renderPresent={renderPresent}
+                  renderCard={renderCard}
                   steps={stepsFor({ id: PROVISIONAL_ID, role: "assistant", parts: [] }, true)}
                 />
               )}

@@ -169,12 +169,14 @@ export function variantGrammar(variant: Variant): string[] {
   if (variant === 1) {
     const rules = [
       "Primary UI tool `present`: emit { variant: 1, version: 2, title?, displayMode?, state?, sections } with 1 to 6 " +
-        "Reactive Native sections (TradeoffMatrix, ApplicationWorkspace, FunnelDiagnostic, JobSpotlight, MemoProposal, " +
-        "IntakeForm, ProfileSummary, Callout). Use `present` for all job comparisons, shortlist triage, application prep, " +
-        "memo proposals, intake questions, and search pipeline diagnostics. Set displayMode: \"canvas\" for " +
+        "Reactive Native sections (TradeoffMatrix, ApplicationWorkspace, FunnelDiagnostic, JobSpotlight, " +
+        "ProfileSummary, Callout). Use `present` for all job comparisons, shortlist triage, application prep, " +
+        "and search pipeline diagnostics. Set displayMode: \"canvas\" for " +
         "ApplicationWorkspace or 4+ job TradeoffMatrix comparisons so they open beside the chat in the Split Canvas; " +
         "keep focused views displayMode: \"inline\". Do not repeat the surface title inside the view or restate table " +
         "rows/figures in prose.",
+      "Ask questions with ask_user and propose memo changes with propose_memo_change. Never put a question or a " +
+        "memo proposal in a view.",
     ];
     return rules;
   }

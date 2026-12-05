@@ -14,6 +14,7 @@ import { withUserSql } from "@/lib/db";
 import { parseOrNull } from "@/lib/zodParse";
 import type { AuditCtx } from "@/lib/agent/actions/audit";
 import { getSurface } from "@/lib/agent/surfaces/store";
+import { getThread } from "@/lib/agent/threads";
 import { CONFIRMATIONS_UNAVAILABLE, approvalSecret } from "@/lib/agent/approvalSecret";
 import { ActionIntentSchema, type IntentName, type IntentOf, type IntentOutcome } from "@/lib/agent/actions/intents";
 import { describeConfirmation, signConfirmToken, verifyConfirmToken } from "@/lib/agent/actions/confirm";
@@ -120,6 +121,29 @@ async function currentPendingProposal(userId: string, proposalId: string): Promi
   return rows.length > 0;
 }
 
+/** memo.review: opens "What I'm looking for" for a pending proposal of the user's; anything else is dropped. */
+export async function reviewMemoProposal(userId: string, i: IntentOf<"memo.review">): Promise<IntentOutcome> {
+  return (await pendingProposalExists(userId, i.proposalId)) ? { kind: "navigate", href: MEMO_PAGE } : { kind: "dropped" };
+}
+
+// The memo store as the user, as the memo page's own action does: not an approval tool
+// and no confirm card, because every memo change is a restorable version, and approve
+// already queues the scoped re-review (afterMemoChange). The store re-checks the
+// proposal under a row lock, so a press that races another resolve gets the fixed toast.
+export async function resolveMemoProposalIntent(userId: string, i: IntentOf<"memo.resolve">): Promise<IntentOutcome> {
+  if (!(await currentPendingProposal(userId, i.proposalId))) return { kind: "done", toast: MEMO_TOASTS.closed };
+  let out: { version: number } | null;
+  try {
+    out = await resolveMemoProposal(userId, i.proposalId, i.decision);
+  } catch (error) {
+    if (error instanceof MemoInputError || error instanceof MemoNotFoundError) return { kind: "done", toast: MEMO_TOASTS.refused };
+    throw error;
+  }
+  if (!out) return { kind: "done", toast: MEMO_TOASTS.closed };
+  revalidatePath(MEMO_PAGE);
+  return { kind: "done", toast: i.decision === "approve" ? MEMO_TOASTS.approved : MEMO_TOASTS.declined };
+}
+
 /** The registered handler for every intent name, and no other. */
 export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
   "shortlist.set": async (ctx, i) => {
@@ -181,25 +205,8 @@ export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
     const href = await postingUrl(ctx.userId, i.jobId);
     return href ? { kind: "navigate", href } : { kind: "done", toast: "That posting has no link." };
   },
-  "memo.review": async (ctx, i) =>
-    (await pendingProposalExists(ctx.userId, i.proposalId)) ? { kind: "navigate", href: MEMO_PAGE } : { kind: "dropped" },
-  // The memo store as the user, as the memo page's own action does: not an approval tool
-  // and no confirm card, because every memo change is a restorable version, and approve
-  // already queues the scoped re-review (afterMemoChange). The store re-checks the
-  // proposal under a row lock, so a press that races another resolve gets the fixed toast.
-  "memo.resolve": async (ctx, i) => {
-    if (!(await currentPendingProposal(ctx.userId, i.proposalId))) return { kind: "done", toast: MEMO_TOASTS.closed };
-    let out: { version: number } | null;
-    try {
-      out = await resolveMemoProposal(ctx.userId, i.proposalId, i.decision);
-    } catch (error) {
-      if (error instanceof MemoInputError || error instanceof MemoNotFoundError) return { kind: "done", toast: MEMO_TOASTS.refused };
-      throw error;
-    }
-    if (!out) return { kind: "done", toast: MEMO_TOASTS.closed };
-    revalidatePath(MEMO_PAGE);
-    return { kind: "done", toast: i.decision === "approve" ? MEMO_TOASTS.approved : MEMO_TOASTS.declined };
-  },
+  "memo.review": (ctx, i) => reviewMemoProposal(ctx.userId, i),
+  "memo.resolve": (ctx, i) => resolveMemoProposalIntent(ctx.userId, i),
 };
 
 function dispatch(ctx: IntentCtx, intent: z.infer<typeof ActionIntentSchema>): Promise<IntentOutcome> {
@@ -259,6 +266,30 @@ export async function executeIntent(
     { userId, email: a.email ?? null, threadId: a.threadId, surfaceId: a.surfaceId, audit: auditFor(userId, a.threadId) },
     parsed.data,
   );
+}
+
+/**
+ * A press on the chat's memo proposal card. The card belongs to the thread, not to a
+ * surface, so there is no surface row to check: the intent is parsed with the closed enum,
+ * only memo.resolve and memo.review are accepted, and the thread must be the caller's
+ * (getThread filters on both ids). Anything else is dropped before any proposal is read.
+ */
+export async function executeMemoIntent(userId: string, a: { threadId: string; raw: unknown }): Promise<IntentOutcome> {
+  const parsed = ActionIntentSchema.safeParse(a.raw);
+  if (!parsed.success) {
+    logDropped("invalid_intent", null);
+    return { kind: "dropped" };
+  }
+  const intent = parsed.data;
+  if (intent.name !== "memo.resolve" && intent.name !== "memo.review") {
+    logDropped("not_a_memo_intent", null);
+    return { kind: "dropped" };
+  }
+  if (typeof a.threadId !== "string" || !UUID_RE.test(a.threadId) || (await getThread(userId, a.threadId)) === null) {
+    logDropped("thread_not_found", null);
+    return { kind: "dropped" };
+  }
+  return intent.name === "memo.resolve" ? resolveMemoProposalIntent(userId, intent) : reviewMemoProposal(userId, intent);
 }
 
 /**

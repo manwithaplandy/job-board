@@ -1,0 +1,307 @@
+// @vitest-environment jsdom
+// The two conversational cards that stay in the chat (spec 10 S9.2): the agent's questions
+// (AskUserCard) and a memo change proposal (MemoProposalCard).
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createUIMessageStreamResponse, type UIMessage, type UIMessageChunk } from "ai";
+
+const actions = vi.hoisted(() => ({
+  renameThreadAction: vi.fn(),
+  newThread: vi.fn(),
+  describeFrameIntentAction: vi.fn(),
+  reportSurfaceFailure: vi.fn(),
+  setThreadVariantAction: vi.fn(),
+  setDefaultVariantAction: vi.fn(),
+  loadWorkspaceAction: vi.fn(),
+  describeApprovalAction: vi.fn(),
+  executeMemoIntentAction: vi.fn(),
+}));
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
+vi.mock("@/app/actions/agent", () => actions);
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));
+
+import { answerText, answersText } from "@/lib/agent/actions/answerText";
+import { answerMessage } from "@/lib/agent/actions/describe";
+import { emptyMemoDoc } from "@/lib/workspaces/memoSchema";
+import type { MemoProposal } from "@/lib/workspaces/types";
+import type { BlockRows } from "./blocks/types";
+import { AgentChat } from "./AgentChat";
+import { AskUserCard } from "./AskUserCard";
+import { MemoProposalCard } from "./MemoProposalCard";
+
+const THREAD = "22222222-2222-4222-8222-222222222222";
+const PROPOSAL_ID = "55555555-5555-4555-8555-555555555555";
+
+afterEach(cleanup);
+
+describe("answerText", () => {
+  test("answersText joins answerText lines with a newline, and answerMessage returns answerText", () => {
+    const answers = [
+      { questionId: "q1", value: "Remote" },
+      { questionId: "q2", value: ["A", "B"] },
+    ];
+    expect(answersText(answers)).toBe(answerText("q1", "Remote") + "\n" + answerText("q2", ["A", "B"]));
+    expect(answerText("q2", ["A", "B"])).toBe("Answer to q2: A, B");
+    expect(answerMessage({ name: "answer", questionId: "q2", value: ["A", "B"] })).toBe(answerText("q2", ["A", "B"]));
+    expect(answerMessage({ name: "answer", questionId: "q1", value: "Remote" })).toBe(answerText("q1", "Remote"));
+  });
+});
+
+const QUESTIONS = [
+  { id: "q1", label: "Where do you want to work?", kind: "text" as const },
+  { id: "q2", label: "Remote preference", kind: "choice" as const, options: ["Remote", "Hybrid"] },
+];
+
+function answerBoth() {
+  fireEvent.change(screen.getByLabelText("Where do you want to work?"), { target: { value: "Berlin" } });
+  fireEvent.click(screen.getByRole("button", { name: "Remote" }));
+}
+
+describe("AskUserCard", () => {
+  test("two answers and Send call onSend once with answersText; a second press does nothing", () => {
+    const onSend = vi.fn();
+    render(<AskUserCard questions={QUESTIONS} disabled={false} onSend={onSend} />);
+    answerBoth();
+    const send = screen.getByRole("button", { name: "Send answers" });
+    // Two presses in one tick: the guard cannot wait for a re-render.
+    fireEvent.click(send);
+    fireEvent.click(send);
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith(
+      answersText([
+        { questionId: "q1", value: "Berlin" },
+        { questionId: "q2", value: "Remote" },
+      ]),
+    );
+    expect(screen.getByRole("button", { name: "Answers sent" })).toHaveProperty("disabled", true);
+  });
+
+  test("two clicks in one tick through the same handler call onSend once", () => {
+    const onSend = vi.fn();
+    render(<AskUserCard questions={QUESTIONS} disabled={false} onSend={onSend} />);
+    answerBoth();
+    const send = screen.getByRole("button", { name: "Send answers" });
+    act(() => {
+      send.click();
+      send.click();
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  test("disabled disables the button and the controls, and nothing is sent", () => {
+    const onSend = vi.fn();
+    render(<AskUserCard questions={QUESTIONS} disabled onSend={onSend} />);
+    expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
+const PROPOSAL: MemoProposal = {
+  id: PROPOSAL_ID,
+  baseVersion: 2,
+  proposedDoc: { ...emptyMemoDoc(), compensation: "At least $180k." },
+  rationale: "You skipped jobs for pay.",
+  status: "pending",
+  source: "interactive",
+  createdAt: "2026-11-20T10:00:00.000Z",
+};
+const MEMO: NonNullable<BlockRows["memo"]> = {
+  current: { ...emptyMemoDoc(), compensation: "Market rate." },
+  version: 2,
+  proposals: { [PROPOSAL_ID]: PROPOSAL },
+};
+
+describe("MemoProposalCard", () => {
+  beforeEach(() => {
+    actions.executeMemoIntentAction.mockReset();
+  });
+
+  function mountCard() {
+    const onOutcome = vi.fn();
+    const refresh = vi.fn();
+    const onFailed = vi.fn();
+    render(<MemoProposalCard threadId={THREAD} proposalId={PROPOSAL_ID} memo={MEMO} onOutcome={onOutcome} onFailed={onFailed} refresh={refresh} />);
+    return { onOutcome, refresh, onFailed };
+  }
+
+  test("Approve sends memo.resolve through executeMemoIntentAction, hands the outcome on, then refreshes", async () => {
+    const outcome = { kind: "done", toast: "Your memo is updated." };
+    actions.executeMemoIntentAction.mockResolvedValue(outcome);
+    const { onOutcome, refresh } = mountCard();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(actions.executeMemoIntentAction).toHaveBeenCalledWith(THREAD, { name: "memo.resolve", proposalId: PROPOSAL_ID, decision: "approve" });
+    expect(onOutcome).toHaveBeenCalledWith(outcome);
+  });
+
+  test("Decline sends memo.resolve decline", async () => {
+    actions.executeMemoIntentAction.mockResolvedValue({ kind: "done", toast: "Proposal declined." });
+    const { refresh } = mountCard();
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(actions.executeMemoIntentAction).toHaveBeenCalledWith(THREAD, { name: "memo.resolve", proposalId: PROPOSAL_ID, decision: "decline" });
+  });
+
+  test("Edit sends memo.review and the navigate outcome is handed on", async () => {
+    const outcome = { kind: "navigate", href: "/looking-for" };
+    actions.executeMemoIntentAction.mockResolvedValue(outcome);
+    const { onOutcome } = mountCard();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith(outcome));
+    expect(actions.executeMemoIntentAction).toHaveBeenCalledWith(THREAD, { name: "memo.review", proposalId: PROPOSAL_ID });
+  });
+
+  test("a failed action reports onFailed and does not refresh", async () => {
+    actions.executeMemoIntentAction.mockRejectedValue(new Error("down"));
+    const { onFailed, refresh, onOutcome } = mountCard();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onFailed).toHaveBeenCalledTimes(1));
+    expect(onOutcome).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  test("two presses in one tick send one intent", async () => {
+    actions.executeMemoIntentAction.mockResolvedValue({ kind: "done", toast: "x" });
+    const { refresh } = mountCard();
+    const approve = screen.getByRole("button", { name: "Approve" });
+    act(() => {
+      approve.click();
+      approve.click();
+    });
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(actions.executeMemoIntentAction).toHaveBeenCalledTimes(1);
+  });
+});
+
+// --- In the chat ---
+
+const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+
+function streamReply(chunks: UIMessageChunk[], close = true): Response {
+  return createUIMessageStreamResponse({
+    stream: new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(c);
+        if (close) controller.close();
+      },
+    }),
+  });
+}
+const textReply = (text: string): UIMessageChunk[] => [
+  { type: "start", messageId: "msg-reply" },
+  { type: "text-start", id: "t1" },
+  { type: "text-delta", id: "t1", delta: text },
+  { type: "text-end", id: "t1" },
+  { type: "finish" },
+];
+
+beforeEach(() => {
+  fetchMock.mockReset().mockImplementation(async () => streamReply(textReply("Thanks.")));
+  vi.stubGlobal("fetch", fetchMock);
+  actions.renameThreadAction.mockReset().mockResolvedValue({ ok: true });
+  actions.loadWorkspaceAction.mockReset().mockResolvedValue({ workspace: null, memo: null });
+  router.push.mockReset();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const askPart = {
+  type: "tool-ask_user",
+  toolCallId: "ask-1",
+  state: "output-available",
+  input: { questions: QUESTIONS },
+  output: { status: "asked" },
+} as UIMessage["parts"][number];
+const user = (id: string, text: string): UIMessage => ({ id, role: "user", parts: [{ type: "text", text }], metadata: { status: "complete" } });
+const askMessage = (): UIMessage => ({ id: "a1", role: "assistant", parts: [askPart], metadata: { status: "complete" } });
+
+describe("ask_user in the chat", () => {
+  test("the last assistant message's card sends one message for two clicks in one tick", async () => {
+    render(<AgentChat threadId={THREAD} initialMessages={[user("u1", "Find roles"), askMessage()]} notice={null} />);
+    answerBoth();
+    const send = screen.getByRole("button", { name: "Send answers" });
+    act(() => {
+      send.click();
+      send.click();
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as { text: string };
+    expect(body.text).toBe(
+      answersText([
+        { questionId: "q1", value: "Berlin" },
+        { questionId: "q2", value: "Remote" },
+      ]),
+    );
+    await screen.findByText("Thanks.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a later user message disables the card", () => {
+    render(<AgentChat threadId={THREAD} initialMessages={[user("u1", "Find roles"), askMessage(), user("u2", "Actually, never mind")]} notice={null} />);
+    expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
+  });
+
+  test("an earlier ask in a longer history is disabled; only the last assistant message's is live", () => {
+    const earlier: UIMessage = { id: "a0", role: "assistant", parts: [askPart], metadata: { status: "complete" } };
+    render(
+      <AgentChat
+        threadId={THREAD}
+        initialMessages={[user("u0", "Hi"), earlier, user("u1", "Berlin"), { id: "a1", role: "assistant", parts: [{ type: "text", text: "Noted." }], metadata: { status: "complete" } }]}
+        notice={null}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", true);
+  });
+
+  test("while a turn is busy the card is disabled", async () => {
+    // A reply that never finishes: its ask_user part is the last message while the turn runs.
+    fetchMock.mockImplementation(async () =>
+      streamReply(
+        [
+          { type: "start", messageId: "msg-busy" },
+          { type: "tool-input-available", toolCallId: "ask-2", toolName: "ask_user", input: { questions: QUESTIONS } },
+        ],
+        false,
+      ),
+    );
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: "Find roles" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const card = await screen.findByRole("button", { name: "Send answers" });
+    expect(card).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
+  });
+});
+
+describe("propose_memo_change in the chat", () => {
+  const memoPart = (output: unknown) =>
+    ({ type: "tool-propose_memo_change", toolCallId: "pm-1", state: "output-available", input: {}, output }) as UIMessage["parts"][number];
+  const messages = (output: unknown): UIMessage[] => [
+    user("u1", "I want 180k"),
+    { id: "a1", role: "assistant", parts: [memoPart(output)], metadata: { status: "complete" } },
+  ];
+
+  test("a result with a proposalId draws the memo card from the workspace's memo; Edit reaches the router", async () => {
+    actions.executeMemoIntentAction.mockResolvedValue({ kind: "navigate", href: "/looking-for" });
+    render(
+      <AgentChat
+        threadId={THREAD}
+        initialMessages={messages({ status: "done", proposalId: PROPOSAL_ID, diff: [] })}
+        notice={null}
+        workspace={{ workspace: null, memo: MEMO }}
+      />,
+    );
+    expect(screen.getByText("You skipped jobs for pay.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/looking-for"));
+    expect(actions.executeMemoIntentAction).toHaveBeenCalledWith(THREAD, { name: "memo.review", proposalId: PROPOSAL_ID });
+  });
+
+  test("a refusal result without a proposalId draws no card", () => {
+    render(<AgentChat threadId={THREAD} initialMessages={messages({ status: "refused", reason: "memo_too_long" })} notice={null} workspace={{ workspace: null, memo: MEMO }} />);
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+});

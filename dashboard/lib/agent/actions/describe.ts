@@ -11,6 +11,7 @@
 //
 // Server only: it reads the database (jobLine) and parses with ActionIntentSchema.
 import { ActionIntentSchema, OPEN_TARGETS, type ActionIntent, type IntentOf } from "@/lib/agent/actions/intents";
+import { answerText } from "@/lib/agent/actions/answerText";
 import { UNSAFE_CHARS, clamp, jobLine } from "@/lib/agent/actions/confirm";
 import { CLOSED_REASON_LABELS, STAGE_LABELS, skipReasonLabel } from "@/lib/workspaces/labels";
 import { USER_SKIP_REASONS } from "@/lib/workspaces/shortlist";
@@ -39,7 +40,7 @@ const WORKSPACE_LABELS: Record<Exclude<(typeof OPEN_TARGETS)[number], "posting">
 
 /** The message the answer intent sends (the handler and the chip share it). */
 export function answerMessage(i: IntentOf<"answer">): string {
-  return `Answer to ${i.questionId}: ${Array.isArray(i.value) ? i.value.join(", ") : i.value}`;
+  return answerText(i.questionId, i.value);
 }
 
 /** The intent an action message from the frame asks for, or null. The message's name wins. */

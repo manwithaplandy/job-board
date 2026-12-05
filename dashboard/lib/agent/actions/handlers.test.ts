@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   resolveMemoProposal: vi.fn(),
   revalidatePath: vi.fn(),
   getSurface: vi.fn(),
+  getThread: vi.fn(),
   setShortlistState: vi.fn(),
   setApplicationStage: vi.fn(),
   getTileLayout: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock("@/lib/db", () => ({
   withUserMutation: vi.fn(async (_u: string, fn: (t: unknown) => Promise<unknown>) => fn(fakeTx())),
 }));
 vi.mock("@/lib/agent/surfaces/store", () => ({ getSurface: m.getSurface }));
+vi.mock("@/lib/agent/threads", async (orig) => ({ ...(await orig<typeof import("@/lib/agent/threads")>()), getThread: m.getThread }));
 vi.mock("@/lib/workspaces/shortlist", async (orig) => ({
   ...(await orig<typeof import("@/lib/workspaces/shortlist")>()),
   setShortlistState: m.setShortlistState,
@@ -87,7 +89,7 @@ vi.mock("@/lib/tierConfig", async () => {
 
 import { CONFIRMATIONS_UNAVAILABLE, resetApprovalSecretWarning } from "@/lib/agent/approvalSecret";
 import { INTENT_NAMES } from "@/lib/agent/actions/intents";
-import { CONFIRM_ALREADY_USED, INTENT_HANDLERS, MEMO_TOASTS, confirmIntent, executeIntent } from "@/lib/agent/actions/handlers";
+import { CONFIRM_ALREADY_USED, INTENT_HANDLERS, MEMO_TOASTS, confirmIntent, executeIntent, executeMemoIntent } from "@/lib/agent/actions/handlers";
 import { MemoInputError } from "@/lib/workspaces/memo";
 import { ENTITLEMENTS } from "@/lib/entitlements";
 
@@ -118,6 +120,7 @@ beforeEach(() => {
   m.getSurface.mockImplementation(async (userId: string, id: string) =>
     userId === USER && id === SURFACE ? { id, threadId: THREAD } : null,
   );
+  m.getThread.mockImplementation(async (userId: string, id: string) => (userId === USER && id === THREAD ? { id } : null));
   m.getViewerPlan.mockResolvedValue("standard");
   m.monthlyGenerationSpend.mockResolvedValue(1);
   m.setShortlistState.mockResolvedValue({ before: null, after: null, actionId: 7 });
@@ -300,6 +303,51 @@ describe("memo.resolve", () => {
     expect(await run({ name: "memo.resolve", proposalId: proposal, decision: "edit" })).toEqual({ kind: "dropped" });
     expect(await run({ name: "memo.resolve", proposalId: proposal })).toEqual({ kind: "dropped" });
     expect(await run({ name: "memo.resolve", proposalId: proposal, decision: "approve", doc: {} })).toEqual({ kind: "dropped" });
+    expect(m.resolveMemoProposal).not.toHaveBeenCalled();
+  });
+});
+
+describe("executeMemoIntent (the chat's memo card, no surface row)", () => {
+  const proposal = "77777777-7777-4777-8777-777777777777";
+  const memo = (raw: unknown, over: Partial<{ userId: string; threadId: string }> = {}) =>
+    executeMemoIntent(over.userId ?? USER, { threadId: over.threadId ?? THREAD, raw });
+
+  test("resolves a pending proposal of the thread with no surface row", async () => {
+    m.proposals.add(proposal);
+    m.getSurface.mockResolvedValue(null);
+    expect(await memo({ name: "memo.resolve", proposalId: proposal, decision: "approve" })).toEqual({ kind: "done", toast: MEMO_TOASTS.approved });
+    expect(m.resolveMemoProposal).toHaveBeenCalledWith(USER, proposal, "approve");
+    expect(m.getSurface).not.toHaveBeenCalled();
+  });
+
+  test("memo.review opens the memo page for a pending proposal", async () => {
+    m.proposals.add(proposal);
+    expect(await memo({ name: "memo.review", proposalId: proposal })).toEqual({ kind: "navigate", href: "/looking-for" });
+  });
+
+  test("any other intent, or a parse failure, is dropped and touches nothing", async () => {
+    m.proposals.add(proposal);
+    expect(await memo({ name: "shortlist.set", jobId: JOB, state: "shortlisted" })).toEqual({ kind: "dropped" });
+    expect(await memo({ name: "open", target: "shortlist" })).toEqual({ kind: "dropped" });
+    expect(await memo({ name: "memo.resolve", proposalId: "nope", decision: "approve" })).toEqual({ kind: "dropped" });
+    expect(await memo("memo.resolve")).toEqual({ kind: "dropped" });
+    expect(await memo(null)).toEqual({ kind: "dropped" });
+    expect(m.setShortlistState).not.toHaveBeenCalled();
+    expect(m.resolveMemoProposal).not.toHaveBeenCalled();
+  });
+
+  test("another user's thread, or a malformed thread id, is dropped before anything is read", async () => {
+    m.proposals.add(proposal);
+    expect(await memo({ name: "memo.resolve", proposalId: proposal, decision: "approve" }, { threadId: OTHER_THREAD })).toEqual({ kind: "dropped" });
+    expect(await memo({ name: "memo.resolve", proposalId: proposal, decision: "approve" }, { userId: OTHER })).toEqual({ kind: "dropped" });
+    expect(m.resolveMemoProposal).not.toHaveBeenCalled();
+    expect(m.queries).toEqual([]);
+  });
+
+  test("a proposal whose base version is no longer the memo's gets the existing closed toast", async () => {
+    m.proposals.add(proposal);
+    m.outdated.add(proposal);
+    expect(await memo({ name: "memo.resolve", proposalId: proposal, decision: "approve" })).toEqual({ kind: "done", toast: MEMO_TOASTS.closed });
     expect(m.resolveMemoProposal).not.toHaveBeenCalled();
   });
 });

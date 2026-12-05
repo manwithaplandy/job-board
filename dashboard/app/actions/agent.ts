@@ -9,7 +9,7 @@ import { createThread, getThread, renameThread, setThreadVariant } from "@/lib/a
 import { setDefaultVariant } from "@/lib/agent/settings";
 import { isVariant } from "@/lib/agent/variants";
 import { undoAction, type UndoResult } from "@/lib/agent/actions/audit";
-import { confirmIntent, executeIntent } from "@/lib/agent/actions/handlers";
+import { confirmIntent, executeIntent, executeMemoIntent } from "@/lib/agent/actions/handlers";
 import type { ActionIntent, IntentOutcome } from "@/lib/agent/actions/intents";
 import { describeIntent, frameIntent, isDirectOpen, type IntentDescription } from "@/lib/agent/actions/describe";
 import { markSurfaceFailed, ownsVariant3Surface } from "@/lib/agent/surfaces/store";
@@ -161,6 +161,18 @@ export async function executeIntentAction(
   const outcome = await executeIntent(userId, { threadId, surfaceId, raw, source, email: claims?.email ?? null });
   if (outcome.kind === "done" && outcome.actionId !== undefined) for (const path of UNDO_PATHS) revalidatePath(path);
   return outcome;
+}
+
+/**
+ * A press on the chat's memo proposal card (spec 10 S9.2): memo.resolve for Approve and
+ * Decline, memo.review for Edit. executeMemoIntent accepts only those two intents and only
+ * for one of the caller's threads; a write refreshes the pages that show the memo.
+ */
+export async function executeMemoIntentAction(threadId: string, raw: unknown): Promise<IntentOutcome> {
+  const userId = await requireUserId();
+  await assertNotDeleted(userId);
+  if (typeof threadId !== "string") return { kind: "dropped" };
+  return executeMemoIntent(userId, { threadId, raw });
 }
 
 /** The chip a frame's action request becomes (D13): the parsed intent and its database-built text. */

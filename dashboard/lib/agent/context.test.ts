@@ -216,6 +216,18 @@ describe("variantGrammar(3): code mode (PR 7, spec 08 S9.7)", () => {
     }
   });
 
+  test("variant 1 leaves questions and memo proposals to the chat cards (Task 1.7)", () => {
+    const v1 = variantGrammar(1).join("\n");
+    expect(v1).not.toContain("MemoProposal");
+    expect(v1).not.toContain("IntakeForm");
+    expect(v1).not.toContain("memo proposals, intake questions");
+    expect(variantGrammar(1)).toContain(
+      "Ask questions with ask_user and propose memo changes with propose_memo_change. Never put a question or a memo proposal in a view.",
+    );
+    // The scenario rule that pairs present with ask_user stays.
+    expect(fixedRules({ frozen: false, variant: 1, unattended: false }).join("\n")).toContain("call present before or together with ask_user");
+  });
+
   test("it has exactly six strings", () => {
     expect(g).toHaveLength(6);
   });

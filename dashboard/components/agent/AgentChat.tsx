@@ -42,6 +42,7 @@ import { AgentMarkdown } from "./AgentMarkdown";
 import { StepsRow } from "./StepsRow";
 import { ExpandedStatus, turnOutcome, type ExpandedOutcome } from "./ExpandedStatus";
 import { AgentShellContext } from "./AgentPageView";
+import { diffWorkspace } from "./workspace/diff";
 import { PaneSwitch } from "./workspace/PaneSwitch";
 import { usePanes, type Pane } from "./workspace/usePanes";
 import { useIsSplitViewport } from "./workspace/useSplitViewport";
@@ -960,14 +961,18 @@ export function AgentChat({
     if (!paneShown && pane === "workspace") setPane("chat");
   }, [paneShown, pane, setPane]);
   // The switch's dot: something changed in the workspace while only the chat was in view. An agent
-  // edit never changes the pane. Tabs count as seen while the workspace is in view; state adjusted
-  // during render, so the dot never shows for a tab the user is looking at.
-  const tabIds = useMemo(() => tabs?.map((t) => t.id) ?? [], [tabs]);
+  // edit never changes the pane. The workspace counts as seen while it is in view; state adjusted
+  // during render, so the dot never shows for a change the user is looking at. Any added or
+  // changed tab counts, the selected one included (F5): below 1100px with the chat shown, the
+  // selected tab is not in view either. From 1100px the workspace is always in view.
   const workspaceInView = split || pane === "workspace";
-  const [seenTabIds, setSeenTabIds] = useState<readonly string[]>(tabIds);
-  const unseenTab = tabIds.some((id) => !seenTabIds.includes(id));
-  if (workspaceInView && unseenTab) setSeenTabIds(tabIds);
-  const workspaceMarked = !workspaceInView && (ws.markedTabIds.length > 0 || unseenTab);
+  const [seenWorkspace, setSeenWorkspace] = useState(ws.workspace);
+  if (workspaceInView && seenWorkspace !== ws.workspace) setSeenWorkspace(ws.workspace);
+  const unseenChange = useMemo(() => {
+    const diff = diffWorkspace(seenWorkspace, ws.workspace);
+    return diff.addedTabIds.length > 0 || diff.changedTabIds.length > 0;
+  }, [seenWorkspace, ws.workspace]);
+  const workspaceMarked = !workspaceInView && (ws.markedTabIds.length > 0 || unseenChange);
   // The thread list collapses while the workspace shows (AgentPageView).
   const shell = useContext(AgentShellContext);
   useLayoutEffect(() => {

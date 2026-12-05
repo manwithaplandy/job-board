@@ -1063,6 +1063,35 @@ describe("receipts and the workspace pane", () => {
     }
   });
 
+  test("F5: below 1100px, an update to the selected tab while the chat shows marks the Workspace switch until the workspace is next shown", async () => {
+    actions.loadWorkspaceAction.mockResolvedValue(wsOf([chainOf(hostSurface(V2, "View A, updated", V1), [V1, V2])]));
+    fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
+    const workspaceRadio = () => screen.getByRole("radio", { name: /^Workspace/ });
+    const marked = () => workspaceRadio().querySelector(".rf-tablist__dot") !== null;
+    expect(container.querySelector<HTMLElement>(".rf-agent-conversation")?.dataset.pane).toBe("chat");
+    expect(marked()).toBe(false);
+    sendText("Change it");
+    // The one tab, which is the selected tab, now shows the new row.
+    await waitFor(() => expect(activePanel(container)?.textContent).toContain("View A, updated body"));
+    await waitFor(() => expect(marked()).toBe(true));
+    fireEvent.click(workspaceRadio());
+    expect(marked()).toBe(false);
+    fireEvent.click(screen.getByRole("radio", { name: /^Chat/ }));
+    expect(marked()).toBe(false);
+  });
+
+  test("F5: from 1100px the same update marks nothing (the selected tab is in view)", async () => {
+    actions.loadWorkspaceAction.mockResolvedValue(wsOf([chainOf(hostSurface(V2, "View A, updated", V1), [V1, V2])]));
+    fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
+    const { container } = render(
+      <AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} fixture={{ splitViewport: true }} />,
+    );
+    sendText("Change it");
+    await waitFor(() => expect(activePanel(container)?.textContent).toContain("View A, updated body"));
+    expect(screen.getByRole("radio", { name: /^Workspace/ }).querySelector(".rf-tablist__dot")).toBeNull();
+  });
+
   test("Show scrolls the tab's first element into view", () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;

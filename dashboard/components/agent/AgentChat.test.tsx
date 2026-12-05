@@ -1028,16 +1028,30 @@ describe("receipts and the workspace pane", () => {
     expect(activePanel(container)?.textContent).toContain("Top matches body");
   });
 
-  test("a focus reload answered null (a signed-out caller) keeps the workspace and the unsent draft, shows the load line, and navigates nowhere", async () => {
+  // The turn's end is one of the reloads the page runs with no press of the user's (focus and prep
+  // tracking are the others; useWorkspace.test.tsx covers focus). The draft is typed while the turn
+  // streams, so it is on screen, unsent, when the reload answers.
+  test("a turn-end reload answered null (a signed-out caller) keeps the workspace and the unsent draft, shows the load line, and navigates nowhere", async () => {
     router.push.mockClear();
     router.replace.mockClear();
     router.refresh.mockClear();
     const href = window.location.href;
     actions.loadWorkspaceAction.mockResolvedValue(null);
+    let stream: ReadableStreamDefaultController<UIMessageChunk> | null = null;
+    fetchMock.mockImplementationOnce(async () => createUIMessageStreamResponse({ stream: new ReadableStream<UIMessageChunk>({ start: (c) => void (stream = c) }) }));
     const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "Top matches"))])} />);
+    sendText("Anything new?");
+    await waitFor(() => expect(stream).not.toBeNull());
     fireEvent.change(composer(), { target: { value: "Half a question I have not sent" } });
-    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await act(async () => {
+      stream!.enqueue({ type: "start", messageId: "msg-signed-out" });
+      stream!.enqueue({ type: "text-start", id: "t1" });
+      stream!.enqueue({ type: "text-delta", id: "t1", delta: "Nothing new." });
+      stream!.enqueue({ type: "text-end", id: "t1" });
+      stream!.enqueue({ type: "finish" });
+      stream!.close();
+    });
     await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD));
     await waitFor(() => expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED));
     expect(screen.getByRole("button", { name: WORKSPACE_RETRY })).toBeTruthy();

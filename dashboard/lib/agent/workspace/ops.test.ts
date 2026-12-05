@@ -203,7 +203,7 @@ describe("applyOps: the rules", () => {
     it("a highlights-only edit after the review changed keeps the old fingerprint, so the host reports the element stale", () => {
       const r = ok(run([{ op: "set_element", elementId: "prep", set: { highlights: [{ section: "Summary", rationale: "Leads with Postgres" }] } }], prepBase(), env({ turn: turn({ reviews: { [A]: reordered } }) })));
       expect(element(r.next, "prep")).toMatchObject({ reviewFingerprint: reviewFingerprint(written), evidenceRows: rows });
-      expect(staleEvidenceElements(r.next, { [A]: reordered })).toEqual(["prep"]);
+      expect(staleEvidenceElements({ ...r.next, rev: 2 }, { [A]: reordered })).toEqual(["prep"]);
     });
 
     it("a defaultTab-only edit leaves the fingerprint as it was", () => {
@@ -214,7 +214,7 @@ describe("applyOps: the rules", () => {
     it("unsetting the evidence rows removes the fingerprint, so the element is never stale (an empty list is refused by the schema)", () => {
       const unset = ok(run([{ op: "set_element", elementId: "prep", unset: ["evidenceRows"] }], prepBase(), env({ turn: turn({ reviews: {} }) })));
       expect(element(unset.next, "prep")).not.toHaveProperty("reviewFingerprint");
-      expect(staleEvidenceElements(unset.next, { [A]: reordered })).toEqual([]);
+      expect(staleEvidenceElements({ ...unset.next, rev: 2 }, { [A]: reordered })).toEqual([]);
       expect(errs(run([{ op: "set_element", elementId: "prep", set: { evidenceRows: [] } }], prepBase()))).toEqual([
         "ops.0.set.evidenceRows: Too small: expected array to have >=1 items",
       ]);

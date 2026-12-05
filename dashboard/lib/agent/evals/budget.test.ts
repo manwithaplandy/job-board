@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AGENT_LIMITS } from "@/lib/agent/config";
 import { PERSONA_IDS } from "@/lib/agent/evals/personas";
-import { SCENARIO_IDS } from "@/lib/agent/evals/scenarios";
+import { GOLDEN_SCENARIO_IDS } from "@/lib/agent/evals/scenarios";
 import {
   ALL_CASES,
   CAP_CEILINGS,
@@ -61,7 +61,7 @@ describe("defaults and ceilings", () => {
   });
 
   test("all 12 cases are the default and the ceiling", () => {
-    expect(ALL_CASES).toBe(SCENARIO_IDS.length * PERSONA_IDS.length);
+    expect(ALL_CASES).toBe(GOLDEN_SCENARIO_IDS.length * PERSONA_IDS.length);
     expect(CAP_DEFAULTS.maxCases).toBe(ALL_CASES);
     expect(CAP_CEILINGS.maxCases).toBe(ALL_CASES);
   });

@@ -14,7 +14,7 @@
 // propose_memo_change result, so no step shows it in the workspace.
 import type { LanguageModelV4Prompt, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { Persona, PersonaId } from "@/lib/agent/evals/personas";
-import type { ScenarioId } from "@/lib/agent/evals/scenarios";
+import { COMPARISON_ELEMENT_ID, type ScenarioId } from "@/lib/agent/evals/scenarios";
 
 /** The persona each scenario runs for in the gate (the same as its hand-written recording). */
 export const GATE_PERSONAS: Record<ScenarioId, PersonaId> = {
@@ -22,6 +22,7 @@ export const GATE_PERSONAS: Record<ScenarioId, PersonaId> = {
   b_compare: "senior-backend",
   c_prep: "career-switcher",
   d_weekly: "new-grad",
+  e_small_change: "senior-backend",
 };
 
 /** One model call: the stream parts it answers with, given the prompt it was sent. */
@@ -261,6 +262,18 @@ export function gateScript(id: ScenarioId, persona: Persona): GateScript {
                 },
               ]),
             () => say("Here is how your search went. The quiet ones are worth a follow-up."),
+          ],
+        ],
+      };
+    case "e_small_change":
+      return {
+        errors,
+        turns: [
+          // The comparison is the thread's starting workspace, named in the index the turn's prompt
+          // carries: one set_element changes it in place, with nothing to read first.
+          [
+            () => call(["edit_workspace", { ops: [{ op: "set_element", elementId: COMPARISON_ELEMENT_ID, set: { showWeightSliders: false } }] }]),
+            () => say("The sliders are hidden. The comparison is otherwise as it was."),
           ],
         ],
       };

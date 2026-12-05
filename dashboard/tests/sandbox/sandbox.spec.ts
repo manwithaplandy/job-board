@@ -1254,7 +1254,7 @@ async function expectNoReload(run: CaseRun, lane: SandboxLane, caseName: NoReloa
 
 test.describe("workspace pane (plan Task 1.9)", () => {
   for (const lane of Object.keys(SANDBOX_LANES) as SandboxLane[]) {
-    test(`[${lane}] tab-switch-no-reload: the code view in tab two, switched away and back three times: one load, the count is still 2`, async ({
+    test(`[${lane}] tab-switch-no-reload: the code view element of a stored workspace, in tab two, switched away and back three times: one load, the count is still 2`, async ({
       page,
       request,
       browserName,
@@ -1264,10 +1264,13 @@ test.describe("workspace pane (plan Task 1.9)", () => {
       const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
       await expect(tabs, `${run.at}: two tabs`).toHaveCount(2);
       await expect(tabs.nth(1), `${run.at}: the code view's tab is shown`).toHaveAttribute("aria-selected", "true");
+      // Plan Task 3.9: the frame is a CodeView element of a stored workspace whose first tab is native.
+      await expect(page.locator('[data-element-id="frame-1"] [data-sandbox-surface] iframe'), `${run.at}: the frame is the CodeView element`).toHaveCount(1);
       const iframe = page.locator("[data-sandbox-surface] iframe");
       for (let i = 0; i < 3; i++) {
         await tabs.nth(0).click();
         await expect(tabs.nth(0), `${run.at}: away (round ${i + 1})`).toHaveAttribute("aria-selected", "true");
+        await expect(page.locator('[data-native-element="notes-1"]'), `${run.at}: the native tab is drawn (round ${i + 1})`).toBeVisible();
         await expect(iframe, `${run.at}: the frame is hidden, not removed (round ${i + 1})`).toBeHidden();
         await expect(iframe).toHaveCount(1);
         await tabs.nth(1).click();

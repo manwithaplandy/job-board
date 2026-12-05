@@ -150,7 +150,10 @@ export interface SandboxCase {
   /** What the case tries, in one line (shown on the harness page and in the results). */
   title: string;
   frames: SandboxCaseFrame[];
-  /** The harness puts the frames in the workspace's second tab, after a tab with a blocks view. Otherwise all share one tab. */
+  /**
+   * The harness builds a stored workspace (plan Task 3.9) with the frames as CodeView elements in its
+   * second tab, after a tab with a native element. Otherwise all share one tab.
+   */
   secondTab?: true;
 }
 

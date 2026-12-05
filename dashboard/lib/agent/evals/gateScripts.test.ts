@@ -15,7 +15,7 @@ import { emptyGathered } from "@/lib/agent/gathered";
 import { resetApprovalSecretWarning } from "@/lib/agent/approvalSecret";
 import { OpsInputSchema } from "@/lib/agent/workspace/ops";
 import { PERSONAS } from "@/lib/agent/evals/personas";
-import { SCENARIOS, SCENARIO_IDS } from "@/lib/agent/evals/scenarios";
+import { SCENARIOS, SCENARIO_IDS, startingWorkspace } from "@/lib/agent/evals/scenarios";
 import { GATE_PERSONAS, gateScript, jobIdsIn, proposalIdIn } from "@/lib/agent/evals/gateScripts";
 
 const PROPOSAL = "9a000000-0000-4000-8000-0000000000aa";
@@ -125,4 +125,20 @@ describe("gate scripts", () => {
       "a_resume_upload: search_jobs found no jobs",
     ]);
   });
+});
+
+// Plan Task 3.9 (spec 14): the small change. The comparison is the thread's starting workspace
+// (scenarios.ts `workspace`), so the scripted turn's one edit is one set_element and no add_tab.
+test("e_small_change: the script's edits are exactly one set_element on the starting comparison and no add_tab", () => {
+  const persona = PERSONAS[GATE_PERSONAS.e_small_change];
+  const script = gateScript("e_small_change", persona);
+  const ops = script.turns
+    .flat()
+    .flatMap((step) => toolCallsOf(step(standInPrompt([]))))
+    .filter((c) => c.toolName === "edit_workspace")
+    .flatMap((c) => (JSON.parse(c.input) as { ops: Array<{ op: string; elementId?: string }> }).ops);
+  expect(ops.map((o) => o.op)).toEqual(["set_element"]);
+  const start = startingWorkspace(SCENARIOS.e_small_change, persona);
+  expect(start?.tabs.flatMap((t) => t.elements.map((e) => e.id))).toContain(ops[0].elementId);
+  expect(script.errors).toEqual([]);
 });

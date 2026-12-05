@@ -7,6 +7,10 @@
 // propose_memo_change result; with no MemoDiff surface, the press goes on the newest such
 // proposal through the chat card's own handler (executeMemoIntent), with no surface.
 //
+// Plan Task 3.9: a scenario with a starting workspace (scenarios.ts `workspace`) has it stored
+// on the thread before its first step (seedStartingWorkspace), so the gate and the live harness
+// both start from it.
+//
 // A step the model gave no occasion for (no pending approval, no proposal to press) is
 // skipped and named in `skipped`: a live model may take another path, and the asserts
 // then judge the outcome. The phase 1 gate expects no skipped step.
@@ -14,13 +18,16 @@ import { getToolName, isToolUIPart } from "ai";
 import { z } from "zod";
 import type { TurnInput } from "@/lib/agent/loop";
 import { loadMessages } from "@/lib/agent/threads";
-import { listThreadSurfaces } from "@/lib/agent/surfaces/store";
+import { listThreadSurfaces, saveSurface } from "@/lib/agent/surfaces/store";
+import { withUserSql } from "@/lib/db";
+import { emptyGathered } from "@/lib/agent/gathered";
+import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import { executeIntent, executeMemoIntent } from "@/lib/agent/actions/handlers";
 import { compareMessage } from "@/lib/agent/actions/compareText";
 import { SurfacePayloadV1Schema } from "@/lib/agent/surfaces/v1/blocks";
 import type { ApprovalToolName } from "@/lib/agent/tools/approval";
 import type { Persona } from "@/lib/agent/evals/personas";
-import type { Scenario } from "@/lib/agent/evals/scenarios";
+import { startingWorkspace, type Scenario } from "@/lib/agent/evals/scenarios";
 import type { ApprovalDecision, IntentPress } from "@/lib/agent/evals/recording";
 
 export interface TurnResult {
@@ -80,6 +87,33 @@ export async function newestMemoProposal(userId: string, threadId: string): Prom
   return null;
 }
 
+/**
+ * A scenario's starting workspace, stored on the thread as the user, through the surface store:
+ * rev 1, no run, nothing read. The edit tool then reads it as the thread's head, as it reads any
+ * earlier turn's. Returns the row's id, or null for a scenario that starts with none.
+ */
+export async function seedStartingWorkspace(userId: string, threadId: string, persona: Persona, scenario: Scenario): Promise<string | null> {
+  const payload = startingWorkspace(scenario, persona);
+  if (payload === null) return null;
+  const gathered = emptyGathered();
+  return withUserSql(userId, (tx) =>
+    saveSurface(tx, {
+      threadId,
+      runId: null,
+      variant: 1,
+      payload,
+      fallbackPayload: fallbackSurface(gathered),
+      gathered,
+      outcome: "valid",
+      supersedes: null,
+      rerenderOf: null,
+      model: null,
+      latencyMs: null,
+      outputTokens: null,
+    }),
+  );
+}
+
 export async function playScenario(a: {
   scenario: Scenario;
   persona: Persona;
@@ -98,6 +132,7 @@ export async function playScenario(a: {
     }
   };
 
+  await seedStartingWorkspace(a.userId, a.threadId, a.persona, a.scenario);
   for (const [i, step] of a.scenario.steps.entries()) {
     const id = `m-${a.scenario.id}-${i}`;
     if (step.kind === "message") {

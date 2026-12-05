@@ -46,7 +46,7 @@ import {
   type TotalCaps,
 } from "./budget.ts";
 
-/** SCENARIO_IDS and PERSONA_IDS, restated so this file stays pure; matrix.test.ts holds them equal. */
+/** GOLDEN_SCENARIO_IDS and PERSONA_IDS, restated so this file stays pure; matrix.test.ts holds them equal. */
 export const MATRIX_SCENARIOS = ["a_resume_upload", "b_compare", "c_prep", "d_weekly"] as const;
 export const MATRIX_PERSONAS = ["senior-backend", "career-switcher", "new-grad"] as const;
 export const MATRIX_VARIANTS = [1, 2, 3] as const satisfies readonly Variant[];

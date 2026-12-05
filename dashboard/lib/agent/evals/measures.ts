@@ -86,13 +86,22 @@ function isObject(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * A payload's structure as space-separated tokens: variant 1, the block types in order;
+ * A payload's structure as space-separated tokens: a workspace row, "tab" and its element
+ * types for each tab; variant 1, the block types in order;
  * variant 2, the tree's node types in pre-order; variant 3, the start-tag names of the
  * HTML body in document order. Read by shape, so a variant 2 or 3 surface stored as its
  * variant 1 fallback signs as variant 1. Anything else signs as "invalid".
  */
 export function structuralSignature(payload: SurfacePayload | Record<string, unknown>): string {
   const p = payload as Record<string, unknown>;
+  // A workspace row (plan Task 3.9): "tab" then the tab's element types, for each tab in order.
+  if (p.version === 3 && Array.isArray(p.tabs)) {
+    const tokens = p.tabs.flatMap((t) => [
+      "tab",
+      ...(isObject(t) && Array.isArray(t.elements) ? t.elements.map((e) => (isObject(e) && typeof e.type === "string" ? e.type : "?")) : []),
+    ]);
+    return tokens.join(" ") || "empty";
+  }
   if (Array.isArray(p.blocks)) {
     return p.blocks.map((b) => (isObject(b) && typeof b.type === "string" ? b.type : "?")).join(" ") || "empty";
   }

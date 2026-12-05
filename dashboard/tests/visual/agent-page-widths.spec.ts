@@ -18,6 +18,9 @@ import { CODE_CHART_STAGES } from "../../components/agent/agentPageFixtureStates
 // (ui-cohesion uses -desktop-/-mobile-, so the names cannot collide). Below 1100px the pane
 // off screen is inert, so a state whose checks act on a view starts on the workspace pane
 // (its fixture's pane: "workspace").
+// The workspace-* states are stored workspaces (plan Task 3.9): a tab's panel draws one view per
+// element, native or stored. agent-page-workspace-legacy (Task 3.9) checks its LegacyView tab
+// shown beside a native tab, which is marked.
 // agent-page-workspace-tabs also checks its three tabs, the newest selected and the second
 // marked; agent-page-workspace-long-tabs, at 375, that its ten tabs scroll sideways inside
 // the tab list without the page scrolling, and that End moves focus to the tenth tab.
@@ -53,6 +56,7 @@ const STATES = [
   "agent-page-workspace-code",
   "agent-page-pane-workspace",
   "agent-page-workspace-long-tabs",
+  "agent-page-workspace-legacy",
   "agent-page-chat-cards",
   "agent-page-ask-pending",
   "agent-page-code-chart",
@@ -74,6 +78,7 @@ const WITH_WORKSPACE: ReadonlySet<State> = new Set([
   "agent-page-workspace-code",
   "agent-page-pane-workspace",
   "agent-page-workspace-long-tabs",
+  "agent-page-workspace-legacy",
   "agent-page-ask-pending",
   "agent-page-code-chart",
 ]);
@@ -127,6 +132,7 @@ async function assertAgentLayout(page: Page, state: State, width: number) {
       viewsInTranscript: document.querySelectorAll(".rf-agent-transcript .rf-view").length,
       workspace: document.querySelector(".rf-workspace") !== null,
       panelViews: document.querySelectorAll(".rf-workspace__panel:not([hidden]) .rf-view").length,
+      panelElements: document.querySelectorAll(".rf-workspace__panel:not([hidden]) .rf-workspace__element").length,
       wideElements,
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
@@ -139,10 +145,25 @@ async function assertAgentLayout(page: Page, state: State, width: number) {
   }
   expect(layout.viewsInTranscript, `no view inside the transcript at ${width}px`).toBe(0);
   expect(layout.workspace, `${state} ${WITH_WORKSPACE.has(state) ? "has" : "has no"} workspace at ${width}px`).toBe(WITH_WORKSPACE.has(state));
-  // The shown tab's panel holds its one view (the updating state's preview sits outside it).
-  if (WITH_WORKSPACE.has(state)) expect(layout.panelViews, `${state} shows its tab's view at ${width}px`).toBe(1);
+  // The shown tab's panel draws one view per element, a native element's or a stored view's (the
+  // updating state's pending tab and any preview sit outside it).
+  if (WITH_WORKSPACE.has(state)) {
+    expect(layout.panelElements, `${state} shows its tab's elements at ${width}px`).toBeGreaterThan(0);
+    expect(layout.panelViews, `${state} draws each element of its tab at ${width}px`).toBe(layout.panelElements);
+  }
   if (ELEMENT_FIT_WIDTHS.includes(width)) expect(layout.wideElements, `workspace elements wider than their panel at ${width}px`).toEqual([]);
   expect(layout.scrollWidth, `no horizontal page scroll at ${width}px`).toBeLessThanOrEqual(layout.clientWidth);
+}
+
+/** agent-page-workspace-legacy: the LegacyView tab shown, the native tab beside it marked. */
+async function assertLegacyTabs(page: Page, width: number) {
+  const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
+  await expect(tabs, `two tabs at ${width}px`).toHaveCount(2);
+  for (const [i, selected] of [true, false].entries()) await expect(tabs.nth(i)).toHaveAttribute("aria-selected", String(selected));
+  expect(await tabs.evaluateAll((all) => all.map((t) => t.querySelector(".rf-tablist__dot") !== null)), `only the native tab is marked at ${width}px`).toEqual([false, true]);
+  const shown = page.locator(".rf-workspace__panel:not([hidden])");
+  await expect(shown.locator('.rf-view[aria-label="View: Two strong matches"]'), `the legacy view is shown at ${width}px`).toHaveCount(1);
+  await expect(shown.locator("[data-native-element]"), `no native element in the legacy tab at ${width}px`).toHaveCount(0);
 }
 
 /** agent-page-workspace-tabs: three tabs, the newest selected and only the second marked. */
@@ -312,6 +333,7 @@ for (const width of WIDTHS) {
           await assertRuntimeContracts(page);
           await assertAgentLayout(page, state, width);
           if (state === "agent-page-workspace-tabs") await assertWorkspaceTabs(page, width);
+          if (state === "agent-page-workspace-legacy") await assertLegacyTabs(page, width);
           if (state === "agent-page-ask-pending") await assertAskPending(page, width);
           // Before the screenshot, so a stale baseline cannot stop it (Review Focus 4); it restores focus and scroll.
           if (state === "agent-page-workspace-long-tabs" && width === PHONE_WIDTH) await assertLongTabs(page);

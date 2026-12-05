@@ -33,7 +33,7 @@ export type CapName = "max_cases" | "max_steps" | "max_tokens" | "max_usd" | "ma
 
 /** The route's per-turn step limit (AGENT_LIMITS.maxSteps); budget.test.ts holds them equal. */
 export const ROUTE_MAX_STEPS = 8;
-/** Every scenario x persona combination (SCENARIO_IDS x PERSONA_IDS); budget.test.ts checks it. */
+/** Every golden scenario x persona combination (GOLDEN_SCENARIO_IDS x PERSONA_IDS); budget.test.ts checks it. */
 export const ALL_CASES = 12;
 /** The output reserve of a call that names no maxOutputTokens: AGENT_LIMITS.maxOutputTokens. */
 export const DEFAULT_OUTPUT_RESERVE = 4000;

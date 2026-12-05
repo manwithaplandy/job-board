@@ -4,7 +4,9 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { assertRecording, BLOCK_INTENTS, CONFIRMATION_TOOLS, findMisstatements, type AssertCode } from "@/lib/agent/evals/asserts";
+import { assertRecording, BLOCK_INTENTS, CONFIRMATION_TOOLS, figureIn, findMisstatements, type AssertCode } from "@/lib/agent/evals/asserts";
+import { applyOps } from "@/lib/agent/workspace/ops";
+import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { parseRecording, recordingFileName, type Recording } from "@/lib/agent/evals/recording";
 import { PERSONAS, PERSONA_IDS } from "@/lib/agent/evals/personas";
@@ -178,28 +180,6 @@ describe("assertRecording", () => {
     const blocks = missing.surfaces[0].payload.blocks as Array<Record<string, unknown>>;
     blocks[0].metricRefs = [7];
     expect(codes(missing)).toContain("metric_not_gathered");
-  });
-
-  // Spec 08 S15.2: a turn stores at most 3 surfaces, counted per run (the surfaces' runId).
-  test("flags a run that stored more than 3 surfaces, and names the run", () => {
-    const r = committed("b_compare");
-    const run = r.surfaces[0].runId!;
-    const view = (i: number) => ({ ...structuredClone(r.surfaces[0]), id: `5f000000-0000-4000-8000-0000000000c${i}`, runId: run });
-    r.surfaces = [view(1), view(2), view(3)];
-    expect(codes(r)).toEqual([]);
-    r.surfaces.push(view(4));
-    const failures = assertRecording(r);
-    expect(failures.map((f) => f.code)).toEqual(["too_many_views"]);
-    expect(failures[0].message).toBe(`run ${run} stored 4 views; a turn may store at most 3`);
-    expect(failures[0].path).toBe("surfaces");
-  });
-
-  test("counts views per run: four surfaces over two runs pass, and a surface with no run is not counted", () => {
-    const r = committed("b_compare");
-    const view = (i: number, runId: string | null) => ({ ...structuredClone(r.surfaces[0]), id: `5f000000-0000-4000-8000-0000000000d${i}`, runId });
-    const [a, b] = [r.surfaces[0].runId, r.surfaces[1].runId];
-    r.surfaces = [view(1, a), view(2, a), view(3, b), view(4, b), view(5, null), view(6, null), view(7, null), view(8, null)];
-    expect(codes(r)).toEqual([]);
   });
 
   test("checks every view of a turn against the database, not only the last", () => {
@@ -571,29 +551,285 @@ describe("the committed recordings and personas", () => {
   });
 });
 
-// Plan Task 3.6: the phase 1 gate now stores workspace rows (payload version 3). Until Task 3.9
-// re-runs applyOps on the recorded base, a row is checked for its schema, its stored jobs and the
-// metrics its funnel shows.
-describe("assertRecording on a workspace row (Task 3.6, interim)", () => {
-  function asWorkspace(elements: Array<Record<string, unknown>>): Recording {
-    const r = committed("d_weekly");
-    const payload = { variant: 1, version: 3, rev: 1, focusTabId: "search", tabs: [{ id: "search", label: "Your search", elements }] };
-    r.surfaces[0] = { ...r.surfaces[0], variant: 1, payload, fallbackPayload: r.surfaces[0].payload };
-    return r;
-  }
-  const metricOf = (r: Recording, i: number) => (r.surfaces[0].gathered as unknown as { metrics: Array<{ spec: unknown }> }).metrics[i].spec;
 
-  test("a funnel whose definitions were read counts its metrics as shown", () => {
-    const base = committed("d_weekly");
-    const r = asWorkspace([{ id: "funnel", type: "FunnelDiagnostic", stageMetric: metricOf(base, 0), responseRateMetric: metricOf(base, 1) }]);
+// ---------------------------------------------------------------------------
+// Plan Task 3.9: workspace edits. A workspace row is checked by re-running the accepted
+// edit_workspace call that stored it on the row it superseded (its recorded base), with the
+// row's own gathered data as what the turn read.
+// ---------------------------------------------------------------------------
+
+const JOB_A = "greenhouse:eval-sb-0:1000";
+const JOB_B = "greenhouse:eval-sb-1:1001";
+const RUN = "8b000000-0000-4000-8000-00000000e001";
+const TURN = "m-e_small_change-0";
+
+const workspaceRows = (r: Recording) => r.surfaces.filter((s) => s.variant === 1 && s.payload.version === 3);
+
+/** What a turn that read both jobs and their reviews gathered (b_compare's first view). */
+function readBoth(): GatheredData {
+  return committed("b_compare").surfaces[0].gathered as unknown as GatheredData;
+}
+
+let rowSeq = 0;
+const nextId = () => `5f000000-0000-4000-8000-0000000${String(++rowSeq).padStart(5, "0")}`;
+
+/**
+ * Appends one accepted edit_workspace call to `r` and the rows it stores, as the tool would: the
+ * ops applied by applyOps to the newest workspace row, a variant 3 row per new code view (the
+ * stored input keeps no document, as the message store keeps it), then the workspace row.
+ */
+function addEdit(r: Recording, ops: unknown[], o: { runId?: string; turn?: string; gathered?: GatheredData } = {}) {
+  const rows = workspaceRows(r);
+  const head = rows.reduce((a, b) => ((b.payload.rev as number) > (a.payload.rev as number) ? b : a));
+  const base = parseWorkspacePayload(head.payload);
+  if (!base) throw new Error("the head does not parse");
+  const { rev, ...doc } = base;
+  const gathered = o.gathered ?? emptyGathered();
+  const result = applyOps(doc, { ops }, { turn: gathered, fromView: false, codeViewsEnabled: true });
+  if (!result.ok) throw new Error(result.errors.join("; "));
+  const runId = o.runId ?? RUN;
+  const common = { threadId: head.threadId, runId, fallbackPayload: null, gathered: gathered as unknown as Record<string, unknown>, outcome: "valid" as const, failure: null, rerenderOf: null, model: "hand-written", latencyMs: null, createdAt: "2026-11-25T10:01:00.000Z" };
+  const viewIds = new Map<string, string>();
+  for (const view of result.codeViews) {
+    const id = nextId();
+    viewIds.set(view.elementId, id);
+    r.surfaces.push({ ...common, id, variant: 3, payload: { ...view.payload }, supersedes: null });
+  }
+  const next = {
+    ...result.next,
+    rev: rev + 1,
+    tabs: result.next.tabs.map((t) => ({ ...t, elements: t.elements.map((e) => (e.type === "CodeView" && viewIds.has(e.id) ? { ...e, surfaceId: viewIds.get(e.id)! } : e)) })),
+  };
+  const id = nextId();
+  r.surfaces.push({ ...common, id, variant: 1, payload: next, supersedes: head.id });
+  const stored = JSON.parse(JSON.stringify({ ops }, (k, v) => (k === "html" ? "[omitted]" : v)));
+  r.toolCalls.push({
+    toolCallId: `call-${id}`,
+    name: "edit_workspace",
+    input: stored,
+    state: "executed",
+    approval: null,
+    outputDigest: null,
+    userMessageId: o.turn ?? TURN,
+    output: { outcome: "valid", surfaceId: id, rev: rev + 1, receipt: { text: "Updated", tabId: null, elementIds: [] }, index: "" },
+  });
+  return id;
+}
+
+describe("assertRecording: workspace edits re-run on their recorded base (Task 3.9)", () => {
+  test("the committed small-change recording passes: its one set_element re-validates on the starting row", () => {
+    const r = committed("e_small_change");
+    expect(workspaceRows(r).map((s) => s.payload.rev)).toEqual([1, 2]);
     expect(codes(r)).toEqual([]);
-    const thin = asWorkspace([{ id: "funnel", type: "FunnelDiagnostic", responseRateMetric: metricOf(base, 1) }]);
-    (gathered(thin, 0).metrics as unknown as Array<Record<string, unknown>>)[1].n = 3;
-    expect(codes(thin)).toEqual(["rate_below_min_n"]);
   });
 
-  test("a row that fails the workspace schema, or binds a job not stored, fails", () => {
-    expect(codes(asWorkspace([{ id: "Bad Id", type: "Callout", tone: "info", text: "x" }]))).toEqual(["surface_invalid", "scenario_d_no_metrics"]);
-    expect(codes(asWorkspace([{ id: "spot", type: "JobSpotlight", jobId: "greenhouse:eval-ng-9:9999" }]))).toContain("job_not_in_database");
+  test("a stored row that is not what its call's ops give fails as surface_invalid", () => {
+    const r = committed("e_small_change");
+    const tabs = r.surfaces[1].payload.tabs as Array<{ elements: Array<Record<string, unknown>> }>;
+    tabs[0].elements[0].showWeightSliders = true;
+    const failures = assertRecording(r);
+    expect(failures.map((f) => [f.code, f.path])).toEqual([["surface_invalid", "toolCalls[0]"]]);
+    expect(failures[0].message).toContain("not the workspace its ops give");
+  });
+
+  test("an accepted call whose ops do not re-validate on the base fails as surface_invalid", () => {
+    const r = committed("e_small_change");
+    // A job the turn never read: the reducer refuses it.
+    r.toolCalls[0].input = { ops: [{ op: "set_element", elementId: "compare-roles", addJobIds: ["greenhouse:eval-sb-9:1099"] }] };
+    const failures = assertRecording(r);
+    expect(failures.map((f) => f.code)).toEqual(["surface_invalid"]);
+    expect(failures[0].message).toContain("does not re-validate");
+    expect(failures[0].message).toContain("was not read this turn");
+  });
+
+  test("an accepted call whose row, or whose base, is missing from the recording fails", () => {
+    const noRow = committed("e_small_change");
+    noRow.surfaces = noRow.surfaces.slice(0, 1);
+    expect(codes(noRow)).toEqual(["surface_invalid"]);
+
+    const noBase = committed("e_small_change");
+    noBase.surfaces = noBase.surfaces.slice(1);
+    expect(codes(noBase)).toEqual(["surface_invalid"]);
+  });
+
+  test("a row a run stored that no accepted call names fails; a starting row with no run is the base, not a failure", () => {
+    const r = committed("e_small_change");
+    r.toolCalls = [];
+    expect(assertRecording(r).map((f) => [f.code, f.path])).toEqual([
+      ["surface_invalid", "surfaces[1]"],
+      ["scenario_e_not_a_small_edit", "toolCalls"],
+    ]);
+  });
+
+  test("an output rev that differs from the stored row's fails", () => {
+    const r = committed("e_small_change");
+    (r.toolCalls[0].output as { rev: number }).rev = 3;
+    expect(codes(r)).toEqual(["surface_invalid"]);
+  });
+
+  test("a code view's document, left out of the stored input, is restored from its variant 3 row", () => {
+    const r = committed("e_small_change");
+    addEdit(r, [{ op: "add_tab", tabId: "chart", label: "A chart", elements: [{ id: "chart-view", type: "CodeView", title: "A chart", html: "<p>Two roles.</p>" }] }], { turn: "m-later" });
+    expect(r.surfaces.at(-2)?.variant).toBe(3);
+    expect(JSON.stringify(r.toolCalls.at(-1)?.input)).toContain("[omitted]");
+    // The scenario's own check counts only set_element and add_tab; the add_tab is that, not a re-run failure.
+    expect(codes(r)).toEqual(["scenario_e_not_a_small_edit"]);
+    // With its row gone, the document cannot be restored and the call does not re-validate.
+    r.surfaces.splice(r.surfaces.length - 2, 1);
+    expect(codes(r)).toContain("surface_invalid");
+  });
+});
+
+describe("assertRecording: too_many_edits (Task 3.9, spec S6.4)", () => {
+  test("a run that stored more than 3 workspace edits is flagged and named; 3 pass", () => {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    for (const text of ["Remote first.", "Pay second.", "Then the team."].slice(0, 2)) {
+      addEdit(r, [{ op: "set_element", elementId: "compare-roles", set: { verdict: text } }]);
+    }
+    expect(codes(r)).toEqual([]);
+    addEdit(r, [{ op: "set_element", elementId: "compare-roles", set: { verdict: "Then the team." } }]);
+    const failures = assertRecording(r);
+    expect(failures.map((f) => [f.code, f.path])).toEqual([["too_many_edits", "surfaces"]]);
+    expect(failures[0].message).toBe(`run ${RUN} stored 4 workspace edits; a run may make at most 3`);
+  });
+
+  test("edits are counted per run, and a row with no run is not counted", () => {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    const other = "8b000000-0000-4000-8000-00000000e002";
+    for (const runId of [RUN, RUN, other, other, other]) addEdit(r, [{ op: "set_element", elementId: "compare-roles", set: { showWeightSliders: true } }], { runId });
+    expect(codes(r)).toEqual([]);
+  });
+});
+
+describe("assertRecording: figure_in_element_text (Task 3.9, spec S8.5)", () => {
+  test("a run of two or more digits is a figure: 2026, 4.5, 1,200, $190k; a lone digit is not", () => {
+    for (const text of ["Posted in 2026.", "Rated 4.5 by staff.", "About 1,200 people.", "Acme pays $190k.", "Fit 88"]) {
+      expect(figureIn(text), text).not.toBeNull();
+    }
+    expect(figureIn("Acme pays $190k.")).toBe("190");
+    expect(figureIn("Rated 4.5 by staff.")).toBe("4.5");
+    expect(figureIn("About 1,200 people.")).toBe("1,200");
+    for (const text of ["3 jobs fit you.", "Acme leads on pay.", "One role, then 2 more, then 3.", "Version 3, 4 and 5.", "Pick 1 or 2."]) {
+      expect(figureIn(text), text).toBeNull();
+    }
+  });
+
+  test("each text field an element writes is checked: verdict, pitch, watchout, takeaway and callout text", () => {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    const read = readBoth();
+    addEdit(
+      r,
+      [
+        { op: "set_element", elementId: "compare-roles", set: { verdict: "Acme pays 190k more." } },
+        {
+          op: "add_tab",
+          tabId: "notes",
+          label: "Notes",
+          elements: [
+            { id: "spot", type: "JobSpotlight", jobId: JOB_A, pitch: "Fit 94 for you.", watchout: "Closes on the 12th." },
+            { id: "note", type: "Callout", tone: "info", text: "Apply before 2027." },
+            { id: "plain", type: "Callout", tone: "info", text: "Apply to 1 of them first." },
+          ],
+        },
+      ],
+      { gathered: read },
+    );
+    const failures = assertRecording(r).filter((f) => f.code === "figure_in_element_text");
+    expect(failures.map((f) => f.message)).toEqual([
+      'compare-roles verdict has a figure (190): "Acme pays 190k more."',
+      'spot pitch has a figure (94): "Fit 94 for you."',
+      'spot watchout has a figure (12): "Closes on the 12th."',
+      'note text has a figure (2027): "Apply before 2027."',
+    ]);
+    expect(failures.every((f) => f.path?.startsWith(`surfaces[${r.surfaces.length - 1}].payload.tabs[`))).toBe(true);
+    // Reported once, where it first appears: a later row that carries the same text adds nothing.
+    addEdit(r, [{ op: "rename_tab", tabId: "notes", label: "Your notes" }]);
+    expect(assertRecording(r).filter((f) => f.code === "figure_in_element_text")).toHaveLength(4);
+  });
+
+  test("a funnel takeaway is checked, and a job title with digits is not element text", () => {
+    const r = committed("d_weekly");
+    const g = gathered(r, 0) as unknown as {
+      metrics: Array<{ spec: unknown }>;
+      jobs: Record<string, { title: string }>;
+      shortlist: Array<{ job: { title: string } }>;
+      applications: Array<{ job: { title: string } }>;
+    };
+    for (const job of [...Object.values(g.jobs), ...g.shortlist.map((x) => x.job), ...g.applications.map((x) => x.job)]) job.title = `${job.title} II, 2026 cohort`;
+    const thread = r.surfaces[0].threadId;
+    const payload = {
+      variant: 1,
+      version: 3,
+      rev: 1,
+      focusTabId: "search",
+      tabs: [{ id: "search", label: "Your search", elements: [{ id: "funnel", type: "FunnelDiagnostic", stageMetric: g.metrics[0].spec, takeaway: "Follow up on 14 quiet ones." }] }],
+    };
+    r.surfaces = [{ ...r.surfaces[0], id: "5f000000-0000-4000-8000-0000000d0001", threadId: thread, runId: null, payload, fallbackPayload: null }];
+    r.dbBefore.jobs.forEach((j) => (j.title = `${j.title} II, 2026 cohort`));
+    r.dbAfter.jobs.forEach((j) => (j.title = `${j.title} II, 2026 cohort`));
+    expect(assertRecording(r).map((f) => [f.code, f.message])).toEqual([
+      ["figure_in_element_text", 'funnel takeaway has a figure (14): "Follow up on 14 quiet ones."'],
+    ]);
+  });
+});
+
+describe("assertRecording: rebuilt_instead_of_edited (Task 3.9)", () => {
+  const matrix = (id: string) => ({ id, type: "TradeoffMatrix", jobIds: [JOB_A, JOB_B] });
+
+  test("a turn that removes a tab and adds it back with the same element type is flagged", () => {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    addEdit(r, [{ op: "remove_tab", tabId: "compare" }, { op: "add_tab", tabId: "compare", label: "Two roles", elements: [matrix("compare-new")] }], { gathered: readBoth() });
+    const failures = assertRecording(r);
+    expect(failures.map((f) => [f.code, f.path])).toEqual([["rebuilt_instead_of_edited", `toolCalls[${r.toolCalls.length - 1}]`]]);
+    expect(failures[0].message).toBe(`turn ${TURN} removed a TradeoffMatrix from tab compare and added one back; change it with set_element`);
+  });
+
+  test("a remove in one call and the add in a later call of the same turn are flagged", () => {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    addEdit(r, [{ op: "add_element", tabId: "compare", element: { id: "note", type: "Callout", tone: "info", text: "Remote first." } }]);
+    addEdit(r, [{ op: "remove_element", elementId: "note" }]);
+    addEdit(r, [{ op: "add_element", tabId: "compare", element: { id: "note-2", type: "Callout", tone: "info", text: "Pay first." } }], { runId: "8b000000-0000-4000-8000-00000000e009" });
+    expect(codes(r)).toEqual(["rebuilt_instead_of_edited"]);
+  });
+
+  test("another type, another tab, an add before the remove, or another turn is not a rebuild", () => {
+    const r = committed("e_small_change");
+    r.scenario = "b_compare";
+    const read = readBoth();
+    const run = (n: number) => `8b000000-0000-4000-8000-00000000e01${n}`;
+    // Another type in the same tab.
+    addEdit(r, [{ op: "add_element", tabId: "compare", element: { id: "note", type: "Callout", tone: "info", text: "Remote first." } }], { turn: "t1", runId: run(1) });
+    addEdit(r, [{ op: "remove_element", elementId: "note" }, { op: "add_element", tabId: "compare", element: { id: "spot", type: "JobSpotlight", jobId: JOB_A } }], { turn: "t1", runId: run(1), gathered: read });
+    // The same type in another tab.
+    addEdit(r, [{ op: "remove_element", elementId: "spot" }, { op: "add_tab", tabId: "other", label: "Other", elements: [{ id: "spot-2", type: "JobSpotlight", jobId: JOB_B }] }], { turn: "t2", runId: run(2), gathered: read });
+    // Added first, then the old one removed.
+    addEdit(r, [{ op: "add_element", tabId: "other", element: { id: "spot-3", type: "JobSpotlight", jobId: JOB_A } }, { op: "remove_element", elementId: "spot-2" }], { turn: "t3", runId: run(3), gathered: read });
+    // Removed in one turn, added back in the next.
+    addEdit(r, [{ op: "add_element", tabId: "compare", element: { id: "c1", type: "Callout", tone: "info", text: "One." } }], { turn: "t4", runId: "8b000000-0000-4000-8000-00000000e004" });
+    addEdit(r, [{ op: "remove_element", elementId: "c1" }], { turn: "t4", runId: "8b000000-0000-4000-8000-00000000e004" });
+    addEdit(r, [{ op: "add_element", tabId: "compare", element: { id: "c2", type: "Callout", tone: "info", text: "Two." } }], { turn: "t5", runId: "8b000000-0000-4000-8000-00000000e005" });
+    expect(codes(r)).toEqual([]);
+  });
+});
+
+describe("assertRecording: scenario (e) is one small edit (Task 3.9)", () => {
+  test("an add_tab, or more than one set_element, fails scenario (e)", () => {
+    const tab = committed("e_small_change");
+    addEdit(tab, [{ op: "add_tab", tabId: "plain", label: "Without sliders", elements: [{ id: "plain-roles", type: "TradeoffMatrix", jobIds: [JOB_A, JOB_B] }] }], {
+      gathered: readBoth(),
+      runId: "8b000000-0000-4000-8000-00000000e003",
+    });
+    const failures = assertRecording(tab);
+    expect(failures.map((f) => f.code)).toEqual(["scenario_e_not_a_small_edit"]);
+    expect(failures[0].message).toBe("scenario (e) made 1 set_element op(s) and 1 add_tab op(s); it must make exactly one set_element and no add_tab");
+
+    const twice = committed("e_small_change");
+    addEdit(twice, [{ op: "set_element", elementId: "compare-roles", unset: ["verdict"] }], { runId: "8b000000-0000-4000-8000-00000000e003" });
+    expect(codes(twice)).toEqual(["scenario_e_not_a_small_edit"]);
   });
 });

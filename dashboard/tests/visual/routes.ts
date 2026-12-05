@@ -114,11 +114,12 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   fixture("agent", "page-code-chart"),
   // Spec 09: Reactive Native composites, and present_visual with hostActions.
   ...["tradeoff-matrix", "funnel-diagnostic", "visual-pivot"].map((state) => fixture("agent", `page-${state}`)),
-  // The workspace pane (spec 10 S10, S11; plan Task 1.9): one tab; three tabs with the second
-  // marked; a view being written under "Updating…"; a layout view shown as blocks with its
-  // caption; a code view; below 1100px the workspace pane shown first; ten tabs at the label
-  // limit; and the question and memo cards that stay in the chat (S9.2).
-  ...["workspace-one", "workspace-tabs", "workspace-updating", "workspace-degraded", "workspace-code", "pane-workspace", "workspace-long-tabs", "chat-cards"].map((state) =>
+  // The workspace pane (spec 10 S10, S11; plan Tasks 1.9 and 3.9), each a stored workspace with
+  // native elements: one tab; three tabs with the second marked; an edit being written, its tab
+  // pending under "Updating…"; a code view shown as blocks with its caption; a code view; below
+  // 1100px the workspace pane shown first; ten tabs at the label limit; an old view kept as a
+  // LegacyView tab beside a native one; and the question and memo cards that stay in the chat (S9.2).
+  ...["workspace-one", "workspace-tabs", "workspace-updating", "workspace-degraded", "workspace-code", "pane-workspace", "workspace-long-tabs", "workspace-legacy", "chat-cards"].map((state) =>
     fixture("agent", `page-${state}`),
   ),
   fixture("workspaces", "empty"), fixture("workspaces", "agent-marker"), fixture("workspaces", "memo-diff"),

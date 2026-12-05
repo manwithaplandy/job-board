@@ -23,6 +23,8 @@ export const AGENT_PAGE_FIXTURE_STATES = [
   "agent-page-pane-workspace",
   "agent-page-chat-cards",
   "agent-page-workspace-long-tabs",
+  // Plan Task 3.9: an old conversation's view kept as a LegacyView tab beside a native tab.
+  "agent-page-workspace-legacy",
 ] as const;
 
 export type AgentPageFixtureState = (typeof AGENT_PAGE_FIXTURE_STATES)[number];

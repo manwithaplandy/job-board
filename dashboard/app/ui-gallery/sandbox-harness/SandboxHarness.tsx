@@ -19,12 +19,14 @@
 // requests region as on the agent page, and the pane's tabs and Hide act on the frames as they do
 // there. Each frame is the view frame's body (the pane's renderBody seam), so the stub server
 // and the logged reasons stay the harness's own. All of a case's frames share one tab, except a
-// case with `secondTab`, whose frames are in a second tab after a blocks view. Hide hides the
-// pane; the harness's own Show workspace button brings it back, as the agent page's does.
+// case with `secondTab` (plan Task 3.9), whose workspace is a stored one built by the page's own
+// path (assembleStoredWorkspace): a native element's tab first, then the frames as CodeView
+// elements of that stored workspace. Hide hides the pane; the harness's own Show workspace button
+// brings it back, as the agent page's does.
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ViewHost } from "@/components/agent/ViewHostContext";
 import type { FrameChip } from "@/app/actions/agent";
-import { FIXTURE_GATHERED, JOBS_FIXTURE_PAYLOAD, JOBS_FIXTURE_ROWS } from "@/components/agent/blocks/AgentBlocksFixture";
+import { FIXTURE_GATHERED } from "@/components/agent/blocks/AgentBlocksFixture";
 import { SandboxFrame, type SandboxFrameServer, type SandboxSurface } from "@/components/agent/sandbox/SandboxFrame";
 import { sandboxChain } from "@/components/agent/SurfaceHost";
 import { useWorkspace } from "@/components/agent/workspace/useWorkspace";
@@ -32,9 +34,10 @@ import { SHOW_WORKSPACE, WorkspacePane } from "@/components/agent/workspace/Work
 import { Button } from "@/components/ui/Button";
 import { emptyGathered } from "@/lib/agent/gathered";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
-import type { HostSurface } from "@/lib/agent/surfaces/host";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import type { HostWorkspace, HostWorkspaceElement, HostWorkspaceTab } from "@/lib/agent/workspace/host";
+import { assembleStoredWorkspace } from "@/lib/agent/workspace/assemble";
+import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
 import {
   HARNESS_DESCRIBE_DELAY_MS,
   HARNESS_JOB_A,
@@ -46,7 +49,8 @@ import {
 
 const THREAD_ID = "00000000-0000-4000-8000-00000000a001";
 const SURFACE_IDS = ["00000000-0000-4000-8000-00000000b001", "00000000-0000-4000-8000-00000000b002"];
-const BLOCKS_SURFACE_ID = "00000000-0000-4000-8000-00000000b0b1";
+/** The stored head row of a `secondTab` case's workspace. */
+const STORED_HEAD_ID = "00000000-0000-4000-8000-00000000c001";
 export const HARNESS_FALLBACK_TEXT = "Harness fallback: the generated view was removed.";
 
 const SHORTLIST_A: ActionIntent = { name: "shortlist.set", jobId: HARNESS_JOB_A, state: "shortlisted" };
@@ -58,50 +62,63 @@ const HARNESS_CHIPS: Record<string, FrameChip> = {
   compare: { label: "Compare Senior Product Engineer at Acme Systems with Staff Backend Engineer at Globex", intent: COMPARE_AB, direct: false },
 };
 
-// The pane's own callbacks: a frame's body is the harness's frame, which logs its own; the blocks
-// tab's view calls nothing.
+// The pane's own callbacks: a frame's body is the harness's frame, which logs its own; the native
+// Callout of a `secondTab` case's first tab calls nothing.
 const NO_INTENT = () => {};
 const NO_PREP = () => {};
 const NO_REACTIVE_STATES = {};
 
-/** The blocks view before a `secondTab` case's frames: the gallery's jobs view, which needs no server. */
-const BLOCKS_SURFACE: HostSurface = {
-  id: BLOCKS_SURFACE_ID,
-  threadId: THREAD_ID,
-  supersedes: null,
-  rerenderOf: null,
-  createdAt: "1970-01-01T00:00:00.000Z",
-  variant: 1,
-  view: { kind: "blocks" },
-  payload: JOBS_FIXTURE_PAYLOAD,
-  gathered: FIXTURE_GATHERED,
-  rows: JOBS_FIXTURE_ROWS,
-  degraded: false,
-  outcome: "valid",
-};
-
-/** The case's workspace: the frames in one tab, after a blocks tab for a `secondTab` case, the frames' tab shown. */
-function harnessWorkspace(surfaces: SandboxSurface[], secondTab: boolean): HostWorkspace {
+/** The case's workspace: all its frames in one tab, as CodeView elements, that tab shown. */
+function harnessWorkspace(surfaces: SandboxSurface[]): HostWorkspace {
   const frames: HostWorkspaceTab = {
     id: "frames",
     label: "Harness frames",
     elements: surfaces.map((s, i): HostWorkspaceElement => ({ id: `frame-${i + 1}`, kind: "stored", type: "CodeView", title: s.payload.title ?? "View", surface: sandboxChain(s).surface })),
   };
-  const blocks: HostWorkspaceTab = {
-    id: "blocks",
-    label: "Harness blocks",
-    elements: [{ id: "blocks-1", kind: "stored", type: "LegacyView", title: "Harness blocks", surface: BLOCKS_SURFACE }],
-  };
   return {
     surfaceId: null,
     rev: 0,
     focusTabId: frames.id,
-    tabs: secondTab ? [blocks, frames] : [frames],
+    tabs: [frames],
     gathered: emptyGathered(),
     rows: {},
     codeViewsEnabled: true,
     tabOfSurface: {},
   };
+}
+
+/**
+ * A `secondTab` case's workspace (plan Task 3.9): a stored workspace, its first tab a native
+ * Callout drawn by the app, its second the frames as CodeView elements pointing at their rows,
+ * that tab shown. Parsed, so it is a payload storage would accept.
+ */
+function storedHarnessWorkspace(surfaces: SandboxSurface[]): HostWorkspace {
+  const payload = parseWorkspacePayload({
+    variant: 1,
+    version: 3,
+    rev: 2,
+    focusTabId: "frames",
+    tabs: [
+      { id: "notes", label: "Harness notes", elements: [{ id: "notes-1", type: "Callout", tone: "info", text: "A native element in the first tab of a stored workspace." }] },
+      {
+        id: "frames",
+        label: "Harness frames",
+        elements: surfaces.map((s, i) => ({ id: `frame-${i + 1}`, type: "CodeView", title: s.payload.title ?? "View", surfaceId: s.id })),
+      },
+    ],
+  });
+  if (payload === null) throw new Error("sandbox harness: the stored workspace does not parse");
+  const rows = new Map(surfaces.map((s) => [s.id, sandboxChain(s).surface]));
+  return assembleStoredWorkspace({
+    head: { id: STORED_HEAD_ID, threadId: THREAD_ID, createdAt: "1970-01-01T00:00:00.000Z", payload },
+    view: (type, surfaceId) => {
+      const surface = rows.get(surfaceId);
+      return type === "CodeView" && surface ? { surface } : null;
+    },
+    gathered: emptyGathered(),
+    rows: {},
+    codeViewsEnabled: true,
+  });
 }
 
 interface LogEntry {
@@ -150,7 +167,10 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
   );
 
   // The case is fixed for the page's life, so the first workspace is the only one.
-  const ws = useWorkspace({ threadId: THREAD_ID, initial: { workspace: harnessWorkspace(surfaces, c.secondTab === true), memo: null } });
+  const ws = useWorkspace({
+    threadId: THREAD_ID,
+    initial: { workspace: c.secondTab === true ? storedHarnessWorkspace(surfaces) : harnessWorkspace(surfaces), memo: null },
+  });
 
   const server = useMemo<SandboxFrameServer>(
     () => ({

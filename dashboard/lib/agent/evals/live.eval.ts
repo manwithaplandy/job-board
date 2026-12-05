@@ -26,7 +26,7 @@ import { endServicePool } from "@/lib/db";
 import { assertRecording } from "@/lib/agent/evals/asserts";
 import { costTable, prepareHarness, runScenario, writeRecording } from "@/lib/agent/evals/harness";
 import { PERSONA_IDS } from "@/lib/agent/evals/personas";
-import { SCENARIO_IDS } from "@/lib/agent/evals/scenarios";
+import { GOLDEN_SCENARIO_IDS } from "@/lib/agent/evals/scenarios";
 import type { Recording } from "@/lib/agent/evals/recording";
 import { AGENT_EVAL_DEFAULT_MODEL } from "@/lib/agent/config";
 import { ALL_CASES, assertEvalMode, capsFromEnv, profileBudget } from "@/lib/agent/evals/budget";
@@ -123,7 +123,7 @@ afterAll(async () => {
   await endServicePool();
 });
 
-const ALL_RUNS = SCENARIO_IDS.flatMap((scenario) => PERSONA_IDS.map((persona) => [scenario, persona] as const));
+const ALL_RUNS = GOLDEN_SCENARIO_IDS.flatMap((scenario) => PERSONA_IDS.map((persona) => [scenario, persona] as const));
 if (ALL_RUNS.length !== ALL_CASES) throw new Error(`eval: ${ALL_RUNS.length} cases, but budget.ts counts ${ALL_CASES}`);
 // --max-cases plays the first n of them.
 const RUNS = ALL_RUNS.slice(0, caps.maxCases);

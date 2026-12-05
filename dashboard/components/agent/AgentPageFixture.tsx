@@ -7,6 +7,14 @@ import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import type { PresentToolOutput } from "@/lib/agent/tools/present";
+import type { GatheredData } from "@/lib/agent/gathered";
+import type { HostWorkspace } from "@/lib/agent/workspace/host";
+import type { EditWorkspaceOutput } from "@/lib/agent/workspace/editOutput";
+import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
+import { assembleStoredWorkspace } from "@/lib/agent/workspace/assemble";
+import { metricIndexOf, workspaceMetricSpecs } from "@/lib/agent/workspace/native";
+import { RECEIPT_ADDED_TAB } from "@/lib/agent/workspace/receipt";
+import type { BlockRows } from "./blocks/types";
 import { AppShell } from "@/components/shell/AppShell";
 import { AppHeader } from "@/components/shell/AppHeader";
 import { AgentChat, StartConversation, type AgentChatFixture } from "./AgentChat";
@@ -22,8 +30,11 @@ import type { MemoDoc, MemoProposal } from "@/lib/workspaces/types";
 
 // The gallery's agent page fixtures (ui-gallery/states/agent-page-*): the production agent
 // page layout and chat with fixed threads, messages and a workspace, and no session or
-// database. A state's workspace is the projection of its fixed surface chains (spec 10 S6.3),
-// as the page loads it for a thread with no stored workspace. They are in the committed
+// database. A workspace-* state's workspace is a stored WorkspacePayload (plan Task 3.9) built
+// for the pane by the page's own path (assembleStoredWorkspace): its native elements drawn
+// from fixed live data and rows, its views from fixed rows, and its replies' edit_workspace
+// parts leaving receipts. Every other state's workspace is the projection of its fixed surface
+// chains (spec 10 S6.3), as the page loads it for a thread with no stored workspace. They are in the committed
 // visual-regression suite (tests/visual/routes.ts at 390 and 1440,
 // tests/visual/agent-page-widths.spec.ts at 375, 768, 1024, 1280, 1440 and 2000 for the
 // workspace, steps and chat card states), and
@@ -35,15 +46,11 @@ const THREAD = "00000000-0000-4000-8000-0000000000a1";
 const SURFACE = "00000000-0000-4000-8000-0000000000b1";
 // The variant 3 (code) view of agent-page-workspace-code and agent-page-ask-pending.
 const SURFACE_CODE = "00000000-0000-4000-8000-0000000000b3";
-// The second tab of agent-page-workspace-tabs.
-const SURFACE_SECOND = "00000000-0000-4000-8000-0000000000b4";
 // The variant 3 (code) chart view of agent-page-code-chart.
 const SURFACE_CODE_CHART = "00000000-0000-4000-8000-0000000000b5";
 const SURFACE_MATRIX = "00000000-0000-4000-8000-0000000000b6";
 const SURFACE_FUNNEL = "00000000-0000-4000-8000-0000000000b8";
 const SURFACE_VISUAL_PIVOT = "00000000-0000-4000-8000-0000000000b9";
-// The ten tabs of agent-page-workspace-long-tabs.
-const SURFACE_LONG_TABS = LONG_TAB_LABELS.map((_, i) => `00000000-0000-4000-8000-0000000000c${i}`);
 // The memo change agent-page-chat-cards proposes.
 const PROPOSAL_ID = "00000000-0000-4000-8000-0000000000d1";
 const CLOCK = { now: new Date("2026-10-12T00:00:00.000Z"), frozen: true };
@@ -77,9 +84,21 @@ const present = (callId: string, surfaceId: string = SURFACE, variant: Variant =
   return { type: "tool-present", toolCallId: callId, state: "output-available", input: {}, output } as UIMessage["parts"][number];
 };
 
-/** A present call whose input is still arriving: its view is being built. */
-const building = (callId: string) =>
-  ({ type: "tool-present", toolCallId: callId, state: "input-available", input: {} }) as UIMessage["parts"][number];
+/** A stored edit_workspace call, its output as the tool returns it: an accepted edit and its receipt (spec 10 S7.5, S9.1). */
+const edit = (callId: string, rev: number, tabId: string, label: string, elementIds: string[]) => {
+  const output: EditWorkspaceOutput = {
+    outcome: "valid",
+    surfaceId: "00000000-0000-4000-8000-0000000000e1",
+    rev,
+    receipt: { text: `${RECEIPT_ADDED_TAB} ${label}`, tabId, elementIds },
+    index: "",
+  };
+  return { type: "tool-edit_workspace", toolCallId: callId, state: "output-available", input: {}, output } as UIMessage["parts"][number];
+};
+
+/** An edit_workspace call whose input is still arriving: the tab it adds shows as pending once its label has. */
+const editing = (callId: string, input: unknown) =>
+  ({ type: "tool-edit_workspace", toolCallId: callId, state: "input-available", input }) as UIMessage["parts"][number];
 
 const CONVERSATION: UIMessage[] = [
   user("u1", LONG_TITLE),
@@ -134,12 +153,22 @@ const STEPS_DONE: UIMessage[] = [
   ]),
 ];
 
-// The workspace updating (spec 10 S11): the earlier reply made the jobs view, and the running
-// reply says what the next view is for while its present call is still arriving. The pane keeps
-// the jobs tab and previews the new view under "Updating…". Pending with no start time, like
-// STEPS_WORKING, so it never reads as interrupted.
+// One edit added the matches tab (workspace-one, pane-workspace): its receipt stands where it was made.
+const WORKSPACE_ONE: UIMessage[] = [
+  ...CONVERSATION.slice(0, 3),
+  assistant("a2", [
+    lookup("c2", "search_jobs"),
+    edit("c3", 1, "matches", "Two strong matches", ["matches-compare", "matches-note"]),
+    { type: "text", text: "Here are the two closest matches side by side." },
+  ]),
+];
+
+// The workspace updating (spec 10 S7.7, S11): the earlier reply made the matches tab, and the
+// running reply's edit_workspace call is still arriving. The pane keeps the matches tab, shows the
+// tab being added as pending once its label has arrived, and says "Updating…". Pending with no
+// start time, like STEPS_WORKING, so it never reads as interrupted.
 const WORKSPACE_UPDATING: UIMessage[] = [
-  ...WITH_SURFACE,
+  ...WORKSPACE_ONE,
   user("u3", "And how are my applications going?"),
   {
     id: "a3",
@@ -147,17 +176,10 @@ const WORKSPACE_UPDATING: UIMessage[] = [
     parts: [
       lookup("b1", "query_metrics"),
       { type: "text", text: "Here is where your applications are:" },
-      building("b2"),
+      editing("b2", { ops: [{ op: "add_tab", tabId: "applications", label: "How your applications are going", elements: [{ id: "applications-funnel", type: "FunnelDiagnostic" }] }] }),
     ],
     metadata: { status: "pending" },
   },
-];
-
-// A layout (variant 2) view whose tree could not be built: its row holds the blocks
-// fallback with outcome fallback, so it shows blocks with the caption (spec 08 S11).
-const VIEW_DEGRADED: UIMessage[] = [
-  ...CONVERSATION.slice(0, 3),
-  assistant("a2", [lookup("c2", "search_jobs"), { type: "text", text: "Here are the two closest matches side by side." }, present("c3", SURFACE, 2)]),
 ];
 
 // A code (variant 3) view (spec 08 S14.2, agent-page-workspace-code): the same two jobs as
@@ -172,24 +194,45 @@ const CODE_REPLY: UIMessage[] = [
   ]),
 ];
 
-// Three tabs (spec 10 S10.1, S11): one reply with two views between its paragraphs, in stored
-// order, then a later reply with a third. The newest tab is shown and the second is marked, as
-// an agent change to a tab not shown leaves it.
+// A code view's tab (workspace-code, workspace-degraded): one edit added it.
+const CODE_EDIT_REPLY: UIMessage[] = [
+  ...CONVERSATION.slice(0, 3),
+  assistant("a2", [
+    lookup("c2", "search_jobs"),
+    { type: "text", text: "Here are the two closest matches side by side." },
+    edit("c3", 1, "tooling", "Two developer tooling matches", ["tooling-view"]),
+  ]),
+];
+
+// Three tabs (spec 10 S10.1, S11): one reply with two edits between its paragraphs, then a later
+// reply with a third. The newest tab is shown and the second is marked, as an agent change to a
+// tab not shown leaves it.
 const WORKSPACE_TABS: UIMessage[] = [
   ...CONVERSATION.slice(0, 3),
   assistant("a2", [
     lookup("c2", "search_jobs"),
     lookup("c3", "query_metrics"),
     { type: "text", text: "Two of your reviewed jobs fit developer tooling. Here they are side by side:" },
-    present("c4"),
+    edit("c4", 1, "matches", "Two strong matches", ["matches-compare", "matches-note"]),
     { type: "text", text: "Acme pays more and is remote, so it comes first. For context, here is how your applications are going:" },
-    present("c5", SURFACE_SECOND),
+    edit("c5", 2, "applications", "How your applications are going", ["applications-funnel"]),
     { type: "text", text: "Most of your applications are still at **applied**, so I would start the Acme prep this week." },
   ]),
-  user("u3", "Where do my applications stall?"),
+  user("u3", "Which one should I focus on?"),
   assistant("a3", [
-    { type: "text", text: "Here is your funnel, with the applications that have gone quiet." },
-    present("c6", SURFACE_FUNNEL),
+    { type: "text", text: "Acme. Here is what makes it the better fit, and the one gap to prepare for." },
+    edit("c6", 3, "focus", "Acme in focus", ["focus-acme"]),
+  ]),
+];
+
+// An old conversation (workspace-legacy): its first view was made by present before the workspace
+// existed and stays a LegacyView tab; a later edit added a native tab beside it.
+const WORKSPACE_LEGACY: UIMessage[] = [
+  ...WITH_SURFACE,
+  user("u3", "Can I weigh them against what matters to me?"),
+  assistant("a3", [
+    { type: "text", text: "Yes. Move the sliders to weigh pay, fit and remote work." },
+    edit("c4", 1, "weigh", "Weigh the two", ["matches-compare"]),
   ]),
 ];
 
@@ -259,30 +302,6 @@ const FIXTURE_SURFACE: HostSurface = {
 
 const CHAINS: HostChain[] = [{ chainId: SURFACE, memberIds: [SURFACE], surface: FIXTURE_SURFACE }];
 
-const SECOND_CHAIN: HostChain[] = [
-  {
-    chainId: SURFACE_SECOND,
-    memberIds: [SURFACE_SECOND],
-    surface: {
-      ...FIXTURE_SURFACE,
-      id: SURFACE_SECOND,
-      createdAt: "2026-11-25T12:00:01.000Z",
-      payload: {
-        variant: 1,
-        title: "How your applications are going",
-        blocks: [
-          { type: "StatRow", metricRefs: [0, 2] },
-          { type: "MetricChart", metricRef: 3, viz: "bar", title: "Where your applications are" },
-        ],
-      },
-      gathered: PREP_FIXTURE_GATHERED,
-      rows: PREP_FIXTURE_ROWS,
-    },
-  },
-];
-
-const DEGRADED_CHAINS: HostChain[] = [{ chainId: SURFACE, memberIds: [SURFACE], surface: { ...FIXTURE_SURFACE, variant: 2, outcome: "fallback" } }];
-
 const FIXTURE_JOB_IDS = Object.keys(FIXTURE_GATHERED.jobs);
 
 function reactiveChain(id: string, reactive: ReactiveSurfacePayload, gathered = FIXTURE_GATHERED, rows = JOBS_FIXTURE_ROWS): HostChain[] {
@@ -342,17 +361,6 @@ const VISUAL_PIVOT_CHAINS: HostChain[] = [
     },
   },
 ];
-
-const TABS_CHAINS: HostChain[] = [...CHAINS, ...SECOND_CHAIN, ...FUNNEL_CHAINS];
-
-// Ten tabs (agent-page-workspace-long-tabs), each a jobs view whose title is at the 40-character
-// label limit, so the tab list scrolls sideways. No message names them: an old thread's chains
-// show as tabs whether or not their replies are loaded.
-const LONG_TABS_CHAINS: HostChain[] = SURFACE_LONG_TABS.map((id, i) => ({
-  chainId: id,
-  memberIds: [id],
-  surface: { ...FIXTURE_SURFACE, id, createdAt: `2026-11-25T12:0${i}:00.000Z`, payload: { ...JOBS_FIXTURE_PAYLOAD, title: LONG_TAB_LABELS[i] } },
-}));
 
 // The two cards that stay in the chat (spec 10 S9.2, agent-page-chat-cards): the agent's
 // questions (ask_user) and a memo change it proposed (propose_memo_change). The reply is the
@@ -431,12 +439,13 @@ const MESSAGES_OF: Partial<Record<AgentPageFixtureState, UIMessage[]>> = {
   "agent-page-tradeoff-matrix": MATRIX_REPLY,
   "agent-page-funnel-diagnostic": FUNNEL_REPLY,
   "agent-page-visual-pivot": VISUAL_PIVOT_REPLY,
-  "agent-page-workspace-one": WITH_SURFACE,
+  "agent-page-workspace-one": WORKSPACE_ONE,
   "agent-page-workspace-tabs": WORKSPACE_TABS,
   "agent-page-workspace-updating": WORKSPACE_UPDATING,
-  "agent-page-workspace-degraded": VIEW_DEGRADED,
-  "agent-page-workspace-code": CODE_REPLY,
-  "agent-page-pane-workspace": WITH_SURFACE,
+  "agent-page-workspace-degraded": CODE_EDIT_REPLY,
+  "agent-page-workspace-code": CODE_EDIT_REPLY,
+  "agent-page-pane-workspace": WORKSPACE_ONE,
+  "agent-page-workspace-legacy": WORKSPACE_LEGACY,
   "agent-page-chat-cards": CHAT_CARDS,
 };
 
@@ -448,19 +457,129 @@ const CHAINS_OF: Partial<Record<AgentPageFixtureState, HostChain[]>> = {
   "agent-page-tradeoff-matrix": MATRIX_CHAINS,
   "agent-page-funnel-diagnostic": FUNNEL_CHAINS,
   "agent-page-visual-pivot": VISUAL_PIVOT_CHAINS,
-  "agent-page-workspace-one": CHAINS,
-  "agent-page-workspace-tabs": TABS_CHAINS,
-  "agent-page-workspace-updating": CHAINS,
-  "agent-page-workspace-degraded": DEGRADED_CHAINS,
-  "agent-page-workspace-code": CODE_CHAINS,
-  "agent-page-pane-workspace": CHAINS,
-  "agent-page-workspace-long-tabs": LONG_TABS_CHAINS,
 };
 
-/** The workspace load a state's chat starts with: its chains projected, and a memo for the memo card. */
+// ---------------------------------------------------------------------------
+// Stored workspaces (plan Task 3.9): the workspace-* states
+// ---------------------------------------------------------------------------
+
+/** The stored head row of every workspace-* state. */
+const WORKSPACE_HEAD = "00000000-0000-4000-8000-0000000000e1";
+const [ACME, GLOBEX] = FIXTURE_JOB_IDS;
+const STAGE_METRIC = PREP_FIXTURE_GATHERED.metrics[3].spec;
+const RESPONSE_METRIC = PREP_FIXTURE_GATHERED.metrics[0].spec;
+
+/** The two matches side by side, as the agent writes it: ids and its own words, no figures (spec 10 S8.5). */
+const MATCHES_TAB = {
+  id: "matches",
+  label: "Two strong matches",
+  elements: [
+    { id: "matches-compare", type: "TradeoffMatrix", jobIds: [ACME, GLOBEX], showWeightSliders: true, verdict: "Acme first: remote, listed pay and fewer gaps." },
+    { id: "matches-note", type: "Callout", tone: "info", text: "Globex is on-site in Austin, so weigh the move before you apply." },
+  ],
+} as const satisfies WorkspacePayload["tabs"][number];
+
+const APPLICATIONS_TAB = {
+  id: "applications",
+  label: "How your applications are going",
+  elements: [{ id: "applications-funnel", type: "FunnelDiagnostic", stageMetric: STAGE_METRIC, responseRateMetric: RESPONSE_METRIC, takeaway: "Most are still at applied; the quiet ones are worth a follow-up." }],
+} as const satisfies WorkspacePayload["tabs"][number];
+
+const FOCUS_TAB = {
+  id: "focus",
+  label: "Acme in focus",
+  elements: [{ id: "focus-acme", type: "JobSpotlight", jobId: ACME, pitch: "Closest to your product work, and fully remote.", watchout: "Postgres at scale is the one gap to speak to." }],
+} as const satisfies WorkspacePayload["tabs"][number];
+
+const CODE_TAB = {
+  id: "tooling",
+  label: "Two developer tooling matches",
+  elements: [{ id: "tooling-view", type: "CodeView", title: "Two developer tooling matches", surfaceId: SURFACE_CODE }],
+} as const satisfies WorkspacePayload["tabs"][number];
+
+const LEGACY_TAB_ID = legacyTabId(SURFACE);
+
+/**
+ * The stored payload of each workspace-* state. Exported so a unit test parses every one through
+ * WorkspacePayloadSchema: a fixture can never drift from what storage accepts.
+ */
+export const AGENT_PAGE_FIXTURE_PAYLOADS = {
+  "agent-page-workspace-one": { variant: 1, version: 3, rev: 1, focusTabId: "matches", tabs: [MATCHES_TAB] },
+  "agent-page-pane-workspace": { variant: 1, version: 3, rev: 1, focusTabId: "matches", tabs: [MATCHES_TAB] },
+  "agent-page-workspace-updating": { variant: 1, version: 3, rev: 1, focusTabId: "matches", tabs: [MATCHES_TAB] },
+  "agent-page-workspace-tabs": { variant: 1, version: 3, rev: 3, focusTabId: "focus", tabs: [MATCHES_TAB, APPLICATIONS_TAB, FOCUS_TAB] },
+  "agent-page-workspace-code": { variant: 1, version: 3, rev: 1, focusTabId: "tooling", tabs: [CODE_TAB] },
+  // A code view whose row fell back: it shows its blocks fallback with the caption.
+  "agent-page-workspace-degraded": { variant: 1, version: 3, rev: 1, focusTabId: "tooling", tabs: [CODE_TAB] },
+  "agent-page-workspace-long-tabs": {
+    variant: 1,
+    version: 3,
+    rev: 10,
+    focusTabId: "set-10",
+    tabs: LONG_TAB_LABELS.map((label, i): WorkspacePayload["tabs"][number] => {
+      const id = `set-${String(i + 1).padStart(2, "0")}`;
+      return { id, label, elements: [{ id: `${id}-compare`, type: "TradeoffMatrix", jobIds: [ACME, GLOBEX] }] };
+    }),
+  },
+  // An old conversation's view kept as a LegacyView tab (spec 10 S6.3) beside the native tab a
+  // later edit added; the legacy tab is the one shown.
+  "agent-page-workspace-legacy": {
+    variant: 1,
+    version: 3,
+    rev: 1,
+    focusTabId: LEGACY_TAB_ID,
+    tabs: [
+      { id: LEGACY_TAB_ID, label: "Two strong matches", elements: [{ id: `${LEGACY_TAB_ID}-view`, type: "LegacyView", title: "Two strong matches", surfaceId: SURFACE }] },
+      { id: "weigh", label: "Weigh the two", elements: [MATCHES_TAB.elements[0]] },
+    ],
+  },
+} as const satisfies Partial<Record<AgentPageFixtureState, WorkspacePayload>>;
+
+type StoredState = keyof typeof AGENT_PAGE_FIXTURE_PAYLOADS;
+
+function isStoredState(state: AgentPageFixtureState): state is StoredState {
+  return Object.hasOwn(AGENT_PAGE_FIXTURE_PAYLOADS, state);
+}
+
+/** The rows each state's view elements show, by row id. */
+const VIEWS_OF: Partial<Record<StoredState, Record<string, HostSurface>>> = {
+  "agent-page-workspace-code": { [SURFACE_CODE]: CODE_CHAINS[0].surface },
+  "agent-page-workspace-degraded": {
+    [SURFACE_CODE]: { ...FIXTURE_SURFACE, id: SURFACE_CODE, variant: 3, view: { kind: "blocks" }, outcome: "fallback" },
+  },
+  "agent-page-workspace-legacy": { [SURFACE]: FIXTURE_SURFACE },
+};
+
+/**
+ * The native elements' live data, as the page's one live read returns it: the jobs, reviews and
+ * applications of the fixture, and the metrics run for the workspace's own definitions, in
+ * workspaceMetricSpecs order (the order a funnel's refs index).
+ */
+function liveData(payload: WorkspacePayload): GatheredData {
+  const pool = PREP_FIXTURE_GATHERED.metrics;
+  const index = metricIndexOf(pool.map((m) => m.spec));
+  return { ...PREP_FIXTURE_GATHERED, metrics: workspaceMetricSpecs(payload).flatMap((spec) => pool[index(spec)] ?? []) };
+}
+
+/** The rows the native elements bind to: the memo, the Acme package, the catalog clock and the live read's lists. */
+const LIVE_ROWS: BlockRows = { ...JOBS_FIXTURE_ROWS, ...PREP_FIXTURE_ROWS, missingJobs: [], metricErrors: [], staleEvidenceElements: [], shortlistStates: {} };
+
+function storedWorkspace(state: StoredState): HostWorkspace {
+  const payload: WorkspacePayload = AGENT_PAGE_FIXTURE_PAYLOADS[state];
+  const views = VIEWS_OF[state] ?? {};
+  return assembleStoredWorkspace({
+    head: { id: WORKSPACE_HEAD, threadId: THREAD, createdAt: "2026-11-25T12:00:00.000Z", payload },
+    view: (_type, surfaceId) => (Object.hasOwn(views, surfaceId) ? { surface: views[surfaceId] } : null),
+    gathered: liveData(payload),
+    rows: LIVE_ROWS,
+    codeViewsEnabled: true,
+  });
+}
+
+/** The workspace load a state's chat starts with: its stored workspace or its chains projected, and a memo for the memo card. */
 export function agentPageFixtureWorkspace(state: AgentPageFixtureState): WorkspaceLoad {
   return {
-    workspace: projectLegacyWorkspace(CHAINS_OF[state] ?? [], { codeViewsEnabled: true }),
+    workspace: isStoredState(state) ? storedWorkspace(state) : projectLegacyWorkspace(CHAINS_OF[state] ?? [], { codeViewsEnabled: true }),
     memo: state === "agent-page-chat-cards" ? CHAT_CARDS_MEMO : null,
   };
 }
@@ -475,7 +594,8 @@ const CHAT_FIXTURE_OF: Partial<Record<AgentPageFixtureState, AgentChatFixture>> 
   // PR 6: the code view's ask, pending on host chrome (armed at once: a fixture has no arm wait).
   "agent-page-ask-pending": { askFor: { surfaceId: SURFACE_CODE, text: ASK_PENDING_TEXT }, pane: "workspace" },
   "agent-page-code-chart": { pane: "workspace" },
-  "agent-page-workspace-tabs": { markedTabIds: [legacyTabId(SURFACE_SECOND)] },
+  "agent-page-workspace-tabs": { markedTabIds: ["applications"] },
+  "agent-page-workspace-legacy": { markedTabIds: ["weigh"] },
   "agent-page-pane-workspace": { pane: "workspace" },
   "agent-page-workspace-long-tabs": { pane: "workspace" },
 };

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The gallery's agent page fixtures (PR K1): every state renders the production page
 // layout with its fixed data and no network.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/app/actions/agent", () => ({
@@ -25,7 +25,16 @@ vi.mock("next/navigation", () => ({
 vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));
 
 import { validateSurfaceV3 } from "@/lib/agent/surfaces/v3/document";
-import { AgentPageFixture, agentPageFixtureMessages, CODE_CHART_FIXTURE_DOCUMENT, CODE_FIXTURE_DOCUMENT } from "./AgentPageFixture";
+import {
+  AGENT_PAGE_FIXTURE_PAYLOADS,
+  AgentPageFixture,
+  agentPageFixtureMessages,
+  agentPageFixtureWorkspace,
+  CODE_CHART_FIXTURE_DOCUMENT,
+  CODE_FIXTURE_DOCUMENT,
+} from "./AgentPageFixture";
+import { WorkspacePayloadSchema } from "@/lib/agent/workspace/schema";
+import { figureIn } from "@/lib/agent/evals/asserts";
 import { normalizeAskText } from "@/lib/agent/surfaces/v3/bridge";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { AGENT_PAGE_FIXTURE_STATES, ASK_PENDING_TEXT, CODE_CHART_STAGES, LONG_TAB_LABELS } from "./agentPageFixtureStates";
@@ -72,62 +81,126 @@ test("agent-page-steps-open shows the same steps expanded, with a grouped count 
   expect(container.querySelector(".rf-steps__item--failed")?.textContent).toBe("Could not read a job review");
 });
 
-// The workspace states (spec 10 S10, S11; plan Task 1.9): every view is in the workspace pane,
-// and the transcript keeps a receipt where each was made.
-test("agent-page-workspace-one shows one tab's view in the pane and a receipt in the transcript", () => {
+// The workspace states (spec 10 S10, S11; plan Tasks 1.9 and 3.9): each is a stored workspace, its
+// native elements drawn by the app, every view in the workspace pane, and the transcript keeps a
+// receipt where each edit was made.
+const WORKSPACE_STATES = Object.keys(AGENT_PAGE_FIXTURE_PAYLOADS) as Array<keyof typeof AGENT_PAGE_FIXTURE_PAYLOADS>;
+
+test("the workspace states are the workspace-* states and pane-workspace, workspace-legacy included", () => {
+  expect([...WORKSPACE_STATES].sort()).toEqual(
+    AGENT_PAGE_FIXTURE_STATES.filter((s) => s.startsWith("agent-page-workspace-") || s === "agent-page-pane-workspace").sort(),
+  );
+  expect(WORKSPACE_STATES).toContain("agent-page-workspace-legacy");
+});
+
+test.each(WORKSPACE_STATES)("%s: its stored payload passes the stored workspace schema, and the pane gets it as a stored head", (state) => {
+  const parsed = WorkspacePayloadSchema.safeParse(AGENT_PAGE_FIXTURE_PAYLOADS[state]);
+  expect(parsed.error?.issues ?? []).toEqual([]);
+  const ws = agentPageFixtureWorkspace(state).workspace;
+  expect(ws?.surfaceId).toBe("00000000-0000-4000-8000-0000000000e1");
+  expect(ws?.rev).toBe(AGENT_PAGE_FIXTURE_PAYLOADS[state].rev);
+  // Every view element resolved to its own row, none to the missing-row fallback (degraded).
+  for (const e of ws?.tabs.flatMap((t) => t.elements) ?? []) {
+    if (e.kind === "stored") expect(e.surface.degraded, `${state} ${e.id}`).toBe(false);
+  }
+  // Native elements are drawn by the app (Task 3.5): at least one in every state but a code view's.
+  const natives = ws?.tabs.flatMap((t) => t.elements).filter((e) => e.kind === "native") ?? [];
+  expect(natives.length > 0, state).toBe(state !== "agent-page-workspace-code" && state !== "agent-page-workspace-degraded");
+});
+
+test("the fixtures' element text follows the agent's own rule: no figures (spec 10 S8.5)", () => {
+  for (const payload of Object.values(AGENT_PAGE_FIXTURE_PAYLOADS)) {
+    for (const e of payload.tabs.flatMap((t) => t.elements)) {
+      for (const text of Object.entries(e).flatMap(([k, v]) => (["verdict", "pitch", "watchout", "takeaway", "text"].includes(k) && typeof v === "string" ? [v] : []))) {
+        expect(figureIn(text), `${e.id}: ${text}`).toBeNull();
+      }
+    }
+  }
+});
+
+test("agent-page-workspace-one shows its tab's native elements in the pane and a receipt in the transcript", () => {
   const { container } = render(<AgentPageFixture state="agent-page-workspace-one" />);
   const views = container.querySelectorAll(".rf-view");
-  expect(views).toHaveLength(1);
-  expect(views[0].closest("aside.rf-workspace")).not.toBeNull();
+  expect(views).toHaveLength(2);
+  for (const v of views) expect(v.closest("aside.rf-workspace")).not.toBeNull();
+  expect([...container.querySelectorAll<HTMLElement>("[data-native-element]")].map((e) => e.dataset.nativeElement)).toEqual(["matches-compare", "matches-note"]);
+  // The matrix draws its live rows: both jobs, with sliders.
+  expect(container.querySelectorAll('input[type="range"]').length).toBeGreaterThanOrEqual(3);
   expect(container.querySelector(".rf-agent-transcript .rf-view")).toBeNull();
-  expect(container.querySelectorAll(".rf-agent-transcript .rf-workspace-receipt")).toHaveLength(1);
+  const receipts = container.querySelectorAll(".rf-agent-transcript .rf-workspace-receipt");
+  expect(receipts).toHaveLength(1);
+  expect(receipts[0].textContent).toContain("Added tab Two strong matches");
   // One tab: its label is the title, no tab list.
   expect(screen.queryByRole("tablist")).toBeNull();
 });
 
-test("agent-page-workspace-updating keeps the tab and previews the new view under the updating status", () => {
+test("agent-page-workspace-updating keeps the tab, shows the tab being added as pending and the updating status", () => {
   const { container } = render(<AgentPageFixture state="agent-page-workspace-updating" />);
   const reply = [...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)!;
   expect(reply.querySelector(".rf-view--streaming")).toBeNull();
   const pane = container.querySelector("aside.rf-workspace")!;
-  expect(pane.querySelector(".rf-view--streaming")?.textContent).toContain("Building view…");
+  // An edit streaming over a workspace changes nothing until it is stored: no skeleton.
+  expect(pane.querySelector(".rf-view--streaming")).toBeNull();
   expect(pane.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_UPDATING);
-  expect(pane.querySelectorAll(".rf-workspace__panel .rf-view")).toHaveLength(1);
-  expect(screen.getByRole("button", { name: /Building a view/ }).closest(".rf-steps--working")).not.toBeNull();
+  const tabs = within(screen.getByRole("tablist", { name: "Workspace" })).getAllByRole("tab");
+  expect(tabs.map((t) => t.firstChild?.textContent)).toEqual(["Two strong matches", "How your applications are going"]);
+  expect(pane.querySelectorAll(".rf-workspace__panel .rf-view")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: /Updating the workspace/ }).closest(".rf-steps--working")).not.toBeNull();
   expect(screen.queryByText("This reply was interrupted")).toBeNull();
 });
 
 test("agent-page-workspace-tabs shows three tabs, the newest selected and the second marked", () => {
   const { container } = render(<AgentPageFixture state="agent-page-workspace-tabs" />);
   const tabs = within(screen.getByRole("tablist", { name: "Workspace" })).getAllByRole("tab");
-  expect(tabs.map((t) => t.firstChild?.textContent)).toEqual(["Two strong matches", "How your applications are going", "Search funnel diagnostic"]);
+  expect(tabs.map((t) => t.firstChild?.textContent)).toEqual(["Two strong matches", "How your applications are going", "Acme in focus"]);
   expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
   expect(tabs.map((t) => t.querySelector(".rf-tablist__dot") !== null)).toEqual([false, true, false]);
   // Below 1100px the chat shows, so the switch carries the mark too.
   expect(screen.getByRole("radio", { name: /^Workspace/ }).querySelector(".rf-tablist__dot")).not.toBeNull();
-  // Each view where it was made: text, receipt, text, receipt, text in the first reply.
+  // Each edit's receipt where it was made: text, receipt, text, receipt, text in the first reply.
   const replies = [...container.querySelectorAll(".rf-agent-transcript > li")];
   const order = [...replies[3].querySelectorAll(".rf-md, .rf-workspace-receipt")].map((el) => (el.classList.contains("rf-workspace-receipt") ? "receipt" : "text"));
   expect(order).toEqual(["text", "receipt", "text", "receipt", "text"]);
-  // Only the shown tab's panel is mounted.
-  expect([...container.querySelectorAll<HTMLElement>(".rf-view")].map((v) => v.getAttribute("aria-label"))).toEqual(["View: Search funnel diagnostic"]);
+  // Only the shown tab's panel is mounted: the spotlight, drawn by the app.
+  expect([...container.querySelectorAll<HTMLElement>("[data-native-element]")].map((e) => e.dataset.nativeElement)).toEqual(["focus-acme"]);
   expect(container.querySelector(".rf-agent-transcript .rf-view")).toBeNull();
+  // The funnel tab draws its definitions' live results (the workspace's metric list, in order).
+  fireEvent.click(tabs[1]);
+  const funnel = container.querySelector<HTMLElement>('[data-native-element="applications-funnel"]')!;
+  expect(funnel).not.toBeNull();
+  expect(funnel.textContent).toMatch(/interviewing/i);
 });
 
-test("agent-page-workspace-degraded shows a layout view stored as blocks with the caption", () => {
+test("agent-page-workspace-degraded shows a code view whose row fell back as blocks with the caption", () => {
   const { container } = render(<AgentPageFixture state="agent-page-workspace-degraded" />);
   const view = container.querySelector(".rf-view")!;
   expect(view.closest("aside.rf-workspace")).not.toBeNull();
-  expect(view.getAttribute("data-variant")).toBe("2");
+  expect(view.getAttribute("data-variant")).toBe("3");
+  expect(view.querySelector("iframe")).toBeNull();
   expect(screen.getByText("Shown as blocks because the view could not be built.")).toBeTruthy();
 });
 
-test("agent-page-workspace-code shows a variant 3 view in the pane", () => {
+test("agent-page-workspace-code shows a code view element in the pane", () => {
   const { container } = render(<AgentPageFixture state="agent-page-workspace-code" />);
   const view = container.querySelector<HTMLElement>(".rf-view")!;
   expect(view.closest("aside.rf-workspace")).not.toBeNull();
+  expect(view.closest<HTMLElement>(".rf-workspace__element")?.dataset.elementId).toBe("tooling-view");
   expect(view.dataset.variant).toBe("3");
   expect(view.querySelector("iframe.rf-sandbox__frame")).not.toBeNull();
+});
+
+test("agent-page-workspace-legacy shows the old view as a LegacyView tab beside a native tab, each with its receipt", () => {
+  const { container } = render(<AgentPageFixture state="agent-page-workspace-legacy" />);
+  const tabs = within(screen.getByRole("tablist", { name: "Workspace" })).getAllByRole("tab");
+  expect(tabs.map((t) => t.firstChild?.textContent)).toEqual(["Two strong matches", "Weigh the two"]);
+  expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+  expect(tabs.map((t) => t.querySelector(".rf-tablist__dot") !== null)).toEqual([false, true]);
+  const view = container.querySelector<HTMLElement>("aside.rf-workspace .rf-view")!;
+  expect(view.getAttribute("aria-label")).toBe("View: Two strong matches");
+  expect(view.dataset.variant).toBe("1");
+  expect(container.querySelector("[data-native-element]")).toBeNull();
+  // The old present call's receipt and the later edit's, each where it was made.
+  expect(container.querySelectorAll(".rf-agent-transcript .rf-workspace-receipt")).toHaveLength(2);
 });
 
 test("the code view's document passes the variant 3 checks and is static: no script, action or request", () => {

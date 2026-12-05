@@ -15,19 +15,11 @@ import {
   type HostSurface,
 } from "@/lib/agent/surfaces/host";
 import { listReferencedRowsTx, type ReferencedRows, type StoredSurface } from "@/lib/agent/surfaces/store";
-import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
 import { readWorkspaceHead } from "@/lib/agent/workspace/store";
 import type { LiveData } from "@/lib/agent/workspace/liveData";
-import {
-  bindingsOfWorkspace,
-  hostNativeElement,
-  isNativeElement,
-  metricIndexOf,
-  staleEvidenceElements,
-  workspaceMetricSpecs,
-  type HostNativeElement,
-} from "./native";
+import { bindingsOfWorkspace, isNativeElement, staleEvidenceElements, type HostNativeElement } from "./native";
+import { assembleStoredWorkspace } from "./assemble";
 import { projectLegacyWorkspace } from "./legacy";
 import type { BlockRows } from "@/components/agent/blocks/types";
 
@@ -89,24 +81,6 @@ function viewSurfaceIds(payload: WorkspacePayload): string[] {
 /** A workspace row (variant 1, payload version 3) is never a view an element can show. */
 function isWorkspaceRow(row: StoredSurface): boolean {
   return row.variant === 1 && String(row.payload.version) === "3";
-}
-
-/** What an element whose row is missing, foreign or of the wrong kind shows: the empty fallback, degraded. */
-function missingSurface(id: string, threadId: string, createdAt: string): HostSurface {
-  return {
-    id,
-    threadId,
-    supersedes: null,
-    rerenderOf: null,
-    createdAt,
-    variant: 1,
-    view: { kind: "blocks" },
-    payload: fallbackSurface(emptyGathered()),
-    gathered: emptyGathered(),
-    rows: {},
-    degraded: true,
-    outcome: "fallback",
-  };
 }
 
 /**
@@ -176,30 +150,16 @@ async function hostStoredWorkspace(
     Promise.all(shown.map((row, i) => toHostSurface(userId, row, options, live[i]))),
     nativeLive ? nativeRows(userId, head.payload, nativeLive) : Promise.resolve<BlockRows>({}),
   ]);
-  const metricIndex = metricIndexOf(workspaceMetricSpecs(head.payload));
   const surfaceOf = new Map(shown.map((row, i) => [row.id, surfaces[i]]));
-  const tabOfSurface: Record<string, string> = {};
-  const tabs = head.payload.tabs.map((t): HostWorkspaceTab => {
-    const elements = t.elements.map((e): HostWorkspaceElement => {
-      if (isNativeElement(e)) return hostNativeElement(e, metricIndex);
-      const row = usable(e.type, e.surfaceId);
-      if (row) {
-        tabOfSurface[row.id] = t.id;
-        for (const earlier of refs.earlierIds[row.id] ?? []) tabOfSurface[earlier] = t.id;
-      }
-      const surface = (row && surfaceOf.get(row.id)) || missingSurface(e.surfaceId, threadId, head.row.createdAt);
-      return { id: e.id, kind: "stored", type: e.type, title: e.title, surface };
-    });
-    return { id: t.id, label: t.label, ...(t.state ? { state: t.state } : {}), elements };
-  });
-  return {
-    surfaceId: head.row.id,
-    rev: head.payload.rev,
-    focusTabId: head.payload.focusTabId,
-    tabs,
+  return assembleStoredWorkspace({
+    head: { id: head.row.id, threadId, createdAt: head.row.createdAt, payload: head.payload },
+    view: (type, surfaceId) => {
+      const row = usable(type, surfaceId);
+      const surface = row ? surfaceOf.get(row.id) : undefined;
+      return row && surface ? { surface, earlierIds: refs.earlierIds[row.id] ?? [] } : null;
+    },
     gathered: nativeLive ? nativeLive.gathered : emptyGathered(),
     rows,
     codeViewsEnabled: options.variant3Enabled,
-    tabOfSurface,
-  };
+  });
 }

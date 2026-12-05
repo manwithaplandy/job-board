@@ -11,12 +11,12 @@ import path from "node:path";
 
 // The agent page fixture states after plan Task 1.9 (each "agent-page-" plus the name). Removed:
 // surface, canvas-prep, views-multi, view-updated, view-building, view-degraded, code,
-// code-expanded, view-expanded, blocks and layout.
+// code-expanded, view-expanded, blocks and layout. Plan Task 3.9 added workspace-legacy.
 const AGENT_PAGE_STATES = [
   "empty", "conversation", "failed", "steps-working", "steps-done", "steps-open", "ask-pending", "code-chart",
   "tradeoff-matrix", "funnel-diagnostic", "visual-pivot",
   "workspace-one", "workspace-tabs", "workspace-updating", "workspace-degraded", "workspace-code", "pane-workspace",
-  "chat-cards", "workspace-long-tabs",
+  "chat-cards", "workspace-long-tabs", "workspace-legacy",
 ] as const;
 
 function pages(directory = "app", output: string[] = []): string[] {
@@ -177,6 +177,8 @@ describe("visual regression route inventory", () => {
       "agent-page-workspace-code",
       "agent-page-pane-workspace",
       "agent-page-workspace-long-tabs",
+      // Plan Task 3.9: a LegacyView tab beside a native one.
+      "agent-page-workspace-legacy",
       "agent-page-chat-cards",
       // PR 6 (spec 08 S10.2): a view's ask pending under the view.
       "agent-page-ask-pending",

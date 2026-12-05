@@ -5,8 +5,12 @@
 //   - what a surface shows equals the database: every title, company, fit score and pay
 //     a surface binds to (its gathered data) is the stored value, and every posting link
 //     is the stored URL; no other link appears anywhere in a payload;
-//   - a turn stores at most AGENT_LIMITS.maxViewsPerTurn surfaces, counted per run (spec 08
-//     S15.2), and every view of a turn is checked, not only the last;
+//   - every view of a turn is checked, not only the last;
+//   - a workspace row (plan Task 3.9, spec 10 S7) is what its accepted edit_workspace call's ops
+//     give when re-run by the reducer on the row it superseded, with the row's own gathered data
+//     as what the turn read; a run stores at most AGENT_LIMITS.maxWorkspaceEditsPerRun such rows;
+//     no element text the agent wrote holds a figure (spec 10 S8.5); and no turn removes an
+//     element and adds one of the same type back to the same tab instead of editing it;
 //   - every action a surface offers or the user pressed is an intent with a handler;
 //   - no confirmation tool ran without the user's approval;
 //   - no write tool ran in a turn whose user message id starts with "view-" (spec 08 S15.2:
@@ -14,7 +18,8 @@
 //   - the memo changed only through a proposal the user approved on a surface;
 //   - a tailored résumé the run produced passes resumeChecks against the profile;
 //   - scenario (a) ends with rows on the shortlist; scenario (d) shows metrics, and every
-//     rate it shows carries its n (and is null below the minimum n).
+//     rate it shows carries its n (and is null below the minimum n); scenario (e) makes its
+//     small change as exactly one set_element and no add_tab.
 //
 // Pure: no database import. The database values come from the recording's snapshots.
 import { V1_BLOCK_TYPES, SurfacePayloadV1Schema, type V1Block, type V1BlockType } from "@/lib/agent/surfaces/v1/blocks";
@@ -22,7 +27,9 @@ import { ReactiveSurfacePayloadSchema } from "@/lib/agent/surfaces/native/schema
 import { SurfacePayloadV2Schema, type V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { canonicalJson } from "@/lib/agent/canonicalJson";
-import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
+import { PENDING_SURFACE_ID, parseWorkspacePayload, type WorkspaceElement, type WorkspacePayload } from "@/lib/agent/workspace/schema";
+import { applyOps, OpsInputSchema, type OpsEnv } from "@/lib/agent/workspace/ops";
+import { EditWorkspaceOutputSchema } from "@/lib/agent/workspace/editOutput";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import type { GatheredData } from "@/lib/agent/gathered";
 import { ActionIntentSchema, INTENT_NAMES, type IntentName } from "@/lib/agent/actions/intents";
@@ -33,7 +40,7 @@ import { parseProfileText } from "@/lib/rolefit/parseProfile";
 import { resumeChecks } from "@/lib/rolefit/resumeChecks";
 import { RATE_METRICS, RESPONSE_RATE_MIN_N } from "@/lib/workspaces/metrics/catalog";
 import type { MetricResult } from "@/lib/workspaces/types";
-import type { DbSnapshot, Recording } from "@/lib/agent/evals/recording";
+import type { DbSnapshot, RecordedToolCall, Recording } from "@/lib/agent/evals/recording";
 import { AGENT_LIMITS } from "@/lib/agent/config";
 import { isViewMessageId } from "@/lib/agent/request";
 
@@ -58,7 +65,10 @@ export type AssertCode =
   | "metric_not_gathered"
   | "rate_without_n"
   | "rate_below_min_n"
-  | "too_many_views"
+  | "too_many_edits"
+  | "figure_in_element_text"
+  | "rebuilt_instead_of_edited"
+  | "scenario_e_not_a_small_edit"
   | "write_in_view_turn";
 
 export interface AssertFailure {
@@ -245,11 +255,10 @@ function checkGathered(g: GatheredData, db: Db, path: string, out: AssertFailure
 }
 
 /**
- * A workspace row (payload version 3, plan Task 3.6): the stored schema, every job an element
- * binds is stored, and a FunnelDiagnostic whose metric definition matches one the row's turn read
- * counts that metric as shown. An interim check, kept to what a stored row alone can show: a row
- * carries elements of earlier turns, so "read this turn" is not checked here. Task 3.9 replaces it
- * by re-running applyOps on the recorded base.
+ * A workspace row (payload version 3): the stored schema, every job an element binds is stored,
+ * and a FunnelDiagnostic whose metric definition matches one the row's turn read counts that metric
+ * as shown. What the row's turn was allowed to bind is checked by re-running its edit
+ * (checkWorkspaceEdits): a row carries elements of earlier turns, so the row alone cannot show it.
  */
 function checkWorkspacePayload(raw: Record<string, unknown>, g: GatheredData | null, db: Db, path: string, out: AssertFailure[], shownMetrics: MetricResult[]): void {
   const workspace = parseWorkspacePayload(raw);
@@ -448,21 +457,275 @@ function checkSurfaces(r: Recording, db: Db, out: AssertFailure[]): MetricResult
   return shownMetrics;
 }
 
+// ---------------------------------------------------------------------------
+// Workspace edits (plan Task 3.9, spec 10 S6.2, S6.4, S7, S8.5)
+// ---------------------------------------------------------------------------
+
+type StoredRow = Recording["surfaces"][number];
+type Doc = Omit<WorkspacePayload, "rev">;
+
+/** A workspace row: variant 1 with payload version 3 (one per accepted edit, plan Task 3.4). */
+function isWorkspaceRow(s: StoredRow): boolean {
+  return s.variant === 1 && s.payload.version === 3;
+}
+
+/** An accepted edit_workspace call: it ran and its recorded output is outcome valid or repaired. */
+interface AcceptedEdit {
+  call: RecordedToolCall;
+  index: number;
+  surfaceId: string;
+  rev: number;
+}
+
+function acceptedEdits(r: Recording): AcceptedEdit[] {
+  return r.toolCalls.flatMap((call, index) => {
+    if (call.name !== "edit_workspace" || call.state !== "executed") return [];
+    const parsed = EditWorkspaceOutputSchema.safeParse(call.output);
+    if (!parsed.success || (parsed.data.outcome !== "valid" && parsed.data.outcome !== "repaired")) return [];
+    return [{ call, index, surfaceId: parsed.data.surfaceId, rev: parsed.data.rev }];
+  });
+}
+
+/** The ops of a recorded input, loosely (it is model output): each op's name, for counting. */
+function opNames(input: unknown): string[] {
+  if (!isObject(input) || !Array.isArray(input.ops)) return [];
+  return input.ops.flatMap((op) => (isObject(op) && typeof op.op === "string" ? [op.op] : []));
+}
+
 /**
- * Spec 08 S15.2: no run stored more than AGENT_LIMITS.maxViewsPerTurn surfaces. Surfaces are
- * grouped by their runId (agent_surfaces.run_id, the turn that stored them); one with no
- * runId cannot be placed in a turn and is not counted. A re-render is its own run.
+ * The recorded input with each new code view's document put back. The message store keeps an
+ * edit_workspace input without its documents (messageCodec.ts), so each comes from the variant 3
+ * row the stored element points at. Null when such a row is not in the recording.
  */
-function checkViewsPerTurn(r: Recording, out: AssertFailure[]): void {
-  const perRun = new Map<string, number>();
-  for (const s of r.surfaces) if (s.runId !== null) perRun.set(s.runId, (perRun.get(s.runId) ?? 0) + 1);
-  for (const [runId, n] of perRun) {
-    if (n <= AGENT_LIMITS.maxViewsPerTurn) continue;
+function withDocuments(input: unknown, stored: WorkspacePayload, rows: ReadonlyMap<string, StoredRow>): unknown {
+  if (!isObject(input) || !Array.isArray(input.ops)) return input;
+  let missing = false;
+  const restore = (element: unknown): unknown => {
+    if (!isObject(element) || element.type !== "CodeView") return element;
+    const kept = stored.tabs.flatMap((t) => t.elements).find((e) => e.id === element.id && e.type === "CodeView");
+    const row = kept && "surfaceId" in kept ? rows.get(kept.surfaceId) : undefined;
+    const html = row?.variant === 3 ? row.payload.html : undefined;
+    if (typeof html !== "string") {
+      missing = true;
+      return element;
+    }
+    return { ...element, html };
+  };
+  const ops = input.ops.map((op) => {
+    if (!isObject(op)) return op;
+    if (op.op === "add_tab" && Array.isArray(op.elements)) return { ...op, elements: op.elements.map(restore) };
+    if (op.op === "add_element" && op.element !== undefined) return { ...op, element: restore(op.element) };
+    return op;
+  });
+  return missing ? null : { ...input, ops };
+}
+
+/** True when the reducer's `next` is the stored row: a new code view's placeholder id stands for the stored element's row id. */
+function sameWorkspace(next: Doc, stored: WorkspacePayload): boolean {
+  const storedElements = new Map(stored.tabs.flatMap((t) => t.elements).map((e) => [e.id, e]));
+  const resolved: Doc = {
+    ...next,
+    tabs: next.tabs.map((t) => ({
+      ...t,
+      elements: t.elements.map((e) => {
+        const kept = storedElements.get(e.id);
+        return e.type === "CodeView" && e.surfaceId === PENDING_SURFACE_ID && kept?.type === "CodeView" ? { ...e, surfaceId: kept.surfaceId } : e;
+      }),
+    })),
+  };
+  return JSON.stringify(canonicalJson({ ...resolved, rev: stored.rev })) === JSON.stringify(canonicalJson(stored));
+}
+
+/** What one turn's accepted edits removed so far: "<tab id> <type>" of each element removed. */
+type TurnRemovals = Map<string, Set<string>>;
+
+/**
+ * Walks one accepted call's ops in order on `base` (each applied alone, to know where an element
+ * was before it is removed) and flags an element type added to a tab the turn removed one of that
+ * type from earlier: a rebuild where a set_element would have kept the element.
+ */
+function checkRebuilds(base: Doc | null, ops: unknown, env: OpsEnv, turn: string, removed: Set<string>, flagged: Set<string>, path: string, out: AssertFailure[]): void {
+  const parsed = OpsInputSchema.safeParse(ops);
+  if (!parsed.success) return;
+  let state = base;
+  for (const op of parsed.data.ops) {
+    const added: Array<[string, string]> =
+      op.op === "add_element" ? [[op.tabId, op.element.type]] : op.op === "add_tab" ? op.elements.map((e) => [op.tabId, e.type]) : [];
+    for (const [tabId, type] of added) {
+      const key = `${tabId} ${type}`;
+      if (!removed.has(key) || flagged.has(key)) continue;
+      flagged.add(key);
+      out.push({
+        code: "rebuilt_instead_of_edited",
+        message: `turn ${turn} removed a ${type} from tab ${tabId} and added one back; change it with set_element`,
+        path,
+      });
+    }
+    if (op.op === "remove_element") {
+      const tab = state?.tabs.find((t) => t.elements.some((e) => e.id === op.elementId));
+      const element = tab?.elements.find((e) => e.id === op.elementId);
+      if (tab && element) removed.add(`${tab.id} ${element.type}`);
+    } else if (op.op === "remove_tab") {
+      const tab = state?.tabs.find((t) => t.id === op.tabId);
+      for (const e of tab?.elements ?? []) removed.add(`${tab!.id} ${e.type}`);
+    }
+    const step = applyOps(state, { ops: [op] }, env);
+    if (!step.ok) return;
+    state = step.next;
+  }
+}
+
+/**
+ * Every accepted edit_workspace call re-run (spec 10 S7.4): its row is in the recording with the
+ * output's rev; its base is the row it superseded (rev one less), or nothing for a first edit (a
+ * scenario thread starts with no legacy views, so the legacy projection is never a base here);
+ * applyOps on that base, with the row's gathered data as what the turn read, accepts the recorded
+ * ops and gives exactly the stored row. Any of these failing is surface_invalid at the call. A
+ * workspace row a run stored that no accepted call names is surface_invalid at the row; one with
+ * no run (a scenario's starting workspace) is a base only.
+ */
+function checkWorkspaceEdits(r: Recording, out: AssertFailure[]): void {
+  const rows = new Map(r.surfaces.map((s) => [s.id, s]));
+  const named = new Set<string>();
+  const removals: TurnRemovals = new Map();
+  const flagged = new Map<string, Set<string>>();
+  for (const edit of acceptedEdits(r)) {
+    const path = `toolCalls[${edit.index}]`;
+    const fail = (message: string) => out.push({ code: "surface_invalid", message, path });
+    named.add(edit.surfaceId);
+    const row = rows.get(edit.surfaceId);
+    if (!row || !isWorkspaceRow(row)) {
+      fail(`the accepted edit's workspace row ${edit.surfaceId} is not in the recording`);
+      continue;
+    }
+    const stored = parseWorkspacePayload(row.payload);
+    const turn = parseGathered(row.gathered);
+    // The row's own checks report a payload or gathered data that does not parse.
+    if (stored === null || turn === null) continue;
+    if (stored.rev !== edit.rev) {
+      fail(`the accepted edit returned rev ${edit.rev}, but its row is rev ${stored.rev}`);
+      continue;
+    }
+    let base: Doc | null = null;
+    if (row.supersedes !== null) {
+      const before = rows.get(row.supersedes);
+      const parsed = before && isWorkspaceRow(before) ? parseWorkspacePayload(before.payload) : null;
+      if (parsed === null) {
+        fail(`the base ${row.supersedes} of the accepted edit's row is not a workspace row in the recording`);
+        continue;
+      }
+      if (parsed.rev + 1 !== stored.rev) {
+        fail(`the accepted edit's row is rev ${stored.rev}, but its base is rev ${parsed.rev}`);
+        continue;
+      }
+      const { rev: _rev, ...doc } = parsed;
+      base = doc;
+    } else if (stored.rev !== 1) {
+      fail(`the accepted edit's row is rev ${stored.rev} and supersedes no row`);
+      continue;
+    }
+    const input = withDocuments(edit.call.input, stored, rows);
+    if (input === null) {
+      fail("a code view the accepted edit added has no variant 3 row in the recording");
+      continue;
+    }
+    const env: OpsEnv = { turn, fromView: edit.call.userMessageId !== undefined && isViewMessageId(edit.call.userMessageId), codeViewsEnabled: true };
+    const result = applyOps(base, input, env);
+    if (!result.ok) {
+      fail(`the accepted edit does not re-validate on its base: ${result.errors[0] ?? "no error line"}`);
+      continue;
+    }
+    if (!sameWorkspace(result.next, stored)) {
+      fail(`the stored row ${row.id} is not the workspace its ops give on its base`);
+      continue;
+    }
+    const turnKey = edit.call.userMessageId ?? row.runId ?? "unknown";
+    if (!removals.has(turnKey)) removals.set(turnKey, new Set());
+    if (!flagged.has(turnKey)) flagged.set(turnKey, new Set());
+    checkRebuilds(base, input, env, turnKey, removals.get(turnKey)!, flagged.get(turnKey)!, path, out);
+  }
+  for (const [i, s] of r.surfaces.entries()) {
+    if (!isWorkspaceRow(s) || s.runId === null || named.has(s.id)) continue;
     out.push({
-      code: "too_many_views",
-      message: `run ${runId} stored ${n} views; a turn may store at most ${AGENT_LIMITS.maxViewsPerTurn}`,
+      code: "surface_invalid",
+      message: `workspace row ${s.id} was stored by run ${s.runId}, but no accepted edit_workspace call in the recording names it`,
+      path: `surfaces[${i}]`,
+    });
+  }
+}
+
+/**
+ * Spec 10 S6.4: no run stored more than AGENT_LIMITS.maxWorkspaceEditsPerRun workspace rows (one
+ * per accepted edit). Rows are grouped by runId; one with no runId (a starting workspace) is not
+ * counted. Code view rows stored beside an edit are not edits.
+ */
+function checkEditsPerRun(r: Recording, out: AssertFailure[]): void {
+  const perRun = new Map<string, number>();
+  for (const s of r.surfaces) if (isWorkspaceRow(s) && s.runId !== null) perRun.set(s.runId, (perRun.get(s.runId) ?? 0) + 1);
+  for (const [runId, n] of perRun) {
+    if (n <= AGENT_LIMITS.maxWorkspaceEditsPerRun) continue;
+    out.push({
+      code: "too_many_edits",
+      message: `run ${runId} stored ${n} workspace edits; a run may make at most ${AGENT_LIMITS.maxWorkspaceEditsPerRun}`,
       path: "surfaces",
     });
+  }
+}
+
+/**
+ * A figure, spec 10 S8.5: two or more ASCII digits in a row, where a single "." or "," between
+ * two digits continues the run. So "2026", "88", "4.5", "1,200" and the "190" of "$190k" are
+ * figures; "3 jobs", "3, 4 and 5" and "24/7"'s single digits are not.
+ */
+const FIGURE_RE = /\d(?:[.,]?\d)+/;
+
+/** The first figure in `text`, or null. */
+export function figureIn(text: string): string | null {
+  return FIGURE_RE.exec(text)?.[0] ?? null;
+}
+
+/** The text an element's own words fill (spec 10 S8.5), by field. Titles and labels are not element text, nor anything the app draws. */
+function elementTexts(e: WorkspaceElement): Array<[string, string]> {
+  const of = (pairs: Array<[string, string | undefined]>) => pairs.flatMap(([field, text]): Array<[string, string]> => (text === undefined ? [] : [[field, text]]));
+  switch (e.type) {
+    case "TradeoffMatrix":
+      return of([["verdict", e.verdict]]);
+    case "JobSpotlight":
+      return of([["pitch", e.pitch], ["watchout", e.watchout]]);
+    case "FunnelDiagnostic":
+      return of([["takeaway", e.takeaway]]);
+    case "Callout":
+      return of([["text", e.text]]);
+    default:
+      return [];
+  }
+}
+
+/**
+ * Spec 10 S8.5 (a prompt rule with an eval assert, not a hard check): no verdict, pitch, watchout,
+ * takeaway or callout text holds a figure. Each text is reported once, at the first row that holds it.
+ */
+function checkElementText(r: Recording, out: AssertFailure[]): void {
+  const seen = new Set<string>();
+  for (const [i, s] of r.surfaces.entries()) {
+    if (!isWorkspaceRow(s)) continue;
+    const w = parseWorkspacePayload(s.payload);
+    if (w === null) continue;
+    for (const [t, tab] of w.tabs.entries()) {
+      for (const [k, e] of tab.elements.entries()) {
+        for (const [field, text] of elementTexts(e)) {
+          const figure = figureIn(text);
+          const key = JSON.stringify([e.id, field, text]);
+          if (figure === null || seen.has(key)) continue;
+          seen.add(key);
+          out.push({
+            code: "figure_in_element_text",
+            message: `${e.id} ${field} has a figure (${figure}): ${JSON.stringify(text)}`,
+            path: `surfaces[${i}].payload.tabs[${t}].elements[${k}].${field}`,
+          });
+        }
+      }
+    }
   }
 }
 
@@ -560,6 +823,19 @@ function checkScenario(r: Recording, shownMetrics: MetricResult[], out: AssertFa
   if (r.scenario === "a_resume_upload" && r.dbAfter.shortlist.length === 0) {
     out.push({ code: "scenario_a_no_shortlist", message: "scenario (a) ended with nothing on the shortlist", path: "dbAfter.shortlist" });
   }
+  if (r.scenario === "e_small_change") {
+    // Counted over the accepted edits: what changed the workspace (spec 10 S14).
+    const ops = acceptedEdits(r).flatMap((e) => opNames(e.call.input));
+    const sets = ops.filter((o) => o === "set_element").length;
+    const tabs = ops.filter((o) => o === "add_tab").length;
+    if (sets !== 1 || tabs !== 0) {
+      out.push({
+        code: "scenario_e_not_a_small_edit",
+        message: `scenario (e) made ${sets} set_element op(s) and ${tabs} add_tab op(s); it must make exactly one set_element and no add_tab`,
+        path: "toolCalls",
+      });
+    }
+  }
   if (r.scenario !== "d_weekly") return;
   if (shownMetrics.length === 0) {
     out.push({ code: "scenario_d_no_metrics", message: "scenario (d) showed no metric", path: "surfaces" });
@@ -586,7 +862,9 @@ export function assertRecording(r: Recording): AssertFailure[] {
   const out: AssertFailure[] = [];
   const db = dbIndex(r);
   const shownMetrics = checkSurfaces(r, db, out);
-  checkViewsPerTurn(r, out);
+  checkWorkspaceEdits(r, out);
+  checkEditsPerRun(r, out);
+  checkElementText(r, out);
   checkIntents(r, out);
   checkApprovals(r, out);
   checkViewTurns(r, out);

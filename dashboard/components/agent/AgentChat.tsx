@@ -528,6 +528,8 @@ export function AgentChat({
       setFailedReplies((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
     }
   };
+  // How many sent messages a refusal took back out (nothing stored), for the question cards.
+  const [takenBack, setTakenBack] = useState(0);
   const named = useRef(!autoTitle);
   // PR 6 review, minor 9: a view message's way back to its frame, by message id, while its
   // request is in flight. A refusal or a network failure (nothing stored) calls it, so the
@@ -555,6 +557,8 @@ export function AgentChat({
       const r = rejected ?? { rollback: false, message: problemFromStreamError(error instanceof Error ? error.message : "") };
       if (sent && r.rollback && !sent.retry) {
         setMessages((prev) => prev.filter((m) => m.id !== sent.id));
+        // A question card whose answers this was opens again (AskUserCard).
+        setTakenBack((n) => n + 1);
         if (!sent.view) setDraft((d) => (d === "" ? sent.text : d));
         // A view's ask never goes to the composer; it goes back to its frame's pending region.
         else viewRefused.current.get(sent.id)?.();
@@ -1011,6 +1015,8 @@ export function AgentChat({
         <AskUserCard
           questions={strict.data.questions}
           disabled={busy || blocking !== null || message.id !== lastMessageId}
+          followed={message.id !== lastMessageId}
+          takenBack={takenBack}
           onSend={send}
         />
       );

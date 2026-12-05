@@ -27,7 +27,9 @@ import { emptyMemoDoc } from "@/lib/workspaces/memoSchema";
 import type { MemoProposal } from "@/lib/workspaces/types";
 import type { BlockRows } from "./blocks/types";
 import { AgentChat } from "./AgentChat";
-import { AskUserCard } from "./AskUserCard";
+import { ANSWERS_TOO_LONG, AskUserCard } from "./AskUserCard";
+import { AGENT_TEXT_MAX } from "@/lib/agent/request";
+import { INTAKE_ANSWER_MAX } from "./blocks/IntakeQuestionsBlock";
 import { MemoProposalCard } from "./MemoProposalCard";
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
@@ -61,7 +63,7 @@ function answerBoth() {
 describe("AskUserCard", () => {
   test("two answers and Send call onSend once with answersText; a second press does nothing", () => {
     const onSend = vi.fn();
-    render(<AskUserCard questions={QUESTIONS} disabled={false} onSend={onSend} />);
+    render(<AskUserCard questions={QUESTIONS} disabled={false} followed={false} takenBack={0} onSend={onSend} />);
     answerBoth();
     const send = screen.getByRole("button", { name: "Send answers" });
     // Two presses in one tick: the guard cannot wait for a re-render.
@@ -79,7 +81,7 @@ describe("AskUserCard", () => {
 
   test("two clicks in one tick through the same handler call onSend once", () => {
     const onSend = vi.fn();
-    render(<AskUserCard questions={QUESTIONS} disabled={false} onSend={onSend} />);
+    render(<AskUserCard questions={QUESTIONS} disabled={false} followed={false} takenBack={0} onSend={onSend} />);
     answerBoth();
     const send = screen.getByRole("button", { name: "Send answers" });
     act(() => {
@@ -91,11 +93,44 @@ describe("AskUserCard", () => {
 
   test("disabled disables the button and the controls, and nothing is sent", () => {
     const onSend = vi.fn();
-    render(<AskUserCard questions={QUESTIONS} disabled onSend={onSend} />);
+    render(<AskUserCard questions={QUESTIONS} disabled followed={false} takenBack={0} onSend={onSend} />);
     expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", true);
     expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
     expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
+// Stage 1 fix F4 (spec 10 S9.2): answers the route would refuse are never sent, and the card is not
+// locked as answered for them.
+const FOUR_TEXT = [1, 2, 3, 4].map((n) => ({ id: `q${n}`, label: `Question ${n}`, kind: "text" as const }));
+
+describe("AskUserCard: answers over the message limit", () => {
+  test("four answers of the full length are not sent and the card stays open, saying by how much to shorten them", () => {
+    const onSend = vi.fn();
+    render(<AskUserCard questions={FOUR_TEXT} disabled={false} followed={false} takenBack={0} onSend={onSend} />);
+    const long = "x".repeat(INTAKE_ANSWER_MAX);
+    for (const q of FOUR_TEXT) fireEvent.change(screen.getByLabelText(q.label), { target: { value: long } });
+    const over = answersText(FOUR_TEXT.map((q) => ({ questionId: q.id, value: long }))).length - AGENT_TEXT_MAX;
+    expect(over).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain(ANSWERS_TOO_LONG(over));
+    expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", false);
+    expect(screen.getByLabelText("Question 1")).toHaveProperty("disabled", false);
+    // Shortened enough, the same card sends.
+    fireEvent.change(screen.getByLabelText("Question 1"), { target: { value: "x".repeat(INTAKE_ANSWER_MAX - over) } });
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect((onSend.mock.calls[0]?.[0] as string).length).toBe(AGENT_TEXT_MAX);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Answers sent" })).toHaveProperty("disabled", true);
+  });
+
+  test("the message is in sentence case with no em dash, and counts one character in the singular", () => {
+    expect(ANSWERS_TOO_LONG(59)).toBe("Your answers are too long to send. Shorten them by 59 characters.");
+    expect(ANSWERS_TOO_LONG(1)).toBe("Your answers are too long to send. Shorten them by 1 character.");
+    expect(ANSWERS_TOO_LONG(59)).not.toContain("\u2014");
   });
 });
 
@@ -274,6 +309,39 @@ describe("ask_user in the chat", () => {
     const card = await screen.findByRole("button", { name: "Send answers" });
     expect(card).toHaveProperty("disabled", true);
     expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
+  });
+});
+
+describe("ask_user answers the route refuses", () => {
+  test("a refused send (nothing stored) leaves the card live with its answers, so they can be sent again", async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ reason: "busy" }), { status: 409, headers: { "content-type": "application/json" } }));
+    render(<AgentChat threadId={THREAD} initialMessages={[user("u1", "Find roles"), askMessage()]} notice={null} />);
+    answerBoth();
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // The message came back out; the card is live again, not "Answers sent".
+    const send = await screen.findByRole("button", { name: "Send answers" });
+    await waitFor(() => expect(send).toHaveProperty("disabled", false));
+    expect(screen.queryByRole("button", { name: "Answers sent" })).toBeNull();
+    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("value", "Berlin");
+    fireEvent.click(send);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const body = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as { text: string };
+    expect(body.text).toBe(
+      answersText([
+        { questionId: "q1", value: "Berlin" },
+        { questionId: "q2", value: "Remote" },
+      ]),
+    );
+    await screen.findByText("Thanks.");
+  });
+
+  test("a sent answer stays answered once the reply arrives", async () => {
+    render(<AgentChat threadId={THREAD} initialMessages={[user("u1", "Find roles"), askMessage()]} notice={null} />);
+    answerBoth();
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    await screen.findByText("Thanks.");
+    expect(screen.getByRole("button", { name: "Answers sent" })).toHaveProperty("disabled", true);
   });
 });
 

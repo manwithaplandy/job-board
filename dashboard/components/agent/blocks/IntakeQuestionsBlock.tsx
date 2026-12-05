@@ -85,38 +85,46 @@ export type IntakeAnswer = { questionId: string; value: Value };
  * text; the answers are the user's own, typed or picked in fixed controls. Send answers
  * is enabled once every question has an answer. It emits one answer intent per question,
  * in order, through `onIntent`; with `onSubmitAll` (the chat's AskUserCard) it hands every
- * answer over at once instead. `disabled` locks the controls. A press sends once: the
+ * answer over at once instead, and the caller decides whether they went out (`answered`): it
+ * may refuse them (too long to send) or open the card again (the send was refused), so the
+ * block keeps no lock of its own then. `disabled` locks the controls. A press sends once: the
  * guard is a ref, so two presses before a re-render still send one.
  */
 export function IntakeQuestionsBlock({
   block,
   onIntent,
   onSubmitAll,
+  answered = false,
   disabled = false,
 }: {
   block: IntakeQuestions;
   onIntent?: OnIntent;
   onSubmitAll?: (answers: IntakeAnswer[]) => void;
+  /** With `onSubmitAll`: the answers went out, so the card reads "Answers sent" and is locked. */
+  answered?: boolean;
   disabled?: boolean;
 }) {
   const formId = useId();
   const [values, setValues] = useState<Record<string, Value>>({});
   const [sentState, setSent] = useState(false);
   const sentRef = useRef(false);
-  const sent = sentState || disabled;
+  const sentShown = onSubmitAll ? answered : sentState;
+  const sent = sentShown || disabled;
   const set = (id: string, value: Value) => setValues((v) => ({ ...v, [id]: value }));
   const answers = block.questions.map((q) => answerOf(q, values[q.id]));
   const complete = answers.every((a) => a !== null);
   const submit = () => {
-    if (!complete || disabled || sentRef.current) return;
-    sentRef.current = true;
+    if (!complete || sent) return;
     const given: IntakeAnswer[] = [];
     block.questions.forEach((q, i) => {
       const value = answers[i];
       if (value !== null) given.push({ questionId: q.id, value });
     });
-    if (onSubmitAll) onSubmitAll(given);
-    else for (const a of given) onIntent?.({ name: "answer", ...a });
+    // The caller guards its own send (AskUserCard holds a ref of its own).
+    if (onSubmitAll) return onSubmitAll(given);
+    if (sentRef.current) return;
+    sentRef.current = true;
+    for (const a of given) onIntent?.({ name: "answer", ...a });
     setSent(true);
   };
   return (
@@ -158,7 +166,7 @@ export function IntakeQuestionsBlock({
       </div>
       <div className="rf-block__actions">
         <Button disabled={!complete || sent} onClick={submit}>
-          {sentState ? "Answers sent" : "Send answers"}
+          {sentShown ? "Answers sent" : "Send answers"}
         </Button>
       </div>
     </BlockFrame>

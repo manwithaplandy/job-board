@@ -5,7 +5,7 @@
 import type { HostSurface } from "./host";
 
 /** The surface's displayed title, or null when it has none (blank counts as none). */
-export function surfaceTitle(surface: HostSurface): string | null {
+export function surfaceTitle(surface: Pick<HostSurface, "view" | "payload">): string | null {
   const title =
     surface.view.kind === "reactive"
       ? surface.view.reactive.title

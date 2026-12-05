@@ -142,7 +142,8 @@ const surfaceRowSchema = z.object({
   created_at: z.coerce.date(),
 });
 
-function toSurface(raw: unknown): StoredSurface | null {
+/** The envelope read of one selected agent_surfaces row (all columns above), or null when malformed. */
+export function parseSurfaceRow(raw: unknown): StoredSurface | null {
   const r = parseOrNull(surfaceRowSchema, raw);
   if (!r || Number.isNaN(r.created_at.getTime())) return null;
   return {
@@ -171,7 +172,7 @@ export async function getSurface(userId: string, id: string): Promise<StoredSurf
            supersedes, rerender_of, model, latency_ms, created_at
     FROM agent_surfaces
     WHERE id = ${id}::uuid AND user_id = ${userId}::uuid`);
-  return rows.length === 0 ? null : toSurface(rows[0]);
+  return rows.length === 0 ? null : parseSurfaceRow(rows[0]);
 }
 
 /**
@@ -205,7 +206,7 @@ export async function listThreadSurfaces(userId: string, threadId: string): Prom
     LIMIT ${THREAD_SURFACES_MAX}`);
   const out: StoredSurface[] = [];
   for (const raw of rows) {
-    const s = toSurface(raw);
+    const s = parseSurfaceRow(raw);
     if (s) out.push(s);
   }
   return out.reverse();
@@ -264,10 +265,69 @@ export async function listLegacyChainRowsTx(
     ORDER BY a.created_at, a.id`;
   const out: StoredSurface[] = [];
   for (const raw of rows) {
-    const s = toSurface(raw);
+    const s = parseSurfaceRow(raw);
     if (s) out.push(s);
   }
   return out;
+}
+
+/** Rows a stored workspace references, read by id, and the earlier rows each one updated. */
+export interface ReferencedRows {
+  /** The referenced rows of this user and thread that parse; an id of any other row is absent. */
+  rows: StoredSurface[];
+  /** By referenced row id: the ids of the rows its `supersedes` walk reaches, inside the same thread. */
+  earlierIds: Record<string, string[]>;
+}
+
+/**
+ * The workspace's `CodeView` and `LegacyView` rows in one batched read by id (spec S6.2), inside
+ * the caller's transaction, and from each the `supersedes` walk back, so a receipt of an earlier
+ * row still finds its tab. user_id and thread_id filter every branch: a row of another thread or
+ * another user is not returned and stops the walk. Only the referenced rows carry their jsonb.
+ */
+export async function listReferencedRowsTx(
+  tx: TransactionSql,
+  userId: string,
+  threadId: string,
+  ids: readonly string[],
+): Promise<ReferencedRows> {
+  const wanted = [...new Set(ids.filter((id) => UUID_RE.test(id)))];
+  if (!UUID_RE.test(threadId) || !UUID_RE.test(userId) || wanted.length === 0) return { rows: [], earlierIds: {} };
+  const raw = await tx`
+    WITH RECURSIVE walk (id, supersedes, root, depth) AS (
+      SELECT s.id, s.supersedes, s.id, 1
+      FROM agent_surfaces s
+      WHERE s.user_id = ${userId}::uuid AND s.thread_id = ${threadId}::uuid AND s.id = ANY(${wanted}::uuid[])
+      UNION ALL
+      SELECT p.id, p.supersedes, w.root, w.depth + 1
+      FROM agent_surfaces p
+      JOIN walk w ON p.id = w.supersedes
+      WHERE p.user_id = ${userId}::uuid AND p.thread_id = ${threadId}::uuid
+        AND w.depth < ${LEGACY_CHAIN_DEPTH_MAX}
+    )
+    SELECT w.root, w.depth, a.id, a.thread_id, a.run_id, a.variant,
+           CASE WHEN w.depth = 1 THEN a.payload END AS payload,
+           CASE WHEN w.depth = 1 THEN a.fallback_payload END AS fallback_payload,
+           CASE WHEN w.depth = 1 THEN a.gathered END AS gathered,
+           a.outcome, a.failure, a.supersedes, a.rerender_of, a.model, a.latency_ms, a.created_at
+    FROM walk w
+    JOIN agent_surfaces a ON a.id = w.id
+    WHERE a.user_id = ${userId}::uuid AND a.thread_id = ${threadId}::uuid
+    ORDER BY w.root, w.depth`;
+  const rows: StoredSurface[] = [];
+  const earlierIds: Record<string, string[]> = {};
+  const walkRow = z.object({ root: z.string(), depth: z.coerce.number().int(), id: z.string() });
+  for (const r of raw) {
+    const step = parseOrNull(walkRow, r);
+    if (!step) continue;
+    if (step.depth === 1) {
+      const s = parseSurfaceRow(r);
+      if (s) rows.push(s);
+    } else if (step.id !== step.root) {
+      (earlierIds[step.root] ??= []).push(step.id);
+    }
+  }
+  return { rows, earlierIds };
 }
 
 /**

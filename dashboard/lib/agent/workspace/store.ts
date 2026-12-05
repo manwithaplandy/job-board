@@ -1,0 +1,186 @@
+// Storing a workspace edit (spec 10 S6.2): each accepted `edit_workspace` call stores the whole
+// workspace as a new `agent_surfaces` row (variant 1, payload version 3), numbered by `rev`. One
+// transaction per edit, on one connection (the pool holds three): the per-conversation lock, the
+// live-run check, the head read, the pure reducer, the new code view rows, then the workspace row.
+// Server-only: it reaches the database.
+//
+// The head is the thread's workspace row with the highest `rev` whose payload parses, never the
+// newest `created_at` (the transaction's start time, shared by a code view row stored with it).
+// With no workspace row the base is the projection of the thread's legacy chains (S6.3), so the
+// first edit keeps the old views as LegacyView tabs. `supersedes` is only ever the head's id or
+// null: a workspace row that superseded a legacy row would make that chain vanish from the legacy
+// reader.
+import type { TransactionSql } from "postgres";
+import { withUserSql } from "@/lib/db";
+import type { ToolCtx } from "@/lib/agent/tools/index";
+import { groupChains, parseStoredSurface } from "@/lib/agent/surfaces/host";
+import { listLegacyChainRowsTx, parseSurfaceRow, saveSurface, type StoredSurface } from "@/lib/agent/surfaces/store";
+import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
+import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
+import { workspaceIndex } from "@/lib/agent/workspace/index";
+import { legacyBasePayload } from "@/lib/agent/workspace/legacy";
+import { applyOps } from "@/lib/agent/workspace/ops";
+import { receiptFor, type Receipt } from "@/lib/agent/workspace/receipt";
+import { hasPendingSurface, parseWorkspacePayload, type WorkspacePayload } from "@/lib/agent/workspace/schema";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** How many of the highest-numbered workspace rows are tried, in order, for one that parses. */
+const HEAD_CANDIDATES = 5;
+
+type Doc = Omit<WorkspacePayload, "rev">;
+
+export type CommitResult =
+  | { ok: true; surfaceId: string; rev: number; payload: WorkspacePayload; receipt: Receipt; index: string; repaired: boolean }
+  | { ok: false; reason: "invalid"; errors: string[]; index: string }
+  | { ok: false; reason: "run_not_live" };
+
+/** The advisory lock key of one conversation's workspace (S6.2 step 1). */
+export function workspaceLockKey(threadId: string): string {
+  return `agent-workspace:${threadId}`;
+}
+
+/**
+ * The thread's stored workspace: the row with the highest numeric `payload.rev` among its
+ * workspace rows whose payload parses, or null. Malformed rows are skipped, never trusted.
+ */
+export async function readWorkspaceHead(
+  tx: TransactionSql,
+  userId: string,
+  threadId: string,
+): Promise<{ row: StoredSurface; payload: WorkspacePayload } | null> {
+  if (!UUID_RE.test(userId) || !UUID_RE.test(threadId)) return null;
+  // Ordered by the number only where it is one, so a row with a non-numeric rev cannot fail the query.
+  const rows = await tx`
+    SELECT id, thread_id, run_id, variant, payload, fallback_payload, gathered, outcome, failure,
+           supersedes, rerender_of, model, latency_ms, created_at
+    FROM agent_surfaces
+    WHERE user_id = ${userId}::uuid AND thread_id = ${threadId}::uuid
+      AND variant = 1 AND payload->>'version' = '3'
+      AND jsonb_typeof(payload->'rev') = 'number'
+    ORDER BY CASE WHEN jsonb_typeof(payload->'rev') = 'number' THEN (payload->'rev')::numeric END DESC NULLS LAST, id DESC
+    LIMIT ${HEAD_CANDIDATES}`;
+  for (const raw of rows) {
+    const row = parseSurfaceRow(raw);
+    const payload = row === null ? null : parseWorkspacePayload(row.payload);
+    if (row && payload) return { row, payload };
+  }
+  return null;
+}
+
+/**
+ * The document the next edit applies to: the stored head, or the projection of the thread's legacy
+ * chains as LegacyView tabs (rev 0, no head), or null for a thread with neither.
+ */
+export async function readWorkspaceBase(
+  tx: TransactionSql,
+  userId: string,
+  threadId: string,
+): Promise<{ payload: Doc; rev: number; headId: string | null } | null> {
+  const head = await readWorkspaceHead(tx, userId, threadId);
+  if (head) {
+    const { rev, ...payload } = head.payload;
+    return { payload, rev, headId: head.row.id };
+  }
+  const chains = groupChains(await listLegacyChainRowsTx(tx, userId, threadId));
+  const base = legacyBasePayload(
+    chains.map((c) => {
+      // The title its frame shows, read from the stored row as the projection reads it.
+      const parsed = parseStoredSurface(c.latest, { variant3Enabled: true });
+      const state = parsed.view.kind === "reactive" ? parsed.view.reactive.state : undefined;
+      return { chainId: c.chainId, surfaceId: c.latest.id, title: surfaceTitle(parsed), ...(state ? { state } : {}) };
+    }),
+  );
+  if (base === null) return null;
+  // legacyBasePayload builds a valid document by construction; this is the check that keeps it so.
+  if (parseWorkspacePayload({ ...base, rev: 0 }) === null) throw new Error("workspace: the legacy projection is not a valid base");
+  return { payload: base, rev: 0, headId: null };
+}
+
+/** The index of a base for the model (an empty workspace when there is none). Always of a parsed payload. */
+function baseIndex(base: { payload: Doc; rev: number } | null): string {
+  const parsed = parseWorkspacePayload(base === null ? { variant: 1, version: 3, rev: 0, focusTabId: null, tabs: [] } : { ...base.payload, rev: base.rev });
+  if (parsed === null) throw new Error("workspace: the base does not parse");
+  return workspaceIndex(parsed);
+}
+
+/** `doc` with each new code view element pointed at its stored row. */
+function withSurfaceIds(doc: Doc, ids: ReadonlyMap<string, string>): Doc {
+  return {
+    ...doc,
+    tabs: doc.tabs.map((t) => ({
+      ...t,
+      elements: t.elements.map((e) => {
+        const id = e.type === "CodeView" ? ids.get(e.id) : undefined;
+        return e.type === "CodeView" && id !== undefined ? { ...e, surfaceId: id } : e;
+      }),
+    })),
+  };
+}
+
+/**
+ * Applies one `edit_workspace` call and stores the result as the thread's next version, in one
+ * locked transaction (S6.2). Stores nothing when the run is not the thread's live interactive run
+ * or the ops are invalid; a database error rolls everything back and is thrown.
+ */
+export async function commitWorkspaceEdit(
+  ctx: ToolCtx,
+  rawOps: unknown,
+  env: { codeViewsEnabled: boolean; repaired: boolean },
+): Promise<CommitResult> {
+  const threadId = ctx.threadId;
+  if (threadId === null || !UUID_RE.test(threadId) || !UUID_RE.test(ctx.runId) || !UUID_RE.test(ctx.userId)) {
+    return { ok: false, reason: "run_not_live" };
+  }
+  return withUserSql(ctx.userId, async (tx): Promise<CommitResult> => {
+    // 1. One edit per conversation at a time; the second waits and then reads the first's result.
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceLockKey(threadId)}, 0))`;
+    // 2. A late call from a run that was aborted as stale writes nothing.
+    const liveRun = await tx`
+      SELECT 1 FROM agent_runs
+      WHERE id = ${ctx.runId}::uuid AND thread_id = ${threadId}::uuid AND user_id = ${ctx.userId}::uuid
+        AND kind = 'interactive' AND status = 'running'`;
+    if (liveRun.length !== 1) return { ok: false, reason: "run_not_live" };
+    // 3. The head, or the projection.
+    const base = await readWorkspaceBase(tx, ctx.userId, threadId);
+    // 4. The pure reducer.
+    const result = applyOps(base?.payload ?? null, rawOps, {
+      turn: ctx.gathered,
+      fromView: ctx.fromView,
+      codeViewsEnabled: env.codeViewsEnabled,
+    });
+    if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors, index: baseIndex(base) };
+    const outcome = env.repaired ? "repaired" : "valid";
+    const fallbackPayload = fallbackSurface(ctx.gathered);
+    const common = {
+      threadId,
+      runId: ctx.runId,
+      fallbackPayload,
+      gathered: ctx.gathered,
+      outcome,
+      rerenderOf: null,
+      model: ctx.modelId ?? null,
+      latencyMs: null,
+      outputTokens: null,
+    } as const;
+    // 5. Each new code view as its own variant 3 row.
+    const ids = new Map<string, string>();
+    for (const view of result.codeViews) {
+      ids.set(view.elementId, await saveSurface(tx, { ...common, variant: 3, payload: view.payload, supersedes: null }));
+    }
+    // 6. The workspace row, numbered after the base.
+    const rev = (base?.rev ?? 0) + 1;
+    const payload = parseWorkspacePayload({ ...withSurfaceIds(result.next, ids), rev });
+    if (payload === null) throw new Error("workspace: the edited workspace does not parse");
+    if (hasPendingSurface(payload)) throw new Error("workspace: a code view has no stored row");
+    const surfaceId = await saveSurface(tx, { ...common, variant: 1, payload, supersedes: base?.headId ?? null });
+    return {
+      ok: true,
+      surfaceId,
+      rev,
+      payload,
+      receipt: receiptFor(base?.payload ?? null, payload, result.changes, { jobs: ctx.gathered.jobs }),
+      index: workspaceIndex(payload),
+      repaired: env.repaired,
+    };
+  });
+}

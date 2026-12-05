@@ -32,6 +32,13 @@ vi.mock("@/lib/agent/surfaces/host", () => ({
   },
   memoRows: () => null,
 }));
+// The stored workspace read (Task 3.4): no thread here has a workspace row, so the page falls
+// through to the projection above. No database is opened.
+vi.mock("@/lib/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/db")>()),
+  withUserSql: async (_userId: string, fn: (tx: unknown) => Promise<unknown>) => fn({}),
+}));
+vi.mock("@/lib/agent/workspace/store", () => ({ readWorkspaceHead: async () => null }));
 vi.mock("@/lib/workspaces/memo", () => ({ getMemo: async () => null }));
 vi.mock("@/lib/agent/threads", () => ({ listThreads: async () => [], getThread: async () => knobs.thread, loadMessages: async () => [] }));
 vi.mock("@/lib/workspaces/activity", () => ({ readActivity: async () => [] }));

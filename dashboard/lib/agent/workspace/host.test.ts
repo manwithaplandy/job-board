@@ -1,11 +1,14 @@
 // The projected workspace (Task 1.2): legacy chains become tabs, oldest first.
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { emptyGathered } from "@/lib/agent/gathered";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
 import type { SurfacePayloadV2 } from "@/lib/agent/surfaces/v2/tree";
-import { SLUG_RE } from "@/lib/agent/workspace/limits";
+import { SLUG_RE, VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
+import { legacyBasePayload } from "@/lib/agent/workspace/legacy";
+import { WorkspacePayloadSchema } from "@/lib/agent/workspace/schema";
+import { UNSAFE_CHARS } from "@/lib/agent/workspace/text";
 import { legacyTabId, legacyTabLabel, projectLegacyWorkspace } from "@/lib/agent/workspace/host";
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
@@ -99,4 +102,60 @@ test("a view with no title anywhere is still View n", () => {
   const ws = projectLegacyWorkspace([chain(ID(1)), chain(ID(2), [ID(2)], { view: { kind: "reactive", reactive } })], { codeViewsEnabled: true });
   expect(ws?.tabs.map((t) => t.label)).toEqual(["View 1", "View 2"]);
   expect(ws?.tabs.map((t) => surfaceTitle(t.elements[0]!.surface))).toEqual([null, null]);
+});
+
+// Task 3.4: the projection as the first edit's base must be a valid stored payload, whatever the
+// legacy titles hold.
+describe("legacyBasePayload", () => {
+  const parse = (payload: ReturnType<typeof legacyBasePayload>) => WorkspacePayloadSchema.safeParse({ ...payload, rev: 0 });
+
+  test("three chains give three LegacyView tabs that pass the stored schema, focused on the newest", () => {
+    const base = legacyBasePayload([
+      { chainId: ID(1), surfaceId: ID(4), title: "Compare offers" },
+      { chainId: ID(2), surfaceId: ID(2), title: null },
+      { chainId: ID(3), surfaceId: ID(3), title: "Top matches", state: { remoteOnly: true } },
+    ]);
+    expect(parse(base).success).toBe(true);
+    expect(base?.focusTabId).toBe(legacyTabId(ID(3)));
+    expect(base?.tabs.map((t) => t.id)).toEqual([legacyTabId(ID(1)), legacyTabId(ID(2)), legacyTabId(ID(3))]);
+    expect(base?.tabs.map((t) => t.label)).toEqual(["Compare offers", "View 2", "Top matches"]);
+    expect(base?.tabs[0]?.elements).toEqual([{ id: `${legacyTabId(ID(1))}-view`, type: "LegacyView", title: "Compare offers", surfaceId: ID(4) }]);
+    expect(base?.tabs[1]?.elements[0]).toMatchObject({ title: "View 2" });
+    expect(base?.tabs[2]?.state).toEqual({ remoteOnly: true });
+  });
+
+  test("a very long title, an empty title and a title with unsafe characters all give a valid base", () => {
+    const long = "Long title ".repeat(30);
+    const astral = "😀".repeat(100);
+    const unsafe = "Line\u0000one‮evil​hidden\nnext";
+    const base = legacyBasePayload([
+      { chainId: ID(1), surfaceId: ID(1), title: long },
+      { chainId: ID(2), surfaceId: ID(2), title: "" },
+      { chainId: ID(3), surfaceId: ID(3), title: "   " },
+      { chainId: ID(4), surfaceId: ID(4), title: unsafe },
+      { chainId: ID(5), surfaceId: ID(5), title: astral },
+      { chainId: ID(6), surfaceId: ID(6), title: "​‮" },
+    ]);
+    const parsed = parse(base);
+    expect(parsed.success).toBe(true);
+    const tabs = base?.tabs ?? [];
+    for (const t of tabs) {
+      expect(Array.from(t.label).length).toBeLessThanOrEqual(40);
+      const element = t.elements[0];
+      expect(element?.type).toBe("LegacyView");
+      const title = element && "title" in element ? element.title : "";
+      expect(title.length).toBeLessThanOrEqual(VIEW_TITLE_MAX);
+      expect(title.trim()).not.toBe("");
+      expect(title).not.toMatch(UNSAFE_CHARS);
+      expect(t.label).not.toMatch(UNSAFE_CHARS);
+    }
+    expect(tabs.map((t) => t.label).slice(1, 3)).toEqual(["View 2", "View 3"]);
+    expect(tabs[3]?.label).toBe("Line one evil hidden next");
+    expect(tabs[5]?.label).toBe("View 6");
+    expect(tabs[0]?.label.endsWith("…")).toBe(true);
+  });
+
+  test("no chains is null", () => {
+    expect(legacyBasePayload([])).toBeNull();
+  });
 });

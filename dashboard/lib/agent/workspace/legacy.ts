@@ -4,7 +4,10 @@
 import { emptyGathered } from "@/lib/agent/gathered";
 import type { HostChain } from "@/lib/agent/surfaces/host";
 import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
-import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
+import { VIEW_TITLE_MAX, WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import type { WorkspacePayload, WorkspaceTab } from "@/lib/agent/workspace/schema";
+import { safeText } from "@/lib/agent/workspace/text";
 import type { HostWorkspace, HostWorkspaceTab } from "./host";
 
 export const LEGACY_TAB_PREFIX = "v-";
@@ -54,4 +57,36 @@ export function projectLegacyWorkspace(chains: HostChain[], opts: { codeViewsEna
     codeViewsEnabled: opts.codeViewsEnabled,
     tabOfSurface,
   };
+}
+
+/** One legacy chain as the first edit's base needs it: its id, its latest row and that row's title. */
+export interface LegacyBaseChain {
+  chainId: string;
+  /** The chain's latest row: the LegacyView's surfaceId. */
+  surfaceId: string;
+  title: string | null;
+  state?: ReactiveSurfaceState;
+}
+
+/**
+ * The projection as a stored document (Task 3.4, S6.3): the base of the first edit on a thread that
+ * has legacy chains and no workspace row. One tab per chain, oldest first, focused on the newest, ids
+ * as `projectLegacyWorkspace` gives them. The title is cleaned (`safeText`: unsafe characters out, at
+ * most VIEW_TITLE_MAX) so the element passes the stored schema; a title with nothing left is "View n".
+ * Null when there are no chains.
+ */
+export function legacyBasePayload(chains: readonly LegacyBaseChain[]): Omit<WorkspacePayload, "rev"> | null {
+  if (chains.length === 0) return null;
+  const tabs = chains.map((chain, index): WorkspaceTab => {
+    const id = legacyTabId(chain.chainId);
+    const clean = chain.title === null ? "" : safeText(chain.title, VIEW_TITLE_MAX);
+    const label = legacyTabLabel(clean === "" ? null : clean, index);
+    return {
+      id,
+      label,
+      ...(chain.state ? { state: chain.state } : {}),
+      elements: [{ id: `${id}-view`, type: "LegacyView", title: clean === "" ? label : clean, surfaceId: chain.surfaceId }],
+    };
+  });
+  return { variant: 1, version: 3, focusTabId: tabs[tabs.length - 1]?.id ?? null, tabs };
 }

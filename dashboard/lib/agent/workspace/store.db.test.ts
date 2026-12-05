@@ -1,0 +1,393 @@
+// Storing a workspace edit against real Postgres (Task 3.4, spec S6.1, S6.2, S6.3, S14): one
+// locked transaction per edit, numbered versions, the head by `rev` only, code view rows stored in
+// the same transaction, the legacy projection as the first base, isolation by user and thread, and
+// the size of a long conversation. Runs only under `npm run test:db`.
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+
+// The live reader, unmodified, with a count of its calls: a page load makes exactly one.
+const live = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("@/lib/agent/workspace/liveData", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/agent/workspace/liveData")>();
+  return {
+    ...actual,
+    loadLiveData: (...args: Parameters<typeof actual.loadLiveData>) => {
+      live.calls += 1;
+      return actual.loadLiveData(...args);
+    },
+  };
+});
+
+// The legacy reader inside the edit's transaction, with an optional pause after it: two edits that
+// both read the base before either stores would race without the lock.
+const pause = vi.hoisted(() => ({ ms: 0 }));
+vi.mock("@/lib/agent/surfaces/store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/agent/surfaces/store")>();
+  return {
+    ...actual,
+    listLegacyChainRowsTx: async (...args: Parameters<typeof actual.listLegacyChainRowsTx>) => {
+      const rows = await actual.listLegacyChainRowsTx(...args);
+      if (pause.ms > 0) await new Promise((resolve) => setTimeout(resolve, pause.ms));
+      return rows;
+    },
+  };
+});
+
+import { openTestDb, seedProfile, USER_A, USER_B, type TestDb } from "@/lib/testing/dbHarness";
+import { serviceSql, withUserSql } from "@/lib/db";
+import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
+import type { ToolCtx } from "@/lib/agent/tools/index";
+import { listLegacyChainRows } from "@/lib/agent/surfaces/store";
+import { FALLBACK_EMPTY_TEXT } from "@/lib/agent/surfaces/v1/fallback";
+import { loadThreadWorkspace, legacyTabId } from "@/lib/agent/workspace/host";
+import { workspaceIndex } from "@/lib/agent/workspace/index";
+import { parseWorkspacePayload, PENDING_SURFACE_ID } from "@/lib/agent/workspace/schema";
+import { parseGathered } from "@/lib/agent/gatheredSchema";
+import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
+import { parseOrNull } from "@/lib/zodParse";
+import { commitWorkspaceEdit, readWorkspaceHead, type CommitResult } from "@/lib/agent/workspace/store";
+
+const THREAD_A = "11111111-1111-4111-8111-111111111111";
+const THREAD_A2 = "11111111-1111-4111-8111-222222222222";
+const THREAD_B = "22222222-2222-4222-8222-222222222222";
+const ON = { variant3Enabled: true };
+const EDIT = { codeViewsEnabled: true, repaired: false };
+
+const V3_HTML = '<div id="list"></div><script>host.onInit(function (data, theme) { void data; void theme; });</script>';
+const V1_PAYLOAD = { variant: 1, blocks: [{ type: "Callout", tone: "info", text: "Old view." }] };
+
+let db: TestDb;
+let tick = 0;
+
+beforeAll(async () => {
+  db = await openTestDb([]);
+});
+afterAll(async () => {
+  await db?.close();
+  await serviceSql.end();
+});
+beforeEach(async () => {
+  tick = 0;
+  live.calls = 0;
+  pause.ms = 0;
+  await db.sql`TRUNCATE agent_runs, agent_messages, agent_surfaces, agent_threads`;
+  await db.sql`DELETE FROM profiles WHERE user_id IN (${USER_A}, ${USER_B})`;
+  await seedProfile(db.sql, USER_A);
+  await db.sql`INSERT INTO agent_threads (id, user_id) VALUES (${THREAD_A}, ${USER_A}), (${THREAD_A2}, ${USER_A}), (${THREAD_B}, ${USER_B})`;
+});
+
+/** A live interactive run on the thread (or one in `status`); returns its id. */
+async function startRun(thread = THREAD_A, status = "running", user = USER_A): Promise<string> {
+  const rows = await db.sql`
+    INSERT INTO agent_runs (user_id, thread_id, kind, status, model, variant, started_at)
+    VALUES (${user}, ${thread}, 'interactive', ${status}, 'test-model', 1, now())
+    RETURNING id`;
+  return String(rows[0]?.id);
+}
+
+function ctxFor(runId: string, gathered: GatheredData = emptyGathered(), over: Partial<ToolCtx> = {}): ToolCtx {
+  return {
+    userId: USER_A,
+    email: null,
+    threadId: THREAD_A,
+    runId,
+    variant: 1,
+    unattended: false,
+    gathered,
+    repairsLeft: { n: 1 },
+    views: { used: 0 },
+    fromView: false,
+    ...over,
+  };
+}
+
+const note = (id: string, text = "Note") => ({ id, type: "Callout", tone: "info", text });
+const addTab = (tabId: string, label = tabId, elements: object[] = [note(`${tabId}-note`)]) => ({ op: "add_tab", tabId, label, elements });
+const codeView = (id: string, title: string) => ({ id, type: "CodeView", title, html: V3_HTML });
+
+/** Inserts one row directly, with strictly increasing created_at unless one is given; returns its id. */
+async function insertRow(a: {
+  user?: string;
+  thread?: string;
+  variant?: number;
+  payload: object;
+  fallback?: object | null;
+  gathered?: object;
+  supersedes?: string | null;
+  createdAt?: string;
+}): Promise<string> {
+  tick += 1;
+  const created = a.createdAt ?? new Date(Date.parse("2026-11-01T00:00:00Z") + tick * 1000).toISOString();
+  const rows = await db.sql`
+    INSERT INTO agent_surfaces (user_id, thread_id, variant, payload, fallback_payload, gathered, outcome, supersedes, created_at)
+    VALUES (${a.user ?? USER_A}, ${a.thread ?? THREAD_A}, ${a.variant ?? 1}, ${db.sql.json(a.payload as never)},
+            ${a.fallback ? db.sql.json(a.fallback as never) : null}, ${db.sql.json((a.gathered ?? emptyGathered()) as never)},
+            'valid', ${a.supersedes ?? null}, ${created}::timestamptz)
+    RETURNING id`;
+  return String(rows[0]?.id);
+}
+
+/** A stored workspace payload with one tab per entry. */
+function workspace(rev: number, tabs: Array<{ id: string; elements: object[] }>): object {
+  return {
+    variant: 1,
+    version: 3,
+    rev,
+    focusTabId: tabs[tabs.length - 1]?.id ?? null,
+    tabs: tabs.map((t) => ({ id: t.id, label: t.id, elements: t.elements })),
+  };
+}
+
+const rowsOf = (thread = THREAD_A) => db.sql`
+  SELECT id, variant, payload, supersedes, run_id, outcome, fallback_payload, octet_length(gathered::text) AS gathered_bytes
+  FROM agent_surfaces WHERE thread_id = ${thread} ORDER BY created_at, id`;
+
+const v3Title = (raw: unknown) => parseOrNull(SurfacePayloadV3Schema, raw)?.title;
+
+function accepted(r: CommitResult): Extract<CommitResult, { ok: true }> {
+  if (!r.ok) throw new Error(`edit refused: ${JSON.stringify(r)}`);
+  return r;
+}
+
+test("an accepted edit on an empty thread stores rev 1 superseding nothing; the next stores rev 2 superseding it", async () => {
+  const run = await startRun();
+  const first = accepted(await commitWorkspaceEdit(ctxFor(run), { ops: [addTab("compare", "Compare")] }, EDIT));
+  expect(first).toMatchObject({ rev: 1, repaired: false, receipt: { text: "Added tab Compare", tabId: "compare" } });
+  expect(first.payload).toMatchObject({ variant: 1, version: 3, rev: 1, focusTabId: "compare" });
+  expect(first.index).toBe(workspaceIndex(first.payload));
+
+  const second = accepted(await commitWorkspaceEdit(ctxFor(run), { ops: [addTab("funnel", "Funnel")] }, { ...EDIT, repaired: true }));
+  expect(second.rev).toBe(2);
+  expect(second.payload.tabs.map((t) => t.id)).toEqual(["compare", "funnel"]);
+
+  const rows = await rowsOf();
+  expect(rows).toHaveLength(2);
+  expect(rows.map((r) => [r.id, r.supersedes, parseWorkspacePayload(r.payload)?.rev, r.outcome, r.run_id])).toEqual([
+    [first.surfaceId, null, 1, "valid", run],
+    [second.surfaceId, first.surfaceId, 2, "repaired", run],
+  ]);
+  for (const r of rows) {
+    expect(r.variant).toBe("1");
+    expect(r.fallback_payload).toMatchObject({ variant: 1 });
+  }
+});
+
+test("an invalid edit stores no row and returns the unchanged base's index", async () => {
+  const run = await startRun();
+  const empty = await commitWorkspaceEdit(ctxFor(run), { ops: [{ op: "remove_tab", tabId: "nope" }] }, EDIT);
+  expect(empty).toMatchObject({ ok: false, reason: "invalid" });
+  if (empty.ok || empty.reason !== "invalid") throw new Error("expected invalid");
+  expect(empty.errors.length).toBeGreaterThan(0);
+  expect(empty.index).toContain("empty");
+  expect(await rowsOf()).toHaveLength(0);
+
+  const first = accepted(await commitWorkspaceEdit(ctxFor(run), { ops: [addTab("compare")] }, EDIT));
+  const bad = await commitWorkspaceEdit(ctxFor(run), { ops: [addTab("other"), { op: "remove_tab", tabId: "nope" }] }, EDIT);
+  if (bad.ok || bad.reason !== "invalid") throw new Error("expected invalid");
+  expect(bad.index).toBe(workspaceIndex(first.payload));
+  expect(await rowsOf()).toHaveLength(1);
+});
+
+test("the head is the highest rev that parses, never the newest created_at", async () => {
+  const two = await insertRow({ payload: workspace(2, [{ id: "two", elements: [note("n2")] }]), createdAt: "2026-11-01T00:00:00Z" });
+  await insertRow({ payload: workspace(1, [{ id: "one", elements: [note("n1")] }]), createdAt: "2026-11-02T00:00:00Z" });
+  // Newer and numbered higher, but not a workspace the schema accepts.
+  await insertRow({ payload: { ...workspace(1, [{ id: "x", elements: [note("nx")] }]), rev: "x" }, createdAt: "2026-11-03T00:00:00Z" });
+  await insertRow({ payload: { ...workspace(9, []), tabs: "nope" }, createdAt: "2026-11-03T00:00:00Z" });
+  await insertRow({ payload: { ...workspace(8, [{ id: "dup", elements: [note("d")] }]), focusTabId: "missing" } });
+
+  const head = await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_A));
+  expect(head?.row.id).toBe(two);
+  expect(head?.payload.rev).toBe(2);
+  expect(head?.payload.tabs.map((t) => t.id)).toEqual(["two"]);
+
+  const next = accepted(await commitWorkspaceEdit(ctxFor(await startRun()), { ops: [addTab("three")] }, EDIT));
+  expect(next.rev).toBe(3);
+  expect(next.payload.tabs.map((t) => t.id)).toEqual(["two", "three"]);
+  const [stored] = await db.sql`SELECT supersedes FROM agent_surfaces WHERE id = ${next.surfaceId}`;
+  expect(stored?.supersedes).toBe(two);
+});
+
+test("two edits started together both succeed, one after the other, the second on the first's result", async () => {
+  const run = await startRun();
+  pause.ms = 100;
+  const [a, b] = await Promise.all([
+    commitWorkspaceEdit(ctxFor(run), { ops: [addTab("alpha")] }, EDIT),
+    commitWorkspaceEdit(ctxFor(run), { ops: [addTab("beta")] }, EDIT),
+  ]);
+  const results = [accepted(a), accepted(b)].sort((x, y) => x.rev - y.rev);
+  expect(results.map((r) => r.rev)).toEqual([1, 2]);
+  const firstTab = results[0].payload.tabs[0]?.id;
+  expect(results[1].payload.tabs.map((t) => t.id)).toContain(firstTab);
+  expect(results[1].payload.tabs).toHaveLength(2);
+  const rows = await rowsOf();
+  expect(rows.find((r) => r.id === results[1].surfaceId)?.supersedes).toBe(results[0].surfaceId);
+});
+
+test("a call from a run that is no longer live, or of another thread, stores nothing", async () => {
+  const aborted = await startRun(THREAD_A, "aborted");
+  expect(await commitWorkspaceEdit(ctxFor(aborted), { ops: [addTab("compare")] }, EDIT)).toEqual({ ok: false, reason: "run_not_live" });
+  const elsewhere = await startRun(THREAD_A2);
+  expect(await commitWorkspaceEdit(ctxFor(elsewhere), { ops: [addTab("compare")] }, EDIT)).toEqual({ ok: false, reason: "run_not_live" });
+  expect(await commitWorkspaceEdit(ctxFor(elsewhere, emptyGathered(), { threadId: null }), { ops: [addTab("compare")] }, EDIT)).toEqual({
+    ok: false,
+    reason: "run_not_live",
+  });
+  expect(await rowsOf()).toHaveLength(0);
+});
+
+test("a new code view stores a variant 3 row and the workspace row, or neither when the document is invalid", async () => {
+  const run = await startRun();
+  const bad = await commitWorkspaceEdit(
+    ctxFor(run),
+    { ops: [addTab("calc", "Calc", [codeView("calc-view", "Calculator")]), { op: "remove_tab", tabId: "nope" }] },
+    EDIT,
+  );
+  expect(bad).toMatchObject({ ok: false, reason: "invalid" });
+  expect(await rowsOf()).toHaveLength(0);
+
+  const r = accepted(await commitWorkspaceEdit(ctxFor(run), { ops: [addTab("calc", "Calc", [codeView("calc-view", "Calculator")])] }, EDIT));
+  const rows = await rowsOf();
+  expect(rows).toHaveLength(2);
+  const v3 = rows.find((row) => row.variant === "3");
+  expect(v3).toMatchObject({ supersedes: null, run_id: run, payload: { variant: 3, title: "Calculator", html: V3_HTML } });
+  expect(v3?.fallback_payload).toMatchObject({ variant: 1 });
+  expect(r.payload.tabs[0]?.elements[0]).toEqual({ id: "calc-view", type: "CodeView", title: "Calculator", surfaceId: v3?.id });
+  expect(JSON.stringify(r.payload)).not.toContain(PENDING_SURFACE_ID);
+  const stored = parseWorkspacePayload(rows.find((row) => row.id === r.surfaceId)?.payload);
+  expect(stored?.tabs[0]?.elements[0]).toMatchObject({ surfaceId: v3?.id });
+});
+
+test("an edit adding two code views stores two variant 3 rows and points each element at its own", async () => {
+  const run = await startRun();
+  const r = accepted(
+    await commitWorkspaceEdit(
+      ctxFor(run),
+      { ops: [addTab("one", "One", [codeView("first", "First view")]), addTab("two", "Two", [codeView("second", "Second view")])] },
+      EDIT,
+    ),
+  );
+  const v3 = (await rowsOf()).filter((row) => row.variant === "3");
+  expect(v3).toHaveLength(2);
+  const titleOf = new Map(v3.map((row) => [String(row.id), v3Title(row.payload)]));
+  const elements = r.payload.tabs.flatMap((t) => t.elements);
+  expect(elements.map((e) => e.type === "CodeView" && [e.id, titleOf.get(e.surfaceId)])).toEqual([
+    ["first", "First view"],
+    ["second", "Second view"],
+  ]);
+});
+
+test("on a thread with two legacy chains, the first edit keeps them as LegacyView tabs, supersedes nothing, and the chains still project", async () => {
+  const oldest = await insertRow({ payload: { ...V1_PAYLOAD, title: "Shortlist" } });
+  const updated = await insertRow({ payload: { ...V1_PAYLOAD, title: "Shortlist v2" }, supersedes: oldest });
+  const other = await insertRow({ payload: V1_PAYLOAD });
+
+  const r = accepted(await commitWorkspaceEdit(ctxFor(await startRun()), { ops: [addTab("compare", "Compare")] }, EDIT));
+  expect(r.rev).toBe(1);
+  expect(r.payload.tabs).toHaveLength(3);
+  const legacy = r.payload.tabs.flatMap((t) => t.elements).filter((e) => e.type === "LegacyView");
+  expect(legacy.map((e) => e.type === "LegacyView" && e.surfaceId)).toEqual([updated, other]);
+  expect(r.payload.tabs.map((t) => t.id)).toEqual([legacyTabId(oldest), legacyTabId(other), "compare"]);
+  expect(r.payload.tabs.map((t) => t.label)).toEqual(["Shortlist v2", "View 2", "Compare"]);
+  const [row] = await db.sql`SELECT supersedes FROM agent_surfaces WHERE id = ${r.surfaceId}`;
+  expect(row?.supersedes).toBeNull();
+
+  // The legacy chain reader still returns both chains: no row supersedes a legacy row.
+  expect((await listLegacyChainRows(USER_A, THREAD_A)).map((s) => s.id)).toEqual([oldest, updated, other]);
+
+  // The page now loads the stored head; its legacy elements draw their rows, and the chain's
+  // earlier row maps to its tab so an old receipt keeps its Show button.
+  const ws = await loadThreadWorkspace(USER_A, THREAD_A, ON);
+  expect(ws).toMatchObject({ surfaceId: r.surfaceId, rev: 1, focusTabId: "compare" });
+  expect(ws?.tabs.map((t) => t.id)).toEqual([legacyTabId(oldest), legacyTabId(other), "compare"]);
+  expect(ws?.tabs[0]?.elements.map((e) => [e.type, e.surface.id, e.surface.degraded])).toEqual([["LegacyView", updated, false]]);
+  expect(ws?.tabs[1]?.elements.map((e) => [e.type, e.surface.id, e.surface.degraded])).toEqual([["LegacyView", other, false]]);
+  // A native element is Task 3.5's: the tab is there, its element is not drawn yet.
+  expect(ws?.tabs[2]?.elements).toEqual([]);
+  expect(ws?.tabOfSurface).toEqual({ [oldest]: legacyTabId(oldest), [updated]: legacyTabId(oldest), [other]: legacyTabId(other) });
+  expect(live.calls).toBe(1);
+});
+
+test("isolation: a referenced row of another thread or another user loads as failed and the rest is intact", async () => {
+  const mine = await insertRow({ payload: V1_PAYLOAD });
+  const myCode = await insertRow({ variant: 3, payload: { variant: 3, title: "Mine", html: V3_HTML }, fallback: V1_PAYLOAD });
+  const otherThread = await insertRow({ thread: THREAD_A2, variant: 3, payload: { variant: 3, title: "A2", html: V3_HTML }, fallback: V1_PAYLOAD });
+  const otherThreadOlder = await insertRow({ thread: THREAD_A2, payload: V1_PAYLOAD });
+  const otherThreadNewer = await insertRow({ thread: THREAD_A2, payload: V1_PAYLOAD, supersedes: otherThreadOlder });
+  const otherUser = await insertRow({ user: USER_B, thread: THREAD_B, payload: V1_PAYLOAD });
+  // A legacy row of mine that supersedes another thread's row: the walk stops at the thread.
+  const crossing = await insertRow({ payload: V1_PAYLOAD, supersedes: otherThreadOlder });
+  const head = await insertRow({
+    payload: workspace(1, [
+      { id: "good", elements: [{ id: "good-view", type: "LegacyView", title: "Mine", surfaceId: mine }, { id: "code", type: "CodeView", title: "Code", surfaceId: myCode }] },
+      { id: "foreign", elements: [{ id: "foreign-code", type: "CodeView", title: "Theirs", surfaceId: otherThread }, { id: "foreign-legacy", type: "LegacyView", title: "Theirs", surfaceId: otherThreadNewer }] },
+      { id: "user-b", elements: [{ id: "b-view", type: "LegacyView", title: "B", surfaceId: otherUser }, note("b-note")] },
+      { id: "cross", elements: [{ id: "cross-view", type: "LegacyView", title: "Cross", surfaceId: crossing }] },
+    ]),
+  });
+
+  const ws = await loadThreadWorkspace(USER_A, THREAD_A, ON);
+  expect(ws?.surfaceId).toBe(head);
+  const el = (id: string) => ws?.tabs.flatMap((t) => t.elements).find((e) => e.id === id);
+  expect(el("good-view")?.surface).toMatchObject({ id: mine, degraded: false });
+  expect(el("code")?.surface).toMatchObject({ id: myCode, degraded: false, view: { kind: "sandbox" } });
+  for (const id of ["foreign-code", "foreign-legacy", "b-view"]) {
+    const s = el(id)?.surface;
+    expect(s?.degraded).toBe(true);
+    expect(s?.view.kind).toBe("blocks");
+    expect(s?.payload.blocks).toEqual([{ type: "Callout", tone: "info", text: FALLBACK_EMPTY_TEXT }]);
+    expect(s?.threadId).toBe(THREAD_A);
+  }
+  expect(el("cross-view")?.surface).toMatchObject({ id: crossing, degraded: false });
+  // Only this thread's rows map to tabs.
+  expect(ws?.tabOfSurface).toEqual({ [mine]: "good", [myCode]: "good", [crossing]: "cross" });
+  expect(live.calls).toBe(1);
+});
+
+test("isolation: readWorkspaceHead for thread A never returns another thread's or another user's row", async () => {
+  const mine = await insertRow({ payload: workspace(1, [{ id: "mine", elements: [note("m")] }]) });
+  await insertRow({ thread: THREAD_A2, payload: workspace(50, [{ id: "a2", elements: [note("a")] }]) });
+  await insertRow({ user: USER_B, thread: THREAD_B, payload: workspace(99, [{ id: "b", elements: [note("b")] }]) });
+  expect((await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_A)))?.row.id).toBe(mine);
+  // B's thread read as A, and A's thread read as B, find nothing.
+  expect(await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, THREAD_B))).toBeNull();
+  expect(await withUserSql(USER_B, (tx) => readWorkspaceHead(tx, USER_B, THREAD_A))).toBeNull();
+  // A thread with no workspace has none, and loads its (empty) projection.
+  expect(await withUserSql(USER_A, (tx) => readWorkspaceHead(tx, USER_A, "33333333-3333-4333-8333-333333333333"))).toBeNull();
+});
+
+test("size: over 30 edits the last row's gathered data is no larger than the first's plus its own turn's reads", async () => {
+  const run = await startRun();
+  const turnRead = (i: number): GatheredData => {
+    const jobId = `lever:fixture-co:size-${String(i).padStart(2, "0")}`;
+    return {
+      ...emptyGathered(),
+      jobs: {
+        [jobId]: {
+          jobId,
+          title: `Role ${String(i).padStart(2, "0")}`,
+          company: "Fixture Co",
+          location: null,
+          remote: true,
+          url: `https://example.com/${i}`,
+          firstSeenAt: "2026-11-01T00:00:00.000Z",
+          ageDays: 3,
+          closed: false,
+        },
+      },
+    };
+  };
+  accepted(await commitWorkspaceEdit(ctxFor(run, turnRead(1)), { ops: [addTab("log", "Log")] }, EDIT));
+  for (let i = 2; i <= 30; i++) {
+    accepted(await commitWorkspaceEdit(ctxFor(run, turnRead(i)), { ops: [{ op: "set_element", elementId: "log-note", set: { text: `Edit ${i}` } }] }, EDIT));
+  }
+  const rows = await rowsOf();
+  expect(rows).toHaveLength(30);
+  expect(rows.map((r) => parseWorkspacePayload(r.payload)?.rev)).toEqual(Array.from({ length: 30 }, (_, i) => i + 1));
+  const first = Number(rows[0]?.gathered_bytes);
+  const last = Number(rows[29]?.gathered_bytes);
+  const ownRead = Buffer.byteLength(JSON.stringify(turnRead(30)));
+  expect(last).toBeLessThanOrEqual(first + ownRead);
+  // And no earlier turn's read is carried along.
+  const [stored] = await db.sql`SELECT gathered FROM agent_surfaces WHERE id = ${rows[29]?.id}`;
+  expect(Object.keys(parseGathered(stored?.gathered)?.jobs ?? {})).toEqual(["lever:fixture-co:size-30"]);
+});

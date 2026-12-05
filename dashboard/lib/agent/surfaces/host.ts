@@ -341,7 +341,7 @@ function staleReviews(record: GatheredData, live: GatheredData): string[] {
  * The live projection of each row, in order, from one loadLiveData call (one limiter of two
  * reads for the page). A row whose record does not parse is null and adds nothing to the read.
  */
-async function hydrateSurfaces(userId: string, rows: readonly StoredSurface[]): Promise<Array<LiveSurface | null>> {
+export async function hydrateSurfaces(userId: string, rows: readonly StoredSurface[]): Promise<Array<LiveSurface | null>> {
   const records = rows.map((r) => parseStoredBindings(r.gathered));
   const parsed = records.filter((r): r is StoredBindings => r !== null);
   const live = parsed.length === 0 ? [] : await loadLiveData(userId, parsed.map(bindingsOfGathered));
@@ -363,7 +363,7 @@ async function hydrateSurfaces(userId: string, rows: readonly StoredSurface[]): 
 }
 
 /** A row ready for its renderer, drawn from `live` (hydrateSurfaces); it reads no gathered data itself. */
-async function toHostSurface(userId: string, s: StoredSurface, options: HostOptions, live: LiveSurface | null): Promise<HostSurface> {
+export async function toHostSurface(userId: string, s: StoredSurface, options: HostOptions, live: LiveSurface | null): Promise<HostSurface> {
   const parsed = parseSurfaceAgainst(s, live === null ? null : live.record.gathered, options, live === null ? [] : live.record.badMetricRefs);
   const [blockRows, hostActions] = await Promise.all([
     loadBlockRows(userId, parsed.payload, parsed.view.kind === "reactive" ? parsed.view.reactive : undefined),

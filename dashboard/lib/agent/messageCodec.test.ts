@@ -141,3 +141,76 @@ describe("redactForStorage", () => {
     expect(redactForStorage(m)).toEqual(m);
   });
 });
+
+// Task 3.6 (spec S7.3): a code view's document lives in its variant 3 row only, never in a stored
+// message, from the first turn that can write one, in every state a call can be stored in.
+describe("redactForStorage: edit_workspace inputs", () => {
+  const DOC = "<div>secret document</div>";
+  const view = (id: string) => ({ id, type: "CodeView", title: "Pay chart", html: DOC });
+  const note = { id: "tip", type: "Callout", tone: "info", text: "Kept as is." };
+  const input = {
+    ops: [
+      { op: "add_tab", tabId: "pay", label: "Pay", elements: [view("chart"), note] },
+      { op: "add_element", tabId: "pay", element: view("chart-2") },
+      { op: "rename_tab", tabId: "pay", label: "Pay, again" },
+    ],
+  };
+  const redactedInput = {
+    ops: [
+      { op: "add_tab", tabId: "pay", label: "Pay", elements: [{ ...view("chart"), html: "[omitted]" }, note] },
+      { op: "add_element", tabId: "pay", element: { ...view("chart-2"), html: "[omitted]" } },
+      { op: "rename_tab", tabId: "pay", label: "Pay, again" },
+    ],
+  };
+  const OUTPUT = { outcome: "valid", surfaceId: "11111111-1111-4111-8111-111111111111", rev: 1, receipt: { text: "Added tab Pay", tabId: "pay", elementIds: [] }, index: "<workspace_index rev=\"1\">\n</workspace_index>" };
+  const states: Array<[string, Record<string, unknown>]> = [
+    ["input-streaming", { state: "input-streaming", input, rawInput: JSON.stringify(input) }],
+    ["input-available", { state: "input-available", input }],
+    ["output-available", { state: "output-available", input, output: OUTPUT }],
+    ["output-error", { state: "output-error", input, errorText: "boom" }],
+  ];
+  const message = (part: Record<string, unknown>): AgentUIMessage =>
+    ({ id: "a1", role: "assistant", parts: [{ type: "tool-edit_workspace", toolCallId: "c1", ...part }, { type: "text", text: "Done." }] }) as AgentUIMessage;
+
+  test.each(states)("%s: no document in the stored input, everything else unchanged, and it still parses", (state, part) => {
+    const m = message(part);
+    const out = redactForStorage(m);
+    const stored = out.parts[0] as Record<string, unknown>;
+    expect(JSON.stringify(out)).not.toContain("secret document");
+    expect(stored.input).toEqual(redactedInput);
+    const { input: _i, rawInput: _r, ...rest } = stored;
+    const { input: _i2, rawInput: _r2, ...before }: Record<string, unknown> = { type: "tool-edit_workspace", toolCallId: "c1", ...part };
+    expect(rest).toEqual(before);
+    expect(stored).not.toHaveProperty("rawInput");
+    expect(out.parts[1]).toEqual({ type: "text", text: "Done." });
+    expect(parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "complete" })).not.toBeNull();
+    // The message given is not mutated.
+    expect(JSON.stringify(m)).toContain("secret document");
+  });
+
+  test("a partial streaming input is redacted as far as it goes, and never throws", () => {
+    const partial = { ops: [{ op: "add_tab", tabId: "pay", elements: [{ id: "chart", type: "CodeView", html: DOC.slice(0, 12) }] }, { op: "add_el" }] };
+    const out = redactForStorage(message({ state: "input-streaming", input: partial, rawInput: '{"ops":[{"op":"add_tab","tabId":"pay","elements":[{"id":"chart","type":"CodeView","html":"<div>sec' }));
+    const stored = out.parts[0] as Record<string, unknown>;
+    expect(stored.input).toEqual({ ops: [{ op: "add_tab", tabId: "pay", elements: [{ id: "chart", type: "CodeView", html: "[omitted]" }] }, { op: "add_el" }] });
+    expect(stored).not.toHaveProperty("rawInput");
+    expect(JSON.stringify(out)).not.toContain("<div>sec");
+  });
+
+  test.each([
+    ["no input", undefined],
+    ["a string", "ops"],
+    ["ops not a list", { ops: "x" }],
+    ["junk ops", { ops: [null, 3, "a", [], { op: "add_tab", elements: "x" }, { op: "add_element", element: null }] }],
+    ["an html that is not a string", { ops: [{ op: "add_element", element: { type: "CodeView", html: 7 } }] }],
+    ["a CodeView in an op that holds no elements", { ops: [{ op: "set_element", elementId: "x", set: { type: "CodeView", html: "kept" } }] }],
+  ])("malformed input (%s) is kept as it is", (_name, bad) => {
+    const m = message({ state: "input-available", input: bad });
+    expect(redactForStorage(m)).toEqual(m);
+  });
+
+  test("another tool's input that looks the same is left alone", () => {
+    const m = { id: "a1", role: "assistant", parts: [{ type: "tool-present", toolCallId: "c1", state: "input-available", input }] } as AgentUIMessage;
+    expect(redactForStorage(m)).toEqual(m);
+  });
+});

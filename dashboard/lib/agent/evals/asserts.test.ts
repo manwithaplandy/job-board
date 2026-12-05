@@ -570,3 +570,30 @@ describe("the committed recordings and personas", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+// Plan Task 3.6: the phase 1 gate now stores workspace rows (payload version 3). Until Task 3.9
+// re-runs applyOps on the recorded base, a row is checked for its schema, its stored jobs and the
+// metrics its funnel shows.
+describe("assertRecording on a workspace row (Task 3.6, interim)", () => {
+  function asWorkspace(elements: Array<Record<string, unknown>>): Recording {
+    const r = committed("d_weekly");
+    const payload = { variant: 1, version: 3, rev: 1, focusTabId: "search", tabs: [{ id: "search", label: "Your search", elements }] };
+    r.surfaces[0] = { ...r.surfaces[0], variant: 1, payload, fallbackPayload: r.surfaces[0].payload };
+    return r;
+  }
+  const metricOf = (r: Recording, i: number) => (r.surfaces[0].gathered as unknown as { metrics: Array<{ spec: unknown }> }).metrics[i].spec;
+
+  test("a funnel whose definitions were read counts its metrics as shown", () => {
+    const base = committed("d_weekly");
+    const r = asWorkspace([{ id: "funnel", type: "FunnelDiagnostic", stageMetric: metricOf(base, 0), responseRateMetric: metricOf(base, 1) }]);
+    expect(codes(r)).toEqual([]);
+    const thin = asWorkspace([{ id: "funnel", type: "FunnelDiagnostic", responseRateMetric: metricOf(base, 1) }]);
+    (gathered(thin, 0).metrics as unknown as Array<Record<string, unknown>>)[1].n = 3;
+    expect(codes(thin)).toEqual(["rate_below_min_n"]);
+  });
+
+  test("a row that fails the workspace schema, or binds a job not stored, fails", () => {
+    expect(codes(asWorkspace([{ id: "Bad Id", type: "Callout", tone: "info", text: "x" }]))).toEqual(["surface_invalid", "scenario_d_no_metrics"]);
+    expect(codes(asWorkspace([{ id: "spot", type: "JobSpotlight", jobId: "greenhouse:eval-ng-9:9999" }]))).toContain("job_not_in_database");
+  });
+});

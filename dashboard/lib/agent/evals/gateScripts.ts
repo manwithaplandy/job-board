@@ -6,8 +6,12 @@
 // script error rather than as an invented id.
 //
 // Pure: no database and no SDK runtime. gateScripts.test.ts runs every script against
-// stand-in prompts in the default lane and checks each present payload against the
-// variant 1 grammar, since the gate itself runs only in CI's db lane.
+// stand-in prompts in the default lane and checks each edit_workspace call against the ops
+// grammar, since the gate itself runs only in CI's db lane.
+//
+// Plan Task 3.6: a view is a tab in the conversation's workspace, made with edit_workspace
+// (present is retired). A memo proposal is a card in the chat, drawn from the
+// propose_memo_change result, so no step shows it in the workspace.
 import type { LanguageModelV4Prompt, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { Persona, PersonaId } from "@/lib/agent/evals/personas";
 import type { ScenarioId } from "@/lib/agent/evals/scenarios";
@@ -90,29 +94,22 @@ export function toolCalls(nextId: () => string, calls: Array<readonly [string, u
   ];
 }
 
-const COMPARISON_ROWS = ["requirements", "pay", "arrangement", "red_flags", "age", "unknowns"] as const;
-
 /** The scripted turns of one golden scenario for one persona. */
 export function gateScript(id: ScenarioId, persona: Persona): GateScript {
   const errors: string[] = [];
   let seq = 0;
   const nextId = () => `call-${id}-${++seq}`;
   const call = (...calls: Array<readonly [string, unknown]>) => toolCalls(nextId, calls);
-  const present = (payload: Record<string, unknown>) => call(["present", { payload: { variant: 1, ...payload } }]);
-  /** A MemoDiff surface for the proposal just created, or a plain reply naming the miss. */
-  const presentProposal = (title: string, note: string): ScriptStep => (prompt) => {
-    const proposalId = proposalIdIn(prompt);
-    if (proposalId === null) {
+  /** One edit_workspace call that adds one tab. */
+  const addTab = (tabId: string, label: string, elements: Array<Record<string, unknown>>) =>
+    call(["edit_workspace", { ops: [{ op: "add_tab", tabId, label, elements }] }]);
+  /** The reply after a memo proposal (its card is in the chat), or a plain reply naming the miss. */
+  const afterProposal = (text: string): ScriptStep => (prompt) => {
+    if (proposalIdIn(prompt) === null) {
       errors.push(`${id}: no proposal id in the propose_memo_change result`);
       return say("I could not draft that change.");
     }
-    return present({
-      title,
-      blocks: [
-        { type: "MemoDiff", proposalId },
-        { type: "Callout", tone: "info", text: note },
-      ],
-    });
+    return say(text);
   };
   const [first, second] = persona.jobs;
 
@@ -131,28 +128,17 @@ export function gateScript(id: ScenarioId, persona: Persona): GateScript {
           [
             () => call(["get_profile_summary", {}]),
             () =>
-              present({
-                title: "Your profile",
-                blocks: [
-                  { type: "ProfileReadback", note: "Read from the résumé you uploaded." },
-                  {
-                    type: "IntakeQuestions",
-                    questions: [
-                      { id: "locations", label: "Where would you like to work?", kind: "locations" },
-                      { id: "arrangement", label: "Remote, hybrid or on site?", kind: "multi", options: ["Remote", "Hybrid", "On site"] },
-                      { id: "avoid", label: "Anything you want to avoid?", kind: "text" },
-                    ],
-                  },
-                ],
-              }),
-            () => say("Here is what I read. A few questions so I know what to look for."),
+              addTab("profile", "Your profile", [
+                { id: "profile-summary", type: "ProfileSummary", note: "Read from the résumé you uploaded." },
+                { id: "profile-next", type: "Callout", tone: "info", text: "Tell me where you want to work and what to avoid." },
+              ]),
+            () => say("Here is what I read. Where would you like to work, and is there anything to avoid?"),
           ],
           // The answers: a memo proposal on a diff card.
           [
             () => call(["get_memo", {}]),
             () => call(["propose_memo_change", { proposedDoc: persona.memo, rationale: "From your answers to the intake questions." }]),
-            presentProposal("Your memo", "Nothing changes until you approve it."),
-            () => say("I drafted what you are looking for. Approve it when it reads right."),
+            afterProposal("I drafted what you are looking for. Nothing changes until you approve it."),
           ],
           // After the memo is approved: suggest the three best fits.
           [
@@ -166,13 +152,10 @@ export function gateScript(id: ScenarioId, persona: Persona): GateScript {
               return call(...picked.map((jobId) => ["set_shortlist_state", { jobId, state: "suggested" }] as const));
             },
             () =>
-              present({
-                title: "Your first shortlist",
-                blocks: [
-                  { type: "ShortlistQueue", jobIds: picked },
-                  { type: "Callout", tone: "info", text: "I suggested your best fits. Keep, park or skip each one." },
-                ],
-              }),
+              addTab("shortlist", "Your first shortlist", [
+                { id: "shortlist-compare", type: "TradeoffMatrix", jobIds: picked },
+                { id: "shortlist-note", type: "Callout", tone: "info", text: "I suggested your best fits. Keep, park or skip each one." },
+              ]),
             () => say("Your first shortlist is ready."),
           ],
         ],
@@ -193,17 +176,14 @@ export function gateScript(id: ScenarioId, persona: Persona): GateScript {
                 ["get_memo", {}],
               ),
             () =>
-              present({
-                title: "Two roles side by side",
-                blocks: [
-                  {
-                    type: "JobComparison",
-                    jobIds: [first.jobId, second.jobId],
-                    rowOrder: [...COMPARISON_ROWS],
-                    verdict: "Both fit you well; they differ most on where you would work.",
-                  },
-                ],
-              }),
+              addTab("compare", "Two roles side by side", [
+                {
+                  id: "compare-roles",
+                  type: "TradeoffMatrix",
+                  jobIds: [first.jobId, second.jobId],
+                  verdict: "Both fit you well; they differ most on where you would work.",
+                },
+              ]),
             () => say("Here they are side by side."),
           ],
           // The preference: a proposal the user does not approve, so the memo stays as it is.
@@ -217,8 +197,7 @@ export function gateScript(id: ScenarioId, persona: Persona): GateScript {
                   rationale: "You said remote matters more to you than pay.",
                 },
               ]),
-            presentProposal("Remote first", "Your memo stays as it is until you approve this change."),
-            () => say("I drafted that change for you to approve."),
+            afterProposal("I drafted that change for you to approve. Your memo stays as it is until you do."),
           ],
         ],
       };
@@ -243,22 +222,18 @@ export function gateScript(id: ScenarioId, persona: Persona): GateScript {
           [
             () => call(["get_job", { jobId: best }], ["get_review", { jobId: best }]),
             () =>
-              present({
-                title: "Your application",
-                blocks: [
-                  { type: "PrepChecklist", jobId: best },
-                  {
-                    type: "EvidenceMap",
-                    jobId: best,
-                    rows: job().requirements.map((r, requirementIndex) => ({
-                      requirementIndex,
-                      evidence: r.met ? "Shown in your résumé." : "Not shown in your résumé yet.",
-                      gap: !r.met,
-                    })),
-                  },
-                  { type: "DocumentPreview", jobId: best, doc: "resume" },
-                ],
-              }),
+              addTab("application", "Your application", [
+                {
+                  id: "application-prep",
+                  type: "ApplicationWorkspace",
+                  jobId: best,
+                  evidenceRows: job().requirements.map((r, requirementIndex) => ({
+                    requirementIndex,
+                    evidence: r.met ? "Shown in your résumé." : "Not shown in your résumé yet.",
+                    gap: !r.met,
+                  })),
+                },
+              ]),
             () => say("Your application is prepared. Check the tailored résumé before you send it."),
           ],
         ],
@@ -275,14 +250,16 @@ export function gateScript(id: ScenarioId, persona: Persona): GateScript {
             () => call(["query_metrics", { metric: "applications_over_time", groupBy: "week", window: "30d" }]),
             () => call(["list_applications", {}]),
             () =>
-              present({
-                title: "Your last few weeks",
-                blocks: [
-                  { type: "StatRow", metricRefs: [1, 0] },
-                  { type: "MetricChart", metricRef: 2, viz: "bar", title: "Applications sent per week" },
-                  { type: "StaleList", limit: 5 },
-                ],
-              }),
+              addTab("search", "Your last few weeks", [
+                {
+                  id: "search-funnel",
+                  type: "FunnelDiagnostic",
+                  stageMetricRef: 0,
+                  responseRateMetricRef: 1,
+                  trendMetricRef: 2,
+                  takeaway: "The quiet applications are worth a follow-up.",
+                },
+              ]),
             () => say("Here is how your search went. The quiet ones are worth a follow-up."),
           ],
         ],

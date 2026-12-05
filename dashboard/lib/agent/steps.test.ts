@@ -26,6 +26,22 @@ const text = (t: string): Part => ({ type: "text", text: t });
 const empty: StepSummary = { groups: [], failures: [], declined: [], total: 0, failed: 0 };
 
 describe("summarizeSteps", () => {
+  test("edit_workspace outcomes: accepted edits share one group, invalid is a rework, limit is not counted", () => {
+    const edit = (outcome: string) => tool("edit_workspace", "output-available", { outcome });
+    const s = summarizeSteps([edit("invalid"), edit("repaired"), edit("valid"), edit("limit"), tool("edit_workspace", "input-streaming")]);
+    expect(s.groups.map((g) => [g.label, g.count, g.running])).toEqual([
+      ["Reworked a workspace edit that did not pass checks", 1, false],
+      ["Updated the workspace", 3, true],
+    ]);
+    expect(s.total).toBe(4);
+    expect(currentStepLabel([edit("valid"), tool("edit_workspace", "input-streaming")])).toBe("Updating the workspace");
+    expect(summarizeSteps([tool("edit_workspace", "output-error")]).failures).toEqual(["Could not update the workspace"]);
+  });
+
+  test("read_workspace reads as reading the workspace", () => {
+    expect(summarizeSteps([done("read_workspace")]).groups.map((g) => g.label)).toEqual(["Read the workspace"]);
+  });
+
   test("groups by tool in first-occurrence order with counts", () => {
     const s = summarizeSteps([...five("search_jobs"), done("get_job"), text("Here")]);
     expect(s.groups.map((g) => [g.label, g.count])).toEqual([

@@ -1,5 +1,7 @@
 // Shared agent configuration (plan "Shared types"). Pure constants and types, safe to
 // import from client and server code alike.
+// A relative .ts path: scripts/eval-agent.mjs loads this file under plain Node, with no path alias.
+import { WORKSPACE_LIMITS } from "./workspace/limits.ts";
 
 export type Variant = 1 | 2 | 3;
 // Every kind but interactive may have no thread.
@@ -47,6 +49,10 @@ export const AGENT_LIMITS = {
   // The most views (present calls that store a row or open a repair) one turn may place
   // (spec 08 S4.4). Checked in runPresent before any await, so parallel calls see it.
   maxViewsPerTurn: 3,
+  // Spec 10 S6.4: accepted edit_workspace calls one run may make. Defined from the workspace
+  // limits, so the tool's cap and the spec's table cannot drift. Checked in runEditWorkspace
+  // before any await, so parallel calls see it.
+  maxWorkspaceEditsPerRun: WORKSPACE_LIMITS.editsPerRun,
 } as const;
 
 /** The output limit of one model step in `variant` (spec 08 S9.6): 8000 for variant 3, else 4000. */

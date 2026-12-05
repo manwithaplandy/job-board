@@ -24,6 +24,7 @@ function ctx(extra: Partial<ToolCtx> = {}): ToolCtx {
     gathered: emptyGathered(),
     repairsLeft: { n: 1 },
     views: { used: 0 },
+    edits: { reserved: 0, invalid: 0, invalidStep: null },
     fromView: false,
     ...extra,
   };
@@ -56,7 +57,7 @@ const READ = [
   "search_jobs",
 ];
 const APPROVAL = ["propose_profile_details", "refine_documents", "set_resume", "start_application_prep"];
-const INTERACTIVE = ["ask_user", "present"];
+const INTERACTIVE = ["ask_user", "edit_workspace", "read_workspace"];
 // writeTools(ctx): the six undoable writes and propose_memo_change, which lives in the same
 // group and so goes with it (spec S10.4 leaves out writeTools as a whole).
 const WRITE = [
@@ -94,5 +95,23 @@ describe("buildTools and ToolCtx.fromView", () => {
     const all = names(ctx({ variant }));
     const fromView = names(ctx({ variant, fromView: true }));
     expect(all.filter((n) => !fromView.includes(n))).toEqual(WRITE);
+  });
+});
+
+describe("the workspace tools replace present (Task 3.6)", () => {
+  test("an unattended run has none of edit_workspace, read_workspace and ask_user", () => {
+    const got = names(ctx({ unattended: true }));
+    for (const n of ["edit_workspace", "read_workspace", "ask_user", "present", "present_visual"]) expect(got).not.toContain(n);
+  });
+
+  test.each([false, true])("an attended run has edit_workspace and read_workspace and no present (code views %s)", (on) => {
+    const got = names(ctx({ variant3Enabled: on }));
+    expect(got).toEqual(expect.arrayContaining(["edit_workspace", "read_workspace", "ask_user"]));
+    expect(got).not.toContain("present");
+    expect(got).not.toContain("present_visual");
+  });
+
+  test("a turn started from a view keeps the workspace tools", () => {
+    expect(names(ctx({ fromView: true }))).toEqual(expect.arrayContaining(["edit_workspace", "read_workspace"]));
   });
 });

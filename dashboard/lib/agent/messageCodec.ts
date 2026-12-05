@@ -8,6 +8,9 @@
 // Anything else (custom, reasoning-file, data-*, steering-message) is unknown and makes
 // the message unparseable; a later task that needs one adds it here.
 //
+// Plan Task 3.6 (spec 10 S7.3): a code view's document is kept out of stored messages; it lives in
+// its variant 3 row only.
+//
 // Tool-part fields are kept, not stripped, where the SDK needs them on a round trip:
 // approval ids and signatures (Spike B: a signed approval part is patched and replayed)
 // and provider metadata.
@@ -182,14 +185,69 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 type Part = AgentUIMessage["parts"][number];
 
+/** What a stored code view document is replaced with (spec 10 S7.3: it lives in its variant 3 row only). */
+export const OMITTED_DOCUMENT = "[omitted]";
+
+/** Ops whose new elements may carry a code view document. An op with no name yet (a call cut off mid-stream) counts. */
+const ELEMENT_OPS: ReadonlySet<unknown> = new Set(["add_tab", "add_element"]);
+
+/** A new element without its code view document; anything that is not one is returned as it is. */
+function withoutDocument(element: unknown): unknown {
+  if (!isRecord(element) || element.type !== "CodeView" || typeof element.html !== "string") return element;
+  return { ...element, html: OMITTED_DOCUMENT };
+}
+
+/**
+ * An edit_workspace input with every new code view's `html` replaced, found by structure: an `ops`
+ * list whose add_tab ops carry `elements` and whose add_element ops carry `element`. The input is
+ * model output of any shape, possibly cut off mid-stream, so nothing is assumed: anything that does
+ * not have that structure is returned as it is, and nothing else changes.
+ */
+function editInputWithoutDocuments(input: unknown): unknown {
+  if (!isRecord(input) || !Array.isArray(input.ops)) return input;
+  let changed = false;
+  const ops = input.ops.map((op: unknown) => {
+    if (!isRecord(op) || (typeof op.op === "string" && !ELEMENT_OPS.has(op.op))) return op;
+    let next = op;
+    if (Array.isArray(op.elements)) {
+      const elements = op.elements.map(withoutDocument);
+      if (elements.some((e, i) => e !== (op.elements as unknown[])[i])) next = { ...next, elements };
+    }
+    if (op.element !== undefined) {
+      const element = withoutDocument(op.element);
+      if (element !== op.element) next = { ...next, element };
+    }
+    if (next !== op) changed = true;
+    return next;
+  });
+  return changed ? { ...input, ops } : input;
+}
+
+/**
+ * An edit_workspace part, in any state, without code view documents in its input; a part still
+ * streaming also loses `rawInput`, the call's raw text, which holds the same document.
+ */
+function redactEditWorkspace(part: Part): Part {
+  if (!("state" in part) || !("input" in part || "rawInput" in part)) return part;
+  const input = "input" in part ? editInputWithoutDocuments(part.input) : undefined;
+  const hasRaw = "rawInput" in part;
+  if (!hasRaw && (!("input" in part) || input === part.input)) return part;
+  const { rawInput: _raw, ...rest } = part as Part & { rawInput?: unknown };
+  return ("input" in part ? { ...rest, input } : rest) as Part;
+}
+
 function redactPart(part: Part): Part {
+  if (part.type === "tool-edit_workspace") return redactEditWorkspace(part);
   const rule = REDACTED_FIELDS.get(part.type);
   if (!rule || !("state" in part) || part.state !== "output-available") return part;
   if (!("output" in part) || !isRecord(part.output) || !(rule.field in part.output)) return part;
   return { ...part, output: { ...part.output, [rule.field]: null, ...rule.flags } };
 }
 
-/** A copy of `m` safe to store: get_job descriptions and read_document text removed. */
+/**
+ * A copy of `m` safe to store: get_job descriptions, read_document text and edit_workspace code
+ * view documents removed.
+ */
 export function redactForStorage(m: AgentUIMessage): AgentUIMessage {
   return { ...m, parts: m.parts.map(redactPart) };
 }

@@ -1,8 +1,8 @@
 // The agent loop against the real ledger (PR C batch 3 review M7). The model is a
 // MockLanguageModelV4 and after() is captured; the run ledger, the thread store, the
 // stored-message codec and the read tools are real. Runs only under `npm run test:db`.
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { simulateReadableStream } from "ai";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { isToolUIPart, simulateReadableStream, type UIMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { openTestDb, seedProfile, USER_A, type TestDb } from "@/lib/testing/dbHarness";
@@ -20,8 +20,12 @@ vi.mock("next/server", async (importOriginal) => {
   };
 });
 
-import { streamAgentTurn } from "@/lib/agent/loop";
-import { getThread } from "@/lib/agent/threads";
+import { streamAgentTurn, type TurnInput } from "@/lib/agent/loop";
+import { getThread, loadMessages } from "@/lib/agent/threads";
+import { resetApprovalSecretWarning } from "@/lib/agent/approvalSecret";
+import { emptyGathered } from "@/lib/agent/gathered";
+import { WORKSPACE_INDEX_TAG, workspaceIndex } from "@/lib/agent/workspace/index";
+import { loadWorkspaceBase } from "@/lib/agent/workspace/store";
 
 const usage = {
   inputTokens: { total: 20, noCache: 20, cacheRead: undefined, cacheWrite: undefined },
@@ -41,6 +45,11 @@ function textModel(text: string) {
 
 let db: TestDb;
 let threadId: string;
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 beforeAll(async () => {
   db = await openTestDb([]);
@@ -136,4 +145,108 @@ test("Retry answers a failed question again in the failed row, with the question
   expect(JSON.stringify(messages[1]?.parts)).toContain("Two remote roles.");
   const runs = await db.sql`SELECT status, error FROM agent_runs`;
   expect(runs).toEqual([{ status: "done", error: null }]);
+});
+
+// Plan Task 3.6 (spec S7.4, S14): the turn lifecycle around workspace edits, against the real
+// store, ledger and codec. The model is scripted; no paid call.
+type Step = LanguageModelV4StreamPart[] | Error;
+const finish = (unified: "tool-calls" | "stop"): LanguageModelV4StreamPart => ({
+  type: "finish",
+  finishReason: { unified, raw: unified },
+  usage,
+  providerMetadata: { openrouter: { usage: { cost: 0.0005 } } },
+});
+const callStep = (toolCallId: string, toolName: string, input: unknown): LanguageModelV4StreamPart[] => [
+  { type: "stream-start", warnings: [] },
+  { type: "tool-call", toolCallId, toolName, input: JSON.stringify(input) },
+  finish("tool-calls"),
+];
+const sayStep = (text: string): LanguageModelV4StreamPart[] => [
+  { type: "stream-start", warnings: [] },
+  { type: "text-start", id: "t1" },
+  { type: "text-delta", id: "t1", delta: text },
+  { type: "text-end", id: "t1" },
+  finish("stop"),
+];
+
+/** A model that plays `steps` in order, one per call. */
+function scripted(steps: Step[]) {
+  let i = 0;
+  return new MockLanguageModelV4({
+    doStream: async () => {
+      const step = steps[Math.min(i, steps.length - 1)];
+      i += 1;
+      if (step instanceof Error) throw step;
+      return { stream: simulateReadableStream({ chunks: step }) };
+    },
+  });
+}
+
+async function play(model: MockLanguageModelV4, input: TurnInput) {
+  const thread = await getThread(USER_A, threadId);
+  const res = await streamAgentTurn({ userId: USER_A, email: null, thread: thread!, input, model, variant3Enabled: false });
+  await res.text();
+  await Promise.all(h.afterTasks.splice(0));
+}
+
+/** A call's prompt as plain JSON, without providerOptions (the cache breakpoint moves every call). */
+function content(model: MockLanguageModelV4, call: number): unknown[] {
+  const strip = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(strip)
+      : v !== null && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "providerOptions").map(([k, x]) => [k, strip(x)]))
+        : v;
+  return strip(JSON.parse(JSON.stringify(model.doStreamCalls[call].prompt))) as unknown[];
+}
+
+const addTab = { ops: [{ op: "add_tab", tabId: "notes", label: "Notes", elements: [{ id: "tip", type: "Callout", tone: "info", text: "Apply early." }] }] };
+
+test("an accepted edit stands when a later step fails, and the retry starts from it with the index on its user message", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const failing = scripted([callStep("e1", "edit_workspace", addTab), new Error("provider down")]);
+  await play(failing, { kind: "message", id: "m-1", text: "Keep a note for me.", documentIds: [] });
+
+  const head = await loadWorkspaceBase(USER_A, threadId);
+  expect(head?.rev).toBe(1);
+  const runs = await db.sql`SELECT status FROM agent_runs ORDER BY created_at`;
+  expect(runs.map((r) => r.status)).toEqual(["failed"]);
+  const stored = await loadMessages(USER_A, threadId);
+  expect(stored.map((m) => [m.id, (m.metadata as { status: string }).status])).toEqual([
+    ["m-1", "complete"],
+    [expect.stringMatching(/^msg-/), "failed"],
+  ]);
+  expect(stored[1].parts.some((p) => p.type === "tool-edit_workspace")).toBe(true);
+
+  const retry = scripted([sayStep("Noted.")]);
+  await play(retry, { kind: "retry", id: "m-1" });
+  const prompt = content(retry, 0);
+  // The failed reply, and its result at rev 1, are gone from what is sent; the user message carries the index of rev 1.
+  expect(prompt.map((m) => (m as { role: string }).role)).toEqual(["system", "user"]);
+  expect(JSON.stringify(prompt[1])).toContain(JSON.stringify(workspaceIndex(head!)).slice(1, -1));
+  expect((await loadWorkspaceBase(USER_A, threadId))?.rev).toBe(1);
+  expect((await db.sql`SELECT status FROM agent_runs ORDER BY created_at`).map((r) => r.status)).toEqual(["failed", "done"]);
+});
+
+test("a turn that pauses for an approval and continues sends, in its second half, every message of its first half unchanged", async () => {
+  vi.stubEnv("AGENT_TOOL_APPROVAL_SECRET", "t".repeat(40)); // low-entropy test fixture, never a real secret
+  resetApprovalSecretWarning();
+  // An earlier view of the old kind: the workspace is its projection (rev 0), so the first half carries the index.
+  await db.sql`INSERT INTO agent_surfaces (user_id, thread_id, variant, payload, gathered, outcome)
+    VALUES (${USER_A}, ${threadId}, 1, ${db.sql.json({ variant: 1, blocks: [{ type: "Callout", tone: "info", text: "Old view." }] } as never)},
+            ${db.sql.json(emptyGathered() as never)}, 'valid')`;
+
+  const first = scripted([callStep("p1", "propose_profile_details", { fields: { phone: "555 0100" } })]);
+  await play(first, { kind: "message", id: "m-1", text: "Save my phone number.", documentIds: [] });
+  const firstPrompt = content(first, 0);
+  expect(JSON.stringify(firstPrompt.at(-1))).toContain(JSON.stringify(`<${WORKSPACE_INDEX_TAG} rev="0">`).slice(1, -1));
+  const waiting = (await loadMessages(USER_A, threadId)).at(-1) as UIMessage;
+  const part = waiting.parts.find((p) => isToolUIPart(p) && p.state === "approval-requested");
+  if (!part || !isToolUIPart(part) || part.state !== "approval-requested") throw new Error("no pending approval");
+
+  const second = scripted([sayStep("Understood.")]);
+  await play(second, { kind: "approval", approvalId: part.approval.id, approved: false });
+  const secondPrompt = content(second, 0);
+  expect(secondPrompt.slice(0, firstPrompt.length)).toEqual(firstPrompt);
+  expect(secondPrompt.length).toBeGreaterThan(firstPrompt.length);
 });

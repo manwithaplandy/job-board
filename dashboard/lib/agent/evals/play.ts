@@ -3,15 +3,19 @@
 // streamAgentTurn directly in the live harness), approvals answer the pending part the
 // model asked for, and a memo.resolve press goes through the host's own intent handler
 // on the newest MemoDiff surface. What the user sent is returned for the Recording.
+// Plan Task 3.6: present is retired, so a proposal is a card in the chat, drawn from the
+// propose_memo_change result; with no MemoDiff surface, the press goes on the newest such
+// proposal through the chat card's own handler (executeMemoIntent), with no surface.
 //
-// A step the model gave no occasion for (no pending approval, no MemoDiff surface) is
+// A step the model gave no occasion for (no pending approval, no proposal to press) is
 // skipped and named in `skipped`: a live model may take another path, and the asserts
 // then judge the outcome. The phase 1 gate expects no skipped step.
 import { getToolName, isToolUIPart } from "ai";
+import { z } from "zod";
 import type { TurnInput } from "@/lib/agent/loop";
 import { loadMessages } from "@/lib/agent/threads";
 import { listThreadSurfaces } from "@/lib/agent/surfaces/store";
-import { executeIntent } from "@/lib/agent/actions/handlers";
+import { executeIntent, executeMemoIntent } from "@/lib/agent/actions/handlers";
 import { compareMessage } from "@/lib/agent/actions/compareText";
 import { SurfacePayloadV1Schema } from "@/lib/agent/surfaces/v1/blocks";
 import type { ApprovalToolName } from "@/lib/agent/tools/approval";
@@ -60,6 +64,22 @@ export async function newestMemoDiff(userId: string, threadId: string): Promise<
   return null;
 }
 
+// propose_memo_change's result, read only for its proposal id.
+const ProposedSchema = z.object({ proposalId: z.uuid() });
+
+/** The proposal of the thread's newest propose_memo_change result, or null. */
+export async function newestMemoProposal(userId: string, threadId: string): Promise<string | null> {
+  const messages = await loadMessages(userId, threadId);
+  for (const m of [...messages].reverse()) {
+    for (const part of [...m.parts].reverse()) {
+      if (!isToolUIPart(part) || getToolName(part) !== "propose_memo_change" || part.state !== "output-available") continue;
+      const out = ProposedSchema.safeParse(part.output);
+      if (out.success) return out.data.proposalId;
+    }
+  }
+  return null;
+}
+
 export async function playScenario(a: {
   scenario: Scenario;
   persona: Persona;
@@ -96,7 +116,14 @@ export async function playScenario(a: {
     } else {
       const diff = await newestMemoDiff(a.userId, a.threadId);
       if (diff === null) {
-        out.skipped.push(`step ${i}: no MemoDiff surface to ${step.decision}`);
+        const proposalId = await newestMemoProposal(a.userId, a.threadId);
+        if (proposalId === null) {
+          out.skipped.push(`step ${i}: no proposal to ${step.decision}`);
+          continue;
+        }
+        const intent = { name: "memo.resolve", proposalId, decision: step.decision };
+        const outcome = await executeMemoIntent(a.userId, { threadId: a.threadId, raw: intent });
+        out.intents.push({ surfaceId: null, intent, outcome: outcome.kind });
         continue;
       }
       const intent = { name: "memo.resolve", proposalId: diff.proposalId, decision: step.decision };

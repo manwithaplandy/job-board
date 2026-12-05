@@ -1,5 +1,8 @@
 // The agent's tool set (plan Tasks 0.10, 1.15 and 1.16): the phase 0 read tools, the
-// phase 1 workspace read tools, the undoable write tools and the approval tools. Every tool gets the caller's
+// phase 1 workspace read tools, the undoable write tools and the approval tools. Plan Task
+// 3.6: the attended set edits the conversation's workspace (edit_workspace, read_workspace);
+// present and present_visual are retired from it, though their code stays for the replay of
+// old conversations and for re-renders. Every tool gets the caller's
 // identity from ToolCtx and never from model input. A turn started from a view's ask gets no
 // write tools (ToolCtx.fromView, PR 6).
 import type { Variant } from "@/lib/agent/config";
@@ -8,9 +11,9 @@ import { readTools } from "@/lib/agent/tools/read";
 import { workspaceReadTools } from "@/lib/agent/tools/workspaceRead";
 import { writeTools } from "@/lib/agent/tools/write";
 import { approvalTools } from "@/lib/agent/tools/approval";
-import { presentTool } from "@/lib/agent/tools/present";
-import { presentVisualTool } from "@/lib/agent/tools/presentVisual";
 import { askUserTool } from "@/lib/agent/tools/askUser";
+import { editWorkspaceTool } from "@/lib/agent/tools/editWorkspace";
+import { readWorkspaceTool } from "@/lib/agent/tools/readWorkspace";
 
 export interface ToolCtx {
   userId: string;
@@ -29,6 +32,13 @@ export interface ToolCtx {
    * share it. `used` is the slots taken, at most AGENT_LIMITS.maxViewsPerTurn.
    */
   views: { used: number };
+  /**
+   * The turn's workspace edit state (spec 10 S6.4, S7.4; lib/agent/tools/editWorkspace.ts): one
+   * object per turn, so parallel edit_workspace calls share it. `reserved` is the slots taken
+   * (at most AGENT_LIMITS.maxWorkspaceEditsPerRun), `invalid` the invalid steps (the second ends
+   * the turn's editing) and `invalidStep` the step of the first invalid call.
+   */
+  edits: { reserved: number; invalid: number; invalidStep: number | null };
   /**
    * PR 6 (spec 08 S10.4): the turn answers a message sent from a view (its user message id
    * starts with "view-"; plan D6 for an approval continuation). Text a generated view wrote
@@ -80,7 +90,7 @@ export function buildTools(ctx: ToolCtx) {
     ...(ctx.fromView ? {} : writeTools(ctx)),
     // Empty without the approval secret or in an unattended run (Task 1.16).
     ...approvalTools(ctx),
-    // A surface and a question need a user on the page (Task 1.20): interactive only.
+    // The workspace and a question need a user on the page (Task 1.20): interactive only.
     ...interactiveTools(ctx),
   };
 }
@@ -91,8 +101,8 @@ function interactiveTools(ctx: ToolCtx): Partial<ReturnType<typeof attendedInter
 
 function attendedInteractiveTools(ctx: ToolCtx) {
   return {
-    present: presentTool(ctx),
-    ...(ctx.variant3Enabled ? { present_visual: presentVisualTool(ctx) } : {}),
+    edit_workspace: editWorkspaceTool(ctx),
+    read_workspace: readWorkspaceTool(ctx),
     ask_user: askUserTool(ctx),
   };
 }

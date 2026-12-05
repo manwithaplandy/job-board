@@ -438,7 +438,7 @@ test("PR 7 polish: the variant 3 re-render prompt points to no rule it does not 
 describe("the re-render's present", () => {
   const ctx = (): ToolCtx => ({
     userId: USER, email: null, threadId: THREAD, runId: RUN, variant: 1, unattended: false,
-    gathered: gatheredFixture(), repairsLeft: { n: 1 }, views: { used: 0 }, fromView: false, rerenderOf: SOURCE,
+    gathered: gatheredFixture(), repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, fromView: false, rerenderOf: SOURCE,
   });
 
   test("its description has no per-turn cap: a re-render presents once", async () => {

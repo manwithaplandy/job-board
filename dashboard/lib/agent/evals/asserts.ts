@@ -21,6 +21,8 @@ import { V1_BLOCK_TYPES, SurfacePayloadV1Schema, type V1Block, type V1BlockType 
 import { ReactiveSurfacePayloadSchema } from "@/lib/agent/surfaces/native/schema";
 import { SurfacePayloadV2Schema, type V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
+import { canonicalJson } from "@/lib/agent/canonicalJson";
+import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import type { GatheredData } from "@/lib/agent/gathered";
 import { ActionIntentSchema, INTENT_NAMES, type IntentName } from "@/lib/agent/actions/intents";
@@ -242,7 +244,38 @@ function checkGathered(g: GatheredData, db: Db, path: string, out: AssertFailure
   for (const [i, row] of g.applications.entries()) checkJob(row.job, `${path}.applications[${i}].job`);
 }
 
-/** A variant 1 payload (legacy v1 blocks or Spec 09 Reactive Native v2 sections). */
+/**
+ * A workspace row (payload version 3, plan Task 3.6): the stored schema, every job an element
+ * binds is stored, and a FunnelDiagnostic whose metric definition matches one the row's turn read
+ * counts that metric as shown. An interim check, kept to what a stored row alone can show: a row
+ * carries elements of earlier turns, so "read this turn" is not checked here. Task 3.9 replaces it
+ * by re-running applyOps on the recorded base.
+ */
+function checkWorkspacePayload(raw: Record<string, unknown>, g: GatheredData | null, db: Db, path: string, out: AssertFailure[], shownMetrics: MetricResult[]): void {
+  const workspace = parseWorkspacePayload(raw);
+  if (workspace === null) {
+    out.push({ code: "surface_invalid", message: "the payload fails the workspace schema", path });
+    return;
+  }
+  const key = (spec: unknown) => JSON.stringify(canonicalJson(spec));
+  for (const [t, tab] of workspace.tabs.entries()) {
+    for (const [i, e] of tab.elements.entries()) {
+      const at = `${path}.tabs[${t}].elements[${i}]`;
+      const jobIds = e.type === "TradeoffMatrix" ? e.jobIds : e.type === "ApplicationWorkspace" || e.type === "JobSpotlight" ? [e.jobId] : [];
+      for (const jobId of jobIds) {
+        if (!db.jobs.has(jobId)) out.push({ code: "job_not_in_database", message: `${e.type} shows ${jobId}, which is not stored`, path: at });
+      }
+      if (e.type === "FunnelDiagnostic" && g) {
+        for (const spec of [e.stageMetric, e.trendMetric, e.responseRateMetric]) {
+          const m = spec ? g.metrics.find((r) => key(r.spec) === key(spec)) : undefined;
+          if (m && !shownMetrics.includes(m)) shownMetrics.push(m);
+        }
+      }
+    }
+  }
+}
+
+/** A variant 1 payload (legacy v1 blocks, Spec 09 Reactive Native v2 sections, or a workspace row). */
 function checkV1Payload(
   raw: Record<string, unknown>,
   g: GatheredData | null,
@@ -251,6 +284,10 @@ function checkV1Payload(
   out: AssertFailure[],
   shownMetrics: MetricResult[],
 ): void {
+  if (raw.version === 3) {
+    checkWorkspacePayload(raw, g, db, path, out, shownMetrics);
+    return;
+  }
   if (raw.version === 2) {
     const reactive = ReactiveSurfacePayloadSchema.safeParse(raw);
     if (!reactive.success) {

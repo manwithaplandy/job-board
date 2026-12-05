@@ -52,6 +52,7 @@ import { catalogNow } from "@/lib/catalogClock";
 import { flushLangfuseTraces } from "@/lib/observability";
 import { loadAppSettings } from "@/lib/appSettings";
 import { AGENT_LIMITS, AGENT_MODEL_DEFAULT, outputTokensFor, type Variant } from "@/lib/agent/config";
+import { OMITTED_DOCUMENT } from "@/lib/agent/messageCodec";
 import { presentVariant } from "@/lib/agent/variants";
 import { AGENT_DOCUMENTS_MAX, AGENT_TEXT_MAX, isViewMessageId } from "@/lib/agent/request";
 import { stepCostMicros } from "@/lib/agent/budget";
@@ -66,7 +67,6 @@ import { loadMessages } from "@/lib/agent/threads";
 import { buildTools, type ToolCtx } from "@/lib/agent/tools";
 import { getProfileSummary } from "@/lib/agent/tools/read";
 import { TOOL_APPROVAL, approvalStreamOptions } from "@/lib/agent/tools/approval";
-import { finishPendingRepair } from "@/lib/agent/tools/present";
 import { approvalSecret } from "@/lib/agent/approvalSecret";
 import { withAgentTrace } from "@/lib/agent/telemetry";
 import { listDocuments } from "@/lib/workspaces/documents";
@@ -74,6 +74,11 @@ import { getMemo } from "@/lib/workspaces/memo";
 import { compileMemo } from "@/lib/workspaces/memoCompile";
 import { summarizeIfLong } from "@/lib/agent/summary";
 import { markViewMessages } from "@/lib/agent/viewMessages";
+import { EditWorkspaceOutputSchema } from "@/lib/agent/workspace/editOutput";
+import { workspaceIndex } from "@/lib/agent/workspace/index";
+import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
+import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
+import { loadWorkspaceBase } from "@/lib/agent/workspace/store";
 import { describeModelError, modelErrorCode, modelErrorLogLine, type ModelErrorDetails } from "@/lib/agent/modelError";
 import type { DocumentMeta, ProfileSummary } from "@/lib/workspaces/types";
 
@@ -245,40 +250,98 @@ export function patchApproval(
 export { VIEW_MESSAGE_MARKER, markViewMessages } from "@/lib/agent/viewMessages";
 
 /**
- * PR 7 (the 2026-11-28 live check, ruling 3): the note on an earlier view of another variant.
- * After the user switches "Show answers as", the instructions say "Present payloads in this
- * thread are { variant: N, ... }" while the history's present calls carry the earlier
- * variant's payloads and results; with nothing to say those were right at the time, the
- * model took them for "the wrong layout version". A fact, not an instruction: the shared
- * rule in context.ts scenarioRules says what to do about it.
+ * Plan Task 3.6 (spec 10 S7.3): the note on a replayed call of a retired tool. Old conversations
+ * replay their present and present_visual calls; the history must not teach them.
  */
-export const EARLIER_STYLE_NOTE = (variant: Variant): string =>
-  `Made in answer style ${variant}, the style in use then; it still displays correctly in that style.`;
+export const RETIRED_VIEW_NOTE = "This tool is retired. The view is now a tab in the workspace; use edit_workspace.";
 
-// A present result that stored a view: its surface id and variant (other fields pass through).
-const StoredViewOutputSchema = z
-  .object({ surfaceId: z.string(), variant: z.union([z.literal(1), z.literal(2), z.literal(3)]) })
-  .passthrough();
+const RETIRED_VIEW_TOOLS: ReadonlySet<string> = new Set(["tool-present", "tool-present_visual"]);
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** A present_visual input without its document: `payload.html` replaced, everything else as it was. */
+function withoutVisualDocument(input: unknown): unknown {
+  if (!isRecord(input) || !isRecord(input.payload) || !("html" in input.payload)) return input;
+  return { ...input, payload: { ...input.payload, html: OMITTED_DOCUMENT } };
+}
 
 /**
- * Copies of the messages in which every present result that stored a view of a variant other
- * than `variant` carries EARLIER_STYLE_NOTE; every other message and part is returned as it is.
- * Nothing stored changes: the loop applies this to what it sends the model. It depends only on
- * the history and the turn's variant, so two turns of one variant send the same bytes.
+ * Copies of the messages in which every completed present and present_visual call carries
+ * RETIRED_VIEW_NOTE in its output, and a present_visual call's document is replaced with
+ * "[omitted]"; every other message and part is returned as it is. Nothing stored changes: the loop
+ * applies this to what it sends the model. It depends only on the history, so two turns over the
+ * same history send the same bytes. A stored part of a tool the turn no longer offers still
+ * converts (convertToModelMessages is not given the tools, so it sends the call and its result as
+ * stored), and the note is in that result.
  */
-export function markEarlierStyleViews<M extends UIMessage>(messages: M[], variant: Variant): M[] {
+export function markRetiredViewTools<M extends UIMessage>(messages: M[]): M[] {
   return messages.map((m) => {
     if (m.role !== "assistant") return m;
     let changed = false;
     const parts = m.parts.map((p) => {
-      if (p.type !== "tool-present" || !("state" in p) || p.state !== "output-available") return p;
-      const out = StoredViewOutputSchema.safeParse(p.output);
-      if (!out.success || out.data.variant === variant) return p;
+      if (!RETIRED_VIEW_TOOLS.has(p.type) || !("state" in p) || p.state !== "output-available") return p;
       changed = true;
-      return { ...p, output: { ...out.data, note: EARLIER_STYLE_NOTE(out.data.variant) } };
+      const output = isRecord(p.output) ? { ...p.output, note: RETIRED_VIEW_NOTE } : { note: RETIRED_VIEW_NOTE };
+      return { ...p, ...(p.type === "tool-present_visual" ? { input: withoutVisualDocument(p.input) } : {}), output };
     });
     return changed ? { ...m, parts } : m;
   });
+}
+
+/** The workspace rev a stored edit_workspace or read_workspace result carries, or null. Parsed, never guessed. */
+function resultRev(part: UIMessage["parts"][number]): number | null {
+  if (!("state" in part) || part.state !== "output-available") return null;
+  if (part.type === "tool-edit_workspace") {
+    const out = EditWorkspaceOutputSchema.safeParse(part.output);
+    return out.success && (out.data.outcome === "valid" || out.data.outcome === "repaired") ? out.data.rev : null;
+  }
+  if (part.type === "tool-read_workspace") {
+    const out = ReadWorkspaceOutputSchema.safeParse(part.output);
+    return out.success ? out.data.rev : null;
+  }
+  return null;
+}
+
+/**
+ * Plan Task 3.6 (spec 10 S7.3): `messages` with the workspace index appended, as a text part, to
+ * the last user message, when the head has a tab and no edit_workspace or read_workspace result in
+ * `messages` carries the head's rev. Otherwise `messages` itself. In memory only: nothing stored
+ * changes (a stored user message holds only text and file parts).
+ *
+ * Why the last user message, not a block after the history: the cache breakpoint sits on the last
+ * message (cache.ts), so text that changes every turn after the history would miss the cached
+ * history every turn. On a new turn the last user message is this turn's own, so nothing sent
+ * before changes. On a turn that continues after an approval it is the message the first half
+ * carried the index on, so the same rule gives the same text and the prefix is unchanged.
+ */
+export function withWorkspaceIndex<M extends UIMessage>(messages: M[], head: WorkspacePayload | null): M[] {
+  if (head === null || head.tabs.length === 0) return messages;
+  if (messages.some((m) => m.role === "assistant" && m.parts.some((p) => resultRev(p) === head.rev))) return messages;
+  let last = -1;
+  messages.forEach((m, i) => {
+    if (m.role === "user") last = i;
+  });
+  if (last < 0) return messages;
+  const out = [...messages];
+  const target = messages[last];
+  out[last] = { ...target, parts: [...target.parts, { type: "text", text: workspaceIndex(head) }] };
+  return out;
+}
+
+/**
+ * The workspace the turn's index is built from, read once before the model call (spec S7.3), as
+ * the caller and filtered by the thread. Null when there is none or the read failed: the index is
+ * context, not a requirement, and the model can still call read_workspace.
+ */
+async function loadIndexHead(userId: string, threadId: string): Promise<WorkspacePayload | null> {
+  try {
+    return (await loadWorkspaceBase(userId, threadId)) ?? null;
+  } catch (e) {
+    console.warn("agent: workspace read for the index failed; the turn goes without it", errorName(e));
+    return null;
+  }
 }
 
 /**
@@ -338,9 +401,16 @@ async function closeRun(userId: string, runId: string, final: Parameters<typeof 
 }
 
 /** The profile for the instructions; null when the read failed (getProfileSummary itself never returns null). */
-async function loadProfile(base: Omit<ToolCtx, "gathered" | "repairsLeft" | "views" | "fromView">): Promise<ProfileSummary | null> {
+async function loadProfile(base: Omit<ToolCtx, "gathered" | "repairsLeft" | "views" | "edits" | "fromView">): Promise<ProfileSummary | null> {
   try {
-    return await getProfileSummary({ ...base, gathered: emptyGathered(), repairsLeft: { n: 0 }, views: { used: 0 }, fromView: false });
+    return await getProfileSummary({
+      ...base,
+      gathered: emptyGathered(),
+      repairsLeft: { n: 0 },
+      views: { used: 0 },
+      edits: { reserved: 0, invalid: 0, invalidStep: null },
+      fromView: false,
+    });
   } catch (e) {
     // A profile is context, not a requirement: the turn goes on, and the instructions
     // say the profile could not be read (not that there is none).
@@ -491,9 +561,9 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
     variant3Enabled,
     unattended: false,
   };
-  // The turn's tool context: one gathered store, one repair state and one view counter
-  // per turn (spec 08 S4.4). Built before the setup so the end of the turn can settle a
-  // pending variant 2 or 3 repair.
+  // The turn's tool context: one gathered store and one workspace edit state per turn (spec
+  // 10 S6.4, S7.4). repairsLeft and views stay for the present tool's own code, which old
+  // re-renders still run; this turn does not offer present.
   // PR 6: a turn that answers a message sent from a view is built without the write tools.
   const fromView = turnFromView(
     start.kind === "message"
@@ -502,7 +572,15 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
         ? { kind: "retry", id: start.id }
         : { kind: "approval", history: fullHistory },
   );
-  const ctx: ToolCtx = { ...base, gathered: emptyGathered(), repairsLeft: { n: 1 }, views: { used: 0 }, fromView, modelId };
+  const ctx: ToolCtx = {
+    ...base,
+    gathered: emptyGathered(),
+    repairsLeft: { n: 1 },
+    views: { used: 0 },
+    edits: { reserved: 0, invalid: 0, invalidStep: null },
+    fromView,
+    modelId,
+  };
   let instructions: string;
   let tools: ReturnType<typeof buildTools>;
   let modelMessages: Awaited<ReturnType<typeof convertToModelMessages>>;
@@ -532,7 +610,14 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
   try {
     // The stable prefix (Task 1.21): fixed rules, then the profile summary, then the
     // compiled memo; the tool definitions follow in the request.
-    const [clock, profile, memoText] = await Promise.all([catalogNow(), loadProfile(base), loadMemoText(userId)]);
+    // The workspace head for the index is read here, once, before the model call, in its own short
+    // transaction (spec S7.3).
+    const [clock, profile, memoText, head] = await Promise.all([
+      catalogNow(),
+      loadProfile(base),
+      loadMemoText(userId),
+      loadIndexHead(userId, thread.id),
+    ]);
     instructions = buildInstructions({
       profile,
       memoText,
@@ -559,8 +644,12 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
     // (MissingToolResultsError) and the thread could never answer again. Such calls are
     // dropped; the text around them is kept (PR C batch 3 review I1).
     // PR 6: a message sent from a view carries its fixed marker for the model (not stored).
-    // PR 7: an earlier view of another variant carries a note that it was right at the time.
-    modelMessages = await convertToModelMessages(markViewMessages(markEarlierStyleViews(sent, variant)), { ignoreIncompleteToolCalls: true });
+    // Task 3.6: a replayed present or present_visual call carries the note that it is retired,
+    // and the last user message carries the workspace index when the history holds none at the
+    // head's rev (withWorkspaceIndex). Neither is stored.
+    modelMessages = await convertToModelMessages(markViewMessages(withWorkspaceIndex(markRetiredViewTools(sent), head)), {
+      ignoreIncompleteToolCalls: true,
+    });
   } catch (e) {
     // Nothing reached the model: close the run and the placeholder, then let the route
     // answer 500.
@@ -604,7 +693,7 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
       // charge, the wall clock), so no further step starts even before the abort lands.
       // The third: the turn ends at an ask_user call, whose answers come next turn.
       stopWhen: [isStepCount(AGENT_LIMITS.maxSteps), () => stopReason !== null, hasToolCall("ask_user")],
-      // Spec 09 S3.1: allow 8000 output tokens whenever present_visual is available.
+      // Spec 09 S3.1: allow 8000 output tokens whenever code views are on (a code view's document is in the call).
       maxOutputTokens: variant3Enabled || ctx.variant === 3 ? AGENT_LIMITS.maxOutputTokensV3 : outputTokensFor(ctx.variant),
       abortSignal: controller.signal,
       telemetry: { functionId: "agent-turn" },
@@ -674,7 +763,6 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
       },
       charges,
       timer,
-      finishRepair: () => finishPendingRepair(ctx),
     });
     try {
       after(persisting);
@@ -727,8 +815,6 @@ async function persistTurn(p: {
   noteModelError: (error?: unknown, where?: string) => void;
   charges: Promise<void>[];
   timer: ReturnType<typeof setTimeout>;
-  /** Stores the variant 1 fallback for a variant 2 or 3 repair the turn never made. */
-  finishRepair: () => Promise<unknown>;
 }): Promise<void> {
   let assistant: AgentUIMessage = { id: p.placeholder.id, role: "assistant", parts: p.placeholder.parts };
   try {
@@ -748,15 +834,6 @@ async function persistTurn(p: {
   }
   // Every step's charge lands before the run is closed.
   await Promise.allSettled(p.charges);
-  // The steps are over, so no present call is still coming: a variant 2 or 3 repair that is
-  // still open (an ask_user stop, the step cap, the model stopping, an aborted turn)
-  // gets its variant 1 fallback now, with no model call in flight (PR J1 review I1).
-  // A failure here is logged and does not fail the turn.
-  try {
-    await p.finishRepair();
-  } catch (e) {
-    console.error("agent: storing the repair fallback failed", errorName(e));
-  }
 
   const outcome = p.outcome();
   let final = outcome.run;

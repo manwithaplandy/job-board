@@ -24,6 +24,7 @@ type ToolPart = Extract<Part, { toolCallId: string }>;
 const BUILT = "Built a view";
 const REWORKED = "Reworked a view that did not pass checks";
 const SIMPLER = "Showed a simpler view instead";
+const REWORKED_EDIT = "Reworked a workspace edit that did not pass checks";
 
 // A prep tool's refusal by the live posting gate (lib/agent/tools/approval.ts, F11).
 const postingRefusalSchema = z.object({ status: z.literal("refused"), reason: z.enum(["posting_gone", "posting_closed"]) });
@@ -38,6 +39,8 @@ function postingRefusalLine(part: ToolPart): string | null {
 
 // present's output, read only for its outcome. "limit" is a result kind, never stored.
 const presentOutcomeSchema = z.object({ outcome: z.enum(["valid", "repaired", "invalid", "fallback", "limit"]) });
+// edit_workspace's output (workspace/editOutput.ts), read only for its outcome.
+const editOutcomeSchema = z.object({ outcome: z.enum(["valid", "repaired", "invalid", "limit"]) });
 
 /** A tool part that has no result yet. */
 function isRunning(part: ToolPart): boolean {
@@ -57,6 +60,13 @@ function isStep(part: ToolPart): boolean {
 /** The group a finished or running (not failed, not declined) step joins, or null when it is not counted. */
 function groupOf(part: ToolPart): { key: string; label: string } | null {
   const name = getToolName(part);
+  if (name === "edit_workspace") {
+    const outcome = part.state === "output-available" ? editOutcomeSchema.safeParse(part.output).data?.outcome : undefined;
+    // A call refused by the turn's cap changed nothing and is not a step of its own.
+    if (outcome === "limit") return null;
+    const label = outcome === "invalid" ? REWORKED_EDIT : toolActivityLabel(name);
+    return { key: `${name}:${label}`, label };
+  }
   if (name !== "present" && name !== "present_visual") return { key: name, label: toolActivityLabel(name) };
   let label = name === "present_visual" ? toolActivityLabel("present_visual") : BUILT;
   if (part.state === "output-available") {
@@ -72,7 +82,7 @@ function lowerFirst(s: string): string {
   return s.charAt(0).toLowerCase() + s.slice(1);
 }
 
-/** The message's steps, grouped by tool (present by its outcome) in first-occurrence order. */
+/** The message's steps, grouped by tool (present and edit_workspace by their outcome) in first-occurrence order. */
 export function summarizeSteps(parts: UIMessage["parts"]): StepSummary {
   const groups: StepLine[] = [];
   const failures: string[] = [];

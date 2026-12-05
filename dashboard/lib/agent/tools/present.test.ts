@@ -51,7 +51,7 @@ const NEW = "99999999-9999-4999-8999-999999999999";
 function ctx(extra: Partial<ToolCtx> = {}): ToolCtx {
   return {
     userId: USER, email: "me@example.test", threadId: THREAD, runId: RUN, variant: 1, unattended: false,
-    gathered: gatheredFixture(), repairsLeft: { n: 1 }, views: { used: 0 }, fromView: false, ...extra,
+    gathered: gatheredFixture(), repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, fromView: false, ...extra,
   };
 }
 
@@ -144,7 +144,8 @@ describe("present", () => {
   // Anthropic refused the whole call with "tools.21.custom.input_schema: JSON schema is
   // invalid. It must match JSON Schema draft 2020-12" while present sent draft 7 tuples.
   test.each([1, 2, 3] as const)("variant %i: no tool schema uses a draft 7 tuple (list items or additionalItems)", async (variant) => {
-    const tools = buildTools(ctx({ variant }));
+    // Code views on, so edit_workspace shows its widest schema (Task 3.6).
+    const tools = buildTools(ctx({ variant, variant3Enabled: true }));
     const offenders: string[] = [];
     const visit = (node: unknown, path: string): void => {
       if (Array.isArray(node)) return node.forEach((n, i) => visit(n, `${path}/${i}`));
@@ -156,7 +157,7 @@ describe("present", () => {
     for (const [name, t] of Object.entries(tools)) {
       visit(await (t.inputSchema as unknown as { jsonSchema: unknown | PromiseLike<unknown> }).jsonSchema, name);
     }
-    expect(Object.keys(tools)).toContain("present");
+    expect(Object.keys(tools)).toContain("edit_workspace");
     expect(offenders).toEqual([]);
   });
 });

@@ -93,6 +93,21 @@ export async function readWorkspaceBase(
   return { payload: base, rev: 0, headId: null };
 }
 
+/**
+ * The thread's workspace as the agent sees it, read as the caller in one short transaction with no
+ * lock (reads need none): the stored head, or the legacy projection at rev 0, or null. The turn
+ * reads it once before its model call (the index it may add to the last user message, spec S7.3)
+ * and read_workspace reads it per call. Never held across a model call.
+ */
+export async function loadWorkspaceBase(userId: string, threadId: string): Promise<WorkspacePayload | null> {
+  if (!UUID_RE.test(userId) || !UUID_RE.test(threadId)) return null;
+  const base = await withUserSql(userId, (tx) => readWorkspaceBase(tx, userId, threadId));
+  if (base === null) return null;
+  const payload = parseWorkspacePayload({ ...base.payload, rev: base.rev });
+  if (payload === null) throw new Error("workspace: the base does not parse");
+  return payload;
+}
+
 /** The index of a base for the model (an empty workspace when there is none). Always of a parsed payload. */
 function baseIndex(base: { payload: Doc; rev: number } | null): string {
   const parsed = parseWorkspacePayload(base === null ? { variant: 1, version: 3, rev: 0, focusTabId: null, tabs: [] } : { ...base.payload, rev: base.rev });

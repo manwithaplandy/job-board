@@ -103,6 +103,30 @@ test("a quick re-entry before the page's own back() lands restores the entry whe
   expect(result.current.pane).toBe("chat");
 });
 
+test("Chat, Workspace, Chat before the first back() lands goes back once: a second back() would leave the page", () => {
+  const { result } = mount();
+  act(() => result.current.setPane("workspace"));
+  act(() => {
+    result.current.setPane("chat");
+    result.current.setPane("workspace");
+    result.current.setPane("chat");
+  });
+  expect(result.current.pane).toBe("chat");
+  // history.state still holds the workspace entry the first back() is leaving.
+  expect(window.history.state).toMatchObject({ rfPane: "workspace" });
+  expect(back).toHaveBeenCalledTimes(1);
+  // That back() lands on the entry before: its popstate is swallowed, and nothing is pushed
+  // back, since the chat shows.
+  window.history.replaceState(null, "");
+  popstate(null);
+  expect(result.current.pane).toBe("chat");
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(back).toHaveBeenCalledTimes(1);
+  // The user's next real Back is theirs, not swallowed.
+  popstate({ rfPane: "workspace" });
+  expect(result.current.pane).toBe("workspace");
+});
+
 test("a quick re-entry whose back() lands on a workspace entry pushes nothing more", () => {
   const { result } = mount();
   act(() => result.current.setPane("workspace"));

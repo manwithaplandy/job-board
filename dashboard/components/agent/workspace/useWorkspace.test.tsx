@@ -44,6 +44,16 @@ describe("initial state", () => {
     expect(mount(load(ws([tab("a"), tab("b")]))).result.current.activeTabId).toBe("a");
     expect(mount(load(null)).result.current.activeTabId).toBeNull();
   });
+
+  test("the gallery seam's initial marks keep known tabs other than the active one", () => {
+    const { result } = renderHook(() =>
+      useWorkspace({ threadId: "t1", initial: load(ws([tab("a"), tab("b"), tab("c")], 0, "c")), initialMarkedTabIds: ["b", "c", "gone"] }),
+    );
+    expect(result.current.activeTabId).toBe("c");
+    expect(result.current.markedTabIds).toEqual(["b"]);
+    act(() => result.current.selectTab("b"));
+    expect(result.current.markedTabIds).toEqual([]);
+  });
 });
 
 describe("refresh", () => {

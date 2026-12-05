@@ -20,17 +20,18 @@ import { chromium, type Page } from "@playwright/test";
 const STATES = [
   "agent-page-empty",
   "agent-page-conversation",
-  "agent-page-surface",
   "agent-page-failed",
-  "agent-page-blocks",
-  "agent-page-layout",
-  "agent-page-code",
   "agent-page-steps-working",
   "agent-page-steps-done",
   "agent-page-steps-open",
-  "agent-page-view-building",
-  "agent-page-view-updated",
-  "agent-page-view-degraded",
+  "agent-page-workspace-one",
+  "agent-page-workspace-tabs",
+  "agent-page-workspace-updating",
+  "agent-page-workspace-degraded",
+  "agent-page-workspace-code",
+  "agent-page-pane-workspace",
+  "agent-page-chat-cards",
+  "agent-page-workspace-long-tabs",
 ] as const;
 // Not a gallery state: the conversation fixture after a live send whose turn fails
 // (the route is stubbed with a model error), to show the error path as the user sees it.

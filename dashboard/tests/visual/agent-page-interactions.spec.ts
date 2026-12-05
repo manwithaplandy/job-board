@@ -10,11 +10,13 @@ import { VISUAL_ROUTES } from "./routes";
 // PR 3's Expand cases): below 1100px a swipe or the switch moves between the chat and the
 // workspace panes, the pane off screen is inert and outside the viewport, the composer works
 // on both, Back returns to the chat with the URL unchanged, round trips leave no history,
-// and crossing 1100px shows both panes and then the same pane again. PR 6 (spec 08 S10.2):
+// fast switches leave at most one of the page's own back() calls in flight, and crossing
+// 1100px shows both panes and then the same pane again. PR 6 (spec 08 S10.2):
 // the pending ask shows its whole text, Dismiss clears it, and Send posts it to
 // /api/agent as a view message (its id starts "view-") and leaves a draft in the composer
-// alone. The gallery has no route to answer, so the request is read with waitForRequest
-// and nothing is routed or stubbed.
+// alone; below 1100px agent-page-ask-pending starts on the workspace pane, so both are pressed
+// there (the pane off screen is inert). The gallery has no route to answer, so the request is
+// read with waitForRequest and nothing is routed or stubbed.
 
 const AUTHENTICATED_ONLY = process.env.VISUAL_SCOPE === "authenticated";
 const VIEWPORTS = [
@@ -24,7 +26,7 @@ const VIEWPORTS = [
 const MIN_TARGET_PX = 44;
 
 // Task 1.6's panes cases run on the gallery state with one view in its workspace.
-const PANES_STATE = "agent-page-surface";
+const PANES_STATE = "agent-page-workspace-one";
 
 /** The switch's radio for a pane. */
 function paneRadio(page: Page, name: "Chat" | "Workspace") {
@@ -142,7 +144,7 @@ for (const viewport of VIEWPORTS) {
     if (viewport.width < 1100) {
       // Plan Task 1.6 (spec 10 S10.2): below 1100px the chat and the workspace are two panes in a
       // swipe track, with a required switch, a dock outside both, and the phone's Back returning
-      // to the chat. agent-page-surface is the gallery state with one view (Task 1.9 renames it).
+      // to the chat. agent-page-workspace-one is the gallery state with one view.
       test(`a swipe from the chat to the workspace moves the switch, and each pane is the one on screen w${viewport.width}`, async ({ page }) => {
         await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
         await expectOnScreen(page, "chat", viewport);
@@ -225,6 +227,36 @@ for (const viewport of VIEWPORTS) {
         expect(page.url(), "Back stayed on the page").toBe(url);
       });
 
+      test(`a fast Chat, Workspace, Chat goes back once, so the page stays and leaves no workspace entry w${viewport.width}`, async ({ page }) => {
+        // An entry before the fixture: a second back() from the page while the first is in flight
+        // would land on it and leave the fixture. (With no entry before, that second back() is a
+        // no-op and the case could not tell.)
+        const before = routePath("agent-page-empty");
+        await page.goto(before, { waitUntil: "networkidle" });
+        const beforeUrl = page.url();
+        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        const url = page.url();
+        await paneRadio(page, "Workspace").click();
+        await expectOnScreen(page, "workspace", viewport);
+        // No wait between the three: the page's own back() from the first is still in flight
+        // when the third would go back again.
+        await page.evaluate(() => {
+          const radio = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="View"] [role="radio"]')].find((r) => r.textContent?.startsWith(name))!;
+          radio("Chat").click();
+          radio("Workspace").click();
+          radio("Chat").click();
+        });
+        await expectOnScreen(page, "chat", viewport);
+        // Let any back() still in flight land before reading where the page is.
+        await page.waitForTimeout(1_000);
+        expect(page.url(), "the fast switches stayed on the page").toBe(url);
+        await expect.poll(() => page.evaluate(() => (history.state as { rfPane?: unknown } | null)?.rfPane ?? null), "the workspace entry is not on top").toBeNull();
+        // The one workspace entry was taken back and nothing else: Back from the chat now leaves
+        // for the page before, as it does on a page with no workspace.
+        await page.goBack();
+        await expect.poll(() => page.url(), "Back from the chat leaves for the page before").toBe(beforeUrl);
+      });
+
       test(`crossing 1100px shows both panes side by side, then the same pane again w${viewport.width}`, async ({ page }) => {
         await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
         await paneRadio(page, "Workspace").click();
@@ -245,6 +277,7 @@ for (const viewport of VIEWPORTS) {
 
     test(`the pending ask shows its whole text and Dismiss clears it w${viewport.width}`, async ({ page }) => {
       await page.goto(routePath("agent-page-ask-pending"), { waitUntil: "networkidle" });
+      if (viewport.width < 1100) await expectOnScreen(page, "workspace", viewport);
       const pending = page.locator("[data-sandbox-ask]");
       await expect(pending).toHaveCount(1);
       const text = pending.locator(".rf-ask__text");
@@ -265,6 +298,7 @@ for (const viewport of VIEWPORTS) {
     test(`Send posts the ask as a view message and keeps the composer's draft w${viewport.width}`, async ({ page }) => {
       await page.goto(routePath("agent-page-ask-pending"), { waitUntil: "networkidle" });
       await page.reload({ waitUntil: "networkidle" });
+      if (viewport.width < 1100) await expectOnScreen(page, "workspace", viewport);
       const pending = page.locator("[data-sandbox-ask]");
       await expect(pending).toHaveCount(1);
       const composer = page.getByLabel(/^Message/);

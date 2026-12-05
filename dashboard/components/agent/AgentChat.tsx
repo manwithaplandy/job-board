@@ -445,6 +445,8 @@ export type AgentChatFixture = {
   pane?: Pane;
   /** PR 6 (agent-page-ask-pending): the sandbox view of this surface id shows this ask pending at mount. */
   askFor?: { surfaceId: string; text: string };
+  /** agent-page-workspace-tabs: these workspace tabs start marked, as an agent change to a tab not shown leaves them. */
+  markedTabIds?: readonly string[];
 };
 
 // The provisional reply that holds the working row before the first part arrives.
@@ -493,7 +495,7 @@ export function AgentChat({
   const [attached, setAttached] = useState<AttachedDocument[]>([]);
   // The workspace pane's state (spec 10 S11). The page keys AgentChat by thread id, which this
   // relies on: useWorkspace does not reset on a new thread id.
-  const ws = useWorkspace({ threadId, initial: workspace });
+  const ws = useWorkspace({ threadId, initial: workspace, initialMarkedTabIds: fixture?.markedTabIds });
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [approvalCards, setApprovalCards] = useState<Record<string, PendingApproval>>({});

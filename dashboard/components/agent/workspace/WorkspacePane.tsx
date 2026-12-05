@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
+import type { HostWorkspaceElement } from "@/lib/agent/workspace/host";
 import { Button } from "@/components/ui/Button";
 import { TabList } from "@/components/ui/Navigation";
 import { StreamingSurfacePreview } from "../StreamingSurfacePreview";
@@ -47,6 +48,12 @@ export interface WorkspacePaneProps {
   initialRequest?: { surfaceId: string; request: { kind: "ask"; text: string } };
   /** Below 1100px while the chat pane shows: the pane is off screen (spec 10 S10.2). */
   inert?: boolean;
+  /**
+   * Gallery seam only (the sandbox harness, which drives SandboxFrame with its own server stub and
+   * logs): an element's view frame body in place of SurfaceHost, or undefined for SurfaceHost.
+   * Product code never passes it.
+   */
+  renderBody?: (element: HostWorkspaceElement) => ReactNode;
 }
 
 export function WorkspacePane({
@@ -61,6 +68,7 @@ export function WorkspacePane({
   onReactiveStateChange,
   initialRequest,
   inert = false,
+  renderBody,
 }: WorkspacePaneProps) {
   const titleId = useId();
   const tabs = state.workspace?.tabs ?? [];
@@ -155,6 +163,7 @@ export function WorkspacePane({
                 reactiveState={reactiveStates[tab.id]}
                 onReactiveStateChange={(next) => onReactiveStateChange(tab.id, next)}
                 initialRequest={initialRequest}
+                body={renderBody?.(element)}
               />
             ))}
           </div>

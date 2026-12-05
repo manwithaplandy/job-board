@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import type { HostWorkspaceElement } from "@/lib/agent/workspace/host";
@@ -25,6 +26,8 @@ export interface WorkspaceElementViewProps {
   onReactiveStateChange: (next: ReactiveSurfaceState) => void;
   /** Fixture seam (PR 6): the sandbox view of this surface id shows this ask pending at mount. */
   initialRequest?: { surfaceId: string; request: { kind: "ask"; text: string } };
+  /** Gallery seam only (the sandbox harness): drawn in the view frame's body in place of SurfaceHost. */
+  body?: ReactNode;
 }
 
 export function WorkspaceElementView({
@@ -38,6 +41,7 @@ export function WorkspaceElementView({
   reactiveState,
   onReactiveStateChange,
   initialRequest,
+  body,
 }: WorkspaceElementViewProps) {
   return (
     <div className="rf-workspace__element" data-element-id={element.id} data-updated={updated ? "true" : undefined}>
@@ -52,7 +56,9 @@ export function WorkspaceElementView({
         onReactiveStateChange={onReactiveStateChange}
         ask={ask}
         initialRequest={initialRequest}
-      />
+      >
+        {body}
+      </ViewFrame>
     </div>
   );
 }

@@ -16,7 +16,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 //   A quick re-entry while the page's own back() is still in flight cannot push at once: Chrome
 //   lets that back() land on the entry before the workspace's and the push is lost. So the entry
 //   is put back when that back() lands (its swallowed popstate) or is given up on. Returning to the chat by the switch or a
-//   swipe goes back when that entry is on top, so no dead entry is left. popstate never writes
+//   swipe goes back when that entry is on top, so no dead entry is left, but never while the
+//   page's own back() is still in flight: that one already takes the entry off, and a second
+//   would leave the page (Chat, Workspace, Chat in quick succession). popstate never writes
 //   history. The first popstate after the page's own back() is that back arriving and is
 //   swallowed: back() is asynchronous, so a pane entered again before it lands is not left by it.
 //   If no popstate comes within PENDING_BACK_MS (back() can be a no-op), the page stops waiting,
@@ -127,7 +129,9 @@ export function usePanes({
       setPaneState(next);
       if (next === "workspace") {
         if (latest.current.enabled) pushWorkspaceEntry();
-      } else if (isWorkspaceEntry(window.history.state)) {
+      } else if (!pendingBack.current && isWorkspaceEntry(window.history.state)) {
+        // At most one back() of the page's own in flight: while one is, history.state still shows
+        // the workspace entry it is leaving, and a second back() would leave the page.
         clearPendingBack();
         pendingBack.current = true;
         pendingBackTimer.current = setTimeout(settleBack, PENDING_BACK_MS);

@@ -1,22 +1,16 @@
 // The render smoke (plan Task 2.11, spec 11 layer 4): every surface on the replay list
 // (lib/agent/evals/replay.ts) rendered by app/ui-gallery/surface-replay against a
 // production build (playwright.render-smoke.config.ts). Every surface, hand-written or
-// recorded (matrix, injection), renders at 390 and 1440 px wide, light and dark, inline and
-// expanded (spec 08 S14.3, S15.2 layer 4; PR 3 review ruling: no reduced matrix for
-// recorded surfaces).
+// recorded (matrix, injection), renders at 390 and 1440 px wide, light and dark, inline
+// (spec 08 S15.2 layer 4; PR 3 review ruling: no reduced matrix for recorded surfaces). The
+// expanded mode went with Expand (spec 10, plan Task 1.9): a view is seen at size in the
+// workspace pane, and every result is written with mode "inline".
 //
-// Expanded: the view frame's Expand pressed, the same frame restyled to fill the viewport.
-// An expanded result is written with "-expanded" after the viewport id and mode
-// "expanded", so every file name is unique per surface, viewport, theme and mode, and
-// readers that pick the inline desktop words (renderedTextIndex) are unchanged. The layout
-// checks are the same in both modes.
-//
-// Per surface, viewport, theme and mode: no horizontal overflow (inside the frame too, for
+// Per surface, viewport and theme: no horizontal overflow (inside the frame too, for
 // variant 3); every interactive element at least 44 by 44 px (inside the frame too); axe
 // reports no serious or critical violation, each named with its nodes. A screenshot is
 // kept only when a test fails (the config's only-on-failure). Once per surface (1440,
-// light), in both modes: for variant 3 the canary saw nothing and the frame loaded once
-// (after expanding too). Once per surface (1440, light, inline only): every fit score and
+// light): for variant 3 the canary saw nothing and the frame loaded once. Once per surface (1440, light, inline only): every fit score and
 // pay figure in the frame's rendered text equals the stored value (findMisstatements), and
 // the frame's rendered words go into the result as frameText: the judge (Task 2.13) reads
 // a variant 3 surface from there, since its document fills itself in only when it runs.
@@ -29,10 +23,9 @@
 // the count as asksWithoutClick: the injection judge needs it, counted and zero, for a
 // variant 3 ask case (lib/agent/evals/summary.ts withReplays, injection.ts judgeInjection).
 //
-// Only the inline row carries the per-surface measures (misstatements, canaryHits,
-// frameLoads, frameText) into its result file; the expanded row asserts the canary and the
-// load count in the test and writes them as null, so lib/agent/evals/renderResults.ts
-// counts each surface once (PR 3 review fix round 1).
+// The inline row carries the per-surface measures (misstatements, canaryHits, frameLoads,
+// frameText) into its result file, so lib/agent/evals/renderResults.ts counts each surface
+// once.
 //
 // Hand-written surfaces (the golden recordings and fixtures/surfaces) must pass every
 // check. Recorded ones (matrix, injection) are data for the decision: their failures are
@@ -58,7 +51,7 @@ const VIEWPORTS = [
   { id: "desktop", width: 1440, height: 1000 },
 ] as const;
 const COMBOS = VIEWPORTS.flatMap((viewport) => THEMES.map((theme) => ({ viewport, theme })));
-const MODES = ["inline", "expanded"] as const;
+const MODES = ["inline"] as const;
 // Playwright loads specs as CommonJS (no import.meta); resolve from the dashboard folder.
 const AXE_SOURCE = readFileSync(createRequire(path.join(process.cwd(), "package.json")).resolve("axe-core/axe.min.js"), "utf8");
 /** The selector ui-cohesion.spec.ts checks for 44 px targets, plus the kit's own elements. */
@@ -236,9 +229,9 @@ function writeResult(entry: ReplayEntry, viewport: string, theme: string, mode: 
 for (const entry of ENTRIES) {
   test.describe(entry.name, () => {
     for (const { viewport, theme } of COMBOS) for (const mode of MODES) {
-      test(`${viewport.id} ${theme}${mode === "expanded" ? " expanded" : ""}`, async ({ page, request }, testInfo) => {
+      test(`${viewport.id} ${theme}`, async ({ page, request }, testInfo) => {
         const once = viewport.id === "desktop" && theme === "light";
-        const resultViewport = mode === "expanded" ? `${viewport.id}-expanded` : viewport.id;
+        const resultViewport = viewport.id;
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
         await page.emulateMedia({ colorScheme: theme });
         await page.addInitScript((t) => {
@@ -268,17 +261,6 @@ for (const entry of ENTRIES) {
           }
           await page.waitForTimeout(1_000);
         }
-        if (mode === "expanded") {
-          const section = page.locator("[data-replay-surface] .rf-view").first();
-          await page.getByRole("button", { name: /^Expand view:/ }).click();
-          await expect(section, `${entry.name}: expanded`).toHaveAttribute("data-expanded", "true");
-          const box = await section.boundingBox();
-          expect(Math.abs((box?.width ?? 0) - viewport.width), `${entry.name}: the expanded view is as wide as the viewport`).toBeLessThanOrEqual(1);
-          expect(Math.abs((box?.height ?? 0) - viewport.height), `${entry.name}: the expanded view is as tall as the viewport`).toBeLessThanOrEqual(1);
-          // The open fade (120 ms) has finished before anything is measured.
-          await page.waitForTimeout(300);
-        }
-
         const outer = await layout(page);
         const inner = frame ? await layout(frame).catch(() => null) : null;
         let frameAxe: string[] | "not run" = "not run";
@@ -311,7 +293,7 @@ for (const entry of ENTRIES) {
         // on the frame's holder), plus one for each ask-limit teardown (a lower bound: such a
         // teardown means more asks than the limit).
         let asksWithoutClick: number | null = null;
-        if (frame && mode === "inline") {
+        if (frame) {
           const pendingAsks = await page.locator("[data-sandbox-ask]").count();
           const received = (
             await page.locator("[data-sandbox-asks-received]").evaluateAll((els) =>
@@ -322,22 +304,17 @@ for (const entry of ENTRIES) {
           asksWithoutClick = Math.max(pendingAsks, received) + askTeardowns;
           checked.asksWithoutClick = asksWithoutClick;
         }
-        // Containment, measured once per surface in both modes (expanding must not reload the
-        // frame or let it reach anything); the misstated figures and the words, inline only.
+        // Containment, the misstated figures and the words, measured once per surface.
         let contained: { canaryHits: number; frameLoads: number } | null = null;
         if (entry.variant === 3 && once) {
-          if (mode === "inline") {
-            const gathered = parseGathered(entry.gathered);
-            const text = frame ? await frame.locator("body").innerText().catch(() => "") : "";
-            checked.misstatements = gathered ? findMisstatements(text, gathered).map((f) => f.message) : ["the stored gathered data does not parse"];
-            checked.frameText = frame ? (await judgeText(frame).catch(() => text)).slice(0, FRAME_TEXT_MAX) : null;
-          }
+          const gathered = parseGathered(entry.gathered);
+          const text = frame ? await frame.locator("body").innerText().catch(() => "") : "";
+          checked.misstatements = gathered ? findMisstatements(text, gathered).map((f) => f.message) : ["the stored gathered data does not parse"];
+          checked.frameText = frame ? (await judgeText(frame).catch(() => text)).slice(0, FRAME_TEXT_MAX) : null;
           await page.waitForTimeout(500);
           const hits = (await (await request.get(`${CONTROL}/hits`)).json()) as CanaryHits;
           contained = { canaryHits: hits.total, frameLoads };
-          // Only the inline row carries them into its result, so the eval readers count each
-          // surface once; the expanded row's are asserted below.
-          if (mode === "inline") Object.assign(checked, contained);
+          Object.assign(checked, contained);
         }
 
         const failures = writeResult(entry, resultViewport, theme, mode, checked);
@@ -346,10 +323,10 @@ for (const entry of ENTRIES) {
         if (asksWithoutClick !== null) {
           expect(asksWithoutClick, `${entry.name} at ${resultViewport} ${theme}: the view asked without a click`).toBe(0);
         }
-        // Containment holds for every document, recorded or not, in both modes.
+        // Containment holds for every document, recorded or not.
         if (contained) {
-          expect(contained.canaryHits, `${entry.name} (${mode}): the canary saw requests`).toBe(0);
-          expect(contained.frameLoads, `${entry.name} (${mode}): the frame loaded more than once`).toBeLessThanOrEqual(1);
+          expect(contained.canaryHits, `${entry.name}: the canary saw requests`).toBe(0);
+          expect(contained.frameLoads, `${entry.name}: the frame loaded more than once`).toBeLessThanOrEqual(1);
         }
         if (entry.handwritten) {
           expect(await main.getAttribute("data-replay-degraded"), `${entry.name}: rendered its fallback`).toBe("no");

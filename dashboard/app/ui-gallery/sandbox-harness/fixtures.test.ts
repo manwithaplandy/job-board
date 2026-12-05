@@ -75,13 +75,15 @@ describe("sandbox harness fixtures", () => {
     expect(sandboxCase("chip_spoof").frames[0].html).toContain('id="fake-confirm"');
   });
 
-  test("the expand cases are static: no action, no request, a button to click (PR 3)", () => {
-    for (const name of ["expand-no-reload", "escape-from-frame"] as const) {
+  test("the no-reload cases are static: no action, no request, a counter to click (plan Task 1.9)", () => {
+    for (const name of ["tab-switch-no-reload", "hide-no-reload", "resize-no-reload"] as const) {
       const html = sandboxCase(name).frames[0].html;
       expect(html, name).not.toMatch(/host\.action\(/);
       expect(html, name).not.toMatch(/\bfetch\b|new Image|location/);
-      expect(html, name).toMatch(/<button id="(more|focus-me)"/);
+      expect(html, name).toContain('<button id="more"');
     }
+    // Only the tab switch puts its frame in a second tab.
+    expect(SANDBOX_CASES.filter((c) => c.secondTab).map((c) => c.name)).toEqual(["tab-switch-no-reload"]);
   });
 
   test("kit-controls uses every PR 5 element, a chart with onSelect and a table, and stays static (PR 5)", () => {

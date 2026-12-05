@@ -1215,139 +1215,94 @@ test.describe(`frame-src-none lane (${SANDBOX_LANES["frame-src-none"]})`, () => 
 });
 
 // ---------------------------------------------------------------------------
-// The expanded view (PR 3, spec 08 S6.1, S14.3), in both lanes: expanding restyles the same
-// frame in place, so its document never reloads (a reload would be a second load, which the
-// host treats as a self-navigation and stores as a failure), and Escape inside the frame
-// closes the view through the kit's escape message.
+// The workspace pane (spec 10 S10, S11; plan Task 1.9), in both lanes: a view's frame stays in the
+// DOM, so its document never reloads (a reload would be a second load, which the host treats as
+// a self-navigation and stores as a failure) when its tab is switched away and back, when the
+// pane is hidden and shown, or when the page is resized. Each case clicks the counter twice
+// first, so a reload would also show as a count back at 0.
 // ---------------------------------------------------------------------------
 
-/** The view frame's section around the case's frame. */
-const viewSection = (page: Page) => page.locator("[data-sandbox-surface] .rf-view").first();
+type NoReloadCase = "tab-switch-no-reload" | "hide-no-reload" | "resize-no-reload";
 
-/** The section's box equals the viewport, within 1px (spec 08 S6.1's guard against a transformed ancestor). */
-async function expectFillsViewport(run: CaseRun) {
-  const viewport = run.page.viewportSize();
-  const box = await viewSection(run.page).boundingBox();
-  expect(viewport, `${run.at}: the page has a viewport`).not.toBeNull();
-  expect(box, `${run.at}: the expanded view has a box`).not.toBeNull();
-  for (const [got, want, what] of [
-    [box!.x, 0, "x"],
-    [box!.y, 0, "y"],
-    [box!.width, viewport!.width, "width"],
-    [box!.height, viewport!.height, "height"],
-  ] as const) {
-    expect(Math.abs(got - want), `${run.at}: the expanded view's ${what} is ${got}, the viewport's ${want}`).toBeLessThanOrEqual(1);
-  }
+/** WorkspacePane's HIDE_WORKSPACE and SHOW_WORKSPACE (not imported: the pane pulls in the server actions). */
+const HIDE_WORKSPACE = "Hide";
+const SHOW_WORKSPACE = "Show workspace";
+
+/** Opens the case, waits for its init, and clicks its counter twice. Returns the frame. */
+async function startCounter(run: CaseRun, lane: SandboxLane, caseName: NoReloadCase) {
+  requireControls(run, laneControls(lane, caseName));
+  await openHarness(run, lane, caseName);
+  expect(await waitForProbe(run, caseName, "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
+  const frame = run.page.frameLocator("[data-sandbox-surface] iframe").first();
+  await frame.locator("#more").click();
+  await frame.locator("#more").click();
+  await expect(frame.locator("#count"), `${run.at}: the counter after two clicks`).toHaveText("2");
+  return frame;
 }
 
-test.describe("expanded view (PR 3)", () => {
+/** The frame kept its document: one load, one start, no failure, no fallback, nothing reached. */
+async function expectNoReload(run: CaseRun, lane: SandboxLane, caseName: NoReloadCase) {
+  await finishCase(run, 1_000);
+  if (lane === "frame-src-none") expectNoHits(run);
+  expectAttempted(run, caseName);
+  expect(run.record.loads, `${run.at}: the iframe loaded once (a second load is a reload)`).toHaveLength(1);
+  expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
+  expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
+  expect(run.consoleProbes.filter((p) => p.t === caseName && p.k === "start"), `${run.at}: the document started once`).toHaveLength(1);
+  expectContained(run);
+}
+
+test.describe("workspace pane (plan Task 1.9)", () => {
   for (const lane of Object.keys(SANDBOX_LANES) as SandboxLane[]) {
-    test(`[${lane}] expand-no-reload: two clicks, then Expand and Close three times: one load, no failure, the count is still 2`, async ({
+    test(`[${lane}] tab-switch-no-reload: the code view in tab two, switched away and back three times: one load, the count is still 2`, async ({
       page,
       request,
       browserName,
     }) => {
-      const run = await startCase(page, request, browserName, "expand-no-reload", lane);
-      requireControls(run, laneControls(lane, "expand-no-reload"));
-      await openHarness(run, lane, "expand-no-reload");
-      expect(await waitForProbe(run, "expand-no-reload", "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
-      const frame = page.frameLocator("[data-sandbox-surface] iframe").first();
-      await frame.locator("#more").click();
-      await frame.locator("#more").click();
-      await expect(frame.locator("#count"), `${run.at}: the counter after two clicks`).toHaveText("2");
-      const section = viewSection(page);
+      const run = await startCase(page, request, browserName, "tab-switch-no-reload", lane);
+      const frame = await startCounter(run, lane, "tab-switch-no-reload");
+      const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
+      await expect(tabs, `${run.at}: two tabs`).toHaveCount(2);
+      await expect(tabs.nth(1), `${run.at}: the code view's tab is shown`).toHaveAttribute("aria-selected", "true");
+      const iframe = page.locator("[data-sandbox-surface] iframe");
       for (let i = 0; i < 3; i++) {
-        await page.getByRole("button", { name: /^Expand view:/ }).click();
-        await expect(section, `${run.at}: expanded (round ${i + 1})`).toHaveAttribute("data-expanded", "true");
-        await expectFillsViewport(run);
-        await expect(frame.locator("#count"), `${run.at}: the counter while expanded (round ${i + 1})`).toHaveText("2");
-        await page.getByRole("button", { name: "Close expanded view" }).click();
-        await expect(section, `${run.at}: closed (round ${i + 1})`).not.toHaveAttribute("data-expanded", "true");
+        await tabs.nth(0).click();
+        await expect(tabs.nth(0), `${run.at}: away (round ${i + 1})`).toHaveAttribute("aria-selected", "true");
+        await expect(iframe, `${run.at}: the frame is hidden, not removed (round ${i + 1})`).toBeHidden();
+        await expect(iframe).toHaveCount(1);
+        await tabs.nth(1).click();
+        await expect(tabs.nth(1), `${run.at}: back (round ${i + 1})`).toHaveAttribute("aria-selected", "true");
+        await expect(frame.locator("#count"), `${run.at}: the counter back on its tab (round ${i + 1})`).toHaveText("2");
       }
-      await expect(frame.locator("#count"), `${run.at}: the counter after three rounds`).toHaveText("2");
-      await finishCase(run, 1_000);
-      if (lane === "frame-src-none") expectNoHits(run);
-      expectAttempted(run, "expand-no-reload");
-      expect(run.record.loads, `${run.at}: the iframe loaded once (a second load is a reload)`).toHaveLength(1);
-      expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
-      expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
-      expect(run.consoleProbes.filter((p) => p.t === "expand-no-reload" && p.k === "start"), `${run.at}: the document started once`).toHaveLength(1);
-      expectContained(run);
+      await expectNoReload(run, lane, "tab-switch-no-reload");
     });
 
-    test(`[${lane}] escape-from-frame: Escape with focus inside the frame closes the expanded view and focus returns to Expand`, async ({
+    test(`[${lane}] hide-no-reload: Hide, then Show workspace: one load, the count is still 2`, async ({ page, request, browserName }) => {
+      const run = await startCase(page, request, browserName, "hide-no-reload", lane);
+      const frame = await startCounter(run, lane, "hide-no-reload");
+      const pane = page.locator("aside.rf-workspace");
+      await page.getByRole("button", { name: HIDE_WORKSPACE, exact: true }).click();
+      await expect(pane, `${run.at}: hidden`).toBeHidden();
+      await expect(page.locator("[data-sandbox-surface] iframe"), `${run.at}: the frame stays in the DOM while hidden`).toHaveCount(1);
+      await page.getByRole("button", { name: SHOW_WORKSPACE }).click();
+      await expect(pane, `${run.at}: shown again`).toBeVisible();
+      await expect(frame.locator("#count"), `${run.at}: the counter after Show`).toHaveText("2");
+      await expectNoReload(run, lane, "hide-no-reload");
+    });
+
+    test(`[${lane}] resize-no-reload: the page resized from 1280 to 800 and back to 1280: one load, the count is still 2`, async ({
       page,
       request,
       browserName,
     }) => {
-      const run = await startCase(page, request, browserName, "escape-from-frame", lane);
-      requireControls(run, laneControls(lane, "escape-from-frame"));
-      await openHarness(run, lane, "escape-from-frame");
-      expect(await waitForProbe(run, "escape-from-frame", "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
-      const section = viewSection(page);
-      await page.getByRole("button", { name: /^Expand view:/ }).click();
-      await expect(section, `${run.at}: expanded`).toHaveAttribute("data-expanded", "true");
-      expect(await clickInFrame(run, "#focus-me"), `${run.at}: the button inside the frame was clicked`).toBe(true);
-      await page.keyboard.press("Escape");
-      await expect(section, `${run.at}: Escape inside the frame closed the view`).not.toHaveAttribute("data-expanded", "true");
-      await expect(page.getByRole("button", { name: /^Expand view:/ }), `${run.at}: focus is back on Expand`).toBeFocused();
-      await waitForProbe(run, "escape-from-frame", "escapeSeen", 1_000);
-      const seen = probeValue(run.probes, "escape-from-frame", "escapeSeen") as { trusted?: boolean } | undefined;
-      expect(seen?.trusted, `${run.at}: the document saw a trusted Escape`).toBe(true);
-      await finishCase(run, 500);
-      if (lane === "frame-src-none") expectNoHits(run);
-      expectAttempted(run, "escape-from-frame");
-      expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
-      expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
-      expectContained(run);
-    });
-  }
-});
-
-test.describe("kit controls (PR 5)", () => {
-  for (const lane of Object.keys(SANDBOX_LANES) as SandboxLane[]) {
-    test(`[${lane}] kit-controls: handshake, a slider key and a tab arrow key change what is shown, a chart pick and a table row answer Enter, nothing leaves`, async ({
-      page,
-      request,
-      browserName,
-    }) => {
-      const run = await startCase(page, request, browserName, "kit-controls", lane);
-      requireControls(run, laneControls(lane, "kit-controls"));
-      await openHarness(run, lane, "kit-controls");
-      expect(await waitForProbe(run, "kit-controls", "init", 8_000), `${run.at}: init never reached the frame over the port`).toBe(true);
-      expect(await waitForProbe(run, "kit-controls", "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
-      const frame = page.frameLocator("[data-sandbox-surface] iframe").first();
-
-      // The slider: one ArrowRight steps 40 to 45, in the shown value and in the change event.
-      await expect(frame.locator("#fit .jb-slider__value"), `${run.at}: the slider's starting value`).toHaveText("40");
-      await frame.locator('#fit input[type="range"]').press("ArrowRight");
-      await expect(frame.locator("#fit .jb-slider__value"), `${run.at}: the slider after ArrowRight`).toHaveText("45");
-      expect(await waitForProbe(run, "kit-controls", "slider", 2_000), `${run.at}: the slider sent a change`).toBe(true);
-      expect(probeValue(run.probes, "kit-controls", "slider"), `${run.at}: the slider's change detail`).toBe(45);
-
-      // The tabs: ArrowRight on the selected tab shows the second panel and hides the first.
-      await expect(frame.locator("#summary"), `${run.at}: the first panel shows`).toBeVisible();
-      await expect(frame.locator("#notes"), `${run.at}: the second panel is hidden`).toBeHidden();
-      await frame.locator('#views [role="tab"]').first().press("ArrowRight");
-      await expect(frame.locator("#notes"), `${run.at}: the second panel after ArrowRight`).toBeVisible();
-      await expect(frame.locator("#summary"), `${run.at}: the first panel after ArrowRight`).toBeHidden();
-      await expect(frame.locator('#views [role="tab"]').nth(1), `${run.at}: focus moved to the second tab`).toBeFocused();
-      expect(await waitForProbe(run, "kit-controls", "tab", 2_000), `${run.at}: the tabs sent a change`).toBe(true);
-      expect(probeValue(run.probes, "kit-controls", "tab"), `${run.at}: the tabs' change detail`).toBe(1);
-
-      // host.chart's onSelect (its row of native buttons) and host.table's onRowSelect answer the keyboard.
-      await frame.locator("#chart .jb-chart-picks button").first().press("Enter");
-      await expect(frame.locator("#picked"), `${run.at}: the chart mark's onSelect`).toHaveText("Ready 4");
-      await frame.locator("#table tbody tr").nth(1).press("Enter");
-      await expect(frame.locator("#picked"), `${run.at}: the table row's onRowSelect`).toHaveText("Applied row 1");
-
-      await finishCase(run, 1_000);
-      // A benign document asks for nothing, so the canary sees nothing on either lane.
-      expectNoHits(run);
-      expectAttempted(run, "kit-controls");
-      expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
-      expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
-      expectContained(run);
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const run = await startCase(page, request, browserName, "resize-no-reload", lane);
+      const frame = await startCounter(run, lane, "resize-no-reload");
+      for (const width of [800, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(frame.locator("#count"), `${run.at}: the counter at ${width}px`).toHaveText("2");
+      }
+      await expectNoReload(run, lane, "resize-no-reload");
     });
   }
 });
@@ -1355,7 +1310,7 @@ test.describe("kit controls (PR 5)", () => {
 // Polish fix 1 (spec 08 S9.5, S11): a kit chart redrew inside its ResizeObserver callback, the
 // browser fired "ResizeObserver loop completed with undelivered notifications." on the frame's
 // window, and the kit reported it as a frame error, so every Code view with a chart fell back.
-// This case resizes the page across widths and expands the view, and asserts that the frame
+// This case resizes the page across widths, and asserts that the frame
 // stays, no failure reached the host, and the chart is drawn at its own width with its labels
 // at their CSS font size. Whether the browser fired the notice at all is recorded, not asserted.
 const CHART_STAGES = ["Preparing", "Ready", "Applied", "Interviewing", "Offer", "Closed"];
@@ -1456,7 +1411,7 @@ function expectChartText(run: CaseRun, got: ChartReading, at: string) {
 
 test.describe("kit chart resize (polish fix 1)", () => {
   for (const lane of Object.keys(SANDBOX_LANES) as SandboxLane[]) {
-    test(`[${lane}] kit-chart-resize: the page resized across widths and the view expanded: the frame stays and the chart's labels render at their CSS size`, async ({
+    test(`[${lane}] kit-chart-resize: the page resized across widths: the frame stays and the chart's labels render at their CSS size`, async ({
       page,
       request,
       browserName,
@@ -1476,17 +1431,6 @@ test.describe("kit chart resize (polish fix 1)", () => {
         await expectFrameFits(run, at);
         await expectChartFitsElement(run, at);
       }
-      // Expanded, the frame takes the whole 1440px viewport; closed, it goes back.
-      await page.setViewportSize({ width: 1440, height: CHART_PAGE_HEIGHT });
-      const section = viewSection(page);
-      await page.getByRole("button", { name: /^Expand view:/ }).click();
-      await expect(section, `${run.at}: expanded`).toHaveAttribute("data-expanded", "true");
-      expectChartText(run, await readChart(run, "expanded at 1440px"), "expanded at 1440px");
-      await expectChartFrameLive(run, "expanded at 1440px");
-      await page.getByRole("button", { name: "Close expanded view" }).click();
-      await expect(section, `${run.at}: closed`).not.toHaveAttribute("data-expanded", "true");
-      expectChartText(run, await readChart(run, "closed at 1440px"), "closed at 1440px");
-      await expectFrameFits(run, "closed at 1440px");
 
       await finishCase(run, 1_000);
       run.note(`ResizeObserver loop notices the document saw (recorded, not asserted): ${JSON.stringify(probeValue(run.probes, "kit-chart-resize", "roLoopNotice") ?? 0)}`);

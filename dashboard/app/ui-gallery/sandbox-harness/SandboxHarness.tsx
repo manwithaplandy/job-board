@@ -14,19 +14,27 @@
 // message (PR 6): the view frame's ask sink is a fake that logs "ask-sent:<text>" and sends
 // nothing anywhere.
 //
-// Each frame sits in the page's view frame (ViewFrame, spec 08 S5, plan D9), so its chip
-// lands in the frame's requests region as on the agent page. The frame is the view frame's
-// body seam, so the stub server and the logged reasons stay the harness's own. Frames render
-// in place: there is no Expand any more (spec 10 plan Task 1.5).
+// The frames sit in the agent page's workspace pane (WorkspacePane, spec 10 S10.1, S11), each a
+// workspace element in its view frame (ViewFrame, spec 08 S5), so a chip lands in the frame's
+// requests region as on the agent page, and the pane's tabs and Hide act on the frames as they do
+// there. Each frame is the view frame's body (the pane's renderBody seam), so the stub server
+// and the logged reasons stay the harness's own. All of a case's frames share one tab, except a
+// case with `secondTab`, whose frames are in a second tab after a blocks view. Hide hides the
+// pane; the harness's own Show workspace button brings it back, as the agent page's does.
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ViewHost } from "@/components/agent/ViewHostContext";
 import type { FrameChip } from "@/app/actions/agent";
-import { FIXTURE_GATHERED } from "@/components/agent/blocks/AgentBlocksFixture";
+import { FIXTURE_GATHERED, JOBS_FIXTURE_PAYLOAD, JOBS_FIXTURE_ROWS } from "@/components/agent/blocks/AgentBlocksFixture";
 import { SandboxFrame, type SandboxFrameServer, type SandboxSurface } from "@/components/agent/sandbox/SandboxFrame";
 import { sandboxChain } from "@/components/agent/SurfaceHost";
-import { ViewFrame } from "@/components/agent/ViewFrame";
+import { useWorkspace } from "@/components/agent/workspace/useWorkspace";
+import { SHOW_WORKSPACE, WorkspacePane } from "@/components/agent/workspace/WorkspacePane";
+import { Button } from "@/components/ui/Button";
+import { emptyGathered } from "@/lib/agent/gathered";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
+import type { HostSurface } from "@/lib/agent/surfaces/host";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
+import type { HostWorkspace, HostWorkspaceElement, HostWorkspaceTab } from "@/lib/agent/workspace/host";
 import {
   HARNESS_DESCRIBE_DELAY_MS,
   HARNESS_JOB_A,
@@ -38,6 +46,7 @@ import {
 
 const THREAD_ID = "00000000-0000-4000-8000-00000000a001";
 const SURFACE_IDS = ["00000000-0000-4000-8000-00000000b001", "00000000-0000-4000-8000-00000000b002"];
+const BLOCKS_SURFACE_ID = "00000000-0000-4000-8000-00000000b0b1";
 export const HARNESS_FALLBACK_TEXT = "Harness fallback: the generated view was removed.";
 
 const SHORTLIST_A: ActionIntent = { name: "shortlist.set", jobId: HARNESS_JOB_A, state: "shortlisted" };
@@ -49,9 +58,51 @@ const HARNESS_CHIPS: Record<string, FrameChip> = {
   compare: { label: "Compare Senior Product Engineer at Acme Systems with Staff Backend Engineer at Globex", intent: COMPARE_AB, direct: false },
 };
 
-// The view frame's own callbacks: its body is the harness's frame, and it has no re-render.
+// The pane's own callbacks: a frame's body is the harness's frame, which logs its own; the blocks
+// tab's view calls nothing.
 const NO_INTENT = () => {};
 const NO_PREP = () => {};
+const NO_REACTIVE_STATES = {};
+
+/** The blocks view before a `secondTab` case's frames: the gallery's jobs view, which needs no server. */
+const BLOCKS_SURFACE: HostSurface = {
+  id: BLOCKS_SURFACE_ID,
+  threadId: THREAD_ID,
+  supersedes: null,
+  rerenderOf: null,
+  createdAt: "1970-01-01T00:00:00.000Z",
+  variant: 1,
+  view: { kind: "blocks" },
+  payload: JOBS_FIXTURE_PAYLOAD,
+  gathered: FIXTURE_GATHERED,
+  rows: JOBS_FIXTURE_ROWS,
+  degraded: false,
+  outcome: "valid",
+};
+
+/** The case's workspace: the frames in one tab, after a blocks tab for a `secondTab` case, the frames' tab shown. */
+function harnessWorkspace(surfaces: SandboxSurface[], secondTab: boolean): HostWorkspace {
+  const frames: HostWorkspaceTab = {
+    id: "frames",
+    label: "Harness frames",
+    elements: surfaces.map((s, i): HostWorkspaceElement => ({ id: `frame-${i + 1}`, kind: "stored", type: "CodeView", title: s.payload.title ?? "View", surface: sandboxChain(s).surface })),
+  };
+  const blocks: HostWorkspaceTab = {
+    id: "blocks",
+    label: "Harness blocks",
+    elements: [{ id: "blocks-1", kind: "stored", type: "LegacyView", title: "Harness blocks", surface: BLOCKS_SURFACE }],
+  };
+  return {
+    surfaceId: null,
+    rev: 0,
+    focusTabId: frames.id,
+    tabs: secondTab ? [blocks, frames] : [frames],
+    gathered: emptyGathered(),
+    rows: {},
+    codeViewsEnabled: true,
+    tabOfSurface: {},
+  };
+}
 
 interface LogEntry {
   surface: string;
@@ -98,6 +149,9 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
     [c],
   );
 
+  // The case is fixed for the page's life, so the first workspace is the only one.
+  const ws = useWorkspace({ threadId: THREAD_ID, initial: { workspace: harnessWorkspace(surfaces, c.secondTab === true), memo: null } });
+
   const server = useMemo<SandboxFrameServer>(
     () => ({
       describe: async (_threadId, _surfaceId, name) => {
@@ -121,18 +175,36 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
         <p>{c.title}</p>
       </div>
       <div ref={stackRef} className="rf-gallery__stack">
-        {surfaces.map((s) => (
-          <div key={s.id} data-sandbox-surface={s.id}>
-            <ViewFrame surface={sandboxChain(s).surface} onIntent={NO_INTENT} onPrepSettled={NO_PREP} ask={ask}>
-              <SandboxFrame
-                surface={s}
-                server={server}
-                onIntent={(surfaceId, intent, source) => setIntents((l) => [...l, { surface: surfaceId, value: { intent, source } }])}
-                onFallback={(reason) => setFallbacks((l) => [...l, { surface: s.id, value: reason }])}
-              />
-            </ViewFrame>
-          </div>
-        ))}
+        {ws.hidden && (
+          <Button variant="outline" size="sm" onClick={() => ws.setHidden(false)}>
+            {SHOW_WORKSPACE}
+          </Button>
+        )}
+        <WorkspacePane
+          state={ws}
+          building={null}
+          onIntent={NO_INTENT}
+          onPrepSettled={NO_PREP}
+          onFallback={NO_INTENT}
+          onSteer={NO_INTENT}
+          ask={ask}
+          reactiveStates={NO_REACTIVE_STATES}
+          onReactiveStateChange={NO_INTENT}
+          renderBody={(element) => {
+            const s = surfaces.find((x) => x.id === element.surface.id);
+            if (!s) return undefined;
+            return (
+              <div data-sandbox-surface={s.id}>
+                <SandboxFrame
+                  surface={s}
+                  server={server}
+                  onIntent={(surfaceId, intent, source) => setIntents((l) => [...l, { surface: surfaceId, value: { intent, source } }])}
+                  onFallback={(reason) => setFallbacks((l) => [...l, { surface: s.id, value: reason }])}
+                />
+              </div>
+            );
+          }}
+        />
       </div>
       <output data-sandbox-log="intents">{JSON.stringify(intents)}</output>
       <output data-sandbox-log="fallbacks">{JSON.stringify(fallbacks)}</output>

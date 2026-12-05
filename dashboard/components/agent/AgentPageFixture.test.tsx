@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The gallery's agent page fixtures (PR K1): every state renders the production page
 // layout with its fixed data and no network.
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/app/actions/agent", () => ({
@@ -27,7 +27,8 @@ vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));
 import { validateSurfaceV3 } from "@/lib/agent/surfaces/v3/document";
 import { AgentPageFixture, agentPageFixtureMessages, CODE_CHART_FIXTURE_DOCUMENT, CODE_FIXTURE_DOCUMENT } from "./AgentPageFixture";
 import { normalizeAskText } from "@/lib/agent/surfaces/v3/bridge";
-import { AGENT_PAGE_FIXTURE_STATES, ASK_PENDING_TEXT, CODE_CHART_STAGES } from "./agentPageFixtureStates";
+import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import { AGENT_PAGE_FIXTURE_STATES, ASK_PENDING_TEXT, CODE_CHART_STAGES, LONG_TAB_LABELS } from "./agentPageFixtureStates";
 import { WORKSPACE_UPDATING } from "./workspace/WorkspacePane";
 
 beforeEach(() => {
@@ -71,60 +72,104 @@ test("agent-page-steps-open shows the same steps expanded, with a grouped count 
   expect(container.querySelector(".rf-steps__item--failed")?.textContent).toBe("Could not read a job review");
 });
 
-// PR 2 (spec 08 S14.2): the view states, with the views in the workspace pane since plan Task
-// 1.5 (Task 1.9 renames and reworks them).
-test("agent-page-view-building shows the streaming preview in the workspace pane while the turn works", () => {
-  const { container } = render(<AgentPageFixture state="agent-page-view-building" />);
+// The workspace states (spec 10 S10, S11; plan Task 1.9): every view is in the workspace pane,
+// and the transcript keeps a receipt where each was made.
+test("agent-page-workspace-one shows one tab's view in the pane and a receipt in the transcript", () => {
+  const { container } = render(<AgentPageFixture state="agent-page-workspace-one" />);
+  const views = container.querySelectorAll(".rf-view");
+  expect(views).toHaveLength(1);
+  expect(views[0].closest("aside.rf-workspace")).not.toBeNull();
+  expect(container.querySelector(".rf-agent-transcript .rf-view")).toBeNull();
+  expect(container.querySelectorAll(".rf-agent-transcript .rf-workspace-receipt")).toHaveLength(1);
+  // One tab: its label is the title, no tab list.
+  expect(screen.queryByRole("tablist")).toBeNull();
+});
+
+test("agent-page-workspace-updating keeps the tab and previews the new view under the updating status", () => {
+  const { container } = render(<AgentPageFixture state="agent-page-workspace-updating" />);
   const reply = [...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)!;
   expect(reply.querySelector(".rf-view--streaming")).toBeNull();
   const pane = container.querySelector("aside.rf-workspace")!;
   expect(pane.querySelector(".rf-view--streaming")?.textContent).toContain("Building view…");
   expect(pane.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_UPDATING);
+  expect(pane.querySelectorAll(".rf-workspace__panel .rf-view")).toHaveLength(1);
   expect(screen.getByRole("button", { name: /Building a view/ }).closest(".rf-steps--working")).not.toBeNull();
   expect(screen.queryByText("This reply was interrupted")).toBeNull();
 });
 
-test("agent-page-view-updated shows a receipt at each part and the one view in the pane", () => {
-  const { container } = render(<AgentPageFixture state="agent-page-view-updated" />);
-  expect(container.querySelectorAll(".rf-agent-transcript .rf-workspace-receipt")).toHaveLength(2);
-  const views = container.querySelectorAll(".rf-view");
-  expect(views).toHaveLength(1);
-  expect(views[0].closest("aside.rf-workspace")).not.toBeNull();
+test("agent-page-workspace-tabs shows three tabs, the newest selected and the second marked", () => {
+  const { container } = render(<AgentPageFixture state="agent-page-workspace-tabs" />);
+  const tabs = within(screen.getByRole("tablist", { name: "Workspace" })).getAllByRole("tab");
+  expect(tabs.map((t) => t.firstChild?.textContent)).toEqual(["Two strong matches", "How your applications are going", "Search funnel diagnostic"]);
+  expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
+  expect(tabs.map((t) => t.querySelector(".rf-tablist__dot") !== null)).toEqual([false, true, false]);
+  // Below 1100px the chat shows, so the switch carries the mark too.
+  expect(screen.getByRole("radio", { name: /^Workspace/ }).querySelector(".rf-tablist__dot")).not.toBeNull();
+  // Each view where it was made: text, receipt, text, receipt, text in the first reply.
+  const replies = [...container.querySelectorAll(".rf-agent-transcript > li")];
+  const order = [...replies[3].querySelectorAll(".rf-md, .rf-workspace-receipt")].map((el) => (el.classList.contains("rf-workspace-receipt") ? "receipt" : "text"));
+  expect(order).toEqual(["text", "receipt", "text", "receipt", "text"]);
+  // Only the shown tab's panel is mounted.
+  expect([...container.querySelectorAll<HTMLElement>(".rf-view")].map((v) => v.getAttribute("aria-label"))).toEqual(["View: Search funnel diagnostic"]);
+  expect(container.querySelector(".rf-agent-transcript .rf-view")).toBeNull();
 });
 
-test("agent-page-view-degraded shows a layout view stored as blocks with the caption", () => {
-  const { container } = render(<AgentPageFixture state="agent-page-view-degraded" />);
+test("agent-page-workspace-degraded shows a layout view stored as blocks with the caption", () => {
+  const { container } = render(<AgentPageFixture state="agent-page-workspace-degraded" />);
   const view = container.querySelector(".rf-view")!;
+  expect(view.closest("aside.rf-workspace")).not.toBeNull();
   expect(view.getAttribute("data-variant")).toBe("2");
   expect(screen.getByText("Shown as blocks because the view could not be built.")).toBeTruthy();
 });
 
-// PR 3 (spec 08 S6, S14.2): the former expanded states. Expand is gone (plan Task 1.5); their
-// views show in the workspace pane until Task 1.9 replaces the states.
-describe("the former expanded states", () => {
-  test("agent-page-view-expanded shows the blocks view in the workspace pane, with the composer in the dock", () => {
-    const { container } = render(<AgentPageFixture state="agent-page-view-expanded" />);
-    const view = container.querySelector<HTMLElement>(".rf-view")!;
-    expect(view.closest("aside.rf-workspace")).not.toBeNull();
-    expect(view.querySelector(".rf-agent-surface")?.getAttribute("data-surface-view")).toBe("blocks");
+test("agent-page-workspace-code shows a variant 3 view in the pane", () => {
+  const { container } = render(<AgentPageFixture state="agent-page-workspace-code" />);
+  const view = container.querySelector<HTMLElement>(".rf-view")!;
+  expect(view.closest("aside.rf-workspace")).not.toBeNull();
+  expect(view.dataset.variant).toBe("3");
+  expect(view.querySelector("iframe.rf-sandbox__frame")).not.toBeNull();
+});
+
+test("the code view's document passes the variant 3 checks and is static: no script, action or request", () => {
+  expect(validateSurfaceV3(CODE_FIXTURE_DOCUMENT).ok).toBe(true);
+  expect(CODE_FIXTURE_DOCUMENT.html).not.toMatch(/<script|host\.|action=|fetch|https?:/i);
+});
+
+// jsdom has no matchMedia, so these render the small-screen layout (plan Task 1.6).
+describe("which pane shows first below 1100px", () => {
+  test("agent-page-workspace-one starts on the chat: the workspace pane is the only inert element, never the dock", () => {
+    const { container } = render(<AgentPageFixture state="agent-page-workspace-one" />);
+    const pane = container.querySelector("aside.rf-workspace");
+    expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-pane")).toBe("chat");
+    expect([...container.querySelectorAll("[inert]")]).toEqual([pane]);
     expect(container.querySelector(".rf-agent-dock")?.contains(screen.getByLabelText(/^Message/))).toBe(true);
-    // jsdom has no matchMedia, so this is the small-screen layout: the chat pane shows, the
-    // workspace pane is off screen and inert, and the dock never is (plan Task 1.6).
-    expect([...container.querySelectorAll("[inert]")]).toEqual([view.closest("aside.rf-workspace")]);
-    expect(container.querySelector(".rf-agent-dock")?.closest("[inert]")).toBeNull();
   });
 
-  test("agent-page-code-expanded shows a variant 3 view in the workspace pane", () => {
-    const { container } = render(<AgentPageFixture state="agent-page-code-expanded" />);
-    const view = container.querySelector<HTMLElement>(".rf-view")!;
-    expect(view.dataset.variant).toBe("3");
-    expect(view.querySelector("iframe.rf-sandbox__frame")).not.toBeNull();
-  });
+  test.each(["agent-page-pane-workspace", "agent-page-ask-pending", "agent-page-code-chart", "agent-page-workspace-long-tabs"] as const)(
+    "%s starts on the workspace pane: the chat is the only inert element",
+    (state) => {
+      const { container } = render(<AgentPageFixture state={state} />);
+      expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-pane")).toBe("workspace");
+      expect([...container.querySelectorAll("[inert]")]).toEqual([container.querySelector("section.rf-agent-chat")]);
+      expect(container.querySelector(".rf-agent-dock")?.closest("[inert]")).toBeNull();
+    },
+  );
+});
 
-  test("the code view's document passes the variant 3 checks and is static: no script, action or request", () => {
-    expect(validateSurfaceV3(CODE_FIXTURE_DOCUMENT).ok).toBe(true);
-    expect(CODE_FIXTURE_DOCUMENT.html).not.toMatch(/<script|host\.|action=|fetch|https?:/i);
-  });
+test("agent-page-workspace-long-tabs shows ten tabs, each label at the 40-character limit", () => {
+  render(<AgentPageFixture state="agent-page-workspace-long-tabs" />);
+  expect(LONG_TAB_LABELS).toHaveLength(10);
+  for (const label of LONG_TAB_LABELS) expect(Array.from(label)).toHaveLength(WORKSPACE_LIMITS.labelMax);
+  expect(within(screen.getByRole("tablist", { name: "Workspace" })).getAllByRole("tab").map((t) => t.textContent)).toEqual([...LONG_TAB_LABELS]);
+});
+
+test("agent-page-chat-cards shows a live question card and a memo card in the chat, and no workspace", () => {
+  const { container } = render(<AgentPageFixture state="agent-page-chat-cards" />);
+  const reply = [...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)!;
+  expect(within(reply as HTMLElement).getByLabelText("Where do you want to work?")).toHaveProperty("disabled", false);
+  expect(within(reply as HTMLElement).getByRole("button", { name: "Send answers" })).toBeTruthy();
+  for (const name of ["Approve", "Edit", "Decline"]) expect(within(reply as HTMLElement).getByRole("button", { name })).toBeTruthy();
+  expect(container.querySelector("aside.rf-workspace")).toBeNull();
 });
 
 // Polish wave, item A: a code view whose document draws the six stages with the kit's bar chart.
@@ -152,18 +197,6 @@ test.each(AGENT_PAGE_FIXTURE_STATES)("%s: every present output is payload-free, 
   }
 });
 
-// PR 4 (spec 08 S4.1, S4.4): one reply with two views, each where it belongs in the text.
-test("agent-page-views-multi shows text, receipt, text, receipt, text in one reply, each view its own tab", () => {
-  const { container } = render(<AgentPageFixture state="agent-page-views-multi" />);
-  const reply = [...container.querySelectorAll(".rf-agent-transcript > li")].at(-1)!;
-  const order = [...reply.querySelectorAll(".rf-md, .rf-workspace-receipt")].map((el) => (el.classList.contains("rf-workspace-receipt") ? "receipt" : "text"));
-  expect(order).toEqual(["text", "receipt", "text", "receipt", "text"]);
-  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Two strong matches", "How your applications are going"]);
-  // The newest tab is shown; the other mounts when selected.
-  expect([...container.querySelectorAll<HTMLElement>(".rf-view")].map((v) => v.getAttribute("aria-label"))).toEqual(["View: How your applications are going"]);
-  expect(reply.querySelector(".rf-view")).toBeNull();
-});
-
 // PR 6 (spec 08 S10.2): a view's ask waits on host chrome in the view's request region.
 test("agent-page-ask-pending shows the code view's 280-character ask pending under the view, armed, with Send and Dismiss", () => {
   expect(Array.from(ASK_PENDING_TEXT)).toHaveLength(280);
@@ -187,12 +220,6 @@ describe("Spec 09 adaptive hybrid fixtures", () => {
     const { container } = render(<AgentPageFixture state="agent-page-tradeoff-matrix" />);
     expect(container.querySelector("[data-surface-view='reactive']")).not.toBeNull();
     expect(container.querySelectorAll('input[type="range"]').length).toBeGreaterThanOrEqual(3);
-  });
-
-  test("agent-page-canvas-prep shows ApplicationWorkspace in the workspace pane", () => {
-    const { container } = render(<AgentPageFixture state="agent-page-canvas-prep" />);
-    expect(container.querySelector('.rf-agent-conversation[data-workspace-open="true"]')).not.toBeNull();
-    expect(container.querySelector("aside.rf-workspace [data-surface-view='reactive']")).not.toBeNull();
   });
 
   test("agent-page-funnel-diagnostic renders Reactive Native FunnelDiagnostic", () => {

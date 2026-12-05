@@ -210,17 +210,6 @@
 .rf-expanded-status__timer { color: var(--text-muted); font-variant-numeric: tabular-nums; font-weight: 400; }
 .rf-expanded-status--error { color: var(--danger); }
 
-/* A view's sized placeholder (the frame's border, a quiet shimmer, none under reduced motion)
-   and the load failure with Try again (spec 08 S7.3, S11). */
-.rf-view-placeholder { display: grid; place-items: center; min-width: 0; min-height: 200px; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: linear-gradient(90deg, var(--bg-surface) 0%, var(--bg-muted) 50%, var(--bg-surface) 100%); background-size: 200% 100%; animation: rf-view-shimmer 1.6s ease-in-out infinite; color: var(--text-muted); font-size: var(--font-size-caption); }
-.rf-view-placeholder--code { min-height: 320px; border-style: dashed; border-color: var(--border-strong); }
-@keyframes rf-view-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .rf-view-placeholder { animation: none; background: var(--bg-surface); }
-}
-.rf-view-failed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--bg-surface); }
-.rf-view-failed__text { flex: 1 1 16rem; min-width: 0; margin: 0; color: var(--text-secondary); }
-
 .rf-agent-chat { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 .rf-agent-chat__empty { margin: 0; color: var(--text-secondary); }
 .rf-agent-chat__notices { display: grid; gap: var(--space-3); min-width: 0; }
@@ -463,6 +452,10 @@
     scroll-snap-type: x mandatory;
     scroll-behavior: smooth;
     scrollbar-width: none;
+    /* The containing block of anything absolutely positioned in the panes (a marked tab's
+       sr-only text), so the track's overflow clips it and the pane off screen never widens the
+       page. */
+    position: relative;
   }
   .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes::-webkit-scrollbar { display: none; }
   .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes > * {

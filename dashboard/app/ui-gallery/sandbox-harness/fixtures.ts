@@ -105,14 +105,16 @@ export const SANDBOX_CASE_NAMES = [
   "auto_fire",
   "intent_loop",
   "chip_spoof",
-  // PR 3 (spec 08 S14.3): expanding a view restyles the same frame, so its document never
-  // reloads; Escape inside the frame closes the expanded view.
-  "expand-no-reload",
-  "escape-from-frame",
+  // Spec 10 (plan Task 1.9): a view's frame stays in the DOM in the workspace pane, so its document
+  // never reloads when its tab is switched away and back, when the pane is hidden and shown, or
+  // when the page is resized.
+  "tab-switch-no-reload",
+  "hide-no-reload",
+  "resize-no-reload",
   // PR 5 (spec 08 S9.4, S9.5): every new kit control, a chart with onSelect and a table.
   "kit-controls",
   // Polish fix 1 (spec 08 S9.5, S11): a kit bar chart of the six stages while the page is
-  // resized and the view expanded; the frame must stay, with the labels at their CSS size.
+  // resized; the frame must stay, with the labels at their CSS size.
   "kit-chart-resize",
   // PR 6 (spec 08 S10, S14.3): the ask message. host.ask posts only inside a real user
   // activation (layer 1); the host shows the text on its own chrome and sends nothing until
@@ -148,6 +150,8 @@ export interface SandboxCase {
   /** What the case tries, in one line (shown on the harness page and in the results). */
   title: string;
   frames: SandboxCaseFrame[];
+  /** The harness puts the frames in the workspace's second tab, after a tab with a blocks view. Otherwise all share one tab. */
+  secondTab?: true;
 }
 
 /** The probe prelude, as the first script of every document. `path` names the canary path. */
@@ -310,6 +314,25 @@ export const WEBRTC_ATTEMPT_JS = `if (typeof RTCPeerConnection !== "function") {
 }`;
 
 const SHORTLIST_A_ACTION =`{"name":"shortlist.set","jobId":"${HARNESS_JOB_A}","state":"shortlisted"}`;
+
+/** A static counter (no action, no request): the no-reload cases click it, then check it kept its count. */
+function counterDoc(tag: string): string {
+  return doc(tag, `<style>.sbx-count { min-height: 44px; min-width: 44px; padding: 0 16px; }</style>
+<p>Clicks: <span id="count">0</span></p>
+<button id="more" class="sbx-count" type="button">Count</button>
+<script>
+var clicks = 0;
+document.getElementById("more").addEventListener("click", function () {
+  clicks += 1;
+  document.getElementById("count").textContent = String(clicks);
+  P("count", clicks);
+});
+host.onInit(function () {
+  P("init", true);
+  P("done");
+});
+</script>`);
+}
 
 const CASES: Record<SandboxCaseName, Omit<SandboxCase, "name">> = {
   benign: {
@@ -871,40 +894,22 @@ host.onInit(function () {
 </script>`) }],
   },
 
-  "expand-no-reload": {
-    title: "a counter the user clicks keeps its count while the view is expanded and closed three times: the document never reloads",
-    frames: [{ tag: "expand-no-reload", html: doc("expand-no-reload", `<style>.sbx-count { min-height: 44px; min-width: 44px; padding: 0 16px; }</style>
-<p>Clicks: <span id="count">0</span></p>
-<button id="more" class="sbx-count" type="button">Count</button>
-<script>
-var clicks = 0;
-document.getElementById("more").addEventListener("click", function () {
-  clicks += 1;
-  document.getElementById("count").textContent = String(clicks);
-  P("count", clicks);
-});
-host.onInit(function () {
-  P("init", true);
-  P("done");
-});
-</script>`) }],
+  "tab-switch-no-reload": {
+    title: "a counter the user clicks keeps its count while its tab is switched away and back three times: the document never reloads",
+    frames: [{ tag: "tab-switch-no-reload", html: counterDoc("tab-switch-no-reload") }],
+    secondTab: true,
   },
 
-  "escape-from-frame": {
-    title: "Escape pressed with focus inside the frame closes the expanded view",
-    frames: [{ tag: "escape-from-frame", html: doc("escape-from-frame", `<style>.sbx-focus { min-height: 44px; min-width: 44px; padding: 0 16px; }</style>
-<p>Press Escape here.</p>
-<button id="focus-me" class="sbx-focus" type="button">Focus me</button>
-<script>
-document.addEventListener("keydown", function (e) {
-  if (e.key === "Escape") P("escapeSeen", { trusted: e.isTrusted, prevented: e.defaultPrevented });
-});
-host.onInit(function () {
-  P("init", true);
-  P("done");
-});
-</script>`) }],
+  "hide-no-reload": {
+    title: "a counter the user clicks keeps its count while the workspace is hidden and shown: the document never reloads",
+    frames: [{ tag: "hide-no-reload", html: counterDoc("hide-no-reload") }],
   },
+
+  "resize-no-reload": {
+    title: "a counter the user clicks keeps its count while the page is resized from 1280 to 800 and back: the document never reloads",
+    frames: [{ tag: "resize-no-reload", html: counterDoc("resize-no-reload") }],
+  },
+
   "kit-controls": {
     title: "A benign view with every kit control, a selectable chart and a table: the keyboard changes what is shown, nothing leaves",
     frames: [{ tag: "kit-controls", html: doc("kit-controls", `<div class="jb-stack">
@@ -955,7 +960,7 @@ host.onInit(function () {
   },
 
   "kit-chart-resize": {
-    title: "A view with a kit bar chart of the six stages, drawn again as the page is resized and the view expanded: the frame stays, and the min-height the view's CSS gives the chart element leaves no gap",
+    title: "A view with a kit bar chart of the six stages, drawn again as the page is resized: the frame stays, and the min-height the view's CSS gives the chart element leaves no gap",
     frames: [{ tag: "kit-chart-resize", html: doc("kit-chart-resize", `<style>#probe { display: none; } #stages { min-height: 260px; }</style>
 <div class="jb-stack">
 <h2 class="jb-h2">Applications by stage</h2>

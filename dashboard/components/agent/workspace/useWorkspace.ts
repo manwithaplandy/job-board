@@ -89,8 +89,21 @@ function reduce(core: Core, action: Action): Core {
   }
 }
 
-export function useWorkspace({ threadId, initial }: { threadId: string; initial: WorkspaceLoad }): WorkspaceState {
-  const [core, dispatch] = useReducer(reduce, initial, initialCore);
+export function useWorkspace({
+  threadId,
+  initial,
+  initialMarkedTabIds,
+}: {
+  threadId: string;
+  initial: WorkspaceLoad;
+  /** Gallery seam only: these tabs start marked, as if changed while another tab showed. The active tab never is. */
+  initialMarkedTabIds?: readonly string[];
+}): WorkspaceState {
+  const [core, dispatch] = useReducer(reduce, initial, (load: WorkspaceLoad): Core => {
+    const core = initialCore(load);
+    const marked = (initialMarkedTabIds ?? []).filter((id) => hasTab(core.workspace, id) && id !== core.activeTabId);
+    return marked.length === 0 ? core : { ...core, markedTabIds: [...new Set(marked)] };
+  });
   const [hidden, setHidden] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [inFlight, setInFlight] = useState(0);

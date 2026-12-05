@@ -2,6 +2,7 @@
 
 import type { UIMessage } from "ai";
 import type { Variant } from "@/lib/agent/config";
+import type { WorkspaceLoad } from "@/app/actions/agent";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
@@ -10,36 +11,41 @@ import { AppShell } from "@/components/shell/AppShell";
 import { AppHeader } from "@/components/shell/AppHeader";
 import { AgentChat, StartConversation, type AgentChatFixture } from "./AgentChat";
 import { AgentPageView } from "./AgentPageView";
-import { ASK_PENDING_TEXT, CODE_CHART_STAGES, type AgentPageFixtureState } from "./agentPageFixtureStates";
+import { ASK_PENDING_TEXT, CODE_CHART_STAGES, LONG_TAB_LABELS, type AgentPageFixtureState } from "./agentPageFixtureStates";
 import { TestDataBadge } from "./TestDataBadge";
 import type { ThreadSummary } from "./ThreadList";
 import { FIXTURE_GATHERED, JOBS_FIXTURE_PAYLOAD, JOBS_FIXTURE_ROWS, PREP_FIXTURE_GATHERED, PREP_FIXTURE_ROWS } from "./blocks/AgentBlocksFixture";
 import { sandboxChain } from "./SurfaceHost";
-import { projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
+import { legacyTabId, projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
+import { emptyMemoDoc } from "@/lib/workspaces/memoSchema";
+import type { MemoDoc, MemoProposal } from "@/lib/workspaces/types";
 
 // The gallery's agent page fixtures (ui-gallery/states/agent-page-*): the production agent
-// page layout and chat with fixed threads, messages and a surface, and no session or
-// database. They are in the committed visual-regression suite (tests/visual/routes.ts at
-// 390 and 1440, tests/visual/agent-page-widths.spec.ts at 375, 768, 1024, 1280, 1440 and
-// 2000 for the inline-view, steps and expanded states), and
+// page layout and chat with fixed threads, messages and a workspace, and no session or
+// database. A state's workspace is the projection of its fixed surface chains (spec 10 S6.3),
+// as the page loads it for a thread with no stored workspace. They are in the committed
+// visual-regression suite (tests/visual/routes.ts at 390 and 1440,
+// tests/visual/agent-page-widths.spec.ts at 375, 768, 1024, 1280, 1440 and 2000 for the
+// workspace, steps and chat card states), and
 // scripts/agent-screens.ts renders them at every width locally. Nothing is sent on load;
 // sending from a fixture calls /api/agent like the real page, which only the local script
 // stubs (its failed-live state), never the committed suite.
 
 const THREAD = "00000000-0000-4000-8000-0000000000a1";
 const SURFACE = "00000000-0000-4000-8000-0000000000b1";
-// The update of SURFACE in agent-page-view-updated.
-const SURFACE_UPDATED = "00000000-0000-4000-8000-0000000000b2";
-// The variant 3 (code) view of agent-page-code-expanded.
+// The variant 3 (code) view of agent-page-workspace-code and agent-page-ask-pending.
 const SURFACE_CODE = "00000000-0000-4000-8000-0000000000b3";
-// The second view of agent-page-views-multi.
+// The second tab of agent-page-workspace-tabs.
 const SURFACE_SECOND = "00000000-0000-4000-8000-0000000000b4";
 // The variant 3 (code) chart view of agent-page-code-chart.
 const SURFACE_CODE_CHART = "00000000-0000-4000-8000-0000000000b5";
 const SURFACE_MATRIX = "00000000-0000-4000-8000-0000000000b6";
-const SURFACE_CANVAS_PREP = "00000000-0000-4000-8000-0000000000b7";
 const SURFACE_FUNNEL = "00000000-0000-4000-8000-0000000000b8";
 const SURFACE_VISUAL_PIVOT = "00000000-0000-4000-8000-0000000000b9";
+// The ten tabs of agent-page-workspace-long-tabs.
+const SURFACE_LONG_TABS = LONG_TAB_LABELS.map((_, i) => `00000000-0000-4000-8000-0000000000c${i}`);
+// The memo change agent-page-chat-cards proposes.
+const PROPOSAL_ID = "00000000-0000-4000-8000-0000000000d1";
 const CLOCK = { now: new Date("2026-10-12T00:00:00.000Z"), frozen: true };
 
 const LONG_TITLE = "What are some jobs that would be interesting as a slight career pivot for me, given my platform background?";
@@ -128,31 +134,23 @@ const STEPS_DONE: UIMessage[] = [
   ]),
 ];
 
-// A view in progress (spec 08 S7.3): the reply says what the view is for, the present call
-// is still arriving, and the answer goes on. Pending with no start time, like
+// The workspace updating (spec 10 S11): the earlier reply made the jobs view, and the running
+// reply says what the next view is for while its present call is still arriving. The pane keeps
+// the jobs tab and previews the new view under "Updating…". Pending with no start time, like
 // STEPS_WORKING, so it never reads as interrupted.
-const VIEW_BUILDING: UIMessage[] = [
-  ...CONVERSATION.slice(0, 3),
+const WORKSPACE_UPDATING: UIMessage[] = [
+  ...WITH_SURFACE,
+  user("u3", "And how are my applications going?"),
   {
-    id: "a2",
+    id: "a3",
     role: "assistant",
     parts: [
-      lookup("b1", "search_jobs"),
-      { type: "text", text: "Two of your reviewed jobs fit developer tooling. Here they are side by side:" },
+      lookup("b1", "query_metrics"),
+      { type: "text", text: "Here is where your applications are:" },
       building("b2"),
-      { type: "text", text: "Acme pays more; Globex is on-site in Austin." },
     ],
     metadata: { status: "pending" },
   },
-];
-
-// An updated view (spec 08 S4.1): the older reply named the chain's first row, so it shows
-// the "updated below" stub; the newer reply names the update and shows the view.
-const VIEW_UPDATED: UIMessage[] = [
-  ...CONVERSATION.slice(0, 3),
-  assistant("a2", [lookup("c2", "search_jobs"), { type: "text", text: "Here are the two closest matches side by side." }, present("c3")]),
-  user("u3", "Put the one that lists pay first."),
-  assistant("a3", [{ type: "text", text: "Done: Acme lists pay, so it comes first now." }, present("c4", SURFACE_UPDATED)]),
 ];
 
 // A layout (variant 2) view whose tree could not be built: its row holds the blocks
@@ -162,7 +160,7 @@ const VIEW_DEGRADED: UIMessage[] = [
   assistant("a2", [lookup("c2", "search_jobs"), { type: "text", text: "Here are the two closest matches side by side." }, present("c3", SURFACE, 2)]),
 ];
 
-// A code (variant 3) view (spec 08 S14.2, agent-page-code-expanded): the same two jobs as
+// A code (variant 3) view (spec 08 S14.2, agent-page-workspace-code): the same two jobs as
 // the blocks view. Its document is static: no script, so it calls no action and makes no
 // request; the kit's handshake still runs, as for any generated view.
 const CODE_REPLY: UIMessage[] = [
@@ -174,10 +172,10 @@ const CODE_REPLY: UIMessage[] = [
   ]),
 ];
 
-// Two views in one reply (spec 08 S4.1, S4.4): text, view, text, view, text, in stored
-// order. The first is the jobs view; the second shows something different, the user's
-// application numbers.
-const VIEWS_MULTI: UIMessage[] = [
+// Three tabs (spec 10 S10.1, S11): one reply with two views between its paragraphs, in stored
+// order, then a later reply with a third. The newest tab is shown and the second is marked, as
+// an agent change to a tab not shown leaves it.
+const WORKSPACE_TABS: UIMessage[] = [
   ...CONVERSATION.slice(0, 3),
   assistant("a2", [
     lookup("c2", "search_jobs"),
@@ -187,6 +185,11 @@ const VIEWS_MULTI: UIMessage[] = [
     { type: "text", text: "Acme pays more and is remote, so it comes first. For context, here is how your applications are going:" },
     present("c5", SURFACE_SECOND),
     { type: "text", text: "Most of your applications are still at **applied**, so I would start the Acme prep this week." },
+  ]),
+  user("u3", "Where do my applications stall?"),
+  assistant("a3", [
+    { type: "text", text: "Here is your funnel, with the applications that have gone quiet." },
+    present("c6", SURFACE_FUNNEL),
   ]),
 ];
 
@@ -256,16 +259,7 @@ const FIXTURE_SURFACE: HostSurface = {
 
 const CHAINS: HostChain[] = [{ chainId: SURFACE, memberIds: [SURFACE], surface: FIXTURE_SURFACE }];
 
-const UPDATED_CHAINS: HostChain[] = [
-  {
-    chainId: SURFACE,
-    memberIds: [SURFACE, SURFACE_UPDATED],
-    surface: { ...FIXTURE_SURFACE, id: SURFACE_UPDATED, supersedes: SURFACE, createdAt: "2026-11-25T12:05:00.000Z" },
-  },
-];
-
-const MULTI_CHAINS: HostChain[] = [
-  ...CHAINS,
+const SECOND_CHAIN: HostChain[] = [
   {
     chainId: SURFACE_SECOND,
     memberIds: [SURFACE_SECOND],
@@ -316,19 +310,6 @@ const MATRIX_CHAINS = reactiveChain(SURFACE_MATRIX, {
   sections: [{ type: "TradeoffMatrix", jobIds: FIXTURE_JOB_IDS.slice(0, 2) }],
 });
 
-const CANVAS_PREP_CHAINS = reactiveChain(
-  SURFACE_CANVAS_PREP,
-  {
-    variant: 1,
-    version: 2,
-    title: "Application workspace",
-    displayMode: "canvas",
-    sections: [{ type: "ApplicationWorkspace", jobId: FIXTURE_JOB_IDS[0] }],
-  },
-  PREP_FIXTURE_GATHERED,
-  PREP_FIXTURE_ROWS,
-);
-
 const FUNNEL_CHAINS = reactiveChain(
   SURFACE_FUNNEL,
   {
@@ -362,19 +343,65 @@ const VISUAL_PIVOT_CHAINS: HostChain[] = [
   },
 ];
 
+const TABS_CHAINS: HostChain[] = [...CHAINS, ...SECOND_CHAIN, ...FUNNEL_CHAINS];
+
+// Ten tabs (agent-page-workspace-long-tabs), each a jobs view whose title is at the 40-character
+// label limit, so the tab list scrolls sideways. No message names them: an old thread's chains
+// show as tabs whether or not their replies are loaded.
+const LONG_TABS_CHAINS: HostChain[] = SURFACE_LONG_TABS.map((id, i) => ({
+  chainId: id,
+  memberIds: [id],
+  surface: { ...FIXTURE_SURFACE, id, createdAt: `2026-11-25T12:0${i}:00.000Z`, payload: { ...JOBS_FIXTURE_PAYLOAD, title: LONG_TAB_LABELS[i] } },
+}));
+
+// The two cards that stay in the chat (spec 10 S9.2, agent-page-chat-cards): the agent's
+// questions (ask_user) and a memo change it proposed (propose_memo_change). The reply is the
+// last message, so the question card is live. The memo card draws its diff from the
+// workspace load's memo rows; there is no workspace.
+const MEMO_CURRENT: MemoDoc = {
+  ...emptyMemoDoc(),
+  role: "Senior backend or platform engineer.",
+  compensation: "Market rate.",
+  dealBreakers: "No relocation.",
+};
+
+const MEMO_PROPOSAL: MemoProposal = {
+  id: PROPOSAL_ID,
+  baseVersion: 3,
+  proposedDoc: { ...MEMO_CURRENT, compensation: "At least $180k base salary.", dealBreakers: "No relocation. No on-call rotations." },
+  rationale: "You skipped four jobs for pay and two for on-call duty this week.",
+  status: "pending",
+  source: "interactive",
+  createdAt: "2026-11-25T12:00:00.000Z",
+};
+
+const CHAT_CARDS_MEMO: NonNullable<WorkspaceLoad["memo"]> = { current: MEMO_CURRENT, version: 3, proposals: { [PROPOSAL_ID]: MEMO_PROPOSAL } };
+
+const CHAT_CARDS: UIMessage[] = [
+  user("u1", "Help me sharpen what I am looking for."),
+  assistant("a1", [
+    { type: "text", text: "Two quick questions first, and one change to your memo from what you skipped this week." },
+    {
+      type: "tool-ask_user",
+      toolCallId: "q1",
+      state: "output-available",
+      input: {
+        questions: [
+          { id: "where", label: "Where do you want to work?", kind: "text" },
+          { id: "remote", label: "How do you feel about remote work?", kind: "choice", options: ["Remote only", "Hybrid is fine", "On-site is fine"] },
+        ],
+      },
+      output: {},
+    } as UIMessage["parts"][number],
+    { type: "tool-propose_memo_change", toolCallId: "m1", state: "output-available", input: {}, output: { proposalId: PROPOSAL_ID } } as UIMessage["parts"][number],
+  ]),
+];
+
 const MATRIX_REPLY: UIMessage[] = [
   user("u1", "Compare my top matches by pay, fit, and remote flexibility."),
   assistant("a1", [
     { type: "text", text: "Adjust the priority weights below to re-rank your top matches live." },
     { type: "tool-present", toolCallId: "m1", state: "output-available", input: {}, output: { surfaceId: SURFACE_MATRIX, variant: 1, outcome: "valid" } as PresentToolOutput } as never,
-  ]),
-];
-
-const CANVAS_PREP_REPLY: UIMessage[] = [
-  user("u1", "Help me prep my application for Acme Systems."),
-  assistant("a1", [
-    { type: "text", text: "I opened your application workspace in the canvas so we can tailor requirements side by side." },
-    { type: "tool-present", toolCallId: "cp1", state: "output-available", input: {}, output: { surfaceId: SURFACE_CANVAS_PREP, variant: 1, outcome: "valid" } as PresentToolOutput } as never,
   ]),
 ];
 
@@ -395,51 +422,62 @@ const VISUAL_PIVOT_REPLY: UIMessage[] = [
 ];
 
 const MESSAGES_OF: Partial<Record<AgentPageFixtureState, UIMessage[]>> = {
-  "agent-page-surface": WITH_SURFACE,
   "agent-page-failed": FAILED,
   "agent-page-steps-working": STEPS_WORKING,
   "agent-page-steps-done": STEPS_DONE,
   "agent-page-steps-open": STEPS_DONE,
-  "agent-page-view-building": VIEW_BUILDING,
-  "agent-page-view-updated": VIEW_UPDATED,
-  "agent-page-view-degraded": VIEW_DEGRADED,
-  "agent-page-view-expanded": WITH_SURFACE,
-  "agent-page-code-expanded": CODE_REPLY,
-  "agent-page-views-multi": VIEWS_MULTI,
   "agent-page-ask-pending": CODE_REPLY,
   "agent-page-code-chart": CODE_CHART_REPLY,
   "agent-page-tradeoff-matrix": MATRIX_REPLY,
-  "agent-page-canvas-prep": CANVAS_PREP_REPLY,
   "agent-page-funnel-diagnostic": FUNNEL_REPLY,
   "agent-page-visual-pivot": VISUAL_PIVOT_REPLY,
+  "agent-page-workspace-one": WITH_SURFACE,
+  "agent-page-workspace-tabs": WORKSPACE_TABS,
+  "agent-page-workspace-updating": WORKSPACE_UPDATING,
+  "agent-page-workspace-degraded": VIEW_DEGRADED,
+  "agent-page-workspace-code": CODE_REPLY,
+  "agent-page-pane-workspace": WITH_SURFACE,
+  "agent-page-chat-cards": CHAT_CARDS,
 };
 
 const CHAINS_OF: Partial<Record<AgentPageFixtureState, HostChain[]>> = {
-  "agent-page-surface": CHAINS,
   "agent-page-steps-done": CHAINS,
   "agent-page-steps-open": CHAINS,
-  "agent-page-view-updated": UPDATED_CHAINS,
-  "agent-page-view-degraded": DEGRADED_CHAINS,
-  "agent-page-view-expanded": CHAINS,
-  "agent-page-code-expanded": CODE_CHAINS,
-  "agent-page-views-multi": MULTI_CHAINS,
   "agent-page-ask-pending": CODE_CHAINS,
   "agent-page-code-chart": CODE_CHART_CHAINS,
   "agent-page-tradeoff-matrix": MATRIX_CHAINS,
-  "agent-page-canvas-prep": CANVAS_PREP_CHAINS,
   "agent-page-funnel-diagnostic": FUNNEL_CHAINS,
   "agent-page-visual-pivot": VISUAL_PIVOT_CHAINS,
+  "agent-page-workspace-one": CHAINS,
+  "agent-page-workspace-tabs": TABS_CHAINS,
+  "agent-page-workspace-updating": CHAINS,
+  "agent-page-workspace-degraded": DEGRADED_CHAINS,
+  "agent-page-workspace-code": CODE_CHAINS,
+  "agent-page-pane-workspace": CHAINS,
+  "agent-page-workspace-long-tabs": LONG_TABS_CHAINS,
 };
 
-// The chat's gallery seam: a frozen working timer, one message's steps open, or a view's ask
-// pending. The expanded and canvas states lost their seam with Expand (plan Task 1.5); Task 1.9
-// reworks these states for the workspace pane.
+/** The workspace load a state's chat starts with: its chains projected, and a memo for the memo card. */
+export function agentPageFixtureWorkspace(state: AgentPageFixtureState): WorkspaceLoad {
+  return {
+    workspace: projectLegacyWorkspace(CHAINS_OF[state] ?? [], { codeViewsEnabled: true }),
+    memo: state === "agent-page-chat-cards" ? CHAT_CARDS_MEMO : null,
+  };
+}
+
+// The chat's gallery seam: a frozen working timer, one message's steps open, a view's ask
+// pending, marked tabs, or the workspace pane shown first below 1100px (a state whose browser
+// checks act on a view: below 1100px the pane off screen is inert).
 const CHAT_FIXTURE_OF: Partial<Record<AgentPageFixtureState, AgentChatFixture>> = {
   "agent-page-steps-working": { working: { elapsedMs: 65_000 } },
   "agent-page-steps-open": { openStepsFor: "a2" },
-  "agent-page-view-building": { working: { elapsedMs: 12_000 } },
+  "agent-page-workspace-updating": { working: { elapsedMs: 12_000 } },
   // PR 6: the code view's ask, pending on host chrome (armed at once: a fixture has no arm wait).
-  "agent-page-ask-pending": { askFor: { surfaceId: SURFACE_CODE, text: ASK_PENDING_TEXT } },
+  "agent-page-ask-pending": { askFor: { surfaceId: SURFACE_CODE, text: ASK_PENDING_TEXT }, pane: "workspace" },
+  "agent-page-code-chart": { pane: "workspace" },
+  "agent-page-workspace-tabs": { markedTabIds: [legacyTabId(SURFACE_SECOND)] },
+  "agent-page-pane-workspace": { pane: "workspace" },
+  "agent-page-workspace-long-tabs": { pane: "workspace" },
 };
 
 /** The messages a state's chat starts with (exported for its test). */
@@ -465,7 +503,7 @@ export function AgentPageFixture({ state }: { state: AgentPageFixtureState }) {
             title={LONG_TITLE}
             initialMessages={messages}
             notice={null}
-            workspace={{ workspace: projectLegacyWorkspace(CHAINS_OF[state] ?? [], { codeViewsEnabled: true }), memo: null }}
+            workspace={agentPageFixtureWorkspace(state)}
             hasProfile
             fixture={CHAT_FIXTURE_OF[state]}
           />

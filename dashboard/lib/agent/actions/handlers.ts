@@ -11,6 +11,7 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { withUserSql } from "@/lib/db";
+import { loadAppSettings } from "@/lib/appSettings";
 import { parseOrNull } from "@/lib/zodParse";
 import type { AuditCtx } from "@/lib/agent/actions/audit";
 import { getSurface } from "@/lib/agent/surfaces/store";
@@ -34,6 +35,8 @@ export interface IntentCtx {
   email: string | null;
   threadId: string;
   surfaceId: string;
+  /** Where the press began: a frame's request is refused while code views are off (spec 12, G8). */
+  source: "host" | "frame";
   audit: AuditCtx;
 }
 type Handler<N extends IntentName> = (ctx: IntentCtx, intent: IntentOf<N>) => Promise<IntentOutcome>;
@@ -88,6 +91,11 @@ function refused(error: unknown): IntentOutcome {
 function logDropped(reason: string, surfaceId: unknown): void {
   const id = typeof surfaceId === "string" && UUID_RE.test(surfaceId) ? surfaceId : "invalid";
   console.warn("agent: intent dropped", { reason, surfaceId: id });
+}
+
+/** The code view flag now, through the settings cache. loadAppSettings never throws; a failed read is off. */
+async function codeViewsOn(): Promise<boolean> {
+  return (await loadAppSettings()).agentVariant3Enabled;
 }
 
 async function postingUrl(userId: string, jobId: string): Promise<string | null> {
@@ -181,7 +189,12 @@ export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
     if (!approvalSecret()) return { kind: "done", toast: CONFIRMATIONS_UNAVAILABLE };
     const confirm = await describeConfirmation(ctx.userId, "application.prepare", { jobId: i.jobId }, ctx.email);
     if (!confirm) return { kind: "dropped" };
-    const token = signConfirmToken(ctx.userId, { intent: i, threadId: ctx.threadId, surfaceId: ctx.surfaceId });
+    const token = signConfirmToken(ctx.userId, {
+      intent: i,
+      threadId: ctx.threadId,
+      surfaceId: ctx.surfaceId,
+      ...(ctx.source === "frame" ? { source: "frame" as const } : {}),
+    });
     if (!token) return { kind: "done", toast: CONFIRMATIONS_UNAVAILABLE };
     return { kind: "confirm", confirm, token };
   },
@@ -245,6 +258,12 @@ export async function executeIntent(
     logDropped("unknown_source", a.surfaceId);
     return { kind: "dropped" };
   }
+  // A request that began in a frame needs code views on, read now, on the server (spec 12, G8): an open
+  // page that still shows a frame cannot keep it working. Before any other read.
+  if (a.source === "frame" && !(await codeViewsOn())) {
+    logDropped("code_views_off", a.surfaceId);
+    return { kind: "dropped" };
+  }
   const parsed = ActionIntentSchema.safeParse(a.raw);
   if (!parsed.success) {
     logDropped("invalid_intent", a.surfaceId);
@@ -267,7 +286,7 @@ export async function executeIntent(
   const refusal = await postingRefusal(userId, parsed.data);
   if (refusal !== null) return { kind: "done", toast: refusal, refused: true };
   return dispatch(
-    { userId, email: a.email ?? null, threadId: a.threadId, surfaceId: a.surfaceId, audit: auditFor(userId, a.threadId) },
+    { userId, email: a.email ?? null, threadId: a.threadId, surfaceId: a.surfaceId, source: a.source, audit: auditFor(userId, a.threadId) },
     parsed.data,
   );
 }
@@ -318,6 +337,11 @@ export async function confirmIntent(userId: string, email: string | null, token:
   const confirmed = verifyConfirmToken(userId, token);
   if (!confirmed) {
     logDropped("bad_confirm_token", null);
+    return { kind: "dropped" };
+  }
+  // A token earned by a frame's press is refused once code views are off, as the press would be.
+  if (confirmed.source === "frame" && !(await codeViewsOn())) {
+    logDropped("code_views_off", confirmed.surfaceId);
     return { kind: "dropped" };
   }
   if (!(await surfaceInThread(userId, confirmed.threadId, confirmed.surfaceId))) {

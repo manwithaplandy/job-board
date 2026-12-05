@@ -23,7 +23,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: 
 vi.mock("../ReviewProgress", () => ({ ReviewProgress: () => null }));
 
 import type { WorkspaceLoad } from "@/app/actions/agent";
-import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
+import { parseStoredSurface, type HostChain, type HostSurface } from "@/lib/agent/surfaces/host";
+import type { StoredSurface } from "@/lib/agent/surfaces/store";
+import type { HostWorkspace } from "@/lib/agent/workspace/host";
 import { gatheredFixture } from "@/lib/agent/surfaces/v1/testFixtures";
 import { projectLegacyWorkspace } from "@/lib/agent/workspace/legacy";
 import { AgentChat, type AgentChatFixture } from "../AgentChat";
@@ -421,5 +423,116 @@ describe("small-screen panes", () => {
     const nav = container.querySelector<HTMLElement>("nav.rf-agent-threads")!;
     expect(nav.dataset.collapsed).toBeUndefined();
     expect(within(nav).getByRole("button", { name: /sidebar/ }).getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+// Task 3.8 (spec S12, G8): with code views off no frame is mounted, in an old conversation or an open
+// one. The server builds each stored code view through parseStoredSurface with the flag's value
+// (lib/agent/workspace/host.ts); these tests build the element the same way, then draw it.
+describe("the code view flag in the pane (Task 3.8)", () => {
+  const CV_SURFACE = "bbbbbbbb-0000-4000-8000-0000000000b1";
+  const FALLBACK_TEXT = "Picks fallback body";
+  const stored: StoredSurface = {
+    id: CV_SURFACE,
+    threadId: THREAD,
+    runId: null,
+    variant: 3,
+    payload: { variant: 3, title: "Picks", html: "<p>Hi</p>" },
+    fallbackPayload: { variant: 1, title: "Picks", blocks: [{ type: "Callout", tone: "info", text: FALLBACK_TEXT }] },
+    gathered: gatheredFixture() as unknown as Record<string, unknown>,
+    outcome: "valid",
+    failure: null,
+    supersedes: null,
+    rerenderOf: null,
+    model: null,
+    latencyMs: null,
+    createdAt: "2026-11-25T00:00:00.000Z",
+  };
+
+  /** What loadWorkspaceAction answers for a stored workspace holding one code view, for each flag value. */
+  function codeViewLoad(codeViewsEnabled: boolean, rev = 1): WorkspaceLoad {
+    const parsed = parseStoredSurface(stored, { variant3Enabled: codeViewsEnabled });
+    const view: HostSurface = {
+      id: CV_SURFACE,
+      threadId: THREAD,
+      supersedes: null,
+      rerenderOf: null,
+      createdAt: stored.createdAt,
+      variant: 3,
+      outcome: "valid",
+      rows: {},
+      ...parsed,
+    };
+    const note: HostWorkspace["tabs"][number]["elements"][number] = {
+      id: "cv",
+      kind: "stored",
+      type: "CodeView",
+      title: "Picks",
+      surface: view,
+    };
+    return {
+      workspace: {
+        surfaceId: "cccccccc-0000-4000-8000-0000000000c1",
+        rev,
+        focusTabId: "picks",
+        tabs: [{ id: "picks", label: "Picks", elements: [note] }],
+        gathered: gatheredFixture(),
+        rows: {},
+        codeViewsEnabled,
+        tabOfSurface: { [CV_SURFACE]: "picks" },
+      },
+      memo: null,
+    };
+  }
+
+  beforeEach(() => {
+    actions.describeFrameIntentAction.mockReset().mockResolvedValue(null);
+    actions.reportSurfaceFailure.mockReset().mockResolvedValue(null);
+  });
+
+  test("with code views on a CodeView element mounts its iframe (the control for the tests below)", () => {
+    const { container } = render(<Harness initial={codeViewLoad(true)} />);
+    expect(container.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  test("behaviour 4: with codeViewsEnabled false a CodeView element mounts no iframe and shows its row's fallback blocks", () => {
+    const { container } = render(<Harness initial={codeViewLoad(false)} />);
+    expect(container.querySelector("iframe")).toBeNull();
+    const element = container.querySelector(".rf-workspace__element")!;
+    expect(element.querySelector('[data-surface-view="blocks"]')).not.toBeNull();
+    expect(element.textContent).toContain(FALLBACK_TEXT);
+  });
+
+  test("behaviour 7: a mounted frame leaves the DOM after a refresh that returns codeViewsEnabled false, and the fallback blocks show", async () => {
+    actions.loadWorkspaceAction.mockResolvedValue(codeViewLoad(false));
+    const handle: Handle = { refresh: async () => false };
+    const { container } = render(<Harness initial={codeViewLoad(true)} onState={handleOf(handle)} />);
+    const frame = container.querySelector("iframe")!;
+    expect(frame).not.toBeNull();
+    expect(container.textContent).not.toContain(FALLBACK_TEXT);
+
+    await act(async () => void (await handle.refresh()));
+
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(frame.isConnected).toBe(false);
+    expect(container.querySelector(".rf-workspace__element")!.textContent).toContain(FALLBACK_TEXT);
+    // The frame's chip reads are not left running against it: nothing asks the server about a removed frame.
+    const asked = actions.describeFrameIntentAction.mock.calls.length;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(actions.describeFrameIntentAction.mock.calls.length).toBe(asked);
+  });
+
+  test("the round trip: switched off then on again, the same stored row shows its frame again, and nothing was rewritten", async () => {
+    const before = JSON.stringify(stored);
+    actions.loadWorkspaceAction.mockResolvedValueOnce(codeViewLoad(false, 1)).mockResolvedValueOnce(codeViewLoad(true, 1));
+    const handle: Handle = { refresh: async () => false };
+    const { container } = render(<Harness initial={codeViewLoad(true)} onState={handleOf(handle)} />);
+    await act(async () => void (await handle.refresh()));
+    expect(container.querySelector("iframe")).toBeNull();
+    await act(async () => void (await handle.refresh()));
+    expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    expect(JSON.stringify(stored)).toBe(before);
   });
 });

@@ -238,3 +238,80 @@ describe("edit_workspace: the tool as the SDK runs it", () => {
     expect(await shown(true)).not.toContain('"additionalItems"');
   });
 });
+
+// Task 3.8 (spec S12, G8): the code view flag. The schema the model is shown follows the flag as the
+// turn started; the call itself is judged by the flag as it is when the call runs.
+describe("edit_workspace: the code view flag (Task 3.8)", () => {
+  const CODE_VIEW = { id: "calc", type: "CodeView", title: "Calculator", html: "<div>Hello</div>" };
+  const addCodeView = { ops: [{ op: "add_tab", tabId: "calc-tab", label: "Calc", elements: [CODE_VIEW] }] };
+  const STORED_ROW = "99999999-0000-4999-8999-000000000001";
+  /** A stored workspace that holds a code view next to a note. */
+  const withCodeView = () => ({
+    variant: 1,
+    version: 3,
+    rev: 5,
+    focusTabId: "mixed",
+    tabs: [{ id: "mixed", label: "Mixed", elements: [note("tip"), { id: "cv", type: "CodeView", title: "Calculator", surfaceId: STORED_ROW }] }],
+  });
+  const shown = async (on: boolean) => JSON.stringify(await asSchema(editWorkspaceTool(ctx({ variant3Enabled: on })).inputSchema).jsonSchema);
+
+  test("behaviour 1: with the flag off the shown schema has no CodeView element and no html field; with it on both appear", async () => {
+    const off = await shown(false);
+    expect(off).not.toContain("CodeView");
+    expect(off).not.toContain('"html"');
+    const on = await shown(true);
+    expect(on).toContain("CodeView");
+    expect(on).toContain('"html"');
+  });
+
+  test("behaviour 2: with the flag off at call time an add_element or add_tab carrying a CodeView is invalid, and nothing is stored", async () => {
+    m.codeViews = false;
+    const c = ctx({ variant3Enabled: false });
+    const addElement = { ops: [{ op: "add_tab", tabId: "t", label: "T", elements: [note("n")] }, { op: "add_element", tabId: "t", element: CODE_VIEW }] };
+    for (const input of [addCodeView, addElement]) {
+      const out = await runEditWorkspace(c, input, inStep(2));
+      expect(out).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("code views are turned off")] });
+    }
+    expect(m.stored).toHaveLength(0);
+    expect(c.edits.reserved).toBe(0);
+  });
+
+  test("behaviour 2, on then off: a turn that started with the flag on is refused when it is off at call time", async () => {
+    m.codeViews = false;
+    const out = await runEditWorkspace(ctx({ variant3Enabled: true }), addCodeView, inStep(2));
+    expect(out).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("code views are turned off")] });
+    expect(m.stored).toHaveLength(0);
+  });
+
+  test("behaviour 2, off then on: the shown schema had no CodeView, so a call carrying one is the model's mistake, and the server judges it by the call-time flag (accepted when on)", async () => {
+    expect(await shown(false)).not.toContain("CodeView");
+    m.codeViews = true;
+    const out = await runEditWorkspace(ctx({ variant3Enabled: false }), addCodeView, inStep(2));
+    expect(out.outcome).toBe("valid");
+    expect(m.commits).toEqual([{ codeViewsEnabled: true, repaired: false }]);
+    expect(JSON.stringify(m.stored[0])).toContain("CodeView");
+  });
+
+  test("behaviour 6: a workspace holding a CodeView still parses and accepts a set_element on another element with the flag off, leaving the code view untouched", async () => {
+    m.codeViews = false;
+    m.head = withCodeView();
+    const out = await runEditWorkspace(ctx({ variant3Enabled: false }), { ops: [{ op: "set_element", elementId: "tip", set: { text: "Apply early" } }] }, inStep(2));
+    expect(out).toMatchObject({ outcome: "valid", rev: 6 });
+    const stored = m.stored[0] as { tabs: Array<{ elements: Array<Record<string, unknown>> }> };
+    expect(stored.tabs[0].elements).toEqual([
+      { id: "tip", type: "Callout", tone: "info", text: "Apply early" },
+      { id: "cv", type: "CodeView", title: "Calculator", surfaceId: STORED_ROW },
+    ]);
+  });
+
+  test("the round trip: edits made with the flag off keep the code view, and with it back on a new code view is accepted beside it", async () => {
+    m.head = withCodeView();
+    m.codeViews = false;
+    await runEditWorkspace(ctx(), { ops: [{ op: "set_element", elementId: "tip", set: { text: "Off edit" } }] }, inStep(2));
+    m.codeViews = true;
+    const out = await runEditWorkspace(ctx({ variant3Enabled: true }), { ops: [{ op: "add_element", tabId: "mixed", element: CODE_VIEW }] }, inStep(4));
+    expect(out.outcome).toBe("valid");
+    const types = (m.stored[1] as { tabs: Array<{ elements: Array<{ id: string; type: string }> }> }).tabs[0].elements.map((e) => `${e.id}:${e.type}`);
+    expect(types).toEqual(["tip:Callout", "cv:CodeView", "calc:CodeView"]);
+  });
+});

@@ -186,8 +186,8 @@ export interface FrameChip extends IntentDescription {
  * What a variant 3 frame's action message would do, for its chip (plan Task 2.6). Writes
  * nothing. The name and args are the frame's: they are parsed with the closed enum, and
  * the label is built from database values only (lib/agent/actions/describe.ts). Null when
- * they do not parse, the surface is not a variant 3 surface of the caller's in this
- * thread, or describeIntent offers no chip.
+ * they do not parse, code views are switched off, the surface is not a variant 3 surface of
+ * the caller's in this thread, or describeIntent offers no chip.
  */
 export async function describeFrameIntentAction(
   threadId: string,
@@ -198,6 +198,8 @@ export async function describeFrameIntentAction(
   const userId = await requireUserId();
   await assertNotDeleted(userId);
   if (typeof threadId !== "string" || typeof surfaceId !== "string" || typeof name !== "string") return null;
+  // With code views off a frame's request gets no chip (spec 12, G8), whatever an open page still shows.
+  if (!(await loadAppSettings()).agentVariant3Enabled) return null;
   const intent = frameIntent(name, args);
   if (intent === null) return null;
   if (!(await ownsVariant3Surface(userId, surfaceId, threadId))) return null;

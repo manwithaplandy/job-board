@@ -25,9 +25,26 @@ function microsToDollars(micros: number): string {
   return String(micros / MICROS_PER_DOLLAR);
 }
 
-function Switch({ id, label, value, onChange }: { id: string; label: string; value: boolean; onChange: (v: boolean) => void }) {
+/** The code view switch (agent_variant3_enabled, spec 12, G8): fixed strings, imported by the tests. */
+export const CODE_VIEWS_LABEL = "Code views";
+export const CODE_VIEWS_HELP =
+  "Lets the assistant build custom interactive views that run in a locked-down frame. Off: none are made, edited or shown.";
+
+function Switch({
+  id,
+  label,
+  description,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  description?: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
+}) {
   return (
-    <SelectField id={id} label={label} value={value ? "on" : "off"} onChange={(e) => onChange(e.target.value === "on")}>
+    <SelectField id={id} label={label} description={description} value={value ? "on" : "off"} onChange={(e) => onChange(e.target.value === "on")}>
       <option value="on">On</option>
       <option value="off">Off</option>
     </SelectField>
@@ -68,7 +85,7 @@ export function AgentSettings({ initial }: { initial: AgentSettingsInput }) {
       <div className="rf-agent-settings-fields">
         <Switch id="agent-enabled" label="Agent" value={enabled} onChange={setEnabled} />
         <Switch id="agent-background-enabled" label="Background runs" value={background} onChange={setBackground} />
-        <Switch id="agent-variant3-enabled" label="Variant 3" value={variant3} onChange={setVariant3} />
+        <Switch id="agent-variant3-enabled" label={CODE_VIEWS_LABEL} description={CODE_VIEWS_HELP} value={variant3} onChange={setVariant3} />
         <TextField
           id="agent-daily-ceiling"
           label="Daily ceiling per user ($)"

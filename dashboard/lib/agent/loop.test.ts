@@ -980,6 +980,22 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
     expect(res.edit).not.toContain("CodeView");
   });
 
+  // Task 3.8 (carried from Task 3.7's review): the schema shown to the model and the prompt read the
+  // flag one way within a turn, whatever the thread's stored variant is.
+  test.each([
+    [1, true, true],
+    [1, false, false],
+    [3, true, true],
+    [3, false, false],
+  ] as const)("a thread stored as variant %s with code views %s: the shown schema and the prompt both offer them: %s", async (variant, flag, offered) => {
+    const turn = await variantTurn(variant, flag);
+    expect({ schema: turn.edit.includes("CodeView"), html: turn.edit.includes('"html"'), prompt: turn.system.includes("host.onInit") }).toEqual({
+      schema: offered,
+      html: offered,
+      prompt: offered,
+    });
+  });
+
   test("the switch changes nothing for a variant 1 or 2 thread, and no turn is offered present (Task 3.6)", async () => {
     const two = await variantTurn(2, false);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 2 });

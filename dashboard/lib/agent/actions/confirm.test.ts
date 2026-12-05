@@ -44,6 +44,20 @@ afterEach(() => vi.unstubAllEnvs());
 
 const prepare = (jobId: string) => ({ intent: { name: "application.prepare" as const, jobId }, threadId: THREAD, surfaceId: SURFACE });
 
+test("a token records that its press began in a frame, inside the signature, and a host token records nothing (Task 3.8)", () => {
+  const t0 = 1_800_000_000_000;
+  const fromFrame = signConfirmToken(USER, { ...prepare("greenhouse:acme:1"), source: "frame" }, t0);
+  const fromHost = signConfirmToken(USER, prepare("greenhouse:acme:1"), t0);
+  if (!fromFrame || !fromHost) throw new Error("expected tokens");
+  expect(verifyConfirmToken(USER, fromFrame, t0)).toEqual({ ...prepare("greenhouse:acme:1"), source: "frame", issuedAt: t0 });
+  expect(verifyConfirmToken(USER, fromHost, t0)?.source).toBeUndefined();
+  // Dropping the marker to pass as a host token breaks the signature.
+  const [body, sig] = fromFrame.split(".");
+  const json = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+  delete json.src;
+  expect(verifyConfirmToken(USER, `${Buffer.from(JSON.stringify(json), "utf8").toString("base64url")}.${sig}`, t0)).toBeNull();
+});
+
 test("a confirm token expires after 10 minutes and cannot be replayed for another job", () => {
   const t0 = 1_800_000_000_000;
   const token = signConfirmToken(USER, prepare("greenhouse:acme:1"), t0);

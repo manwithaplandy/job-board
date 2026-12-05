@@ -311,6 +311,18 @@ test("describeFrameIntentAction parses the frame's request on the server and des
   expect(await describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).toBeNull();
 });
 
+// Task 3.8 (spec S12, G8 item 5): with code views off a frame's request gets no chip, whatever the surface.
+test("behaviour 5: with the code view flag off describeFrameIntentAction returns null and reads nothing", async () => {
+  surfacesOf(USER, 3);
+  store.describeIntent.mockResolvedValue({ label: "Open your shortlist" });
+  gates.variant3 = false;
+  expect(await describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).toBeNull();
+  expect(store.describeIntent).not.toHaveBeenCalled();
+  expect(store.getSurface).not.toHaveBeenCalled();
+  gates.variant3 = true;
+  expect(await describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).not.toBeNull();
+});
+
 test("describeFrameIntentAction refuses an erased account before reading anything (fix round 1, M1)", async () => {
   surfacesOf(USER, 3);
   store.describeIntent.mockResolvedValue({ label: "Open your shortlist" });

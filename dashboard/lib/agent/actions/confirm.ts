@@ -229,6 +229,8 @@ const tokenPayloadSchema = z
     intent: z.unknown(),
     threadId: z.string().regex(UUID_RE),
     surfaceId: z.string().regex(UUID_RE),
+    /** Present only for a press that began in a code view's frame (Task 3.8). */
+    src: z.literal("frame").optional(),
     iat: z.number().int().positive(),
     exp: z.number().int().positive(),
   })
@@ -238,6 +240,11 @@ export interface ConfirmedIntent {
   intent: ActionIntent;
   threadId: string;
   surfaceId: string;
+  /**
+   * "frame" when the press that earned the token began in a code view's frame, so redeeming it can be
+   * refused once code views are switched off (spec 12, G8). Absent for a press on host UI.
+   */
+  source?: "frame";
 }
 
 /**
@@ -262,7 +269,15 @@ export function signConfirmToken(
   const secret = approvalSecret();
   if (!secret) return null;
   const body = Buffer.from(
-    JSON.stringify({ v: 1, intent: c.intent, threadId: c.threadId, surfaceId: c.surfaceId, iat: now, exp: now + CONFIRM_TTL_MS }),
+    JSON.stringify({
+      v: 1,
+      intent: c.intent,
+      threadId: c.threadId,
+      surfaceId: c.surfaceId,
+      ...(c.source === "frame" ? { src: "frame" } : {}),
+      iat: now,
+      exp: now + CONFIRM_TTL_MS,
+    }),
     "utf8",
   ).toString("base64url");
   return `${body}.${mac(secret, userId, body).toString("base64url")}`;
@@ -288,5 +303,11 @@ export function verifyConfirmToken(userId: string, token: unknown, now: number =
   if (!payload || payload.exp <= now || payload.iat > payload.exp) return null;
   const intent = ActionIntentSchema.safeParse(payload.intent);
   if (!intent.success || !CONFIRM_INTENTS.has(intent.data.name)) return null;
-  return { intent: intent.data, threadId: payload.threadId, surfaceId: payload.surfaceId, issuedAt: payload.iat };
+  return {
+    intent: intent.data,
+    threadId: payload.threadId,
+    surfaceId: payload.surfaceId,
+    ...(payload.src === "frame" ? { source: "frame" as const } : {}),
+    issuedAt: payload.iat,
+  };
 }

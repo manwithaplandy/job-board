@@ -74,3 +74,22 @@ describe("read_workspace", () => {
     expect(schema.safeParse({}).success).toBe(true);
   });
 });
+
+// Task 3.8 (spec S12, G8 item 3): read_workspace returns stored definitions and no HTML, whatever the
+// flag says. A code view comes back as its title and the id of its row, never its document.
+describe("read_workspace: code views (Task 3.8)", () => {
+  test("behaviour 3: a workspace holding a code view reads back its definition and no HTML or document", async () => {
+    const ROW = "55555555-5555-4555-8555-555555555555";
+    m.base = parseWorkspacePayload({
+      variant: 1,
+      version: 3,
+      rev: 7,
+      focusTabId: "calc",
+      tabs: [{ id: "calc", label: "Calc", elements: [{ id: "cv", type: "CodeView", title: "Calculator", surfaceId: ROW }] }],
+    })!;
+    const out = await runReadWorkspace(ctx(), { elementIds: ["cv"] });
+    expect(out.elements).toEqual([{ id: "cv", tabId: "calc", element: { id: "cv", type: "CodeView", title: "Calculator", surfaceId: ROW } }]);
+    expect(JSON.stringify(out)).not.toMatch(/html|<div|<p>/i);
+    expect(ReadWorkspaceOutputSchema.safeParse(out).success).toBe(true);
+  });
+});

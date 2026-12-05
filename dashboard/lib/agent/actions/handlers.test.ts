@@ -25,6 +25,8 @@ const m = vi.hoisted(() => ({
   gone: new Set<string>(),
   closed: new Set<string>(),
   readJobFactsByIds: vi.fn(),
+  /** The code view flag as loadAppSettings answers it now (Task 3.8). */
+  codeViews: true,
 }));
 
 function fakeTx() {
@@ -84,6 +86,7 @@ vi.mock("@/lib/workspaces/memo", async (orig) => ({
 }));
 vi.mock("next/cache", async (orig) => ({ ...(await orig<typeof import("next/cache")>()), revalidatePath: m.revalidatePath }));
 vi.mock("@/lib/subscriptions", () => ({ getViewerPlan: m.getViewerPlan }));
+vi.mock("@/lib/appSettings", () => ({ loadAppSettings: vi.fn(async () => ({ agentEnabled: true, agentVariant3Enabled: m.codeViews })) }));
 vi.mock("@/lib/applicationPrep", () => ({ startApplicationPrep: m.startApplicationPrep }));
 vi.mock("@/lib/usage", () => ({ monthlyGenerationSpend: m.monthlyGenerationSpend }));
 vi.mock("@/lib/workspaces/liveFacts", () => ({ readJobFactsByIds: m.readJobFactsByIds }));
@@ -123,6 +126,7 @@ beforeEach(() => {
   m.preps = [];
   m.gone = new Set();
   m.closed = new Set();
+  m.codeViews = true;
   m.readJobFactsByIds.mockImplementation(async (_u: string, ids: readonly string[]) =>
     Object.fromEntries(
       ids.filter((id) => !m.gone.has(id)).map((id) => [id, {
@@ -432,6 +436,42 @@ describe("a frame chip press (source frame, Task 2.6)", () => {
     const out = await frame({ name: "application.prepare", jobId: JOB });
     expect(out.kind).toBe("confirm");
     expect(m.startApplicationPrep).not.toHaveBeenCalled();
+  });
+
+  // Task 3.8 (spec S12, G8 item 5): with code views off every request that began in a frame is
+  // refused by the server at request time: the press, and the redemption of a confirm token a frame's
+  // press earned while the flag was on. A host press on the same surface is not a frame request.
+  test("behaviour 5: with the code view flag off a frame press is dropped before anything is read or written", async () => {
+    m.codeViews = false;
+    m.setShortlistState.mockClear();
+    m.getSurface.mockClear();
+    expect(await frame({ name: "open", target: "shortlist" })).toEqual({ kind: "dropped" });
+    expect(await frame({ name: "shortlist.set", jobId: JOB, state: "shortlisted" })).toEqual({ kind: "dropped" });
+    expect(await frame({ name: "answer", questionId: "q1", value: "remote only" })).toEqual({ kind: "dropped" });
+    expect(m.getSurface).not.toHaveBeenCalled();
+    expect(writers()).toEqual([]);
+    expect(warn).toHaveBeenCalledWith("agent: intent dropped", { reason: "code_views_off", surfaceId: V3 });
+    // The fallback blocks of the same row still answer the host's own presses.
+    expect(await run({ name: "open", target: "shortlist" }, { surfaceId: V3 })).toEqual({ kind: "navigate", href: "/shortlist" });
+    m.codeViews = true;
+    expect(await frame({ name: "open", target: "shortlist" })).toEqual({ kind: "navigate", href: "/shortlist" });
+  });
+
+  test("behaviour 5: a confirm token a frame earned is refused at redemption once code views are off, and a host token is not", async () => {
+    m.getViewerPlan.mockResolvedValue("pro");
+    m.monthlyGenerationSpend.mockResolvedValue(0);
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    const fromFrame = await frame({ name: "application.prepare", jobId: JOB });
+    const fromHost = await run({ name: "application.prepare", jobId: JOB }, { surfaceId: V3 });
+    if (fromFrame.kind !== "confirm" || fromHost.kind !== "confirm") throw new Error("expected confirms");
+    m.codeViews = false;
+    expect(await confirmIntent(USER, null, fromFrame.token)).toEqual({ kind: "dropped" });
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("agent: intent dropped", { reason: "code_views_off", surfaceId: V3 });
+    expect(await confirmIntent(USER, null, fromHost.token)).toMatchObject({ kind: "done", toast: "Preparing your application. It takes a minute or two." });
+    // Back on, the frame's token redeems.
+    m.codeViews = true;
+    expect(await confirmIntent(USER, null, fromFrame.token)).toMatchObject({ kind: "done", toast: "Preparing your application. It takes a minute or two." });
   });
 
   test("an unknown source is dropped", async () => {

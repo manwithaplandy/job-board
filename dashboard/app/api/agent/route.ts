@@ -22,7 +22,8 @@ export const maxDuration = 300;
 //   400 { error: <view source code> }       a message whose id and source disagree, or a view's
 //                                           text over 280 code points or not as normalizeAskText
 //                                           leaves it (viewSourceError)
-//   400 { error: "view_source_invalid" }    a source naming no variant 3 view of this user's thread
+//   400 { error: "view_source_invalid" }    a source while code views are off, or naming no variant 3 view
+//                                           of this user's thread
 //   402 { error: "subscription_required" }  no plan
 //   503 { error: "agent_disabled" }         the kill switch (fails closed on a failed read)
 //   429 { error: "agent_budget_exhausted", reason }  a ceiling is reached
@@ -91,9 +92,14 @@ export async function POST(req: Request): Promise<Response> {
   // A view's ask (inline-UI spec S10.3): the id prefix and the source must agree, and the
   // source must name a variant 3 view this user owns in this thread. The stored message is
   // built from the text alone; the source is not kept.
+  // loadAppSettings never throws: a failed read yields the agent switched off (and code views off).
+  const settings = await loadAppSettings();
   if (body.kind === "message") {
     const sourceError = viewSourceError(body);
     if (sourceError) return json({ error: sourceError }, 400);
+    // With code views off an ask from a frame is refused whatever the page showed (spec 12, G8): the
+    // flag is read here, on the server, at request time, so an open page cannot keep a frame alive.
+    if (body.source && !settings.agentVariant3Enabled) return json({ error: "view_source_invalid" }, 400);
     if (body.source && !(await ownsVariant3Surface(userId, body.source.surfaceId, body.threadId))) {
       return json({ error: "view_source_invalid" }, 400);
     }
@@ -102,8 +108,6 @@ export async function POST(req: Request): Promise<Response> {
   const plan = await getViewerPlan(userId, claims.email);
   if (!plan) return json({ error: "subscription_required" }, 402);
 
-  // loadAppSettings never throws: a failed read yields the agent switched off.
-  const settings = await loadAppSettings();
   if (!settings.agentEnabled) return json({ error: "agent_disabled" }, 503);
   const budget = await checkBudget(userId);
   if (!budget.ok) {

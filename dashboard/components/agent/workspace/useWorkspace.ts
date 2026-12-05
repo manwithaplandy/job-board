@@ -1,0 +1,121 @@
+"use client";
+
+// The workspace on the client (spec 10 S11): the workspace and memo the pane shows, which tab is
+// active, which tabs and elements carry a marker, and the reload that keeps them current. Nothing
+// here renders; the pane reads this state.
+import { useCallback, useReducer, useRef, useState } from "react";
+import { loadWorkspaceAction, type WorkspaceLoad } from "@/app/actions/agent";
+import type { BlockRows } from "@/components/agent/blocks/types";
+import type { HostWorkspace } from "@/lib/agent/workspace/host";
+import { diffWorkspace } from "./diff";
+
+export interface WorkspaceState {
+  workspace: HostWorkspace | null;
+  memo: BlockRows["memo"] | null;
+  activeTabId: string | null;
+  /** By the user: shows the tab and clears its mark. */
+  selectTab(id: string): void;
+  /** A receipt's Show: selects the tab. Scrolling to the elements is the pane's job; see `shown`. */
+  showElement(tabId: string | null, elementIds: string[]): void;
+  /** The last Show, for the pane to scroll to. `request` changes on every call, so a repeat is seen. */
+  shown: { tabId: string | null; elementIds: string[]; request: number } | null;
+  markedTabIds: string[];
+  /** Added and changed elements since the turn started. */
+  updatedElementIds: string[];
+  startTurn(): void;
+  hidden: boolean;
+  setHidden(v: boolean): void;
+  loadError: boolean;
+  refresh(): Promise<void>;
+}
+
+interface Core {
+  workspace: HostWorkspace | null;
+  memo: BlockRows["memo"] | null;
+  activeTabId: string | null;
+  markedTabIds: string[];
+  updatedElementIds: string[];
+  shown: WorkspaceState["shown"];
+}
+
+type Action =
+  | { type: "loaded"; load: WorkspaceLoad }
+  | { type: "select"; id: string }
+  | { type: "show"; tabId: string | null; elementIds: string[] }
+  | { type: "startTurn" };
+
+const hasTab = (w: HostWorkspace | null, id: string | null): boolean => id !== null && !!w?.tabs.some((t) => t.id === id);
+const without = (ids: string[], id: string) => ids.filter((x) => x !== id);
+
+function initialCore({ workspace, memo }: WorkspaceLoad): Core {
+  const focus = workspace && hasTab(workspace, workspace.focusTabId) ? workspace.focusTabId : (workspace?.tabs[0]?.id ?? null);
+  return { workspace, memo, activeTabId: focus, markedTabIds: [], updatedElementIds: [], shown: null };
+}
+
+function applyLoad(core: Core, { workspace: next, memo }: WorkspaceLoad): Core {
+  // A load never moves the workspace backwards, and never empties it. A projection has rev 0, so an
+  // equal rev is allowed.
+  if (!next || (core.workspace && next.rev < core.workspace.rev)) return { ...core, memo: next ? core.memo : memo };
+  const diff = diffWorkspace(core.workspace, next);
+  const tabIds = next.tabs.map((t) => t.id);
+
+  let activeTabId = core.activeTabId;
+  if (activeTabId === null) activeTabId = initialCore({ workspace: next, memo }).activeTabId;
+  else if (diff.addedTabIds.length > 0) activeTabId = diff.addedTabIds[diff.addedTabIds.length - 1];
+  else if (!tabIds.includes(activeTabId)) activeTabId = tabIds[0] ?? null;
+
+  const markedTabIds = [...new Set([...core.markedTabIds, ...diff.changedTabIds])].filter((id) => tabIds.includes(id) && id !== activeTabId);
+  const updatedElementIds = [...new Set([...core.updatedElementIds, ...diff.changedElementIds])];
+  return { ...core, workspace: next, memo, activeTabId, markedTabIds, updatedElementIds };
+}
+
+function reduce(core: Core, action: Action): Core {
+  switch (action.type) {
+    case "loaded":
+      return applyLoad(core, action.load);
+    case "select":
+      if (!hasTab(core.workspace, action.id)) return core;
+      return { ...core, activeTabId: action.id, markedTabIds: without(core.markedTabIds, action.id) };
+    case "show": {
+      const request = (core.shown?.request ?? 0) + 1;
+      const shown = { tabId: action.tabId, elementIds: action.elementIds, request };
+      if (!hasTab(core.workspace, action.tabId)) return { ...core, shown };
+      return { ...core, shown, activeTabId: action.tabId, markedTabIds: without(core.markedTabIds, action.tabId ?? "") };
+    }
+    case "startTurn":
+      return core.updatedElementIds.length === 0 ? core : { ...core, updatedElementIds: [] };
+  }
+}
+
+export function useWorkspace({ threadId, initial }: { threadId: string; initial: WorkspaceLoad }): WorkspaceState {
+  const [core, dispatch] = useReducer(reduce, initial, initialCore);
+  const [hidden, setHidden] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const issued = useRef(0);
+  const applied = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const request = ++issued.current;
+    let load: WorkspaceLoad | null = null;
+    try {
+      load = await loadWorkspaceAction(threadId);
+    } catch {
+      load = null;
+    }
+    // An answer older than one already applied is dropped, failure included.
+    if (request < applied.current) return;
+    applied.current = request;
+    if (!load) {
+      setLoadError(true);
+      return;
+    }
+    setLoadError(false);
+    dispatch({ type: "loaded", load });
+  }, [threadId]);
+
+  const selectTab = useCallback((id: string) => dispatch({ type: "select", id }), []);
+  const showElement = useCallback((tabId: string | null, elementIds: string[]) => dispatch({ type: "show", tabId, elementIds }), []);
+  const startTurn = useCallback(() => dispatch({ type: "startTurn" }), []);
+
+  return { ...core, selectTab, showElement, startTurn, hidden, setHidden, loadError, refresh };
+}

@@ -171,8 +171,8 @@ describe("SurfaceHost", () => {
   });
 
   test("a block that throws while rendering shows the fixed line, and the page stays up", () => {
-    // Gathered data that slipped past the server parse: the job card throws reading it.
-    const broken: HostSurface = { ...surface(S1, "x", null, [{ type: "JobCard", jobId: JOB_A }]), gathered: { ...emptyGathered(), jobs: null as never } };
+    // Gathered data that slipped past the server parse (null metrics): the chart throws reading it.
+    const broken: HostSurface = { ...surface(S1, "x", null, [{ type: "MetricChart", metricRef: 0 }]), gathered: { ...emptyGathered(), metrics: null as never } };
     const messages: UIMessage[] = [{ id: "a1", role: "assistant", parts: [presentPart("c1", S1)] }];
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([{ chainId: S1, memberIds: [S1], surface: broken }])} />);

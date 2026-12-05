@@ -99,6 +99,16 @@ const sendText = (t: string) => {
   fireEvent.change(composer(), { target: { value: t } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
 };
+/**
+ * A window `focus` event. SWR (inside useChat) listens for it with `setTimeout.bind(undefined, cb)`,
+ * so the event itself becomes the delay and Node warns "TimeoutNaNWarning: NaN is not a number"
+ * (a browser coerces it to 0 silently). A numeric valueOf gives it a delay and keeps the run clean.
+ */
+const regainFocus = () => {
+  const event = new Event("focus");
+  Object.defineProperty(event, "valueOf", { value: () => 0 });
+  act(() => void window.dispatchEvent(event));
+};
 const settle = () => act(async () => void (await Promise.resolve()));
 
 const generation = (jobId: string, status: GenerationJobView["status"], updatedAt = "2026-12-04T10:00:00.000Z"): GenerationJobView => ({
@@ -137,7 +147,7 @@ describe("reload moments", () => {
     expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD);
   });
 
-  test("a turn that produced a view reloads once, not once for the result and again for the turn end", async () => {
+  test("a turn whose last tool output is the present result reloads once: that reload covers the turn end", async () => {
     agentReply = () =>
       stream([
         { type: "start", messageId: "a2" },
@@ -152,6 +162,110 @@ describe("reload moments", () => {
     await settle();
     await settle();
     expect(loads()).toBe(1);
+  });
+
+  /** A reply held open by the test, so it can add chunks one at a time. */
+  function openReply() {
+    let controller: ReadableStreamDefaultController<UIMessageChunk> | null = null;
+    agentReply = () => createUIMessageStreamResponse({ stream: new ReadableStream<UIMessageChunk>({ start: (c) => void (controller = c) }) });
+    return {
+      ready: () => waitFor(() => expect(controller).not.toBeNull()),
+      send: (chunk: UIMessageChunk) => act(async () => controller!.enqueue(chunk)),
+      end: () => act(async () => controller!.close()),
+      abort: () => act(async () => controller!.error(new DOMException("stopped", "AbortError"))),
+    };
+  }
+  const presentDone: UIMessageChunk[] = [
+    { type: "start", messageId: "a2" },
+    { type: "tool-input-available", toolCallId: "p-a2", toolName: "present", input: { payload: {} } },
+    { type: "tool-output-available", toolCallId: "p-a2", output: { surfaceId: S2, variant: 1, outcome: "valid" } },
+  ];
+  const withTwoViews = () => actions.loadWorkspaceAction.mockResolvedValue(wsOf(surface(S1, jobsA()), surface(S2, jobsA())));
+  const renderChat = () => render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(surface(S1, jobsA()))} />);
+
+  test("a present result followed by another completed tool part reloads again at the turn end", async () => {
+    withTwoViews();
+    const reply = openReply();
+    renderChat();
+    sendText("Show me, then shortlist");
+    await reply.ready();
+    for (const c of presentDone) await reply.send(c);
+    await screen.findByText("Showed View 2");
+    await waitFor(() => expect(loads()).toBe(1));
+    // A write completes after the reload was issued: what it wrote is newer than that read.
+    await reply.send({ type: "tool-input-available", toolCallId: "w-1", toolName: "set_shortlist_state", input: {} });
+    await reply.send({ type: "tool-output-available", toolCallId: "w-1", output: { status: "done", actionId: 7 } });
+    await settle();
+    expect(loads()).toBe(1);
+    await reply.send({ type: "finish" });
+    await reply.end();
+    await waitFor(() => expect(loads()).toBe(2));
+    await settle();
+    expect(loads()).toBe(2);
+  });
+
+  test("when the reload for the present result failed, the turn end reads again", async () => {
+    actions.loadWorkspaceAction.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(wsOf(surface(S1, jobsA()), surface(S2, jobsA())));
+    const reply = openReply();
+    renderChat();
+    sendText("Show me");
+    await reply.ready();
+    for (const c of presentDone) await reply.send(c);
+    await waitFor(() => expect(loads()).toBe(1));
+    await settle();
+    expect(loads()).toBe(1);
+    await reply.send({ type: "finish" });
+    await reply.end();
+    await waitFor(() => expect(loads()).toBe(2));
+    await screen.findByText("Showed View 2");
+  });
+
+  test("the turn end waits for a covering reload still in flight and does not add one of its own", async () => {
+    let resolveLoad: (v: WorkspaceLoad) => void = () => {};
+    actions.loadWorkspaceAction.mockImplementationOnce(() => new Promise<WorkspaceLoad>((res) => (resolveLoad = res)));
+    const reply = openReply();
+    renderChat();
+    sendText("Show me");
+    await reply.ready();
+    for (const c of presentDone) await reply.send(c);
+    await waitFor(() => expect(loads()).toBe(1));
+    await reply.send({ type: "finish" });
+    await reply.end();
+    await settle();
+    expect(loads()).toBe(1);
+    await act(async () => resolveLoad(wsOf(surface(S1, jobsA()), surface(S2, jobsA()))));
+    await settle();
+    expect(loads()).toBe(1);
+  });
+
+  test("a stopped turn reloads, and the next turn still reloads at its end", async () => {
+    withTwoViews();
+    const stopped = openReply();
+    renderChat();
+    sendText("Show me");
+    await stopped.ready();
+    for (const c of presentDone) await stopped.send(c);
+    await waitFor(() => expect(loads()).toBe(1));
+    // Stopped after the present result's reload: that reload covers it, so nothing more is read.
+    await stopped.abort();
+    await settle();
+    expect(loads()).toBe(1);
+    // The next turn starts clean and reads at its own end.
+    agentReply = () => stream(textReply());
+    sendText("And now?");
+    await waitFor(() => expect(loads()).toBe(2));
+    await settle();
+    expect(loads()).toBe(2);
+  });
+
+  test("a turn stopped before any view reloads at its stop", async () => {
+    const stopped = openReply();
+    renderChat();
+    sendText("Hello");
+    await stopped.ready();
+    await stopped.send({ type: "start", messageId: "a3" });
+    await stopped.abort();
+    await waitFor(() => expect(loads()).toBe(1));
   });
 
   test("an intent outcome done reloads", async () => {
@@ -207,6 +321,20 @@ describe("prep tracking", () => {
     expect(loads()).toBe(3);
   });
 
+  test("a later feed that holds only another job's settle reloads nothing", async () => {
+    tracker.value = trackerOf();
+    const initial = shown();
+    const view = () => <AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={initial} />;
+    const { rerender } = render(view());
+    tracker.value = trackerOf({ settledFeed: { seq: 1, jobs: [generation(JOB_A, "ready")] } });
+    rerender(view());
+    await waitFor(() => expect(loads()).toBe(1));
+    tracker.value = trackerOf({ settledFeed: { seq: 2, jobs: [generation(JOB_B, "ready")] } });
+    rerender(view());
+    await settle();
+    expect(loads()).toBe(1);
+  });
+
   test("a generation for a job the workspace does not show reloads nothing", async () => {
     tracker.value = trackerOf();
     const initial = shown();
@@ -229,7 +357,7 @@ describe("prep tracking", () => {
 describe("focus", () => {
   test("the window regaining focus reloads", async () => {
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(surface(S1, jobsA()))} />);
-    act(() => void window.dispatchEvent(new Event("focus")));
+    regainFocus();
     await waitFor(() => expect(loads()).toBe(1));
   });
 });
@@ -262,7 +390,7 @@ describe("a reload keeps what the user is doing", () => {
     // The user moves to the other tab before the reload.
     const otherTab = screen.getAllByRole("tab")[0];
     fireEvent.click(otherTab);
-    act(() => void window.dispatchEvent(new Event("focus")));
+    regainFocus();
     await waitFor(() => expect(loads()).toBe(1));
     await waitFor(() => expect(panelA.textContent).toContain("195"));
     expect(panelA.textContent).not.toContain("185");

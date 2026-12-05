@@ -6,20 +6,12 @@ import type { GatheredData } from "@/lib/agent/gathered";
 import type { BlockRows } from "@/components/agent/blocks/types";
 import type { HostWorkspace } from "@/lib/agent/workspace/host";
 
-// Total over a record that slipped past the server parse (a null field must not take the page down).
-const keysOf = (v: object | null | undefined): string[] => (v && typeof v === "object" ? Object.keys(v) : []);
-const jobIdsOf = (rows: readonly { jobId: string }[] | null | undefined): string[] => (Array.isArray(rows) ? rows.map((r) => r.jobId) : []);
-
 function addFrom(ids: Set<string>, gathered: GatheredData, rows: BlockRows): void {
-  for (const id of [
-    ...keysOf(gathered.jobs),
-    ...keysOf(gathered.reviews),
-    ...jobIdsOf(gathered.shortlist),
-    ...jobIdsOf(gathered.applications),
-    ...keysOf(rows.packages),
-  ]) {
-    ids.add(id);
-  }
+  for (const id of Object.keys(gathered.jobs)) ids.add(id);
+  for (const id of Object.keys(gathered.reviews)) ids.add(id);
+  for (const row of gathered.shortlist) ids.add(row.jobId);
+  for (const row of gathered.applications) ids.add(row.jobId);
+  for (const id of Object.keys(rows.packages ?? {})) ids.add(id);
 }
 
 export function shownJobIds(workspace: HostWorkspace | null): ReadonlySet<string> {

@@ -899,30 +899,30 @@ describe("receipts and the workspace pane", () => {
   });
 
   test("a stream error after present's input arrived leaves no preview (Important 2)", async () => {
-    fetchMock.mockImplementationOnce(async () =>
-      createUIMessageStreamResponse({
-        stream: new ReadableStream<UIMessageChunk>({
-          start(controller) {
-            controller.enqueue({ type: "start", messageId: "msg-mid-present" });
-            controller.enqueue({ type: "start-step" });
-            controller.enqueue({ type: "text-start", id: "t1" });
-            controller.enqueue({ type: "text-delta", id: "t1", delta: "Building it." });
-            controller.enqueue({ type: "text-end", id: "t1" });
-            controller.enqueue({ type: "tool-input-available", toolCallId: "p-1", toolName: "present", input: { payload: {} } });
-            controller.enqueue({ type: "error", errorText: "model_error:503" });
-            controller.close();
-          },
-        }),
-      }),
-    );
+    let stream: ReadableStreamDefaultController<UIMessageChunk> | null = null;
+    fetchMock.mockImplementationOnce(async () => createUIMessageStreamResponse({ stream: new ReadableStream<UIMessageChunk>({ start: (c) => void (stream = c) }) }));
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
     sendText("Show me");
+    await waitFor(() => expect(stream).not.toBeNull());
+    const enqueue = (chunk: UIMessageChunk) => act(async () => stream!.enqueue(chunk));
+    await enqueue({ type: "start", messageId: "msg-mid-present" });
+    await enqueue({ type: "start-step" });
+    await enqueue({ type: "text-start", id: "t1" });
+    await enqueue({ type: "text-delta", id: "t1", delta: "Building it." });
+    await enqueue({ type: "text-end", id: "t1" });
+    await enqueue({ type: "tool-input-available", toolCallId: "p-1", toolName: "present", input: { payload: {} } });
+    // The half-written view is on screen as a preview, and the turn has not ended: nothing was read.
+    await waitFor(() => expect(aside(container)?.querySelector(".rf-view--streaming")).not.toBeNull());
+    expect(actions.loadWorkspaceAction).not.toHaveBeenCalled();
+    await enqueue({ type: "error", errorText: "model_error:503" });
     await screen.findByText(PROVIDER_DOWN_PROBLEM);
     await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped"));
     expect(screen.getByText("Building it.")).toBeTruthy();
     expect(container.querySelector(".rf-view--streaming")).toBeNull();
-    // Only the failed turn's own end reloads; the half-written view caused no reload of its own.
+    // Only the failed turn's own end reads the workspace; the half-written view caused no read of its own.
     await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1));
+    await act(async () => void (await Promise.resolve()));
+    expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1);
   });
 
   test("a stored failed reply whose view was stored keeps its receipt, with Stopped after 1 step (Review Focus 1)", () => {
@@ -948,11 +948,14 @@ describe("receipts and the workspace pane", () => {
   test("Review Focus 1: a failed reload shows the load line and keeps the old tab; Retry loads it, and the receipt's Show then selects the new tab", async () => {
     actions.loadWorkspaceAction
       .mockRejectedValueOnce(new Error("offline"))
+      // The turn's end reads again because the covering read failed (Task 2.5 fix round); the server is still down.
+      .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(wsOf([chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "New view"))]));
     fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
     sendText("Another one");
     await screen.findByText(WORKSPACE_LOAD_FAILED);
+    await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2));
     expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
     expect(activePanel(container)?.textContent).toContain("View A body");
     // Not yet a tab: the new receipt has no button.
@@ -971,6 +974,8 @@ describe("receipts and the workspace pane", () => {
     let reject: (e: Error) => void = () => {};
     actions.loadWorkspaceAction
       .mockImplementationOnce(() => new Promise((_, rej) => (reject = rej)))
+      // The turn's end reads again because the covering read failed; the server is still down.
+      .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(wsOf([chainOf(hostSurface(V1, "First view"))]));
     fetchMock.mockImplementationOnce(async () => presentReply("a1", V1));
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={{ workspace: null, memo: null }} />);
@@ -981,6 +986,7 @@ describe("receipts and the workspace pane", () => {
     expect(aside(container)).not.toBeNull();
     expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-workspace-open")).toBe("true");
     await act(async () => reject(new Error("offline")));
+    await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2));
     expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
     fireEvent.click(screen.getByRole("button", { name: WORKSPACE_RETRY }));
     await screen.findByText(RECEIPT_SHOWED("First view"));

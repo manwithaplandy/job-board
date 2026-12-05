@@ -25,7 +25,7 @@ export function MemoProposalCard({
   onOutcome: (outcome: IntentOutcome) => void;
   onFailed: () => void;
   /** Reads the workspace and its memo again, so the card shows the proposal as settled. */
-  refresh: () => void | Promise<void>;
+  refresh: () => unknown;
 }) {
   // One press at a time: a second press before the first answers would resolve a settled proposal.
   const inFlight = useRef(false);

@@ -28,7 +28,8 @@ export interface WorkspaceState {
   loadError: boolean;
   /** A reload is in flight. The pane stays mounted meanwhile, so a new thread's first view does not drop it. */
   refreshing: boolean;
-  refresh(): Promise<void>;
+  /** Reads the workspace again. Resolves true when this read's answer was applied, false when it failed or a later read overtook it. Never rejects. */
+  refresh(): Promise<boolean>;
 }
 
 interface Core {
@@ -117,7 +118,7 @@ export function useWorkspace({
   const pending = useRef(0);
   const applied = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<boolean> => {
     const request = ++issued.current;
     pending.current += 1;
     setInFlight((n) => n + 1);
@@ -131,14 +132,15 @@ export function useWorkspace({
       setInFlight((n) => n - 1);
     }
     // An answer older than one already applied is dropped, failure included.
-    if (request < applied.current) return;
+    if (request < applied.current) return false;
     applied.current = request;
     if (!load) {
       setLoadError(true);
-      return;
+      return false;
     }
     setLoadError(false);
     dispatch({ type: "loaded", load });
+    return true;
   }, [threadId]);
 
   const retriedOnMount = useRef(false);

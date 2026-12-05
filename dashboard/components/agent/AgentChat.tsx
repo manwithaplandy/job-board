@@ -579,10 +579,17 @@ export function AgentChat({
     },
   });
 
+  // The turn-end reload may stand down only when it would be redundant: a workspace reload was issued
+  // after the turn's last completed tool output, so nothing the turn wrote is newer than what that
+  // reload reads. `covering` is that reload's result (true when applied); any later tool output
+  // clears it, and so does the start of a turn. A covering reload that failed does not cover.
+  const covering = useRef<Promise<boolean> | null>(null);
+
   const startTurn = () => {
     const at = Date.now();
     setTurnStartedAt(at);
     setNow(at);
+    covering.current = null;
     ws.startTurn();
   };
   const busy = status === "submitted" || status === "streaming";
@@ -719,9 +726,23 @@ export function AgentChat({
   const awaitingReload = messages.some((m) =>
     toolPartsOf(m).some((p) => !historyCallIds.has(p.toolCallId) && !reloadSettled.has(p.toolCallId) && presentedSurfaceId(p) !== null),
   );
-  // A present or memo reload was issued since the last turn ended: it follows the turn's own change,
-  // so the turn-end reload below stands down (one load per turn, not two).
-  const reloadedThisTurn = useRef(false);
+  // Tool calls whose output this session has seen, for clearing `covering`. The stored history is seen.
+  const outputsSeen = useRef<Set<string> | null>(null);
+  if (outputsSeen.current === null) {
+    outputsSeen.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
+  }
+  // Declared before the effect that issues reloads, so an output arriving in the same commit as a
+  // reload it precedes is cleared first and the reload then covers it.
+  useEffect(() => {
+    const seen = outputsSeen.current as Set<string>;
+    for (const m of messages) {
+      for (const part of toolPartsOf(m)) {
+        if (part.state !== "output-available" || seen.has(part.toolCallId)) continue;
+        seen.add(part.toolCallId);
+        covering.current = null;
+      }
+    }
+  }, [messages]);
   const presentSeen = useRef<Set<string> | null>(null);
   if (presentSeen.current === null) {
     presentSeen.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
@@ -745,26 +766,27 @@ export function AgentChat({
       }
     }
     if (!memoChanged && presented.length === 0) return;
-    reloadedThisTurn.current = true;
     // refresh never rejects; by the time it resolves its result (or failure) is applied.
-    void refreshWorkspace().then(() => {
+    const reload = refreshWorkspace();
+    covering.current = reload;
+    void reload.then(() => {
       if (presented.length > 0) setReloadSettled((prev) => new Set([...prev, ...presented]));
     });
   }, [messages, refreshWorkspace]);
 
   // A turn ending (finished or failed) loads the head and its live data (spec 10 S11): how a tab
-  // picks up a change made elsewhere and how a page learns the code view flag went off. A turn that
-  // already reloaded for its own result does not load again. Declared after the effect above, so
-  // when a result and the end arrive in one commit the flag is already set.
+  // picks up a change made elsewhere and how a page learns the code view flag went off. A turn whose last
+  // output a reload already covers does not load again (see `covering`). Declared after the effect
+  // above, so a result and the end arriving in one commit are ordered.
   const lastTurnsEnded = useRef(0);
   useEffect(() => {
     if (turnsEnded === lastTurnsEnded.current) return;
     lastTurnsEnded.current = turnsEnded;
-    if (reloadedThisTurn.current) {
-      reloadedThisTurn.current = false;
-      return;
-    }
-    void refreshWorkspace();
+    const covered = covering.current;
+    covering.current = null;
+    if (covered === null) void refreshWorkspace();
+    // A reload that covers the turn's last output is still running or done: it stands in unless it failed.
+    else void covered.then((applied) => (applied ? undefined : refreshWorkspace()));
   }, [turnsEnded, refreshWorkspace]);
 
   // A write tool's result with an actionId raises an Undo toast, once, for results that
@@ -786,7 +808,7 @@ export function AgentChat({
         const out = writeOutputSchema.safeParse(part.output);
         if (!out.success) continue;
         seen.add(part.toolCallId);
-        showUndoToast({ text: writeToastText(getToolName(part)), actionId: out.data.actionId, onUndone: onUndone });
+        showUndoToast({ text: writeToastText(getToolName(part)), actionId: out.data.actionId, onUndone });
       }
     }
   }, [messages, onUndone]);
@@ -916,17 +938,36 @@ export function AgentChat({
   const shown = useMemo(() => shownJobIds(ws.workspace), [ws.workspace]);
   const trackerPending = tracker?.pending;
   const trackerFeed = tracker?.settledFeed ?? null;
-  const prepKey = useMemo(() => {
-    const pending = (trackerPending ?? []).filter((g) => shown.has(g.jobId)).map((g) => `${g.id}:${g.status}:${g.updatedAt}`);
-    const settled = (trackerFeed?.jobs ?? []).filter((g) => shown.has(g.jobId)).map((g) => `${trackerFeed?.seq}:${g.id}:${g.status}`);
-    return JSON.stringify([pending.sort(), settled.sort()]);
-  }, [trackerPending, trackerFeed, shown]);
-  const lastPrepKey = useRef(prepKey);
+  // Only entries for shown jobs count, so a change that says nothing about a shown job (another job
+  // settling, or a feed that no longer holds the shown one) reloads nothing.
+  const pendingKey = useMemo(
+    () =>
+      (trackerPending ?? [])
+        .filter((g) => shown.has(g.jobId))
+        .map((g) => `${g.id}:${g.status}:${g.updatedAt}`)
+        .sort()
+        .join("|"),
+    [trackerPending, shown],
+  );
+  const settledKey = useMemo(
+    () =>
+      (trackerFeed?.jobs ?? [])
+        .filter((g) => shown.has(g.jobId))
+        .map((g) => `${g.id}:${g.status}`)
+        .sort()
+        .join("|"),
+    [trackerFeed, shown],
+  );
+  const lastPendingKey = useRef(pendingKey);
+  const lastSettledKey = useRef(settledKey);
   useEffect(() => {
-    if (lastPrepKey.current === prepKey) return;
-    lastPrepKey.current = prepKey;
-    void refreshWorkspace();
-  }, [prepKey, refreshWorkspace]);
+    // A feed with nothing shown in it is not a change; the last shown settle stays the reference.
+    const settledChanged = settledKey !== "" && settledKey !== lastSettledKey.current;
+    const pendingChanged = pendingKey !== lastPendingKey.current;
+    lastPendingKey.current = pendingKey;
+    if (settledKey !== "") lastSettledKey.current = settledKey;
+    if (pendingChanged || settledChanged) void refreshWorkspace();
+  }, [pendingKey, settledKey, refreshWorkspace]);
 
   const approve = async (target: ConfirmState) => {
     setConfirmBusy(true);

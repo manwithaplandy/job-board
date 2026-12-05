@@ -64,7 +64,7 @@ const loadOf = (titles: string[]): WorkspaceLoad => ({
 });
 
 /** Where a test reaches the hook's refresh, set after each render. */
-type Handle = { refresh: () => Promise<void> };
+type Handle = { refresh: () => Promise<boolean> };
 const handleOf = (handle: Handle) => (st: WorkspaceState) => {
   handle.refresh = st.refresh;
 };

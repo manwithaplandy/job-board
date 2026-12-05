@@ -5,10 +5,11 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const m = vi.hoisted(() => ({
   rows: [] as unknown[],
   requireUserId: vi.fn(),
+  getUserClaims: vi.fn(),
   assertNotDeleted: vi.fn(),
   revalidatePath: vi.fn(),
 }));
-vi.mock("@/lib/auth", () => ({ requireUserId: m.requireUserId, getUserClaims: vi.fn(async () => ({ id: "u", email: "a@example.com" })) }));
+vi.mock("@/lib/auth", () => ({ requireUserId: m.requireUserId, getUserClaims: m.getUserClaims }));
 vi.mock("@/lib/tombstone", () => ({ assertNotDeleted: m.assertNotDeleted }));
 vi.mock("next/cache", async (orig) => ({ ...(await orig<typeof import("next/cache")>()), revalidatePath: m.revalidatePath }));
 vi.mock("@/lib/db", () => ({
@@ -94,6 +95,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.rows = [];
   m.requireUserId.mockResolvedValue(USER);
+  m.getUserClaims.mockResolvedValue({ id: USER, email: "a@example.com" });
   m.assertNotDeleted.mockResolvedValue(undefined);
   gates.plan = { tier: "pro" };
   gates.variant3 = true;
@@ -402,5 +404,55 @@ describe("loadWorkspaceAction", () => {
     gates.variant3 = false;
     await loadWorkspaceAction(THREAD);
     expect(ws.loadThreadWorkspace).toHaveBeenLastCalledWith(USER, THREAD, { variant3Enabled: false });
+  });
+});
+
+// A signed-out caller (an expired session) of an action the page calls with no press of the user's:
+// the workspace reload (focus, turn end, prep tracking, mount retry), the approval card's read at
+// turn end, and a frame's own describe and failure report. Each answers as a failed read and never
+// redirects: requireUserId's redirect("/login") would navigate the whole page away from unsent input.
+describe("background actions for a signed-out caller", () => {
+  beforeEach(() => {
+    m.getUserClaims.mockResolvedValue(null);
+    // What requireUserId does for a signed-out caller: redirect() throws NEXT_REDIRECT.
+    m.requireUserId.mockRejectedValue(Object.assign(new Error("NEXT_REDIRECT"), { digest: "NEXT_REDIRECT;push;/login;307;" }));
+  });
+
+  test("loadWorkspaceAction answers null, reads nothing and does not redirect", async () => {
+    expect(await loadWorkspaceAction(THREAD)).toBeNull();
+    expect(m.requireUserId).not.toHaveBeenCalled();
+    expect(variants.getThread).not.toHaveBeenCalled();
+    expect(ws.loadThreadWorkspace).not.toHaveBeenCalled();
+    expect(ws.getMemo).not.toHaveBeenCalled();
+  });
+
+  test("describeApprovalAction answers invalid, reads nothing and does not redirect", async () => {
+    expect(await describeApprovalAction(THREAD, "ap1")).toEqual({ status: "invalid" });
+    expect(m.requireUserId).not.toHaveBeenCalled();
+    expect(host.describePendingApproval).not.toHaveBeenCalled();
+  });
+
+  test("describeFrameIntentAction answers null (no chip), reads nothing and does not redirect", async () => {
+    surfacesOf(USER, 3);
+    store.describeIntent.mockResolvedValue({ label: "Open your shortlist" });
+    expect(await describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).toBeNull();
+    expect(m.requireUserId).not.toHaveBeenCalled();
+    expect(m.assertNotDeleted).not.toHaveBeenCalled();
+    expect(store.getSurface).not.toHaveBeenCalled();
+    expect(store.describeIntent).not.toHaveBeenCalled();
+  });
+
+  test("reportSurfaceFailure answers null, writes nothing and does not redirect", async () => {
+    surfacesOf(USER, 3);
+    store.markSurfaceFailed.mockResolvedValue(FALLBACK);
+    expect(await reportSurfaceFailure(V3, "frame_error")).toBeNull();
+    expect(m.requireUserId).not.toHaveBeenCalled();
+    expect(m.assertNotDeleted).not.toHaveBeenCalled();
+    expect(store.markSurfaceFailed).not.toHaveBeenCalled();
+  });
+
+  test("an action that runs only on the user's press still redirects", async () => {
+    await expect(confirmIntentAction("tok")).rejects.toThrow("NEXT_REDIRECT");
+    expect(intents.confirmIntent).not.toHaveBeenCalled();
   });
 });

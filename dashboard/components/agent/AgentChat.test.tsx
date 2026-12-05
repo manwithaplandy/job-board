@@ -16,7 +16,8 @@ const actions = vi.hoisted(() => ({
   describeApprovalAction: vi.fn(),
 }));
 vi.mock("@/app/actions/agent", () => actions);
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 // The review indicator polls its own route; these tests count only /api/agent requests.
 vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));
 // Polish M9: summarizeSteps is wrapped so a test can count how often the page runs it.
@@ -1025,6 +1026,27 @@ describe("receipts and the workspace pane", () => {
     expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
     expect(activePanel(container)?.textContent).toContain("Top matches body");
+  });
+
+  test("a focus reload answered null (a signed-out caller) keeps the workspace and the unsent draft, shows the load line, and navigates nowhere", async () => {
+    router.push.mockClear();
+    router.replace.mockClear();
+    router.refresh.mockClear();
+    const href = window.location.href;
+    actions.loadWorkspaceAction.mockResolvedValue(null);
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "Top matches"))])} />);
+    fireEvent.change(composer(), { target: { value: "Half a question I have not sent" } });
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD));
+    await waitFor(() => expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED));
+    expect(screen.getByRole("button", { name: WORKSPACE_RETRY })).toBeTruthy();
+    expect(activePanel(container)?.textContent).toContain("Top matches body");
+    expect(composer().value).toBe("Half a question I have not sent");
+    expect(router.push).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(router.refresh).not.toHaveBeenCalled();
+    expect(window.location.href).toBe(href);
   });
 
   test("F1: below 1100px, completing a thread's first view keeps the user on the workspace pane and the same aside through to its tab", async () => {

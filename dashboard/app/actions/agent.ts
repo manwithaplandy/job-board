@@ -2,6 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { getUserClaims, requireUserId } from "@/lib/auth";
+
+// Sign-in in these actions. One that runs on the user's own press calls requireUserId, which
+// redirects a signed-out caller to /login. One the page calls with no press (the workspace
+// reload on focus, turn end, prep tracking or mount; the approval card's read at turn end; a
+// frame's own describe and failure report) reads the session with getUserClaims and answers a
+// signed-out caller as a failed read: a redirect there would navigate the whole page away from
+// whatever the user had not sent yet.
 import { assertNotDeleted } from "@/lib/tombstone";
 import { getViewerPlan } from "@/lib/subscriptions";
 import { loadAppSettings } from "@/lib/appSettings";
@@ -195,7 +202,10 @@ export async function describeFrameIntentAction(
   name: unknown,
   args: unknown,
 ): Promise<FrameChip | null> {
-  const userId = await requireUserId();
+  // Asked for by the frame, not by a press: a signed-out caller gets no chip, not a redirect.
+  const claims = await getUserClaims();
+  if (!claims) return null;
+  const userId = claims.id;
   await assertNotDeleted(userId);
   if (typeof threadId !== "string" || typeof surfaceId !== "string" || typeof name !== "string") return null;
   // With code views off a frame's request gets no chip (spec 12, G8), whatever an open page still shows.
@@ -211,10 +221,13 @@ export async function describeFrameIntentAction(
  * A variant 3 frame failed in the browser (plan Task 2.6): no handshake, an error, a
  * self-navigation or too many action requests. Marks the caller's surface as fallen back
  * with the reason (one of FRAME_FAILURES) and returns its stored variant 1 fallback, parsed
- * with the variant 1 schema, or null (the frame then shows the fallback it already has).
+ * with the variant 1 schema, or null (the frame then shows the fallback it already has). Null,
+ * with nothing written, for a caller who is not signed in: a frame fails with no press.
  */
 export async function reportSurfaceFailure(surfaceId: string, reason: string): Promise<SurfacePayloadV1 | null> {
-  const userId = await requireUserId();
+  const claims = await getUserClaims();
+  if (!claims) return null;
+  const userId = claims.id;
   await assertNotDeleted(userId);
   if (typeof surfaceId !== "string" || !isFrameFailure(reason)) return null;
   if (!(await ownsVariant3Surface(userId, surfaceId, null))) return null;
@@ -247,12 +260,16 @@ export interface WorkspaceLoad {
 }
 
 /**
- * The workspace pane's (re)load (spec 10). Null when the thread is not the caller's
- * (checked with getThread, as the other thread actions do; requireUserId stops a caller
- * who is not signed in). A failed memo read leaves the memo out, as loadBlockRows does.
+ * The workspace pane's (re)load (spec 10). Null when the caller is not signed in or the thread
+ * is not the caller's (checked with getThread, as the other thread actions do). It runs in the
+ * background (focus, turn end, prep tracking), so a signed-out caller is never redirected: the
+ * pane shows its failure line and keeps what it has. A failed memo read leaves the memo out, as
+ * loadBlockRows does.
  */
 export async function loadWorkspaceAction(threadId: string): Promise<WorkspaceLoad | null> {
-  const userId = await requireUserId();
+  const claims = await getUserClaims();
+  if (!claims) return null;
+  const userId = claims.id;
   if (typeof threadId !== "string" || !(await getThread(userId, threadId))) return null;
   const { agentVariant3Enabled } = await loadAppSettings();
   const [workspace, memo] = await Promise.all([
@@ -265,10 +282,14 @@ export async function loadWorkspaceAction(threadId: string): Promise<WorkspaceLo
   return { workspace, memo };
 }
 
-/** The fixed confirm card for a pending tool approval, built from the stored part (never the client's copy). */
+/**
+ * The fixed confirm card for a pending tool approval, built from the stored part (never the
+ * client's copy). Read when a turn ends, with no press: a signed-out caller gets "invalid", as a
+ * failed read does, not a redirect.
+ */
 export async function describeApprovalAction(threadId: string, approvalId: string): Promise<PendingApproval> {
-  const userId = await requireUserId();
-  if (typeof threadId !== "string" || typeof approvalId !== "string") return { status: "invalid" };
   const claims = await getUserClaims();
-  return describePendingApproval(userId, threadId, approvalId, claims?.email ?? null);
+  if (!claims) return { status: "invalid" };
+  if (typeof threadId !== "string" || typeof approvalId !== "string") return { status: "invalid" };
+  return describePendingApproval(claims.id, threadId, approvalId, claims.email);
 }

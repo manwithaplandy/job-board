@@ -17,11 +17,13 @@ type ShortlistQueue = Extract<V1Block, { type: "ShortlistQueue" }>;
  */
 export function ShortlistQueueBlock({ block, gathered, onIntent }: { block: ShortlistQueue; gathered: GatheredData; onIntent: OnIntent }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const toggle = (jobId: string) =>
-    setSelected((s) => (s.includes(jobId) ? s.filter((id) => id !== jobId) : [...s, jobId].slice(-2)));
   // Only jobs still in the queue and still in the live data count: a refresh can take a selected
-  // job away (gone or excluded), and its row then has no controls.
-  const live = selected.filter((id) => block.jobIds.includes(id) && own(gathered.jobs, id) !== null);
+  // job away (gone or excluded), and its row then has no controls. Such a job is dropped before
+  // a new selection is trimmed to two, so it never takes a slot from a visible one.
+  const available = (id: string) => block.jobIds.includes(id) && own(gathered.jobs, id) !== null;
+  const toggle = (jobId: string) =>
+    setSelected((s) => (s.includes(jobId) ? s.filter((id) => id !== jobId) : [...s.filter(available), jobId].slice(-2)));
+  const live = selected.filter(available);
   const pair: [string, string] | null = live.length === 2 ? [live[0], live[1]] : null;
   return (
     <BlockFrame title="Jobs to triage" className="rf-block-queue">

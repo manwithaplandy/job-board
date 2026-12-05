@@ -243,6 +243,8 @@ export function TradeoffMatrixSection({
                 )}
 
                 {reqs.length > 0 && (
+                  <div className="rf-native-job-row__field">
+                    <span className="rf-native-job-row__label" aria-hidden="true">Requirements</span>
                   <ul className="rf-native-pills" aria-label={`Requirements for ${row.job.title}`}>
                     {reqs.slice(0, 5).map((q, k) => (
                       <li key={k} className={`rf-native-pill ${q.met ? "rf-native-pill--met" : "rf-native-pill--gap"}`}>
@@ -251,13 +253,17 @@ export function TradeoffMatrixSection({
                       </li>
                     ))}
                   </ul>
+                  </div>
                 )}
 
                 {review && review.redFlags.length > 0 && (
-                  <p className="rf-native-flags">
-                    <Icon name="alert-triangle" size={16} />
-                    <span>{review.redFlags.join(" · ")}</span>
-                  </p>
+                  <div className="rf-native-job-row__field">
+                    <span className="rf-native-job-row__label" aria-hidden="true">Red flags</span>
+                    <p className="rf-native-flags">
+                      <Icon name="alert-triangle" size={16} />
+                      <span>{review.redFlags.join(" · ")}</span>
+                    </p>
+                  </div>
                 )}
 
                 {pickingSkipFor === row.jobId ? (

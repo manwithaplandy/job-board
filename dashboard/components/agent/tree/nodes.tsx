@@ -12,6 +12,7 @@ import { METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "@/compone
 import { CHART_FAILED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { own, payLabel } from "@/components/agent/blocks/shared";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
+import type { LiveListName } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { intentJobIds, isApplyOrPrepIntent } from "@/lib/agent/surfaces/v2/intentJobs";
@@ -44,6 +45,8 @@ export interface TreeCtx {
   metricErrors: readonly number[];
   /** Job ids with no readable row any more: their atoms say so and their buttons are not drawn. */
   missingJobs: readonly string[];
+  /** Lists that lost a member the stored record names: a position into one no longer means its row. */
+  shrunkLists: readonly LiveListName[];
   values: Record<string, string>;
   setValue: (id: string, value: string) => void;
   press: (action: ActionIntent) => void;
@@ -145,8 +148,17 @@ function metricRefOf(bind: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** A bind into a list by position, like /applications/0/stage: the list it indexes, or null. */
+const POSITIONAL_BIND_RE = /^\/(shortlist|applications)\/\d+(\/|$)/;
+
+/** Whether a bind reads a row by position from a list that lost a member since the view was written. */
+function shiftedPosition(bind: string, shrunk: readonly LiveListName[]): boolean {
+  const m = POSITIONAL_BIND_RE.exec(bind);
+  return m !== null && (m[1] === "shortlist" || m[1] === "applications") && shrunk.includes(m[1]);
+}
+
 function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
-  const { gathered, metricErrors } = useTree();
+  const { gathered, metricErrors, shrunkLists } = useTree();
   const ref = metricRefOf(node.bind);
   if (ref !== null && metricErrors.includes(ref)) {
     return (
@@ -156,7 +168,7 @@ function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
       </dl>
     );
   }
-  const v = resolveBind(gathered, node.bind);
+  const v = shiftedPosition(node.bind, shrunkLists) ? undefined : resolveBind(gathered, node.bind);
   const m = asMetric(v);
   const shown = m ? metricValue(m) : valueText(v);
   return (
@@ -168,8 +180,8 @@ function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
 }
 
 function TableNode({ node }: { node: Extract<V2Node, { type: "Table" }> }) {
-  const { gathered } = useTree();
-  const rows = resolveRowsBind(gathered, node.rowsBind);
+  const { gathered, shrunkLists } = useTree();
+  const rows = shiftedPosition(node.rowsBind, shrunkLists) ? undefined : resolveRowsBind(gathered, node.rowsBind);
   if (!Array.isArray(rows)) return <Na type="Table" />;
   return (
     <div className="rf-tree-table__scroll" data-tree-node="Table">

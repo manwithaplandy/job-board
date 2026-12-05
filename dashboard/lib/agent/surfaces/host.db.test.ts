@@ -362,3 +362,16 @@ test("a code view's footer offers no apply action for a closed job and no action
     { name: "shortlist.set", jobId: L, state: "shortlisted" },
   ]);
 });
+
+test("a record's applications keep its order after an update, and a deleted one marks the list shrunk", async () => {
+  const gathered = { ...snapshot, applications: [APP_A, APP_B].map((id) => snapshot.applications.find((a) => a.id === id)!) };
+  const id = await store({ variant: 3, payload: V3_PAYLOAD, fallback: V1_FALLBACK, gathered });
+  await db.sql`UPDATE applications SET stage = 'offer', updated_at = now() + interval '1 hour' WHERE id = ${APP_B}`;
+  const host = await loadHostSurface(USER_A, THREAD, id, ON);
+  expect(sandboxSnapshot(host!.gathered).applications.map((a) => [a.jobId, a.stage])).toEqual([[J, "applied"], [L, "offer"]]);
+  expect(host!.rows.shrunkLists).toBeUndefined();
+  await db.sql`DELETE FROM applications WHERE id = ${APP_A}`;
+  const after = await loadHostSurface(USER_A, THREAD, id, ON);
+  expect(after!.gathered.applications.map((a) => a.id)).toEqual([APP_B]);
+  expect(after!.rows.shrunkLists).toEqual(["applications"]);
+});

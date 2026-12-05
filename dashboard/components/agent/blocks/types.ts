@@ -60,4 +60,13 @@ export interface BlockRows {
   metricErrors?: number[];
   /** Job ids whose live review is not the one the evidence notes were written against. */
   staleEvidence?: string[];
+  /**
+   * The stored record's lists that lost a member it names (deleted, or a posting that fails
+   * the gates). A position into such a list no longer means what the view was written
+   * against, so a tree node bound by position into it shows its placeholder.
+   */
+  shrunkLists?: LiveListName[];
 }
+
+/** The lists a stored record names by identity. */
+export type LiveListName = "shortlist" | "applications" | "documents";

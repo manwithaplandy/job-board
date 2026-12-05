@@ -62,8 +62,16 @@ export function TreeRenderer({
   );
   const inFrame = useContext(ViewHostContext) !== null;
   const ctx = useMemo<TreeCtx>(
-    () => ({ gathered, metricErrors: rows.metricErrors ?? NO_IDS, missingJobs: rows.missingJobs ?? NO_IDS, values, setValue, press }),
-    [gathered, rows.metricErrors, rows.missingJobs, values, setValue, press],
+    () => ({
+      gathered,
+      metricErrors: rows.metricErrors ?? NO_IDS,
+      missingJobs: rows.missingJobs ?? NO_IDS,
+      shrunkLists: rows.shrunkLists ?? NO_IDS,
+      values,
+      setValue,
+      press,
+    }),
+    [gathered, rows.metricErrors, rows.missingJobs, rows.shrunkLists, values, setValue, press],
   );
   return (
     <TreeContext.Provider value={ctx}>

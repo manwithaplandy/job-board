@@ -201,6 +201,37 @@ describe("loadLiveData", () => {
     expect(out[1].missingJobIds).toEqual(["gone"]);
   });
 
+  test("a stored record's lists come back in the record's order, not the live query's", async () => {
+    // The live queries order by update time: c was updated last, so it comes first.
+    m.listShortlist.mockResolvedValue([shortlistRow("c"), shortlistRow("b"), shortlistRow("a")]);
+    m.listApplications.mockResolvedValue([appRow("c"), appRow("b"), appRow("a")]);
+    m.listDocuments.mockResolvedValue([doc("d2"), doc("d1")]);
+    const out = await loadLiveData("u", [
+      { ...none, shortlistJobIds: ["a", "c"], applicationIds: ["app-a", "app-b", "app-c"], documentIds: ["d1", "d2"] },
+      { ...none, shortlistJobIds: "all", applicationIds: "all", documentIds: "all" },
+    ]);
+    expect(out[0].gathered.shortlist.map((r) => r.jobId)).toEqual(["a", "c"]);
+    expect(out[0].gathered.applications.map((r) => r.id)).toEqual(["app-a", "app-b", "app-c"]);
+    expect(out[0].gathered.documents.map((d) => d.id)).toEqual(["d1", "d2"]);
+    expect(out[0].shrunkLists).toEqual([]);
+    // "all" (a native element's whole list) keeps the live order and never shrinks.
+    expect(out[1].gathered.shortlist.map((r) => r.jobId)).toEqual(["c", "b", "a"]);
+    expect(out[1].shrunkLists).toEqual([]);
+  });
+
+  test("a list that lost a member the record names is reported shrunk", async () => {
+    m.listShortlist.mockResolvedValue([shortlistRow("b")]);
+    m.listApplications.mockResolvedValue([appRow("a"), appRow("gone")]);
+    m.listDocuments.mockResolvedValue([doc("d1")]);
+    const out = await loadLiveData("u", [
+      { ...none, shortlistJobIds: ["a", "b"], applicationIds: ["app-a", "app-gone"], documentIds: ["d1", "d1"] },
+      { ...none, shortlistJobIds: ["b"], applicationIds: ["app-a"], documentIds: ["d9"] },
+    ]);
+    // a's shortlist row was removed; gone's application fails the gate (F2).
+    expect(out[0].shrunkLists).toEqual(["shortlist", "applications"]);
+    expect(out[1].shrunkLists).toEqual(["documents"]);
+  });
+
   test("a missing job is reported and absent", async () => {
     const out = await loadLiveData("u", [{ ...none, jobIds: ["a", "gone"], reviewJobIds: ["gone"] }]);
     expect(out[0].missingJobIds).toEqual(["gone"]);

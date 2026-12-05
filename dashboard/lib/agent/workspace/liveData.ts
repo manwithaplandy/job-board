@@ -17,6 +17,7 @@ import { runMetric } from "@/lib/workspaces/metrics/queries";
 import { listShortlist } from "@/lib/workspaces/shortlist";
 import type { DocumentMeta, JobFacts, MemoDoc, MetricResult, MetricSpec, ProfileSummary, ReviewFacts } from "@/lib/workspaces/types";
 import type { LiveBindings } from "./liveBindings";
+import type { LiveListName } from "@/components/agent/blocks/types";
 
 export { PLACEHOLDER_METRIC_SPEC, parseStoredBindings, type StoredBindings } from "@/lib/agent/gatheredSchema";
 export { bindingsOfGathered, reviewFingerprint, type LiveBindings } from "./liveBindings";
@@ -25,6 +26,8 @@ export interface LiveData {
   gathered: GatheredData;
   missingJobIds: string[];
   failedMetricRefs: number[];
+  /** Lists of a stored binding that came back without a member it names; never for "all". */
+  shrunkLists: LiveListName[];
 }
 
 /** The database pool holds three connections: at most this many reads of one call run at a time. */
@@ -48,10 +51,16 @@ function wanted(bindings: readonly LiveBindings[], pick: (b: LiveBindings) => st
   });
 }
 
+/** "all" in live order; otherwise the named rows that exist, in the binding's (the stored record's) order. */
 function keep<T>(rows: readonly T[], ids: string[] | "all", idOf: (row: T) => string): T[] {
   if (ids === "all") return [...rows];
-  const set = new Set(ids);
-  return rows.filter((r) => set.has(idOf(r)));
+  const byId = new Map(rows.map((r) => [idOf(r), r]));
+  return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+}
+
+/** Whether a stored binding's list came back without one of the members it names. */
+function shrank(ids: string[] | "all", kept: readonly unknown[]): boolean {
+  return ids !== "all" && kept.length < new Set(ids).size;
 }
 
 /** One read for many views: the union is read once, then projected back per binding, in order. */
@@ -125,6 +134,10 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
     gathered.shortlist = capShortlistRows(gated(keep(shortlist, b.shortlistJobIds, (r) => r.jobId)));
     gathered.applications = capApplicationRows(gated(keep(applications, b.applicationIds, (r) => r.id)));
     gathered.documents = keep(documents, b.documentIds, (d) => d.id);
+    const shrunkLists: LiveListName[] = [];
+    if (shrank(b.shortlistJobIds, gathered.shortlist)) shrunkLists.push("shortlist");
+    if (shrank(b.applicationIds, gathered.applications)) shrunkLists.push("applications");
+    if (shrank(b.documentIds, gathered.documents)) shrunkLists.push("documents");
     gathered.profile = b.profile ? profile : null;
     gathered.memo = b.memo ? memo : null;
     const failedMetricRefs: number[] = [];
@@ -134,6 +147,6 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
       failedMetricRefs.push(i);
       return { spec: spec ?? PLACEHOLDER_METRIC_SPEC, n: 0, kind: "value", value: null };
     });
-    return { gathered, missingJobIds, failedMetricRefs };
+    return { gathered, missingJobIds, failedMetricRefs, shrunkLists };
   });
 }

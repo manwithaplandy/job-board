@@ -276,6 +276,32 @@ describe("TreeRenderer", () => {
     });
   });
 
+  test("a node bound by position into a list that lost a member shows the placeholder, not the row that moved into its slot", () => {
+    const g = gathered();
+    const app = (jobId: string, stage: "applied" | "offer") => ({
+      id: `app-${jobId}`, jobId, stage, closedReason: null, nextStepOn: null, updatedAt: "2026-11-24T00:00:00.000Z",
+      job: g.jobs[jobId], events: [], documents: { resume: false, cover: false, outdated: false },
+    });
+    // The record named Acme (JOB_A) then Globex (JOB_B); Acme's application is gone, so Globex is now at 0.
+    g.applications = [app(JOB_B, "offer")];
+    g.shortlist = [{
+      jobId: JOB_B, state: "suggested", reasonCode: null, reasonText: null, briefWhy: null, briefRisk: null,
+      setBy: "agent", updatedAt: "2026-11-24T00:00:00.000Z", job: g.jobs[JOB_B], fitScore: 70,
+    }];
+    const payload = tree({ type: "Stack", gap: "1", children: [
+      { type: "Stat", label: "Acme stage", bind: "/applications/0/stage" },
+      { type: "Table", columns: [{ header: "Stage", bind: "/toStage" }], rowsBind: "/applications/0/events" },
+      { type: "Stat", label: "Shortlisted", bind: "/shortlist/0/state" },
+      { type: "Table", columns: [{ header: "Job", bind: "/job/title" }], rowsBind: "/applications" },
+    ] });
+    render(<TreeRenderer payload={payload} gathered={g} rows={{ shrunkLists: ["applications"] }} onIntent={vi.fn()} />);
+    expect(screen.queryByText("offer")).toBeNull();
+    expect(screen.getAllByText(TREE_NA_TEXT)).toHaveLength(2);
+    // A list that did not shrink still draws by position, and a whole-list table still iterates.
+    expect(screen.getByText("suggested")).toBeTruthy();
+    expect(screen.getByText("Backend Engineer")).toBeTruthy();
+  });
+
   test("a tree deeper than the cap or with an unknown node renders placeholders, not a crash", () => {
     expect(TREE_RENDER_DEPTH_MAX).toBe(V2_LIMITS.maxDepth);
     let node: V2Node = { type: "Text", text: "deep" };

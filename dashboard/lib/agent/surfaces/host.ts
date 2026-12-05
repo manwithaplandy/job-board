@@ -52,7 +52,7 @@ import { SurfacePayloadV3Schema, type SurfacePayloadV3 } from "@/lib/agent/surfa
 import { canMountSandbox } from "@/lib/agent/surfaces/v3/mount";
 import { intentJobIds, isApplyOrPrepIntent } from "@/lib/agent/surfaces/v2/intentJobs";
 import type { Variant } from "@/lib/agent/config";
-import type { BlockRows, PackageView } from "@/components/agent/blocks/types";
+import type { BlockRows, LiveListName, PackageView } from "@/components/agent/blocks/types";
 import type { MemoProposal } from "@/lib/workspaces/types";
 
 /**
@@ -328,6 +328,7 @@ export interface LiveSurface {
   missingJobs: string[];
   metricErrors: number[];
   staleEvidence: string[];
+  shrunkLists: LiveListName[];
 }
 
 /** Job ids whose live review is not the one the record holds; only jobs the record has a review for. */
@@ -354,6 +355,7 @@ async function hydrateSurfaces(userId: string, rows: readonly StoredSurface[]): 
       missingJobs: data.missingJobIds,
       metricErrors,
       staleEvidence: staleReviews(record.gathered, data.gathered),
+      shrunkLists: data.shrunkLists,
     };
   });
 }
@@ -379,7 +381,13 @@ async function toHostSurface(userId: string, s: StoredSurface, options: HostOpti
     // The rows of the variant 1 payload: BlockList's, for blocks and for a browser fallback.
     rows: live === null
       ? blockRows
-      : { ...blockRows, missingJobs: live.missingJobs, metricErrors: live.metricErrors, staleEvidence: live.staleEvidence },
+      : {
+          ...blockRows,
+          missingJobs: live.missingJobs,
+          metricErrors: live.metricErrors,
+          staleEvidence: live.staleEvidence,
+          ...(live.shrunkLists.length > 0 ? { shrunkLists: live.shrunkLists } : {}),
+        },
     ...(hostActions ? { hostActions } : {}),
   };
 }

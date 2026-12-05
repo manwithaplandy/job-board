@@ -905,21 +905,28 @@ export function AgentChat({
         return;
       case "dropped":
         toast(INTENT_DROPPED);
+        // Nothing was written, but a view may show a press optimistically until the next live read.
+        void refreshWorkspace();
         return;
     }
   };
 
   // Stable callbacks for the blocks (their effects depend on them); the latest handlers
   // are read through a ref.
-  const handlers = useRef({ handleOutcome });
+  const handleFailure = () => {
+    toast(INTENT_FAILED);
+    // Whether the write landed is unknown: read again, which also ends any optimistic state.
+    void refreshWorkspace();
+  };
+  const handlers = useRef({ handleOutcome, handleFailure });
   useEffect(() => {
-    handlers.current = { handleOutcome };
+    handlers.current = { handleOutcome, handleFailure };
   });
   const onIntent = useCallback(
     (surfaceId: string, intent: ActionIntent, source: "host" | "frame" = "host") => {
       void executeIntentAction(threadId, surfaceId, intent, source).then(
         (outcome) => handlers.current.handleOutcome(outcome),
-        () => toast(INTENT_FAILED),
+        () => handlers.current.handleFailure(),
       );
     },
     [threadId],

@@ -40,7 +40,10 @@ export function ApplicationWorkspaceSection({
   onSteer?: (text: string) => void;
 }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [markedApplied, setMarkedApplied] = useState(false);
+  // "Marked applied" before the write returns bridges to the next live read only: it holds for the
+  // gathered data it was pressed against. A refresh (after the write, a refusal, a failure or an
+  // undo) brings new gathered data, and then the package row's status shows.
+  const [markedAgainst, setMarkedAgainst] = useState<GatheredData | null>(null);
 
   useEffect(() => {
     if (!copiedKey) return;
@@ -70,6 +73,7 @@ export function ApplicationWorkspaceSection({
 
   const activeTab: PrepTab = state.activePrepTab ?? section.defaultTab ?? "resume";
   const pkg = rows.packages ? own(rows.packages, section.jobId) : null;
+  const markedApplied = markedAgainst === gathered || pkg?.status === "applied";
   const fields = packageFields(pkg);
   const resumeText = fields.resume ? composeResumeText(fields.resume) : null;
   const applyHref = pkg?.applyUrl ? safeHttpUrl(pkg.applyUrl) : safeHttpUrl(job.url);
@@ -127,7 +131,7 @@ export function ApplicationWorkspaceSection({
                 variant={markedApplied ? "primary" : "outline"}
                 size="sm"
                 onClick={() => {
-                  setMarkedApplied(true);
+                  setMarkedAgainst(gathered);
                   onIntent({ name: "application.set_stage", jobId: section.jobId, stage: "applied" });
                 }}
               >

@@ -42,6 +42,8 @@ function logoClass(name: string): string {
   return `rf-native-logo--${(h % 16) + 1}`;
 }
 
+const NO_OPTIMISTIC: Record<string, "shortlisted" | "later" | "skipped"> = {};
+
 export function TradeoffMatrixSection({
   section,
   gathered,
@@ -65,7 +67,15 @@ export function TradeoffMatrixSection({
   const slidersId = `${sliderIdPrefix}-sliders`;
   const [slidersOpen, setSlidersOpen] = useState(false);
   const initialWeights = useMemo<ResolvedWeights>(() => resolveWeights(payloadInitialWeights), [payloadInitialWeights]);
-  const [optimisticShortlist, setOptimisticShortlist] = useState<Record<string, "shortlisted" | "later" | "skipped">>({});
+  // Optimistic shortlist states bridge a press to the next live read, never past it: they hold only
+  // for the gathered data they were set against. A refresh (after the write, a refusal, a failure or
+  // an undo) delivers new gathered data and the database value shows, whatever it is.
+  const [optimistic, setOptimistic] = useState<{ base: GatheredData; states: Record<string, "shortlisted" | "later" | "skipped"> }>(
+    () => ({ base: gathered, states: {} }),
+  );
+  const optimisticShortlist = optimistic.base === gathered ? optimistic.states : NO_OPTIMISTIC;
+  const setOptimisticShortlist = (jobId: string, next: "shortlisted" | "later" | "skipped") =>
+    setOptimistic((prev) => ({ base: gathered, states: { ...(prev.base === gathered ? prev.states : {}), [jobId]: next } }));
   const [pickingSkipFor, setPickingSkipFor] = useState<string | null>(null);
   const [memoPromptDismissed, setMemoPromptDismissed] = useState(false);
 
@@ -103,7 +113,7 @@ export function TradeoffMatrixSection({
   };
 
   const handleShortlist = (jobId: string, nextState: "shortlisted" | "later") => {
-    setOptimisticShortlist((prev) => ({ ...prev, [jobId]: nextState }));
+    setOptimisticShortlist(jobId, nextState);
     onIntent({ name: "shortlist.set", jobId, state: nextState });
   };
 
@@ -282,7 +292,7 @@ export function TradeoffMatrixSection({
                     onCancel={() => setPickingSkipFor(null)}
                     onPick={(reasonCode, reasonText) => {
                       setPickingSkipFor(null);
-                      setOptimisticShortlist((prev) => ({ ...prev, [row.jobId]: "skipped" }));
+                      setOptimisticShortlist(row.jobId, "skipped");
                       onIntent({
                         name: "shortlist.set",
                         jobId: row.jobId,

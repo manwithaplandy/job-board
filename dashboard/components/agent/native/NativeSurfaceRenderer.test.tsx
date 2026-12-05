@@ -164,6 +164,43 @@ describe("NativeSurfaceRenderer", () => {
     expect(onIntent).toHaveBeenCalledWith({ name: "shortlist.set", jobId: ACME, state: "shortlisted" });
   });
 
+  test("an optimistic shortlist is a bridge to the next live read: after an undo's refresh the database value shows", () => {
+    const payload: ReactiveSurfacePayload = { variant: 1, version: 2, sections: [{ type: "TradeoffMatrix", jobIds: [ACME], showWeightSliders: false }] };
+    const draw = (g: GatheredData) => <NativeSurfaceRenderer payload={payload} gathered={g} surfaceKey="s1" onIntent={vi.fn()} />;
+    const { rerender } = render(draw(fixtureGathered()));
+    fireEvent.click(screen.getByRole("button", { name: "Shortlist" }));
+    expect(screen.getByRole("button", { name: "Shortlisted" })).toBeTruthy();
+    // The write's refresh: the row is shortlisted in the database.
+    const shortlisted = fixtureGathered();
+    shortlisted.shortlist = [{
+      jobId: ACME, state: "shortlisted", reasonCode: null, reasonText: null, briefWhy: null, briefRisk: null,
+      setBy: "user", updatedAt: "2026-10-12T00:00:00.000Z", job: shortlisted.jobs[ACME], fitScore: 84,
+    }];
+    rerender(draw(shortlisted));
+    expect(screen.getByRole("button", { name: "Shortlisted" })).toBeTruthy();
+    // Undo, and its refresh: no shortlist row any more.
+    rerender(draw(fixtureGathered()));
+    expect(screen.getByRole("button", { name: "Shortlist" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Shortlisted" })).toBeNull();
+  });
+
+  test("a refused Mark applied does not show as applied once the refresh after the refusal arrives", () => {
+    const payload: ReactiveSurfacePayload = { variant: 1, version: 2, sections: [{ type: "ApplicationWorkspace", jobId: CHRONO }] };
+    const pkg = (status: "prepared" | "applied"): BlockRows => ({
+      packages: { [CHRONO]: { status, resume: null, coverLetter: null, coverLetterEditedText: null, prefilledAnswers: null, applyUrl: null, ats: null } },
+    });
+    const draw = (g: GatheredData, rows: BlockRows) => <NativeSurfaceRenderer payload={payload} gathered={g} rows={rows} surfaceKey="s3" onIntent={vi.fn()} />;
+    const { rerender } = render(draw(fixtureGathered(), pkg("prepared")));
+    fireEvent.click(screen.getByRole("button", { name: "Mark applied" }));
+    expect(screen.getByRole("button", { name: "Marked applied" })).toBeTruthy();
+    // Refused: the refresh reads the package unchanged.
+    rerender(draw(fixtureGathered(), pkg("prepared")));
+    expect(screen.getByRole("button", { name: "Mark applied" })).toBeTruthy();
+    // Applied elsewhere: the database value shows.
+    rerender(draw(fixtureGathered(), pkg("applied")));
+    expect(screen.getByRole("button", { name: "Marked applied" })).toBeTruthy();
+  });
+
   test("TradeoffMatrix keeps the weight sliders in the DOM behind an Adjust priorities toggle", () => {
     const payload: ReactiveSurfacePayload = {
       variant: 1,

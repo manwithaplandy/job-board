@@ -279,6 +279,18 @@ describe("reload moments", () => {
     await waitFor(() => expect(loads()).toBe(1));
   });
 
+  test("an intent that failed or was dropped reloads, so a view's optimistic state gives way to the database", async () => {
+    const blocks = [{ type: "JobCard", jobId: JOB_A }];
+    const s = { ...surface(S1, jobsA()), payload: { variant: 1, title: "x", blocks } as never };
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(s)} />);
+    actions.executeIntentAction.mockRejectedValueOnce(new Error("network"));
+    fireEvent.click(await screen.findByRole("button", { name: /Shortlist/ }));
+    await waitFor(() => expect(loads()).toBe(1));
+    actions.executeIntentAction.mockResolvedValueOnce({ kind: "dropped" });
+    fireEvent.click(await screen.findByRole("button", { name: /Shortlist/ }));
+    await waitFor(() => expect(loads()).toBe(2));
+  });
+
   test("a successful undo reloads; a refused one does not", async () => {
     agentReply = () => stream(toolReply("set_shortlist_state", { status: "done", actionId: 42 }));
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(surface(S1, jobsA()))} />);

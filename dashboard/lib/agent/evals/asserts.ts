@@ -30,6 +30,7 @@ import { canonicalJson } from "@/lib/agent/canonicalJson";
 import { PENDING_SURFACE_ID, parseWorkspacePayload, type WorkspaceElement, type WorkspacePayload } from "@/lib/agent/workspace/schema";
 import { applyOps, OpsInputSchema, type OpsEnv, type PendingCodeEdit } from "@/lib/agent/workspace/ops";
 import { editableCodeRows } from "@/lib/agent/workspace/codeEdit";
+import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { EditWorkspaceOutputSchema } from "@/lib/agent/workspace/editOutput";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import type { GatheredData } from "@/lib/agent/gathered";
@@ -554,11 +555,23 @@ function addedIds(op: Record<string, unknown>): string[] {
  * element are dropped. The reducer then re-validates the whole result as it did the original. An
  * edit_code on a view added earlier in the call is dropped too: withDocuments already restored the
  * edited document into the add. A view edited and then removed, or replaced by a new view of the
- * same id, gets TRANSIENT_DOCUMENT. When the document did not change overall, the one edit becomes
- * two that pass through a stand-in. Null when an edited view's row is missing from the recording.
+ * same id, gets TRANSIENT_DOCUMENT. When the document did not change overall (possible only from two
+ * or more recorded edits that cancel out), the one edit becomes two that pass through a stand-in. An
+ * error when a recorded edits list is not one the reducer accepts, when a single recorded replacement
+ * left the document unchanged, or when an edited view's row is missing from the recording.
  */
-function withCodeEdits(input: unknown, base: Doc | null, stored: WorkspacePayload, rows: ReadonlyMap<string, StoredRow>): unknown {
-  if (!isObject(input) || !Array.isArray(input.ops)) return input;
+function withCodeEdits(input: unknown, base: Doc | null, stored: WorkspacePayload, rows: ReadonlyMap<string, StoredRow>): { input: unknown } | { error: string } {
+  if (!isObject(input) || !Array.isArray(input.ops)) return { input };
+  // What redaction keeps (stage 4 review F4): the number of edits, and that each is { find, replace }.
+  const shapeError = recordedEditsError(input.ops);
+  if (shapeError !== null) return { error: shapeError };
+  // How many edits the recording holds for each element: one replacement always changes a document.
+  const recorded = new Map<string, number>();
+  for (const op of input.ops) {
+    if (isObject(op) && op.op === "edit_code" && typeof op.elementId === "string" && Array.isArray(op.edits)) {
+      recorded.set(op.elementId, (recorded.get(op.elementId) ?? 0) + op.edits.length);
+    }
+  }
   const viewRow = (doc: Doc | null, id: string) => {
     const e = doc?.tabs.flatMap((t) => t.elements).find((x) => x.id === id);
     return e?.type === "CodeView" ? e.surfaceId : undefined;
@@ -567,6 +580,7 @@ function withCodeEdits(input: unknown, base: Doc | null, stored: WorkspacePayloa
   const addedSoFar = new Set<string>();
   const done = new Set<string>();
   let missing = false;
+  let unchanged: string | null = null;
   const ops = input.ops.flatMap((op): unknown[] => {
     if (!isObject(op)) return [op];
     for (const id of addedIds(op)) addedSoFar.add(id);
@@ -588,11 +602,38 @@ function withCodeEdits(input: unknown, base: Doc | null, stored: WorkspacePayloa
       missing = true;
       return [op];
     }
+    // A successor row that holds its source's document, from one recorded replacement, is impossible:
+    // a single exact-once replacement with different text always changes the document.
+    if (toId !== undefined && before === after && recorded.get(id) === 1) unchanged ??= id;
     const via = before === TRANSIENT_DOCUMENT ? TRANSIENT_DOCUMENT_ALT : TRANSIENT_DOCUMENT;
     const edits = before !== after ? [{ find: before, replace: after }] : [{ find: before, replace: via }, { find: via, replace: after }];
     return [{ op: "edit_code", elementId: id, edits }];
   });
-  return missing ? null : { ...input, ops };
+  if (unchanged !== null) return { error: `the edited code view ${unchanged}'s row is the same document as the row it edits, from one recorded replacement` };
+  if (missing) return { error: "a code view the accepted edit changed has no new variant 3 row in the recording" };
+  return { input: { ...input, ops } };
+}
+
+/**
+ * The first way a recorded edit_code op's `edits` breaks what the reducer accepts and redaction keeps
+ * (stage 4 review F4), or null: a list of 1 to WORKSPACE_LIMITS.codeEditsPerOp entries, each an object
+ * with exactly `find` and `replace`. Checked before the replay replaces the edits with its own.
+ */
+function recordedEditsError(ops: readonly unknown[]): string | null {
+  for (const [i, op] of ops.entries()) {
+    if (!isObject(op) || op.op !== "edit_code") continue;
+    const edits = op.edits;
+    if (!Array.isArray(edits)) return `the recorded edit_code op ${i} has no edits list`;
+    if (edits.length < 1 || edits.length > WORKSPACE_LIMITS.codeEditsPerOp) {
+      return `the recorded edit_code op ${i} has ${edits.length} edits; an accepted op has 1 to ${WORKSPACE_LIMITS.codeEditsPerOp}`;
+    }
+    for (const [j, e] of edits.entries()) {
+      if (!isObject(e) || Object.keys(e).sort().join(",") !== "find,replace") {
+        return `the recorded edit_code op ${i} has edit ${j} that is not an object with exactly find and replace`;
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -724,11 +765,12 @@ function checkWorkspaceEdits(r: Recording, out: AssertFailure[]): void {
       fail("a code view the accepted edit added has no variant 3 row in the recording");
       continue;
     }
-    const input = withCodeEdits(restored, base, stored, rows);
-    if (input === null) {
-      fail("a code view the accepted edit changed has no new variant 3 row in the recording");
+    const replayed = withCodeEdits(restored, base, stored, rows);
+    if ("error" in replayed) {
+      fail(replayed.error);
       continue;
     }
+    const input = replayed.input;
     const env: OpsEnv = {
       turn,
       fromView: edit.call.userMessageId !== undefined && isViewMessageId(edit.call.userMessageId),

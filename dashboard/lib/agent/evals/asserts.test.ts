@@ -781,6 +781,38 @@ describe("assertRecording: edit_code re-runs on its recorded base (Task 4.1)", (
     expect(assertRecording(r).map((f) => f.message)).toEqual([expect.stringContaining("is not the document its edits give")]);
   });
 
+  // Stage 4 review F4: the replay checks what the redacted recording still shows (the number of
+  // edits and their field names) before putting its own edits in, and a single recorded replacement
+  // must have changed the document.
+  test("a recorded edits list that is empty, longer than 8, or has an entry without exactly find and replace fails", () => {
+    const omitted = { find: "[omitted]", replace: "[omitted]" };
+    const cases: Array<[string, unknown]> = [
+      ["no edits", []],
+      ["nine edits", Array.from({ length: 9 }, () => omitted)],
+      ["an entry missing replace", [{ find: "[omitted]" }]],
+      ["an entry with another field", [{ ...omitted, note: "x" }]],
+      ["an entry that is not an object", ["[omitted]"]],
+      ["edits that are not a list", "[omitted]"],
+    ];
+    for (const [name, edits] of cases) {
+      const r = withChart();
+      addEdit(r, [editChart("Two", "Three")], { turn: "m-edit" });
+      expect(codes(r), name).toEqual([]);
+      r.toolCalls.at(-1)!.input = { ops: [{ op: "edit_code", elementId: "chart-view", edits }] };
+      const failures = assertRecording(r);
+      expect(failures.map((f) => f.code), name).toEqual(["surface_invalid"]);
+      expect(failures[0].message, name).toContain("recorded edit_code op 0 has");
+    }
+  });
+
+  test("an unchanged successor fails for a single recorded replacement", () => {
+    const r = withChart();
+    addEdit(r, [editChart("Two", "Three")], { turn: "m-edit" });
+    const from = r.surfaces.filter((s) => s.variant === 3)[0];
+    lastViewRow(r).payload = { ...from.payload };
+    expect(assertRecording(r).map((f) => f.message)).toEqual([expect.stringContaining("is the same document as the row it edits")]);
+  });
+
   test("an edited document that no longer passes the validator, or a missing row, fails as surface_invalid", () => {
     const r = withChart();
     addEdit(r, [editChart("Two", "Three")], { turn: "m-edit" });

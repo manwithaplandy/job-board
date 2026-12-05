@@ -9,7 +9,12 @@ const m = vi.hoisted(() => ({
   setResumeFromDocument: vi.fn(),
   withUserSql: vi.fn(),
   isAccountDeleted: vi.fn(async () => false),
+  // The live posting gate (readJobFactsByIds): every job is open and visible unless listed here.
+  gone: new Set<string>(),
+  closed: new Set<string>(),
+  readJobFactsByIds: vi.fn(),
 }));
+vi.mock("@/lib/workspaces/liveFacts", () => ({ readJobFactsByIds: m.readJobFactsByIds }));
 vi.mock("@/lib/applicationPrep", () => ({ startApplicationPrep: m.startApplicationPrep }));
 vi.mock("@/lib/workspaces/resumeVersions", () => {
   class ResumeInputError extends Error {}
@@ -37,6 +42,7 @@ import {
   storedJsonObject,
 } from "@/lib/agent/tools/approval";
 import { ProfileDetailsInputSchema } from "@/lib/agent/actions/profileDetails";
+import { refineDocumentsTool } from "@/lib/agent/tools/approval";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DOC = "55555555-5555-4555-8555-555555555555";
@@ -60,6 +66,11 @@ function ctx(extra: Partial<ToolCtx> = {}): ToolCtx {
 
 let warn: { mock: { calls: unknown[][] }; mockRestore: () => void };
 beforeEach(() => {
+  m.gone = new Set();
+  m.closed = new Set();
+  m.readJobFactsByIds.mockImplementation(async (_u: string, ids: readonly string[]) =>
+    Object.fromEntries(ids.filter((id) => !m.gone.has(id)).map((id) => [id, { jobId: id, closed: m.closed.has(id) }])),
+  );
   vi.clearAllMocks();
   vi.stubEnv("AGENT_TOOL_APPROVAL_SECRET", TEST_KEY);
   resetApprovalSecretWarning();
@@ -255,5 +266,32 @@ describe("set_resume and start_application_prep", () => {
     });
     expect(await startApplicationPrepTool(ctx(), { jobId: JOB })).toEqual({ status: "allowance_exhausted", kind: "cover" });
     expect(m.startApplicationPrep).toHaveBeenCalledWith(USER, "me@example.test", JOB);
+  });
+});
+
+// F11: the agent's own prep tools refuse a posting that is gone (deleted, unreviewed or excluded:
+// absent from readJobFactsByIds) or closed, before anything is reserved or started.
+describe("the prep tools and the live posting gate", () => {
+  const tools = [
+    ["start_application_prep", (jobId: string) => startApplicationPrepTool(ctx(), { jobId })],
+    ["refine_documents", (jobId: string) => refineDocumentsTool(ctx(), { jobId, target: "both", instructions: "Shorter." })],
+  ] as const;
+  for (const [name, call] of tools) {
+    test(`${name} refuses a company-excluded or unreviewed (gone) job and a closed job; nothing is reserved or started`, async () => {
+      m.gone.add(JOB);
+      expect(await call(JOB)).toEqual({ status: "refused", reason: "posting_gone" });
+      m.gone.clear();
+      m.closed.add(JOB);
+      expect(await call(JOB)).toEqual({ status: "refused", reason: "posting_closed" });
+      expect(m.startApplicationPrep).not.toHaveBeenCalled();
+      expect(m.readJobFactsByIds).toHaveBeenCalledWith(USER, [JOB]);
+    });
+  }
+
+  test("an open, visible job starts a prep exactly as before", async () => {
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    expect(await startApplicationPrepTool(ctx(), { jobId: JOB })).toEqual({ status: "started", generationId: "g1" });
+    expect(await refineDocumentsTool(ctx(), { jobId: JOB, target: "cover", instructions: "Warmer." })).toEqual({ status: "started", generationId: "g1" });
+    expect(m.startApplicationPrep).toHaveBeenCalledTimes(2);
   });
 });

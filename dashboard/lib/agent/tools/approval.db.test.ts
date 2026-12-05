@@ -2,12 +2,12 @@
 // stop itself is the SDK's (approval.test.ts, loop.test.ts); these run the executes the
 // way an approved call does. Runs only under `npm run test:db`.
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { openTestDb, seedProfile, USER_A, USER_B, type TestDb } from "@/lib/testing/dbHarness";
+import { openTestDb, seedJob, seedProfile, seedReview, USER_A, USER_B, type TestDb } from "@/lib/testing/dbHarness";
 import { serviceSql } from "@/lib/db";
 import { emptyGathered } from "@/lib/agent/gathered";
 import { undoAction } from "@/lib/agent/actions/audit";
 import type { ToolCtx } from "@/lib/agent/tools";
-import { proposeProfileDetailsTool, setResumeTool } from "@/lib/agent/tools/approval";
+import { proposeProfileDetailsTool, refineDocumentsTool, setResumeTool, startApplicationPrepTool } from "@/lib/agent/tools/approval";
 import { listResumeVersions } from "@/lib/workspaces/resumeVersions";
 
 const THREAD = "11111111-1111-4111-8111-111111111111";
@@ -128,4 +128,31 @@ test("propose_profile_details keeps the keys of links and screening answers stor
     l: "object",
     s: "object",
   });
+});
+
+// F11: the prep tools apply the live posting gate before anything is reserved or started. The
+// real startApplicationPrep sits behind them; a refused call must leave no generation row.
+test("the prep tools refuse an excluded, an unreviewed and a closed posting and start nothing", async () => {
+  const EXCLUDED_COMPANY = 9;
+  const EXCLUDED = "lever:prep-gate-co:excluded";
+  const UNREVIEWED = "lever:fixture-co:prep-gate-unreviewed";
+  const CLOSING = "lever:fixture-co:prep-gate-closing";
+  await db.sql`DELETE FROM generation_jobs`;
+  await db.sql`DELETE FROM company_overrides`;
+  await db.sql`DELETE FROM jobs WHERE id IN (${EXCLUDED}, ${UNREVIEWED}, ${CLOSING})`;
+  await db.sql`INSERT INTO companies (id, name, ats, token) VALUES (${EXCLUDED_COMPANY}, 'Prep Gate Co', 'lever', 'prep-gate-co') ON CONFLICT (id) DO NOTHING`;
+  await seedJob(db.sql, EXCLUDED, { company_id: EXCLUDED_COMPANY });
+  await seedJob(db.sql, UNREVIEWED);
+  await seedJob(db.sql, CLOSING);
+  for (const id of [EXCLUDED, CLOSING]) await seedReview(db.sql, USER_A, id, { fit_score: 70 });
+  await db.sql`INSERT INTO company_overrides (user_id, company_id, verdict) VALUES (${USER_A}, ${EXCLUDED_COMPANY}, 'exclude')`;
+  // The card was offered while CLOSING was open; it closes before the user approves.
+  await db.sql`UPDATE jobs SET closed_at = '2026-01-01T00:00:00Z' WHERE id = ${CLOSING}`;
+
+  for (const [jobId, reason] of [[EXCLUDED, "posting_gone"], [UNREVIEWED, "posting_gone"], [CLOSING, "posting_closed"]] as const) {
+    expect(await startApplicationPrepTool(ctx(), { jobId })).toEqual({ status: "refused", reason });
+    expect(await refineDocumentsTool(ctx(), { jobId, target: "both", instructions: "Shorter." })).toEqual({ status: "refused", reason });
+  }
+  expect(await db.sql`SELECT id FROM generation_jobs`).toHaveLength(0);
+  await db.sql`DELETE FROM company_overrides`;
 });

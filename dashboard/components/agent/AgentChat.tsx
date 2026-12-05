@@ -1010,7 +1010,7 @@ export function AgentChat({
   const shownConfirm: ConfirmState | null =
     confirm ?? (approvalCard?.status === "ready" && waitingId !== null ? { source: "approval", descriptor: approvalCard.descriptor, approvalId: waitingId } : null);
   const approvalProblem =
-    waitingId === null ? null : !approvalsEnabled || approvalCard?.status === "unavailable" ? CONFIRMATIONS_UNAVAILABLE : approvalCard?.status === "invalid" ? APPROVAL_INVALID : null;
+    waitingId === null ? null : !approvalsEnabled || approvalCard?.status === "unavailable" ? CONFIRMATIONS_UNAVAILABLE : approvalCard?.status === "invalid" ? APPROVAL_INVALID : approvalCard?.status === "refused" ? approvalCard.reason : null;
 
   const [reactiveStates, setReactiveStates] = useState<Record<string, ReactiveSurfaceState>>({});
   const transcriptRef = useRef<HTMLOListElement | null>(null);

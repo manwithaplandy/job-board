@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import type { UIMessage } from "ai";
 import { currentStepLabel, formatElapsed, STEPS_PENDING_LABEL, stepsHeadline, summarizeSteps, type StepSummary } from "./steps";
 import { toolActivityLabel, toolFailureLabel, toolProgressLabel } from "./toolLabel";
+import { POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 
 type Part = UIMessage["parts"][number];
 let n = 0;
@@ -77,6 +78,20 @@ describe("summarizeSteps", () => {
     expect(s.failures).toEqual([toolFailureLabel("get_job")]);
     expect(s.total).toBe(2);
     expect(s.failed).toBe(1);
+  });
+
+  test("F11: a prep the posting gate refused is a step that did not work, and says why", () => {
+    const s = summarizeSteps([
+      tool("start_application_prep", "output-available", { status: "refused", reason: "posting_gone" }),
+      tool("refine_documents", "output-available", { status: "refused", reason: "posting_closed" }),
+      tool("start_application_prep", "output-available", { status: "started", generationId: "g1" }),
+    ]);
+    expect(s.failures).toEqual([
+      `${toolFailureLabel("start_application_prep")}. ${POSTING_GONE}`,
+      `${toolFailureLabel("refine_documents")}. ${POSTING_CLOSED}`,
+    ]);
+    expect(s.groups.map((g) => [g.label, g.count])).toEqual([[toolActivityLabel("start_application_prep"), 1]]);
+    expect(s.failed).toBe(2);
   });
 
   test("a group is running while one of its calls has no output", () => {

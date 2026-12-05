@@ -24,6 +24,8 @@ import { withUserSql } from "@/lib/db";
 import { isAccountDeleted } from "@/lib/tombstone";
 import { JOB_ID_RE } from "@/lib/jobIdValidator";
 import { parseOrNull } from "@/lib/zodParse";
+import { postingRefusalForJob } from "@/lib/agent/actions/postingGate";
+import { POSTING_GONE } from "@/components/agent/native/liveStates";
 
 export const TOOL_APPROVAL = {
   start_application_prep: "user-approval",
@@ -49,8 +51,15 @@ export const refineInput = z
 
 export type ApprovalRefusal = {
   status: "refused";
-  reason: "unusable_document" | "no_profile" | "account_deleted";
+  reason: "unusable_document" | "no_profile" | "account_deleted" | "posting_gone" | "posting_closed";
 };
+
+/** Both prep tools: the posting gate, before anything is reserved or started (F11). */
+async function prepRefusal(ctx: ToolCtx, jobId: string): Promise<ApprovalRefusal | null> {
+  const refusal = await postingRefusalForJob(ctx.userId, jobId, { applyOrPrep: true });
+  if (refusal === null) return null;
+  return { status: "refused", reason: refusal === POSTING_GONE ? "posting_gone" : "posting_closed" };
+}
 
 /** What the model reads back from a prep: the outcome's status and nothing of the gate's text. */
 export type PrepToolResult =
@@ -69,7 +78,13 @@ function prepResult(out: PrepOutcome): PrepToolResult {
 // Executes (exported for tests; each runs only after the user approved)
 // ---------------------------------------------------------------------------
 
-export async function startApplicationPrepTool(ctx: ToolCtx, input: z.infer<typeof startPrepInput>): Promise<PrepToolResult> {
+export async function startApplicationPrepTool(
+  ctx: ToolCtx,
+  input: z.infer<typeof startPrepInput>,
+): Promise<PrepToolResult | ApprovalRefusal> {
+  // Checked at execution too: a posting can close or go between the card and the approval.
+  const refused = await prepRefusal(ctx, input.jobId);
+  if (refused) return refused;
   return prepResult(await startApplicationPrep(ctx.userId, ctx.email, input.jobId));
 }
 
@@ -83,7 +98,9 @@ export async function setResumeTool(ctx: ToolCtx, input: z.infer<typeof setResum
   }
 }
 
-export async function refineDocumentsTool(ctx: ToolCtx, input: z.infer<typeof refineInput>): Promise<PrepToolResult> {
+export async function refineDocumentsTool(ctx: ToolCtx, input: z.infer<typeof refineInput>): Promise<PrepToolResult | ApprovalRefusal> {
+  const refused = await prepRefusal(ctx, input.jobId);
+  if (refused) return refused;
   return prepResult(
     await startApplicationPrep(ctx.userId, ctx.email, input.jobId, {
       refine: { target: input.target },

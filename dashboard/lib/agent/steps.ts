@@ -4,6 +4,7 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
 import { toolActivityLabel, toolFailureLabel, toolProgressLabel } from "@/lib/agent/toolLabel";
+import { POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 
 export type StepLine = { key: string; label: string; count: number; running: boolean };
 export type StepSummary = { groups: StepLine[]; failures: string[]; declined: string[]; total: number; failed: number };
@@ -23,6 +24,17 @@ type ToolPart = Extract<Part, { toolCallId: string }>;
 const BUILT = "Built a view";
 const REWORKED = "Reworked a view that did not pass checks";
 const SIMPLER = "Showed a simpler view instead";
+
+// A prep tool's refusal by the live posting gate (lib/agent/tools/approval.ts, F11).
+const postingRefusalSchema = z.object({ status: z.literal("refused"), reason: z.enum(["posting_gone", "posting_closed"]) });
+
+/** The failure line of a step the posting gate refused, or null. */
+function postingRefusalLine(part: ToolPart): string | null {
+  if (part.state !== "output-available") return null;
+  const refused = postingRefusalSchema.safeParse(part.output);
+  if (!refused.success) return null;
+  return `${toolFailureLabel(getToolName(part))}. ${refused.data.reason === "posting_gone" ? POSTING_GONE : POSTING_CLOSED}`;
+}
 
 // present's output, read only for its outcome. "limit" is a result kind, never stored.
 const presentOutcomeSchema = z.object({ outcome: z.enum(["valid", "repaired", "invalid", "fallback", "limit"]) });
@@ -70,6 +82,11 @@ export function summarizeSteps(parts: UIMessage["parts"]): StepSummary {
     const name = getToolName(part);
     if (part.state === "output-error") {
       failures.push(toolFailureLabel(name));
+      continue;
+    }
+    const refusal = postingRefusalLine(part);
+    if (refusal !== null) {
+      failures.push(refusal);
       continue;
     }
     if (part.state === "output-denied") {

@@ -94,7 +94,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: "22"
+          node-version: "26"
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - name: Install dependencies
@@ -145,7 +145,7 @@ jobs:
           node -e 'for(const [flag,name] of [["HAS_VISUAL_AUTH_EMAIL","VISUAL_AUTH_EMAIL"],["HAS_VISUAL_AUTH_PASSWORD","VISUAL_AUTH_PASSWORD"],["HAS_VISUAL_ONBOARDING_EMAIL","VISUAL_ONBOARDING_EMAIL"],["HAS_VISUAL_ONBOARDING_PASSWORD","VISUAL_ONBOARDING_PASSWORD"],["HAS_VERCEL_AUTOMATION_BYPASS_SECRET","VERCEL_AUTOMATION_BYPASS_SECRET"]])if(process.env[flag]!=="true")throw new Error(`${name} is required`)'
       - uses: actions/setup-node@v6
         with:
-          node-version: "22"
+          node-version: "26"
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - name: Install dependencies

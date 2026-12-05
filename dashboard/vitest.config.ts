@@ -4,10 +4,9 @@ import path from "node:path";
 export default defineConfig({
   resolve: { alias: { "@": path.resolve(__dirname, ".") } },
   // Automatic JSX runtime so .test.tsx files don't need to import React (matches
-  // Next.js's build). vite is pinned to ^7 (see package.json) to keep esbuild — which
-  // honors this — as the default transformer: vite 8's default Oxc/Rolldown transformer
-  // ignores esbuild.jsx and fails on JSX in tests (RolldownError: Unexpected JSX).
-  esbuild: { jsx: "automatic" },
+  // Next.js's build). vite 8 transforms with Oxc, which ignores the old esbuild.jsx
+  // option, so the runtime is set through oxc.jsx.
+  oxc: { jsx: { runtime: "automatic" } },
   test: {
     // Node is the default (fast) env for the lib logic suite; the one component
     // test (.test.tsx under components/) opts into jsdom via a `// @vitest-environment

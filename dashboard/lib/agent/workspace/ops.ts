@@ -1,0 +1,686 @@
+// The workspace op reducer (spec 10 S7.1, S7.4, S8.4): applies one `edit_workspace` call's ops,
+// in order, to a copy of the workspace, and returns the next workspace or error lines the model
+// can repair from. Pure: no database, no clock, no randomness. The tool (Task 3.6) wraps it and
+// storage (Task 3.4) runs it under the conversation's lock.
+//
+// Imports: zod; the workspace schema, limits and `reviewFingerprint` (pure); the native section
+// schemas (pure); `validateSurfaceV3`, `HostActionIntentSchema` and `V3_LIMITS` from the variant 3
+// document module (pure); `clamp` from `actions/confirm.ts`, which is a server module (it imports
+// the database client, though `clamp` itself touches none).
+import { z } from "zod";
+import type { GatheredData } from "@/lib/agent/gathered";
+import { clamp } from "@/lib/agent/actions/confirm";
+import {
+  ApplicationWorkspaceSection,
+  CalloutSection,
+  FunnelDiagnosticSection,
+  JobSpotlightSection,
+  ProfileSummarySection,
+  ReactiveSurfaceStateSchema,
+  TradeoffMatrixSection,
+} from "@/lib/agent/surfaces/native/schema";
+import { HostActionIntentSchema, V3_LIMITS, validateSurfaceV3, type SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
+import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import { reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
+import {
+  PENDING_SURFACE_ID,
+  SlugSchema,
+  WorkspaceElementSchema,
+  WorkspacePayloadSchema,
+  type WorkspaceElement,
+  type WorkspacePayload,
+  type WorkspaceTab,
+} from "@/lib/agent/workspace/schema";
+import { JOB_ID_RE } from "@/lib/jobIdValidator";
+import type { MetricSpec, ReviewFacts } from "@/lib/workspaces/types";
+
+export const REMOVE_FROM_VIEW_MESSAGE = "A request sent from a view cannot remove workspace content.";
+export const TABS_FULL_MESSAGE = `The workspace has ${WORKSPACE_LIMITS.tabs} tabs. Remove one in the same call to add another.`;
+
+const ERRORS_MAX = 20;
+const ERROR_CHARS_MAX = 200;
+/** Labels and titles are clamped to this many characters before the schema check. */
+const TEXT_MAX = WORKSPACE_LIMITS.labelMax;
+/** A bound on raw model text before it is clamped, so a huge string is refused, not copied around. */
+const RAW_TEXT_MAX = 2000;
+
+// ---------------------------------------------------------------------------
+// The input
+// ---------------------------------------------------------------------------
+
+const id = { id: SlugSchema };
+const jobId = z.string().regex(JOB_ID_RE).max(300);
+
+/** A native element as the model writes it: the model-facing section (a funnel carries `*MetricRef` indexes) plus its id. */
+export const NewNativeElementSchema = z.discriminatedUnion("type", [
+  TradeoffMatrixSection.extend(id),
+  ApplicationWorkspaceSection.extend(id),
+  FunnelDiagnosticSection.extend(id),
+  JobSpotlightSection.extend(id),
+  ProfileSummarySection.extend(id),
+  CalloutSection.extend(id),
+]);
+
+/** A new code view carrying its document. The model never writes a surfaceId. */
+export const NewCodeViewSchema = z
+  .object({
+    ...id,
+    type: z.literal("CodeView"),
+    title: z.string().max(RAW_TEXT_MAX),
+    html: z.string().min(1).max(V3_LIMITS.maxBytes),
+    hostActions: z.array(HostActionIntentSchema).max(V3_LIMITS.maxHostActions).optional(),
+  })
+  .strict();
+
+export const NewElementSchema = z.discriminatedUnion("type", [...NewNativeElementSchema.options, NewCodeViewSchema]);
+export type NewElement = z.infer<typeof NewElementSchema>;
+
+function opsSchemaWith<E extends z.ZodType>(element: E) {
+  const label = z.string().max(RAW_TEXT_MAX);
+  const jobIds = z.array(jobId).min(1).max(8);
+  const op = z.discriminatedUnion("op", [
+    z
+      .object({
+        op: z.literal("add_tab"),
+        tabId: SlugSchema,
+        label,
+        elements: z.array(element).min(1).max(WORKSPACE_LIMITS.elementsPerTab),
+        state: ReactiveSurfaceStateSchema.optional(),
+        after: SlugSchema.optional(),
+      })
+      .strict(),
+    z.object({ op: z.literal("rename_tab"), tabId: SlugSchema, label }).strict(),
+    z.object({ op: z.literal("remove_tab"), tabId: SlugSchema }).strict(),
+    z.object({ op: z.literal("set_tab_state"), tabId: SlugSchema, state: ReactiveSurfaceStateSchema }).strict(),
+    z.object({ op: z.literal("add_element"), tabId: SlugSchema, element, after: SlugSchema.nullable().optional() }).strict(),
+    z
+      .object({
+        op: z.literal("set_element"),
+        elementId: SlugSchema,
+        set: z.record(z.string(), z.unknown()).optional(),
+        unset: z.array(z.string().max(RAW_TEXT_MAX)).max(20).optional(),
+        addJobIds: jobIds.optional(),
+        removeJobIds: jobIds.optional(),
+      })
+      .strict(),
+    z
+      .object({ op: z.literal("move_element"), elementId: SlugSchema, tabId: SlugSchema.optional(), after: SlugSchema.nullable().optional() })
+      .strict(),
+    z.object({ op: z.literal("remove_element"), elementId: SlugSchema }).strict(),
+  ]);
+  return z
+    .object({
+      ops: z
+        .array(op)
+        .min(1, "at least one op")
+        .max(WORKSPACE_LIMITS.opsPerCall, `at most ${WORKSPACE_LIMITS.opsPerCall} ops per call`),
+    })
+    .strict();
+}
+
+/** The `edit_workspace` input (S7.1, without `edit_code`, which Task 4.1 adds). The server always checks with this one. */
+export const OpsInputSchema = opsSchemaWith(NewElementSchema);
+export type OpsInput = z.infer<typeof OpsInputSchema>;
+export type Op = OpsInput["ops"][number];
+
+/**
+ * The JSON schema shown to the model. With `codeViews: false` the code view variant is left out of
+ * what the model sees; the server check (`OpsInputSchema`, then `env.codeViewsEnabled`) is unchanged.
+ */
+export function opsInputJsonSchema(opts: { codeViews: boolean }) {
+  const schema = opts.codeViews ? OpsInputSchema : opsSchemaWith(NewNativeElementSchema);
+  const json = z.toJSONSchema(schema, { io: "input", target: "draft-7" });
+  delete json.$schema;
+  return json;
+}
+
+// ---------------------------------------------------------------------------
+// The contract
+// ---------------------------------------------------------------------------
+
+/** The top-level fields `set_element` may set or unset, per type (S7.1). `id`, `type` and `surfaceId` are on none. */
+export const SET_ALLOWLIST: Record<WorkspaceElement["type"], readonly string[]> = {
+  TradeoffMatrix: ["jobIds", "showWeightSliders", "payFloor", "verdict"],
+  ApplicationWorkspace: ["defaultTab", "highlights", "evidenceRows"],
+  FunnelDiagnostic: ["stageMetricRef", "trendMetricRef", "responseRateMetricRef", "takeaway"],
+  JobSpotlight: ["pitch", "watchout"],
+  ProfileSummary: ["note"],
+  Callout: ["tone", "text"],
+  CodeView: ["title"],
+  LegacyView: [],
+};
+
+/** Allowlisted fields that may be set but never unset. */
+const REQUIRED_FIELDS: Partial<Record<WorkspaceElement["type"], readonly string[]>> = {
+  TradeoffMatrix: ["jobIds"],
+  Callout: ["tone", "text"],
+  CodeView: ["title"],
+};
+
+/** A funnel's model-facing ref field and the stored definition field it maps to. */
+const METRIC_FIELDS = {
+  stageMetricRef: "stageMetric",
+  trendMetricRef: "trendMetric",
+  responseRateMetricRef: "responseRateMetric",
+} as const;
+type MetricRefField = keyof typeof METRIC_FIELDS;
+function isMetricRefField(field: string): field is MetricRefField {
+  return Object.hasOwn(METRIC_FIELDS, field);
+}
+
+export interface OpsEnv {
+  /** What this turn's tools read (`ctx.gathered`): every binding the call adds or changes must be in it. */
+  turn: GatheredData;
+  /** The turn was started from a view: it may not remove workspace content. */
+  fromView: boolean;
+  codeViewsEnabled: boolean;
+}
+
+/**
+ * A new code view to store as a variant 3 row. Its element in `next` holds `PENDING_SURFACE_ID`
+ * as its surfaceId (the stored schema needs a uuid); storage replaces it with the new row's id.
+ */
+export interface PendingCodeView {
+  elementId: string;
+  payload: SurfacePayloadV3;
+}
+
+/** What an accepted call changed, for receipts. Ids are of tabs and elements that exist in `next`. */
+export interface ChangeSet {
+  addedTabIds: string[];
+  /** Tabs that existed before the call and were renamed, restated or had elements added, changed, moved or removed. */
+  changedTabIds: string[];
+  /** Labels of tabs the call removed (a tab added and removed in the same call is not listed). */
+  removedTabLabels: string[];
+  /** Elements added, changed or moved. */
+  elementIds: string[];
+}
+
+export type ApplyResult =
+  | { ok: true; next: Omit<WorkspacePayload, "rev">; codeViews: PendingCodeView[]; changes: ChangeSet }
+  | { ok: false; errors: string[] };
+
+// ---------------------------------------------------------------------------
+// Safe text
+// ---------------------------------------------------------------------------
+
+/** One error line: flat, capped. Every caller builds it from fixed text, slugs, numbers and clamped ids. */
+function line(s: string): string {
+  const flat = s.replace(/\s+/g, " ").trim();
+  return flat.length <= ERROR_CHARS_MAX ? flat : `${flat.slice(0, ERROR_CHARS_MAX - 1)}…`;
+}
+
+/** Model text for a label or title: `clamp`, and never a broken surrogate pair (jsonb refuses one). */
+function safeText(text: string, max: number): string {
+  return clamp(text.toWellFormed(), max).replace(/[\uD800-\uDBFF]…$/, "…");
+}
+
+/** A field name the model wrote, safe to name in an error, or null. */
+const FIELD_RE = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
+function safeField(field: string): string | null {
+  return FIELD_RE.test(field) ? field : null;
+}
+
+/** A job id (already matched against JOB_ID_RE) for an error line. */
+function shownJob(jobIdText: string): string {
+  return clamp(jobIdText, 80);
+}
+
+const PATH_SEGMENT_RE = /^[A-Za-z0-9_-]{1,40}$/;
+function issuePath(path: readonly PropertyKey[]): string {
+  return path.map((p) => (typeof p === "number" ? String(p) : typeof p === "string" && PATH_SEGMENT_RE.test(p) ? p : "?")).join(".");
+}
+
+/** A zod issue's message, without echoing model-written keys. */
+function issueMessage(issue: z.core.$ZodIssue): string {
+  if (issue.code === "unrecognized_keys") {
+    const keys = issue.keys.filter((k) => safeField(k) !== null);
+    return keys.length > 0 && keys.length === issue.keys.length ? `unknown field ${keys.join(", ")}` : "unknown field";
+  }
+  return clamp(issue.message, 120);
+}
+
+// ---------------------------------------------------------------------------
+// The reducer
+// ---------------------------------------------------------------------------
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Applies `raw` (model output: `{ ops }`) to `base` (null: no workspace yet). All or nothing: on any
+ * error the result is `ok: false` with at most 20 lines and `base` is never modified.
+ */
+export function applyOps(base: Omit<WorkspacePayload, "rev"> | null, raw: unknown, env: OpsEnv): ApplyResult {
+  if (!isRecord(raw)) return { ok: false, errors: ["ops: expected an object with an ops list"] };
+  const parsed = OpsInputSchema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      errors: parsed.error.issues.slice(0, ERRORS_MAX).map((i) => line(`${issuePath(i.path) || "ops"}: ${issueMessage(i)}`)),
+    };
+  }
+  return new Reducer(base, env).run(parsed.data.ops);
+}
+
+class Reducer {
+  private readonly tabs: WorkspaceTab[];
+  private readonly errors: string[] = [];
+  private readonly codeViews: PendingCodeView[] = [];
+  private readonly added: string[] = [];
+  private readonly changed: string[] = [];
+  private readonly removed: Array<{ id: string; label: string }> = [];
+  private readonly touched: string[] = [];
+
+  constructor(
+    private readonly base: Omit<WorkspacePayload, "rev"> | null,
+    private readonly env: OpsEnv,
+  ) {
+    this.tabs = structuredClone(base?.tabs ?? []);
+  }
+
+  run(ops: Op[]): ApplyResult {
+    ops.forEach((op, i) => this.apply(op, `ops.${i}`));
+    if (this.errors.length > 0) return { ok: false, errors: this.errors.slice(0, ERRORS_MAX) };
+
+    const exists = (tabId: string) => this.tabs.some((t) => t.id === tabId);
+    const last = (ids: string[]) => [...ids].reverse().find(exists);
+    const baseFocus = this.base?.focusTabId ?? null;
+    const focusTabId = last(this.added) ?? last(this.changed) ?? (baseFocus !== null && exists(baseFocus) ? baseFocus : null);
+    const next: Omit<WorkspacePayload, "rev"> = { variant: 1, version: 3, focusTabId, tabs: this.tabs };
+
+    const checked = WorkspacePayloadSchema.safeParse({ ...next, rev: 0 });
+    if (!checked.success) {
+      return { ok: false, errors: checked.error.issues.slice(0, ERRORS_MAX).map((i) => line(`ops: ${this.payloadPath(i.path)}: ${issueMessage(i)}`)) };
+    }
+
+    const elements = this.tabs.flatMap((t) => t.elements);
+    const elementExists = (elementId: string) => elements.some((e) => e.id === elementId);
+    const addedIds = unique(this.added).filter(exists);
+    return {
+      ok: true,
+      next,
+      codeViews: this.codeViews.filter((v) => elements.some((e) => e.id === v.elementId && e.type === "CodeView" && e.surfaceId === PENDING_SURFACE_ID)),
+      changes: {
+        addedTabIds: addedIds,
+        changedTabIds: unique(this.changed).filter((t) => exists(t) && !addedIds.includes(t)),
+        removedTabLabels: this.removed.filter((r) => !this.added.includes(r.id)).map((r) => r.label),
+        elementIds: unique(this.touched).filter(elementExists),
+      },
+    };
+  }
+
+  /** A final-check path with tab and element positions shown as their ids. */
+  private payloadPath(path: readonly PropertyKey[]): string {
+    const out: string[] = [];
+    let tab: WorkspaceTab | undefined;
+    for (let k = 0; k < path.length; k += 1) {
+      const p = path[k];
+      if (typeof p === "number" && path[k - 1] === "tabs") {
+        tab = this.tabs[p];
+        out.push(tab?.id ?? String(p));
+      } else if (typeof p === "number" && path[k - 1] === "elements") {
+        out.push(tab?.elements[p]?.id ?? String(p));
+      } else {
+        out.push(issuePath([p]));
+      }
+    }
+    return out.join(".") || "workspace";
+  }
+
+  private fail(at: string, message: string): void {
+    this.errors.push(line(`${at}: ${message}`));
+  }
+
+  /** Runs `body`; true when it added no error. Bodies validate fully before they mutate. */
+  private clean(body: () => void): boolean {
+    const before = this.errors.length;
+    body();
+    return this.errors.length === before;
+  }
+
+  private tab(tabId: string): WorkspaceTab | undefined {
+    return this.tabs.find((t) => t.id === tabId);
+  }
+
+  private locate(elementId: string): { tab: WorkspaceTab; index: number } | null {
+    for (const tab of this.tabs) {
+      const index = tab.elements.findIndex((e) => e.id === elementId);
+      if (index >= 0) return { tab, index };
+    }
+    return null;
+  }
+
+  private label(text: string, at: string): string | null {
+    const label = safeText(text, TEXT_MAX);
+    if (label.length === 0) {
+      this.fail(at, "must not be empty");
+      return null;
+    }
+    return label;
+  }
+
+  private apply(op: Op, at: string): void {
+    switch (op.op) {
+      case "add_tab":
+        return this.addTab(op, at);
+      case "rename_tab": {
+        const tab = this.tab(op.tabId);
+        if (!tab) return this.fail(`${at}.tabId`, `no tab ${op.tabId}`);
+        const label = this.label(op.label, `${at}.label`);
+        if (label === null) return;
+        tab.label = label;
+        this.changed.push(tab.id);
+        return;
+      }
+      case "remove_tab": {
+        if (this.env.fromView) return this.fail(`${at}.op`, REMOVE_FROM_VIEW_MESSAGE);
+        const index = this.tabs.findIndex((t) => t.id === op.tabId);
+        if (index < 0) return this.fail(`${at}.tabId`, `no tab ${op.tabId}`);
+        const [tab] = this.tabs.splice(index, 1);
+        this.removed.push({ id: tab.id, label: tab.label });
+        return;
+      }
+      case "set_tab_state": {
+        const tab = this.tab(op.tabId);
+        if (!tab) return this.fail(`${at}.tabId`, `no tab ${op.tabId}`);
+        tab.state = op.state;
+        this.changed.push(tab.id);
+        return;
+      }
+      case "add_element":
+        return this.addElement(op, at);
+      case "set_element":
+        return this.setElement(op, at);
+      case "move_element":
+        return this.moveElement(op, at);
+      case "remove_element": {
+        if (this.env.fromView) return this.fail(`${at}.op`, REMOVE_FROM_VIEW_MESSAGE);
+        const loc = this.locate(op.elementId);
+        if (!loc) return this.fail(`${at}.elementId`, `no element ${op.elementId}`);
+        if (loc.tab.elements.length === 1) {
+          return this.fail(`${at}.elementId`, `${op.elementId} is the last element of tab ${loc.tab.id}; use remove_tab to remove the tab`);
+        }
+        loc.tab.elements.splice(loc.index, 1);
+        this.changed.push(loc.tab.id);
+        return;
+      }
+    }
+  }
+
+  private addTab(op: Extract<Op, { op: "add_tab" }>, at: string): void {
+    if (this.tabs.length >= WORKSPACE_LIMITS.tabs) return this.fail(`${at}.op`, TABS_FULL_MESSAGE);
+    let label: string | null = null;
+    const elements: WorkspaceElement[] = [];
+    const ok = this.clean(() => {
+      if (this.tab(op.tabId)) this.fail(`${at}.tabId`, `a tab ${op.tabId} already exists`);
+      label = this.label(op.label, `${at}.label`);
+      if (op.after !== undefined && !this.tab(op.after)) this.fail(`${at}.after`, `no tab ${op.after}`);
+      const ids = new Set<string>();
+      op.elements.forEach((input, k) => {
+        const stored = this.newElement(input, `${at}.elements.${k}`, ids);
+        if (stored) elements.push(stored);
+        ids.add(input.id);
+      });
+    });
+    if (!ok || label === null) return;
+    const tab: WorkspaceTab = { id: op.tabId, label, ...(op.state ? { state: op.state } : {}), elements };
+    const index = op.after === undefined ? this.tabs.length : this.tabs.findIndex((t) => t.id === op.after) + 1;
+    this.tabs.splice(index, 0, tab);
+    this.added.push(tab.id);
+    this.touched.push(...elements.map((e) => e.id));
+  }
+
+  private addElement(op: Extract<Op, { op: "add_element" }>, at: string): void {
+    const tab = this.tab(op.tabId);
+    if (!tab) return this.fail(`${at}.tabId`, `no tab ${op.tabId}`);
+    if (tab.elements.length >= WORKSPACE_LIMITS.elementsPerTab) {
+      return this.fail(`${at}.tabId`, `tab ${tab.id} has ${WORKSPACE_LIMITS.elementsPerTab} elements, the most a tab holds; remove one or add a tab`);
+    }
+    let index = tab.elements.length;
+    let stored: WorkspaceElement | null = null;
+    const ok = this.clean(() => {
+      if (op.after === null) index = 0;
+      else if (op.after !== undefined) {
+        const after = tab.elements.findIndex((e) => e.id === op.after);
+        if (after < 0) this.fail(`${at}.after`, `no element ${op.after} in tab ${tab.id}`);
+        index = after + 1;
+      }
+      stored = this.newElement(op.element, `${at}.element`, new Set());
+    });
+    if (!ok || stored === null) return;
+    tab.elements.splice(index, 0, stored);
+    this.changed.push(tab.id);
+    this.touched.push(op.element.id);
+  }
+
+  private moveElement(op: Extract<Op, { op: "move_element" }>, at: string): void {
+    const loc = this.locate(op.elementId);
+    if (!loc) return this.fail(`${at}.elementId`, `no element ${op.elementId}`);
+    const target = this.tab(op.tabId ?? loc.tab.id);
+    if (!target) return this.fail(`${at}.tabId`, `no tab ${op.tabId}`);
+    if (target !== loc.tab) {
+      if (loc.tab.elements.length === 1) {
+        return this.fail(`${at}.elementId`, `${op.elementId} is the last element of tab ${loc.tab.id}; use remove_tab to remove the tab`);
+      }
+      if (target.elements.length >= WORKSPACE_LIMITS.elementsPerTab) {
+        return this.fail(`${at}.tabId`, `tab ${target.id} has ${WORKSPACE_LIMITS.elementsPerTab} elements, the most a tab holds`);
+      }
+    }
+    if (typeof op.after === "string" && (op.after === op.elementId || !target.elements.some((e) => e.id === op.after))) {
+      return this.fail(`${at}.after`, `no other element ${op.after} in tab ${target.id}`);
+    }
+    const [element] = loc.tab.elements.splice(loc.index, 1);
+    const index =
+      op.after === null ? 0 : op.after === undefined ? target.elements.length : target.elements.findIndex((e) => e.id === op.after) + 1;
+    target.elements.splice(index, 0, element);
+    if (target !== loc.tab) this.changed.push(loc.tab.id);
+    this.changed.push(target.id);
+    this.touched.push(element.id);
+  }
+
+  // -- Elements --------------------------------------------------------------
+
+  private checkJob(jobIdText: string, at: string): void {
+    if (!Object.hasOwn(this.env.turn.jobs, jobIdText)) this.fail(at, `job ${shownJob(jobIdText)} was not read this turn`);
+  }
+
+  private review(jobIdText: string): ReviewFacts | undefined {
+    return Object.hasOwn(this.env.turn.reviews, jobIdText) ? this.env.turn.reviews[jobIdText] : undefined;
+  }
+
+  private checkEvidence(jobIdText: string, rows: ReadonlyArray<{ requirementIndex: number }> | undefined, at: string): void {
+    if (!rows || rows.length === 0) return;
+    const review = this.review(jobIdText);
+    if (!review) return this.fail(at, `no review of ${shownJob(jobIdText)} was read this turn`);
+    rows.forEach((r, k) => {
+      if (r.requirementIndex >= review.requirements.length) {
+        this.fail(`${at}.${k}.requirementIndex`, `the review has no requirement ${r.requirementIndex}`);
+      }
+    });
+  }
+
+  private metricSpec(value: unknown, at: string): MetricSpec | null {
+    const ref = z.number().int().min(0).safeParse(value);
+    if (!ref.success) {
+      this.fail(at, "must be the index of a metric read this turn");
+      return null;
+    }
+    const result = this.env.turn.metrics[ref.data];
+    if (!result) {
+      this.fail(at, `no metric ${ref.data} was read this turn`);
+      return null;
+    }
+    return result.spec;
+  }
+
+  /** Checks a stored element against the stored schema, naming failures under `at`. */
+  private stored(draft: unknown, at: (path: readonly PropertyKey[]) => string): WorkspaceElement | null {
+    const parsed = WorkspaceElementSchema.safeParse(draft);
+    if (parsed.success) return parsed.data;
+    for (const issue of parsed.error.issues) this.fail(at(issue.path), issueMessage(issue));
+    return null;
+  }
+
+  /** A new element in its stored shape, with its bindings checked; null after an error. */
+  private newElement(input: NewElement, at: string, alsoTaken: ReadonlySet<string>): WorkspaceElement | null {
+    if (alsoTaken.has(input.id) || this.locate(input.id)) this.fail(`${at}.id`, `an element ${input.id} already exists`);
+    let draft: Record<string, unknown>;
+    switch (input.type) {
+      case "TradeoffMatrix":
+        input.jobIds.forEach((j, k) => this.checkJob(j, `${at}.jobIds.${k}`));
+        draft = input;
+        break;
+      case "JobSpotlight":
+        this.checkJob(input.jobId, `${at}.jobId`);
+        draft = input;
+        break;
+      case "ApplicationWorkspace": {
+        this.checkJob(input.jobId, `${at}.jobId`);
+        this.checkEvidence(input.jobId, input.evidenceRows, `${at}.evidenceRows`);
+        const fingerprint = reviewFingerprint(this.review(input.jobId));
+        draft = { ...input, ...(fingerprint ? { reviewFingerprint: fingerprint } : {}) };
+        break;
+      }
+      case "FunnelDiagnostic": {
+        const { stageMetricRef, trendMetricRef, responseRateMetricRef, ...rest } = input;
+        draft = { ...rest };
+        const refs = { stageMetricRef, trendMetricRef, responseRateMetricRef };
+        for (const field of Object.keys(METRIC_FIELDS).filter(isMetricRefField)) {
+          if (refs[field] === undefined) continue;
+          const spec = this.metricSpec(refs[field], `${at}.${field}`);
+          if (spec) draft[METRIC_FIELDS[field]] = spec;
+        }
+        break;
+      }
+      case "ProfileSummary":
+      case "Callout":
+        draft = input;
+        break;
+      case "CodeView":
+        return this.newCodeView(input, at);
+    }
+    return this.stored(draft, (path) => `${at}.${issuePath(path)}`);
+  }
+
+  private newCodeView(input: z.infer<typeof NewCodeViewSchema>, at: string): WorkspaceElement | null {
+    if (!this.env.codeViewsEnabled) {
+      this.fail(`${at}.type`, "code views are turned off; use a native element");
+      return null;
+    }
+    const title = this.label(input.title, `${at}.title`);
+    if (title === null) return null;
+    const checked = validateSurfaceV3(
+      { variant: 3, title, html: input.html, ...(input.hostActions ? { hostActions: input.hostActions } : {}) },
+      this.env.turn,
+    );
+    if (!checked.ok) {
+      for (const e of checked.errors) this.errors.push(line(`${at}.${e}`));
+      return null;
+    }
+    this.codeViews.push({ elementId: input.id, payload: checked.payload });
+    return this.stored({ id: input.id, type: "CodeView", title, surfaceId: PENDING_SURFACE_ID }, (path) => `${at}.${issuePath(path)}`);
+  }
+
+  private setElement(op: Extract<Op, { op: "set_element" }>, at: string): void {
+    const loc = this.locate(op.elementId);
+    if (!loc) return this.fail(`${at}.elementId`, `no element ${op.elementId}`);
+    const el = loc.tab.elements[loc.index];
+    const set = op.set ?? {};
+    const unset = op.unset ?? [];
+    if (Object.keys(set).length === 0 && unset.length === 0 && !op.addJobIds && !op.removeJobIds) {
+      return this.fail(`${at}.op`, "set_element needs set, unset, addJobIds or removeJobIds");
+    }
+    const allow = SET_ALLOWLIST[el.type];
+    const required = REQUIRED_FIELDS[el.type] ?? [];
+    const draft: Record<string, unknown> = { ...el };
+
+    const ok = this.clean(() => {
+      for (const [field, value] of Object.entries(set)) {
+        const name = safeField(field);
+        const fieldAt = name ? `${at}.set.${name}` : `${at}.set`;
+        if (!allow.includes(field)) {
+          this.fail(fieldAt, `${el.type} does not accept ${name ?? "that field"}`);
+        } else if (unset.includes(field)) {
+          this.fail(fieldAt, `${field} is both set and unset`);
+        } else if (el.type === "FunnelDiagnostic" && isMetricRefField(field)) {
+          const spec = this.metricSpec(value, fieldAt);
+          if (spec) draft[METRIC_FIELDS[field]] = spec;
+        } else if (field === "title" && typeof value === "string") {
+          const title = this.label(value, fieldAt);
+          if (title !== null) draft.title = title;
+        } else {
+          draft[field] = value;
+        }
+      }
+      unset.forEach((field, k) => {
+        const name = safeField(field) ?? "that field";
+        if (!allow.includes(field)) this.fail(`${at}.unset.${k}`, `${el.type} does not accept ${name}`);
+        else if (required.includes(field)) this.fail(`${at}.unset.${k}`, `${field} is required on ${el.type} and cannot be unset`);
+        else delete draft[isMetricRefField(field) ? METRIC_FIELDS[field] : field];
+      });
+      if (op.addJobIds || op.removeJobIds) this.editJobList(el, op, set, draft, at);
+    });
+    if (!ok) return;
+
+    const parsed = this.stored(draft, (path) => {
+      const [head] = path;
+      return typeof head === "string" && Object.hasOwn(set, head) ? `${at}.set.${issuePath(path)}` : `${at}.${issuePath(path)}`;
+    });
+    if (!parsed) return;
+
+    let next: WorkspaceElement = parsed;
+    const bound = this.clean(() => {
+      if (parsed.type === "TradeoffMatrix" && Object.hasOwn(set, "jobIds")) {
+        parsed.jobIds.forEach((j, k) => this.checkJob(j, `${at}.set.jobIds.${k}`));
+      }
+      if (parsed.type === "ApplicationWorkspace") {
+        if (Object.hasOwn(set, "evidenceRows")) this.checkEvidence(parsed.jobId, parsed.evidenceRows, `${at}.set.evidenceRows`);
+        // A replaced text written against the review re-pins the fingerprint to this turn's review.
+        // With no review read this turn (only possible for highlights) the old one stands.
+        const fingerprint = reviewFingerprint(this.review(parsed.jobId));
+        if ((Object.hasOwn(set, "evidenceRows") || Object.hasOwn(set, "highlights")) && fingerprint) {
+          next = { ...parsed, reviewFingerprint: fingerprint };
+        }
+      }
+    });
+    if (!bound) return;
+    loc.tab.elements[loc.index] = next;
+    this.changed.push(loc.tab.id);
+    this.touched.push(next.id);
+  }
+
+  /** `addJobIds` / `removeJobIds` on a TradeoffMatrix: remove first, then add, keeping 2 to 8 distinct ids. */
+  private editJobList(
+    el: WorkspaceElement,
+    op: Extract<Op, { op: "set_element" }>,
+    set: Record<string, unknown>,
+    draft: Record<string, unknown>,
+    at: string,
+  ): void {
+    const field = op.addJobIds ? "addJobIds" : "removeJobIds";
+    if (el.type !== "TradeoffMatrix") return this.fail(`${at}.${field}`, "only a TradeoffMatrix takes addJobIds or removeJobIds");
+    if (Object.hasOwn(set, "jobIds")) return this.fail(`${at}.${field}`, "use either set.jobIds or addJobIds and removeJobIds");
+    const list = [...el.jobIds];
+    const ok = this.clean(() => {
+      (op.removeJobIds ?? []).forEach((j, k) => {
+        const index = list.indexOf(j);
+        if (index < 0) this.fail(`${at}.removeJobIds.${k}`, `job ${shownJob(j)} is not in the matrix`);
+        else list.splice(index, 1);
+      });
+      (op.addJobIds ?? []).forEach((j, k) => {
+        if (!Object.hasOwn(this.env.turn.jobs, j)) this.fail(`${at}.addJobIds.${k}`, `job ${shownJob(j)} was not read this turn`);
+        else if (list.includes(j)) this.fail(`${at}.addJobIds.${k}`, `job ${shownJob(j)} is already in the matrix`);
+        else list.push(j);
+      });
+    });
+    if (!ok) return;
+    if (list.length < 2 || list.length > 8) return this.fail(`${at}.${field}`, "a TradeoffMatrix needs 2 to 8 jobs");
+    draft.jobIds = list;
+  }
+}
+
+function unique(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}

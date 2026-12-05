@@ -1,0 +1,458 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyOps,
+  OpsInputSchema,
+  opsInputJsonSchema,
+  REMOVE_FROM_VIEW_MESSAGE,
+  SET_ALLOWLIST,
+  TABS_FULL_MESSAGE,
+  type ApplyResult,
+  type OpsEnv,
+} from "@/lib/agent/workspace/ops";
+import {
+  PENDING_SURFACE_ID,
+  WorkspaceElementSchema,
+  hasPendingSurface,
+  type WorkspaceElement,
+  type WorkspacePayload,
+  type WorkspaceTab,
+} from "@/lib/agent/workspace/schema";
+import { reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
+import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
+import type { JobFacts, MetricResult, MetricSpec, ReviewFacts } from "@/lib/workspaces/types";
+
+type Base = Omit<WorkspacePayload, "rev">;
+
+const A = "greenhouse:acme:1";
+const B = "greenhouse:beta:2";
+const C = "lever:gamma:3";
+const UNREAD = "lever:unread:9";
+const SURFACE_ID = "11111111-1111-4111-8111-111111111111";
+
+function job(jobId: string): JobFacts {
+  return {
+    jobId,
+    title: "Engineer",
+    company: "Acme",
+    location: null,
+    remote: true,
+    url: "https://example.com",
+    firstSeenAt: "2026-11-01",
+    ageDays: 3,
+    closed: false,
+  };
+}
+function review(jobId: string, reasoning = "Strong match"): ReviewFacts {
+  return {
+    jobId,
+    verdict: "approve",
+    fitScore: 80,
+    skillsScore: 70,
+    experienceScore: 60,
+    compScore: 50,
+    payMin: null,
+    payMax: null,
+    payCurrency: null,
+    payPeriod: null,
+    workArrangement: null,
+    seniority: null,
+    redFlags: [],
+    skillGaps: [],
+    requirements: [
+      { text: "TypeScript", met: true },
+      { text: "Postgres", met: true },
+      { text: "Go", met: false },
+    ],
+    reasoning,
+    stale: false,
+  };
+}
+const STAGE_SPEC: MetricSpec = { metric: "applications_by_stage", window: "all" };
+const TREND_SPEC: MetricSpec = { metric: "applications_over_time", window: "90d", groupBy: "week" };
+function metric(spec: MetricSpec): MetricResult {
+  return { spec, n: 1, kind: "value", value: 1 };
+}
+
+function turn(over: Partial<GatheredData> = {}): GatheredData {
+  return {
+    ...emptyGathered(),
+    jobs: { [A]: job(A), [B]: job(B), [C]: job(C) },
+    reviews: { [A]: review(A) },
+    metrics: [metric(STAGE_SPEC), metric(TREND_SPEC)],
+    ...over,
+  };
+}
+function env(over: Partial<OpsEnv> = {}): OpsEnv {
+  return { turn: turn(), fromView: false, codeViewsEnabled: true, ...over };
+}
+
+function callout(id: string): WorkspaceElement {
+  return { id, type: "Callout", tone: "info", text: "Hello" };
+}
+function tab(id: string, elements: WorkspaceElement[], label = `Tab ${id}`): WorkspaceTab {
+  return { id, label, elements };
+}
+/** compare: [matrix, note]; prep: [prep]; focus compare. */
+function base(): Base {
+  return {
+    variant: 1,
+    version: 3,
+    focusTabId: "compare",
+    tabs: [
+      tab("compare", [{ id: "matrix", type: "TradeoffMatrix", jobIds: [A, B] }, callout("note")]),
+      tab("prep", [{ id: "prep", type: "ApplicationWorkspace", jobId: A }]),
+    ],
+  };
+}
+
+function ok(r: ApplyResult) {
+  if (!r.ok) throw new Error(`expected ok, got errors:\n${r.errors.join("\n")}`);
+  return r;
+}
+function errs(r: ApplyResult): string[] {
+  if (r.ok) throw new Error("expected errors, got ok");
+  return r.errors;
+}
+function element(next: Base, id: string): WorkspaceElement | undefined {
+  return next.tabs.flatMap((t) => t.elements).find((e) => e.id === id);
+}
+const run = (ops: unknown[], b: Base | null = base(), e: OpsEnv = env()) => applyOps(b, { ops }, e);
+
+describe("applyOps: the rules", () => {
+  it("applies ops in order to a copy, and on any error returns ok false with the base untouched", () => {
+    const b = base();
+    const before = structuredClone(b);
+    const good = ok(run([
+      { op: "rename_tab", tabId: "compare", label: "First" },
+      { op: "rename_tab", tabId: "compare", label: "Second" },
+    ], b));
+    expect(good.next.tabs[0].label).toBe("Second");
+    expect(b).toEqual(before);
+
+    const bad = run([
+      { op: "rename_tab", tabId: "compare", label: "Changed" },
+      { op: "remove_element", elementId: "nope" },
+    ], b);
+    expect(errs(bad)).toEqual([expect.stringMatching(/^ops\.1\.elementId: /)]);
+    expect(b).toEqual(before);
+  });
+
+  it("takes funnels in the model-facing shape and stores each metricRef's definition, in add_tab, add_element and set_element", () => {
+    const r = ok(run([
+      { op: "add_tab", tabId: "funnel", label: "Funnel", elements: [{ id: "f1", type: "FunnelDiagnostic", stageMetricRef: 0, takeaway: "Steady" }] },
+      { op: "add_element", tabId: "funnel", element: { id: "f2", type: "FunnelDiagnostic", trendMetricRef: 1 } },
+      { op: "set_element", elementId: "f1", set: { trendMetricRef: 1 } },
+    ]));
+    expect(element(r.next, "f1")).toEqual({ id: "f1", type: "FunnelDiagnostic", stageMetric: STAGE_SPEC, trendMetric: TREND_SPEC, takeaway: "Steady" });
+    expect(element(r.next, "f2")).toEqual({ id: "f2", type: "FunnelDiagnostic", trendMetric: TREND_SPEC });
+
+    const bad = errs(run([
+      { op: "add_tab", tabId: "funnel", label: "Funnel", elements: [{ id: "f1", type: "FunnelDiagnostic", stageMetricRef: 2 }] },
+      { op: "set_element", elementId: "matrix", set: { showWeightSliders: true } },
+    ]));
+    expect(bad).toEqual(["ops.0.elements.0.stageMetricRef: no metric 2 was read this turn"]);
+  });
+
+  it("checks every binding the call adds or changes against this turn, sets the review fingerprint, and leaves untouched bindings alone", () => {
+    // A job not read this turn: in an added element, in addJobIds, in a set of jobIds.
+    expect(errs(run([{ op: "add_element", tabId: "compare", element: { id: "spot", type: "JobSpotlight", jobId: UNREAD } }])))
+      .toEqual([`ops.0.element.jobId: job ${UNREAD} was not read this turn`]);
+    expect(errs(run([{ op: "set_element", elementId: "matrix", addJobIds: [UNREAD] }])))
+      .toEqual([`ops.0.addJobIds.0: job ${UNREAD} was not read this turn`]);
+    expect(errs(run([{ op: "set_element", elementId: "matrix", set: { jobIds: [A, UNREAD] } }])))
+      .toEqual([`ops.0.set.jobIds.1: job ${UNREAD} was not read this turn`]);
+
+    // Evidence rows need the review, in range, and set the fingerprint.
+    const rows = [{ requirementIndex: 2, evidence: "Shipped a Go service", gap: false }];
+    const added = ok(run([{ op: "add_element", tabId: "prep", element: { id: "prep2", type: "ApplicationWorkspace", jobId: A, evidenceRows: rows } }]));
+    expect(element(added.next, "prep2")).toMatchObject({ reviewFingerprint: reviewFingerprint(turn().reviews[A]) });
+    expect(errs(run([{ op: "add_element", tabId: "prep", element: { id: "prep2", type: "ApplicationWorkspace", jobId: B, evidenceRows: rows } }])))
+      .toEqual([`ops.0.element.evidenceRows: no review of ${B} was read this turn`]);
+    expect(errs(run([{ op: "add_element", tabId: "prep", element: { id: "prep2", type: "ApplicationWorkspace", jobId: A, evidenceRows: [{ ...rows[0], requirementIndex: 3 }] } }])))
+      .toEqual(["ops.0.element.evidenceRows.0.requirementIndex: the review has no requirement 3"]);
+
+    // A set that replaces evidenceRows or highlights sets the fingerprint again, from this turn's review.
+    const newer = env({ turn: turn({ reviews: { [A]: review(A, "Re-run") } }) });
+    const prepBase: Base = { ...base(), tabs: [tab("prep", [{ id: "prep", type: "ApplicationWorkspace", jobId: A, evidenceRows: rows, reviewFingerprint: "old" }])] };
+    const reset = ok(run([{ op: "set_element", elementId: "prep", set: { evidenceRows: rows } }], prepBase, newer));
+    expect(element(reset.next, "prep")).toMatchObject({ reviewFingerprint: reviewFingerprint(newer.turn.reviews[A]) });
+    const highlights = ok(run([{ op: "set_element", elementId: "prep", set: { highlights: [{ section: "Summary", rationale: "Leads with Go" }] } }], prepBase, newer));
+    expect(element(highlights.next, "prep")).toMatchObject({ reviewFingerprint: reviewFingerprint(newer.turn.reviews[A]) });
+
+    // Untouched bindings: the matrix names a job not read this turn, and a slider change still applies.
+    const stale: Base = { ...base(), tabs: [tab("compare", [{ id: "matrix", type: "TradeoffMatrix", jobIds: [UNREAD, B] }])] };
+    ok(run([{ op: "set_element", elementId: "matrix", set: { showWeightSliders: false } }], stale, env({ turn: emptyGathered() })));
+  });
+
+  it("omits the fingerprint when this turn read no review of the job", () => {
+    const r = ok(run([{ op: "add_element", tabId: "prep", element: { id: "prep2", type: "ApplicationWorkspace", jobId: B, defaultTab: "cover" } }]));
+    expect(element(r.next, "prep2")).toEqual({ id: "prep2", type: "ApplicationWorkspace", jobId: B, defaultTab: "cover" });
+  });
+
+  it("set_element: refuses a field off the allowlist by name, unsets optional fields only, maps funnel refs, and keeps a matrix at 2 to 8 distinct jobs", () => {
+    expect(errs(run([{ op: "set_element", elementId: "note", set: { colour: "red" } }])))
+      .toEqual(["ops.0.set.colour: Callout does not accept colour"]);
+    expect(errs(run([{ op: "set_element", elementId: "note", unset: ["text"] }])))
+      .toEqual(["ops.0.unset.0: text is required on Callout and cannot be unset"]);
+    expect(errs(run([{ op: "set_element", elementId: "matrix", unset: ["jobIds"] }])))
+      .toEqual(["ops.0.unset.0: jobIds is required on TradeoffMatrix and cannot be unset"]);
+    const unset = ok(run([
+      { op: "set_element", elementId: "matrix", set: { verdict: "Acme leads on pay" } },
+      { op: "set_element", elementId: "matrix", unset: ["verdict"] },
+    ]));
+    expect(element(unset.next, "matrix")).toEqual({ id: "matrix", type: "TradeoffMatrix", jobIds: [A, B] });
+
+    // A funnel names its stored definitions by the model-facing ref field only.
+    const funnel: Base = { ...base(), tabs: [tab("f", [{ id: "f1", type: "FunnelDiagnostic", stageMetric: STAGE_SPEC }])] };
+    expect(errs(run([{ op: "set_element", elementId: "f1", set: { stageMetric: TREND_SPEC } }], funnel)))
+      .toEqual(["ops.0.set.stageMetric: FunnelDiagnostic does not accept stageMetric"]);
+
+    // Job list helpers are for a TradeoffMatrix only, and keep 2 to 8 distinct ids.
+    expect(errs(run([{ op: "set_element", elementId: "note", addJobIds: [A] }])))
+      .toEqual(["ops.0.addJobIds: only a TradeoffMatrix takes addJobIds or removeJobIds"]);
+    expect(element(ok(run([{ op: "set_element", elementId: "matrix", addJobIds: [C] }])).next, "matrix"))
+      .toEqual({ id: "matrix", type: "TradeoffMatrix", jobIds: [A, B, C] });
+    expect(element(ok(run([{ op: "set_element", elementId: "matrix", addJobIds: [C], removeJobIds: [A] }])).next, "matrix"))
+      .toEqual({ id: "matrix", type: "TradeoffMatrix", jobIds: [B, C] });
+    expect(errs(run([{ op: "set_element", elementId: "matrix", removeJobIds: [A] }])))
+      .toEqual(["ops.0.removeJobIds: a TradeoffMatrix needs 2 to 8 jobs"]);
+    expect(errs(run([{ op: "set_element", elementId: "matrix", addJobIds: [B] }])))
+      .toEqual([`ops.0.addJobIds.0: job ${B} is already in the matrix`]);
+    expect(errs(run([{ op: "set_element", elementId: "matrix", removeJobIds: [C] }])))
+      .toEqual([`ops.0.removeJobIds.0: job ${C} is not in the matrix`]);
+    const nine = Array.from({ length: 9 }, (_, i) => `greenhouse:co${i}:1`);
+    const wide = env({ turn: turn({ jobs: Object.fromEntries(nine.map((id) => [id, job(id)])) }) });
+    const full: Base = { ...base(), tabs: [tab("compare", [{ id: "matrix", type: "TradeoffMatrix", jobIds: nine.slice(0, 8) }])] };
+    expect(errs(run([{ op: "set_element", elementId: "matrix", addJobIds: [nine[8]] }], full, wide)))
+      .toEqual(["ops.0.addJobIds: a TradeoffMatrix needs 2 to 8 jobs"]);
+  });
+
+  it("refuses a new CodeView when code views are off, validates its document, and returns it to store with a pending surfaceId", () => {
+    const view = { id: "calc", type: "CodeView", title: "Calculator", html: "<div>Hello</div>" };
+    expect(errs(run([{ op: "add_element", tabId: "compare", element: view }], base(), env({ codeViewsEnabled: false }))))
+      .toEqual(["ops.0.element.type: code views are turned off; use a native element"]);
+    const bad = errs(run([{ op: "add_element", tabId: "compare", element: { ...view, html: "<iframe></iframe>" } }]));
+    expect(bad).toEqual(["ops.0.element.html: <iframe> is not allowed"]);
+    expect(errs(run([{ op: "add_element", tabId: "compare", element: { ...view, hostActions: [{ name: "application.prepare", jobId: UNREAD }] } }])))
+      .toEqual([`ops.0.element.hostActions.0.jobId: job ${UNREAD} was not read this turn`]);
+
+    const r = ok(run([{ op: "add_element", tabId: "compare", element: { ...view, hostActions: [{ name: "application.prepare", jobId: A }] } }]));
+    expect(element(r.next, "calc")).toEqual({ id: "calc", type: "CodeView", title: "Calculator", surfaceId: PENDING_SURFACE_ID });
+    expect(r.codeViews).toEqual([
+      { elementId: "calc", payload: { variant: 3, title: "Calculator", html: "<div>Hello</div>", hostActions: [{ name: "application.prepare", jobId: A }] } },
+    ]);
+    expect(hasPendingSurface({ ...r.next, rev: 1 })).toBe(true);
+  });
+
+  it("refuses remove_tab and remove_element in a request sent from a view", () => {
+    const fromView = env({ fromView: true });
+    expect(errs(run([{ op: "remove_tab", tabId: "prep" }], base(), fromView))).toEqual([`ops.0.op: ${REMOVE_FROM_VIEW_MESSAGE}`]);
+    expect(errs(run([{ op: "remove_element", elementId: "note" }], base(), fromView))).toEqual([`ops.0.op: ${REMOVE_FROM_VIEW_MESSAGE}`]);
+    expect(REMOVE_FROM_VIEW_MESSAGE).toBe("A request sent from a view cannot remove workspace content.");
+    ok(run([{ op: "rename_tab", tabId: "prep", label: "Prep" }], base(), fromView));
+  });
+
+  it("refuses removing a tab's last element, pointing to remove_tab, and allows removing the last tab", () => {
+    expect(errs(run([{ op: "remove_element", elementId: "prep" }])))
+      .toEqual(['ops.0.elementId: prep is the last element of tab prep; use remove_tab to remove the tab']);
+    const empty = ok(run([{ op: "remove_tab", tabId: "compare" }, { op: "remove_tab", tabId: "prep" }]));
+    expect(empty.next.tabs).toEqual([]);
+    expect(empty.next.focusTabId).toBeNull();
+  });
+
+  it("refuses add_tab at 10 tabs unless a remove_tab earlier in the call made room", () => {
+    const ten: Base = { ...base(), focusTabId: null, tabs: Array.from({ length: 10 }, (_, i) => tab(`t${i}`, [callout(`e${i}`)])) };
+    const add = { op: "add_tab", tabId: "new", label: "New", elements: [{ id: "n1", type: "Callout", tone: "info", text: "Hi" }] };
+    expect(errs(run([add], ten))).toEqual([`ops.0.op: ${TABS_FULL_MESSAGE}`]);
+    expect(TABS_FULL_MESSAGE).toBe("The workspace has 10 tabs. Remove one in the same call to add another.");
+    expect(ok(run([{ op: "remove_tab", tabId: "t0" }, add], ten)).next.tabs).toHaveLength(10);
+  });
+
+  it("clamps labels and titles to 40 characters of safe text, and refuses one that is empty after that", () => {
+    const long = "A".repeat(60);
+    const r = ok(run([
+      { op: "rename_tab", tabId: "compare", label: `  Side‮by\nside  ` },
+      { op: "add_element", tabId: "compare", element: { id: "calc", type: "CodeView", title: long, html: "<div>Hi</div>" } },
+      { op: "add_tab", tabId: "x", label: long, elements: [callout("x1")] },
+    ]));
+    expect(r.next.tabs[0].label).toBe("Side by side");
+    expect(element(r.next, "calc")).toMatchObject({ title: `${"A".repeat(39)}…` });
+    expect(r.next.tabs[2].label).toBe(`${"A".repeat(39)}…`);
+    expect(r.codeViews[0].payload.title).toBe(`${"A".repeat(39)}…`);
+    expect(errs(run([{ op: "rename_tab", tabId: "compare", label: " ​\n " }]))).toEqual(["ops.0.label: must not be empty"]);
+  });
+
+  it("sets focusTabId to the last added tab, else the last changed tab, else keeps it, and null when no tab remains", () => {
+    const add = (id: string) => ({ op: "add_tab", tabId: id, label: id, elements: [callout(`${id}-1`)] });
+    expect(ok(run([add("a"), { op: "rename_tab", tabId: "prep", label: "P" }, add("b")])).next.focusTabId).toBe("b");
+    expect(ok(run([add("a"), { op: "rename_tab", tabId: "prep", label: "P" }])).next.focusTabId).toBe("a");
+    expect(ok(run([{ op: "set_element", elementId: "prep", set: { defaultTab: "cover" } }])).next.focusTabId).toBe("prep");
+    expect(ok(run([add("a"), { op: "remove_tab", tabId: "a" }])).next.focusTabId).toBe("compare");
+    expect(ok(run([{ op: "remove_tab", tabId: "compare" }, { op: "remove_tab", tabId: "prep" }])).next.focusTabId).toBeNull();
+  });
+
+  it("checks the final value with WorkspacePayloadSchema, which enforces the workspace limits", () => {
+    const specs = distinctSpecs(31);
+    const funnels = (from: number, to: number): WorkspaceElement[] => {
+      const out: WorkspaceElement[] = [];
+      for (let i = from; i < to; i += 1) out.push({ id: `f${i}`, type: "FunnelDiagnostic", stageMetric: specs[i] });
+      return out;
+    };
+    const thirty: Base = {
+      ...base(),
+      focusTabId: null,
+      tabs: [0, 1, 2, 3, 4].map((t) => tab(`t${t}`, funnels(t * 6, t * 6 + 6))),
+    };
+    const e = env({ turn: turn({ metrics: [metric(specs[30])] }) });
+    const r = errs(run([{ op: "add_tab", tabId: "more", label: "More", elements: [{ id: "f30", type: "FunnelDiagnostic", stageMetricRef: 0 }] }], thirty, e));
+    expect(r).toEqual([`ops: tabs: at most ${WORKSPACE_LIMITS.metricSpecs} distinct metric definitions per workspace`]);
+  });
+});
+
+describe("applyOps: the listed cases", () => {
+  const callouts = (n: number) => Array.from({ length: n }, (_, i) => ({ op: "add_element", tabId: "compare", element: { id: `c${i}`, type: "Callout", tone: "info", text: "Hi" } }));
+
+  it("applies a 12-op call", () => {
+    const ops = [
+      ...callouts(4),
+      ...Array.from({ length: 8 }, (_, i) => ({ op: "rename_tab", tabId: "prep", label: `Prep ${i}` })),
+    ];
+    expect(ops).toHaveLength(12);
+    expect(ok(run(ops)).next.tabs[1].label).toBe("Prep 7");
+  });
+
+  it("refuses a 13-op call", () => {
+    const ops = Array.from({ length: 13 }, (_, i) => ({ op: "rename_tab", tabId: "prep", label: `Prep ${i}` }));
+    expect(errs(run(ops))).toEqual([`ops: at most ${WORKSPACE_LIMITS.opsPerCall} ops per call`]);
+  });
+
+  it("changes only showWeightSliders when the matrix sets it", () => {
+    const b = base();
+    const r = ok(run([{ op: "set_element", elementId: "matrix", set: { showWeightSliders: false } }], b));
+    expect(element(r.next, "matrix")).toEqual({ id: "matrix", type: "TradeoffMatrix", jobIds: [A, B], showWeightSliders: false });
+    expect({ ...r.next, tabs: r.next.tabs.slice(1) }).toEqual({ ...b, tabs: b.tabs.slice(1) });
+    expect(r.next.tabs[0].elements[1]).toEqual(b.tabs[0].elements[1]);
+  });
+
+  it("refuses a set of surfaceId on a CodeView", () => {
+    const b: Base = { ...base(), tabs: [tab("v", [{ id: "cv", type: "CodeView", title: "Calc", surfaceId: SURFACE_ID }])] };
+    expect(errs(run([{ op: "set_element", elementId: "cv", set: { surfaceId: "22222222-2222-4222-8222-222222222222" } }], b)))
+      .toEqual(["ops.0.set.surfaceId: CodeView does not accept surfaceId"]);
+    expect(element(ok(run([{ op: "set_element", elementId: "cv", set: { title: "Pay calculator" } }], b)).next, "cv"))
+      .toEqual({ id: "cv", type: "CodeView", title: "Pay calculator", surfaceId: SURFACE_ID });
+  });
+
+  it("refuses any set_element on a LegacyView", () => {
+    const b: Base = { ...base(), tabs: [tab("v", [{ id: "old", type: "LegacyView", title: "Old view", surfaceId: SURFACE_ID }])] };
+    expect(errs(run([{ op: "set_element", elementId: "old", set: { title: "New" } }], b)))
+      .toEqual(["ops.0.set.title: LegacyView does not accept title"]);
+    expect(SET_ALLOWLIST.LegacyView).toEqual([]);
+  });
+
+  it("moves an element to another tab, and to the first position with after null", () => {
+    const moved = ok(run([{ op: "move_element", elementId: "note", tabId: "prep" }]));
+    expect(moved.next.tabs.map((t) => t.elements.map((e) => e.id))).toEqual([["matrix"], ["prep", "note"]]);
+    expect(moved.next.focusTabId).toBe("prep");
+    const first = ok(run([{ op: "move_element", elementId: "note", after: null }]));
+    expect(first.next.tabs[0].elements.map((e) => e.id)).toEqual(["note", "matrix"]);
+    const between = ok(run([{ op: "move_element", elementId: "note", tabId: "prep", after: null }]));
+    expect(between.next.tabs[1].elements.map((e) => e.id)).toEqual(["note", "prep"]);
+  });
+
+  it("removes trendMetric for unset trendMetricRef on a funnel", () => {
+    const b: Base = { ...base(), tabs: [tab("f", [{ id: "f1", type: "FunnelDiagnostic", stageMetric: STAGE_SPEC, trendMetric: TREND_SPEC }])] };
+    const r = ok(run([{ op: "set_element", elementId: "f1", unset: ["trendMetricRef"] }], b));
+    expect(element(r.next, "f1")).toEqual({ id: "f1", type: "FunnelDiagnostic", stageMetric: STAGE_SPEC });
+  });
+
+  it("lets a second op target the tab the first one created", () => {
+    const r = ok(run([
+      { op: "add_tab", tabId: "stripe-prep", label: "Stripe prep", elements: [callout("s1")] },
+      { op: "add_element", tabId: "stripe-prep", element: { id: "s2", type: "JobSpotlight", jobId: C, pitch: "Good team" }, after: null },
+    ]));
+    expect(r.next.tabs[2].elements.map((e) => e.id)).toEqual(["s2", "s1"]);
+    expect(r.changes.addedTabIds).toEqual(["stripe-prep"]);
+  });
+});
+
+describe("applyOps: input safety and shape", () => {
+  it("starts from an empty workspace when there is none", () => {
+    const r = ok(run([{ op: "add_tab", tabId: "a", label: "A", elements: [callout("a1")] }], null));
+    expect(r.next).toEqual({ variant: 1, version: 3, focusTabId: "a", tabs: [tab("a", [callout("a1")], "A")] });
+  });
+
+  it("reports at most 20 lines, none longer than 200 characters, without echoing long model text", () => {
+    const junk = "x".repeat(5000);
+    const ops = Array.from({ length: 12 }, () => ({ op: "set_element", elementId: "matrix", set: { [junk]: 1, [`k${junk}`]: 2 } }));
+    const r = errs(run(ops));
+    expect(r.length).toBeLessThanOrEqual(20);
+    for (const l of r) {
+      expect(l.length).toBeLessThanOrEqual(200);
+      expect(l).not.toContain("xxxxxxxxxx");
+      expect(l).toMatch(/^ops(\.\d+)?/);
+    }
+    const unknownKey = errs(applyOps(base(), { ops: [{ op: "remove_tab", tabId: "prep", [junk]: true }] }, env()));
+    expect(unknownKey).toHaveLength(1);
+    expect(unknownKey[0]).not.toContain("xxxxxxxxxx");
+    expect(errs(applyOps(base(), "not an object", env()))).toEqual(["ops: expected an object with an ops list"]);
+  });
+
+  it("never stores a broken surrogate pair when a clamp cuts an emoji", () => {
+    const label = `${"A".repeat(38)}😀😀`;
+    const r = ok(run([{ op: "rename_tab", tabId: "compare", label }]));
+    expect(r.next.tabs[0].label.isWellFormed()).toBe(true);
+  });
+
+  it("reports what changed for receipts", () => {
+    const r = ok(run([
+      { op: "add_tab", tabId: "a", label: "A", elements: [callout("a1")] },
+      { op: "set_element", elementId: "matrix", set: { showWeightSliders: true } },
+      { op: "remove_tab", tabId: "prep" },
+    ]));
+    expect(r.changes).toEqual({ addedTabIds: ["a"], changedTabIds: ["compare"], removedTabLabels: ["Tab prep"], elementIds: ["a1", "matrix"] });
+  });
+
+  it("stores elements that pass the stored element schema", () => {
+    const r = ok(run([{ op: "add_tab", tabId: "a", label: "A", elements: [
+      { id: "m", type: "TradeoffMatrix", jobIds: [A, C], payFloor: 100000 },
+      { id: "p", type: "ProfileSummary", note: "Senior" },
+    ] }]));
+    for (const e of r.next.tabs.flatMap((t) => t.elements)) expect(WorkspaceElementSchema.safeParse(e).success).toBe(true);
+  });
+
+  it("shows the model a JSON schema with or without the code view variant, while the server check keeps it", () => {
+    const withViews = JSON.stringify(opsInputJsonSchema({ codeViews: true }));
+    const without = JSON.stringify(opsInputJsonSchema({ codeViews: false }));
+    expect(withViews).toContain('"CodeView"');
+    expect(without).not.toContain('"CodeView"');
+    expect(without).toContain('"TradeoffMatrix"');
+    const codeOp = { ops: [{ op: "add_element", tabId: "a", element: { id: "v", type: "CodeView", title: "T", html: "<p>x</p>" } }] };
+    expect(OpsInputSchema.safeParse(codeOp).success).toBe(true);
+  });
+});
+
+describe("token size (S14)", () => {
+  it("keeps the hide-the-sliders call under 200 characters", () => {
+    expect(JSON.stringify({ ops: [{ op: "set_element", elementId: "matrix", set: { showWeightSliders: false } }] }).length).toBeLessThan(200);
+  });
+
+  it("keeps the add-one-job call with a 60-character job id under 600 characters", () => {
+    const id = `greenhouse:acme:${"1".repeat(60 - "greenhouse:acme:".length)}`;
+    expect(id).toHaveLength(60);
+    const call = { ops: [{ op: "set_element", elementId: "matrix", addJobIds: [id] }] };
+    expect(OpsInputSchema.safeParse(call).success).toBe(true);
+    expect(JSON.stringify(call).length).toBeLessThan(600);
+  });
+});
+
+function distinctSpecs(n: number): MetricSpec[] {
+  const out: MetricSpec[] = [];
+  for (const window of ["7d", "30d", "90d", "all"] as const) {
+    for (const stage of [undefined, "preparing", "ready", "applied", "interviewing", "offer", "closed"] as const) {
+      out.push({ metric: "applications_by_stage", window, ...(stage ? { filter: { stage: [stage] } } : {}) });
+    }
+  }
+  for (const window of ["7d", "30d", "90d", "all"] as const) out.push({ metric: "applications_over_time", window, groupBy: "week" });
+  return out.slice(0, n);
+}

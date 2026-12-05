@@ -70,7 +70,7 @@ const hostJobId = z.string().regex(JOB_ID_PATTERN).max(300);
 
 // Pure-Zod mirror of the closed ActionIntent union for browser-safe schema validation
 // (avoids pulling server-only DB modules from lib/workspaces/* into the client bundle).
-const HostActionIntentSchema: z.ZodType<ActionIntent> = z.discriminatedUnion("name", [
+export const HostActionIntentSchema: z.ZodType<ActionIntent> = z.discriminatedUnion("name", [
   z
     .object({
       name: z.literal("shortlist.set"),

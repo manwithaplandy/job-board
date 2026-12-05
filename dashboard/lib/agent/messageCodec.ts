@@ -21,6 +21,7 @@ import { V3_LIMITS } from "@/lib/agent/surfaces/v3/document";
 import { VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
 import { safeText } from "@/lib/agent/workspace/text";
 import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
+import { OMITTED_DOCUMENT } from "@/lib/agent/omittedMarker";
 
 export type AgentUIMessage = UIMessage;
 
@@ -189,8 +190,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 type Part = AgentUIMessage["parts"][number];
 
-/** What a stored code view document is replaced with (spec 10 S7.3: it lives in its variant 3 row only). */
-export const OMITTED_DOCUMENT = "[omitted]";
+export { OMITTED_DOCUMENT };
 
 /**
  * The edit_workspace fields that can hold a document: a new code view's `html`, and an `edit_code`

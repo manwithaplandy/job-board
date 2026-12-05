@@ -1,4 +1,5 @@
 import { hasClosingTag, neutralizeClosingTag } from "@/lib/agent/untrusted";
+import { OMITTED_DOCUMENT } from "@/lib/agent/messageCodec";
 import { describe, expect, it } from "vitest";
 import {
   applyOps,
@@ -7,6 +8,7 @@ import {
   CLOSING_TAG_LINE,
   NOT_WELL_FORMED_INPUT_LINE,
   NUL_CHARACTER_LINE,
+  OMITTED_DOCUMENT_LINE,
   OpsInputSchema,
   opsInputJsonSchema,
   REMOVE_FROM_VIEW_MESSAGE,
@@ -287,6 +289,18 @@ describe("applyOps: the rules", () => {
     const action = { name: "shortlist.set", jobId: A, state: "later", reasonText: "Half \uDE00" };
     expect(errs(run([{ op: "add_element", tabId: "compare", element: { ...view, html: "<div>Fine</div>", hostActions: [action] } }])))
       .toEqual([NOT_WELL_FORMED_INPUT_LINE]);
+  });
+
+  // Final review M2: the marker that replaces a document in stored history is not a document. A model
+  // imitating its own redacted history must write the document or read it, not store "[omitted]".
+  it("refuses a new CodeView whose document is exactly the history's omitted marker", () => {
+    const view = { id: "calc", type: "CodeView", title: "Calculator", html: OMITTED_DOCUMENT };
+    expect(errs(run([{ op: "add_element", tabId: "compare", element: view }]))).toEqual([`ops.0.element.html: ${OMITTED_DOCUMENT_LINE}`]);
+    expect(errs(run([{ op: "add_tab", tabId: "calc", label: "Calc", elements: [view] }]))).toEqual([`ops.0.elements.0.html: ${OMITTED_DOCUMENT_LINE}`]);
+    // The marker inside a real document is only text.
+    ok(run([{ op: "add_element", tabId: "compare", element: { ...view, html: `<p>${OMITTED_DOCUMENT}</p>` } }]));
+    expect(OMITTED_DOCUMENT_LINE).toContain("read_workspace");
+    expect(OMITTED_DOCUMENT_LINE.length).toBeLessThan(160);
   });
 
   it("refuses a new CodeView whose document holds the untrusted block's closing tag, in any letter case; nothing is stored", () => {
@@ -708,6 +722,13 @@ describe("applyOps: edit_code", () => {
     ]));
     expect(replaced.codeEdits).toEqual([]);
     expect(replaced.codeViews).toEqual([{ elementId: "pay-view", payload: { variant: 3, title: "New", html: "<div>New</div>" } }]);
+  });
+
+  // Final review M2: an edit's find or replace that is exactly the omitted marker copied from history.
+  it("refuses an edit_code whose find or replace is exactly the history's omitted marker", () => {
+    expect(errs(runEdit([edit([{ find: OMITTED_DOCUMENT, replace: DOC }])]))).toEqual([`ops.0.edits.0.find: ${OMITTED_DOCUMENT_LINE}`]);
+    expect(errs(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }, { find: ">Salary<", replace: OMITTED_DOCUMENT }])])))
+      .toEqual([`ops.0.edits.1.replace: ${OMITTED_DOCUMENT_LINE}`]);
   });
 
   it("refuses an edit_code whose result would hold the closing tag", () => {

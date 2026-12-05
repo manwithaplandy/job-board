@@ -6,7 +6,7 @@
 // Imports: zod; the workspace schema, limits and `reviewFingerprint` (pure); the native section
 // schemas (pure); `validateSurfaceV3`, `HostActionIntentSchema` and `V3_LIMITS` from the variant 3
 // document module; `clamp` and `safeText` from `workspace/text.ts` (pure); the `edit_code` edits
-// and row shape from `workspace/codeEdit.ts` (pure).
+// and row shape from `workspace/codeEdit.ts` (pure); the history's omitted marker (pure).
 import { z } from "zod";
 import type { GatheredData } from "@/lib/agent/gathered";
 import { clamp, safeText } from "@/lib/agent/workspace/text";
@@ -21,6 +21,7 @@ import {
 } from "@/lib/agent/surfaces/native/schema";
 import { HostActionIntentSchema, V3_LIMITS, validateSurfaceV3, type SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { hasClosingTag } from "@/lib/agent/untrusted";
+import { OMITTED_DOCUMENT } from "@/lib/agent/omittedMarker";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { applyCodeEdits, CodeEditSchema, type CodeRow } from "@/lib/agent/workspace/codeEdit";
 import { reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
@@ -60,6 +61,12 @@ export const NOT_WELL_FORMED_LINE = "html: is not well-formed text (an unpaired 
  * (read_workspace frames the document in it): it could not be read back unchanged, so it is not stored.
  */
 export const CLOSING_TAG_LINE = "html: the document contains the text </code_view, which is not allowed. Remove it.";
+/**
+ * A code view document, or an `edit_code` find or replace, that is exactly the marker stored history
+ * holds in place of such text (final review M2): a model copying its own redacted call would store a
+ * view that says only that.
+ */
+export const OMITTED_DOCUMENT_LINE = `is ${OMITTED_DOCUMENT}, the marker left where an earlier call's text was removed from history. Write the document, or call read_workspace.`;
 /** The same for the rest of a code view's payload (a host action's text). Titles are made well-formed by safeText. */
 export const NOT_WELL_FORMED_PAYLOAD_LINE = "hostActions: holds text that is not well-formed (an unpaired surrogate)";
 
@@ -720,6 +727,10 @@ class Reducer {
       this.fail(`${at}.type`, "code views are turned off; use a native element");
       return null;
     }
+    if (input.html === OMITTED_DOCUMENT) {
+      this.fail(`${at}.html`, OMITTED_DOCUMENT_LINE);
+      return null;
+    }
     const title = this.label(input.title, `${at}.title`);
     if (title === null) return null;
     const checked = this.checkedDocument(
@@ -758,6 +769,12 @@ class Reducer {
           : undefined;
     if (!source) return this.fail(`${at}.elementId`, CODE_VIEW_NOT_EDITABLE_MESSAGE);
 
+    const copied = op.edits.flatMap((e, i) => [
+      ...(e.find === OMITTED_DOCUMENT ? [`${at}.edits.${i}.find`] : []),
+      ...(e.replace === OMITTED_DOCUMENT ? [`${at}.edits.${i}.replace`] : []),
+    ]);
+    for (const path of copied) this.fail(path, OMITTED_DOCUMENT_LINE);
+    if (copied.length > 0) return;
     const result = applyCodeEdits(source.payload.html, op.edits);
     if (!result.ok) {
       for (const e of result.errors) this.errors.push(line(`${at}.${e}`));

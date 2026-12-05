@@ -1,8 +1,10 @@
+import { hasClosingTag, neutralizeClosingTag } from "@/lib/agent/untrusted";
 import { describe, expect, it } from "vitest";
 import {
   applyOps,
   CODE_EDIT_OFF_MESSAGE,
   CODE_VIEW_NOT_EDITABLE_MESSAGE,
+  CLOSING_TAG_LINE,
   NOT_WELL_FORMED_LINE,
   NOT_WELL_FORMED_PAYLOAD_LINE,
   OpsInputSchema,
@@ -283,6 +285,25 @@ describe("applyOps: the rules", () => {
     const action = { name: "shortlist.set", jobId: A, state: "later", reasonText: "Half \uDE00" };
     expect(errs(run([{ op: "add_element", tabId: "compare", element: { ...view, html: "<div>Fine</div>", hostActions: [action] } }])))
       .toEqual([`ops.0.element.${NOT_WELL_FORMED_PAYLOAD_LINE}`]);
+  });
+
+  it("refuses a new CodeView whose document holds the untrusted block's closing tag, in any letter case; nothing is stored", () => {
+    const view = (html: string) => ({ id: "calc", type: "CodeView", title: "Calculator", html });
+    for (const html of ["<div>a</code_view>b</div>", "<div></CODE_VIEW ></div>", "<div>< / Code_View\n></div>", "<div></code_view foo></div>"]) {
+      const r = run([{ op: "add_element", tabId: "compare", element: view(html) }]);
+      expect(errs(r)).toEqual([`ops.0.element.${CLOSING_TAG_LINE}`]);
+      expect(JSON.stringify(r)).not.toContain("<div>");
+    }
+    expect(CLOSING_TAG_LINE).toBe("html: the document contains the text </code_view, which is not allowed. Remove it.");
+  });
+
+  it("judges <code_view> (an opening tag) and </code_viewer exactly as neutralizeClosingTag does: both are allowed", () => {
+    for (const html of ["<div><code_view>x</div>", "<div></code_viewer></div>"]) {
+      expect(neutralizeClosingTag(html, "code_view")).toBe(html);
+      expect(hasClosingTag("code_view", html)).toBe(false);
+      expect(run([{ op: "add_element", tabId: "compare", element: { id: "calc", type: "CodeView", title: "Calculator", html } }]).ok).toBe(true);
+    }
+    expect(hasClosingTag("code_view", "a</code_view>")).toBe(neutralizeClosingTag("a</code_view>", "code_view") !== "a</code_view>");
   });
 
   it("refuses a new CodeView when code views are off, validates its document, and returns it to store with a pending surfaceId", () => {
@@ -685,6 +706,12 @@ describe("applyOps: edit_code", () => {
     ]));
     expect(replaced.codeEdits).toEqual([]);
     expect(replaced.codeViews).toEqual([{ elementId: "pay-view", payload: { variant: 3, title: "New", html: "<div>New</div>" } }]);
+  });
+
+  it("refuses an edit_code whose result would hold the closing tag", () => {
+    const e = codeEnv({ codeRows: { [ROW]: { payload: { ...stored, html: '<div id="pay">Pay</div>' }, gathered: rowRead, mountable: true } } });
+    const bad = errs(run([edit([{ find: ">Pay<", replace: "></Code_View><" }])], viewBase(), e));
+    expect(bad).toEqual([`ops.0.${CLOSING_TAG_LINE}`]);
   });
 
   it("refuses an edited document that is not well-formed text (a split surrogate pair), before anything is stored", () => {

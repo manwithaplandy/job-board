@@ -98,7 +98,7 @@ function ctxFor(runId: string, gathered: GatheredData = emptyGathered(), over: P
     gathered,
     repairsLeft: { n: 1 },
     views: { used: 0 },
-    edits: { reserved: 0, invalid: 0, invalidStep: null },
+    edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 },
     fromView: false,
     ...over,
   };

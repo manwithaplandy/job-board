@@ -448,14 +448,14 @@ async function closeRun(userId: string, runId: string, final: Parameters<typeof 
 }
 
 /** The profile for the instructions; null when the read failed (getProfileSummary itself never returns null). */
-async function loadProfile(base: Omit<ToolCtx, "gathered" | "repairsLeft" | "views" | "edits" | "fromView">): Promise<ProfileSummary | null> {
+async function loadProfile(base: Omit<ToolCtx, "gathered" | "repairsLeft" | "views" | "edits" | "documentsRead" | "fromView">): Promise<ProfileSummary | null> {
   try {
     return await getProfileSummary({
       ...base,
       gathered: emptyGathered(),
       repairsLeft: { n: 0 },
       views: { used: 0 },
-      edits: { reserved: 0, invalid: 0, invalidStep: null },
+      edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 },
       fromView: false,
     });
   } catch (e) {
@@ -624,7 +624,7 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
     gathered: emptyGathered(),
     repairsLeft: { n: 1 },
     views: { used: 0 },
-    edits: { reserved: 0, invalid: 0, invalidStep: null },
+    edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 },
     fromView,
     modelId,
   };

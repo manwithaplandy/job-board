@@ -1,6 +1,7 @@
 // The read_workspace tool (plan Task 3.6, spec S7.3): the index of the workspace as stored, and the
-// stored definitions of the named elements. No live values and, in this stage, no HTML. The base
-// read is stubbed; its query is covered by lib/agent/workspace/store.db.test.ts.
+// stored definitions of the named elements; no live values, and a code view's document only as Task 4.2
+// lays out below. The base and document reads are stubbed; their queries are covered by
+// lib/agent/workspace/store.db.test.ts.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
@@ -28,7 +29,7 @@ import type { ToolCtx } from "@/lib/agent/tools";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
 import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
-import { READ_WORKSPACE_DOCUMENTS_MAX, READ_WORKSPACE_DOCUMENTS_CAP_REASON, READ_WORKSPACE_CLOSING_TAG_REASON } from "@/lib/agent/workspace/readOutput";
+import { READ_WORKSPACE_DOCUMENTS_PER_RUN, READ_WORKSPACE_RUN_BUDGET_REASON, READ_WORKSPACE_DOCUMENTS_MAX, READ_WORKSPACE_DOCUMENTS_CAP_REASON, READ_WORKSPACE_CLOSING_TAG_REASON } from "@/lib/agent/workspace/readOutput";
 import { untrustedBlock } from "@/lib/agent/untrusted";
 import { READ_WORKSPACE_IDS_MAX, readWorkspaceTool, runReadWorkspace } from "@/lib/agent/tools/readWorkspace";
 
@@ -38,7 +39,7 @@ const SURFACE = "33333333-3333-4333-8333-333333333333";
 
 const ctx = (): ToolCtx => ({
   userId: USER, email: null, threadId: THREAD, runId: "22222222-2222-4222-8222-222222222222", variant: 1, unattended: false,
-  gathered: emptyGathered(), repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, fromView: false,
+  gathered: emptyGathered(), repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 }, fromView: false,
 });
 
 const WORKSPACE = parseWorkspacePayload({
@@ -191,6 +192,52 @@ describe("read_workspace: code views", () => {
     // A longer tag name is not a closing tag of the block: it is returned.
     m.docs[ROW] = "<p>a</code_views>b</p>";
     expect((await runReadWorkspace(ctx(), { elementIds: ["cv"] })).elements[0].html).toBe(untrustedBlock("code_view", "<p>a</code_views>b</p>"));
+  });
+
+  test("the document is the text from the line after the untrusted-content line up to the newline before the closing tag, byte for byte", async () => {
+    setWorkspace({ id: "cv", surfaceId: ROW });
+    for (const doc of ["<p>a</p>", "<p>a</p>\n", "\n\n<p>a</p>\n\n", "line1\nline2"]) {
+      m.docs[ROW] = doc;
+      const html = (await runReadWorkspace(ctx(), { elementIds: ["cv"] })).elements[0].html ?? "";
+      const lines = html.split("\n");
+      expect(lines[0]).toBe("<code_view>");
+      expect(lines[1]).toMatch(/untrusted content/);
+      const body = html.slice(lines[0].length + 1 + lines[1].length + 1, html.length - "\n</code_view>".length);
+      expect(body).toBe(doc);
+    }
+    expect(String(readWorkspaceTool(ctx()).description)).toContain("up to, not including, the newline before the closing tag");
+  });
+
+  test("the turn's budget: at most 4 documents over all calls, then htmlOmitted with the budget reason", async () => {
+    expect(READ_WORKSPACE_DOCUMENTS_PER_RUN).toBe(4);
+    setWorkspace({ id: "a", surfaceId: ROW }, { id: "b", surfaceId: ROW2 }, { id: "c", surfaceId: ROW3 });
+    m.docs = { [ROW]: "A", [ROW2]: "B", [ROW3]: "C" };
+    const c = ctx();
+    const first = await runReadWorkspace(c, { elementIds: ["a", "b"] });
+    const second = await runReadWorkspace(c, { elementIds: ["a", "b"] });
+    const third = await runReadWorkspace(c, { elementIds: ["c"] });
+    expect([first, second].flatMap((o) => o.elements.map((e) => e.html !== undefined))).toEqual([true, true, true, true]);
+    expect(third.elements[0]).toMatchObject({ htmlOmitted: true, htmlOmittedReason: READ_WORKSPACE_RUN_BUDGET_REASON });
+    expect(third.elements[0]).not.toHaveProperty("html");
+    expect(c.documentsRead.n).toBe(4);
+    // A new turn has a new budget.
+    expect((await runReadWorkspace(ctx(), { elementIds: ["c"] })).elements[0].html).toBe(untrustedBlock("code_view", "C"));
+    expect(String(readWorkspaceTool(ctx()).description)).toContain(`${READ_WORKSPACE_DOCUMENTS_PER_RUN} per turn`);
+  });
+
+  test("two calls started together share the budget: together they return at most 4", async () => {
+    setWorkspace({ id: "a", surfaceId: ROW }, { id: "b", surfaceId: ROW2 }, { id: "c", surfaceId: ROW3 });
+    m.docs = { [ROW]: "A", [ROW2]: "B", [ROW3]: "C" };
+    const c = ctx();
+    const calls = await Promise.all([1, 2, 3].map(() => runReadWorkspace(c, { elementIds: ["a", "b"] })));
+    const returned = calls.flatMap((o) => o.elements).filter((e) => e.html !== undefined);
+    expect(returned).toHaveLength(4);
+    expect(calls.flatMap((o) => o.elements).filter((e) => e.htmlOmittedReason === READ_WORKSPACE_RUN_BUDGET_REASON)).toHaveLength(2);
+    expect(c.documentsRead.n).toBe(4);
+  });
+
+  test("the closing-tag refusal tells the model to remove the element and add a new code view", () => {
+    expect(READ_WORKSPACE_CLOSING_TAG_REASON).toBe("This document contains the text </code_view>, so it cannot be read or edited in place. To change this view, remove the element and add a new code view.");
   });
 
   test("the tool description states the cap, the framing and what to do after an edit or a later turn", () => {

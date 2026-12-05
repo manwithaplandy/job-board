@@ -40,6 +40,11 @@ export interface ToolCtx {
    */
   edits: { reserved: number; invalid: number; invalidStep: number | null };
   /**
+   * The code view documents read_workspace has returned this turn (one object per turn, so parallel
+   * calls share it), at most READ_WORKSPACE_DOCUMENTS_PER_RUN.
+   */
+  documentsRead: { n: number };
+  /**
    * PR 6 (spec 08 S10.4): the turn answers a message sent from a view (its user message id
    * starts with "view-"; plan D6 for an approval continuation). Text a generated view wrote
    * then reaches the model as the user's words, so the turn is built without the write

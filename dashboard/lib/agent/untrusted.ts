@@ -28,7 +28,16 @@ const NOUN: Record<Exclude<UntrustedKind, "job_description">, string> = {
  * "</tag/>", "</ tag>" and "< /tag>"; a longer name such as "</tags>" is left alone.
  */
 export function neutralizeClosingTag(text: string, tag: string): string {
-  return text.replace(new RegExp(`<\\s*/\\s*(?=${tag}\\b)`, "gi"), "&lt;/");
+  return text.replace(closingTagPattern(tag), "&lt;/");
+}
+
+function closingTagPattern(tag: string): RegExp {
+  return new RegExp(`<\\s*/\\s*(?=${tag}\\b)`, "gi");
+}
+
+/** True when `text` holds anything `neutralizeClosingTag` would alter for the block of `kind`: the one test for both. */
+export function hasClosingTag(kind: UntrustedKind, text: string): boolean {
+  return closingTagPattern(TAG[kind]).test(text);
 }
 
 export function untrustedBlock(kind: UntrustedKind, text: string | null): string {

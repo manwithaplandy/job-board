@@ -10,12 +10,18 @@ export const READ_WORKSPACE_IDS_MAX = 12;
 /** The most code view documents one read_workspace call returns (each is up to 60,000 bytes). */
 export const READ_WORKSPACE_DOCUMENTS_MAX = 2;
 
+/** The most code view documents read_workspace returns in one turn, over all its calls. */
+export const READ_WORKSPACE_DOCUMENTS_PER_RUN = 4;
+
+/** Why a document past READ_WORKSPACE_DOCUMENTS_PER_RUN was left out. */
+export const READ_WORKSPACE_RUN_BUDGET_REASON = `This turn's document budget (${READ_WORKSPACE_DOCUMENTS_PER_RUN} code view documents) is used up: work from the documents already read.`;
+
 /** Why a document past READ_WORKSPACE_DOCUMENTS_MAX was left out. */
 export const READ_WORKSPACE_DOCUMENTS_CAP_REASON = `Only ${READ_WORKSPACE_DOCUMENTS_MAX} code view documents are returned per call: ask again for fewer element ids.`;
 
 /** Why a document that holds the untrusted block's own closing tag was left out. */
 export const READ_WORKSPACE_CLOSING_TAG_REASON =
-  "This document contains the text </code_view>, which cannot be shown inside the block without changing it, so it is not returned.";
+  "This document contains the text </code_view>, so it cannot be read or edited in place. To change this view, remove the element and add a new code view.";
 
 // html: the document inside an untrusted code_view block (a code view element only). null in a
 // stored result (messageCodec.redactForStorage). htmlOmitted: true when the document is not here.

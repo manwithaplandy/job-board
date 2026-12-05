@@ -7,19 +7,21 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { ToolCtx } from "@/lib/agent/tools";
 import { loadAppSettings } from "@/lib/appSettings";
-import { neutralizeClosingTag, untrustedBlock } from "@/lib/agent/untrusted";
+import { hasClosingTag, untrustedBlock } from "@/lib/agent/untrusted";
 import { loadReadableCodeDocuments, loadWorkspaceBase } from "@/lib/agent/workspace/store";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import {
   READ_WORKSPACE_CLOSING_TAG_REASON,
   READ_WORKSPACE_DOCUMENTS_CAP_REASON,
   READ_WORKSPACE_DOCUMENTS_MAX,
+  READ_WORKSPACE_DOCUMENTS_PER_RUN,
   READ_WORKSPACE_IDS_MAX,
+  READ_WORKSPACE_RUN_BUDGET_REASON,
   type ReadWorkspaceOutput,
 } from "@/lib/agent/workspace/readOutput";
 import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
 
-export { READ_WORKSPACE_DOCUMENTS_MAX, READ_WORKSPACE_IDS_MAX, type ReadWorkspaceOutput };
+export { READ_WORKSPACE_DOCUMENTS_MAX, READ_WORKSPACE_DOCUMENTS_PER_RUN, READ_WORKSPACE_IDS_MAX, type ReadWorkspaceOutput };
 
 // An id that names nothing is not an error (it is in no element), so any short string is taken.
 export const ReadWorkspaceInputSchema = z
@@ -34,7 +36,9 @@ type Entry = ReadWorkspaceOutput["elements"][number];
 /**
  * The documents of the requested code views, by element id, as untrusted blocks. The switch is read
  * now (not the turn's start value). A document that holds the block's own closing tag would come back
- * altered, so `edit_code` could not match it: it is left out with a reason, as is any past the cap.
+ * altered, so `edit_code` could not match it: it is left out with a reason, as is any past the
+ * per-call cap or the turn's budget. The budget is taken in the loop below with no await in it, so
+ * parallel calls in one step see each other.
  */
 async function documentsFor(ctx: ToolCtx, threadId: string, views: Array<{ id: string; surfaceId: string }>): Promise<Map<string, Pick<Entry, "html" | "htmlOmittedReason">>> {
   const out = new Map<string, Pick<Entry, "html" | "htmlOmittedReason">>();
@@ -44,10 +48,12 @@ async function documentsFor(ctx: ToolCtx, threadId: string, views: Array<{ id: s
   for (const view of views) {
     const doc = docs[view.surfaceId];
     if (doc === undefined) continue;
-    if (neutralizeClosingTag(doc, "code_view") !== doc) out.set(view.id, { htmlOmittedReason: READ_WORKSPACE_CLOSING_TAG_REASON });
+    if (hasClosingTag("code_view", doc)) out.set(view.id, { htmlOmittedReason: READ_WORKSPACE_CLOSING_TAG_REASON });
     else if (returned >= READ_WORKSPACE_DOCUMENTS_MAX) out.set(view.id, { htmlOmittedReason: READ_WORKSPACE_DOCUMENTS_CAP_REASON });
+    else if (ctx.documentsRead.n >= READ_WORKSPACE_DOCUMENTS_PER_RUN) out.set(view.id, { htmlOmittedReason: READ_WORKSPACE_RUN_BUDGET_REASON });
     else {
       returned += 1;
+      ctx.documentsRead.n += 1;
       out.set(view.id, { html: untrustedBlock("code_view", doc) });
     }
   }
@@ -80,9 +86,10 @@ export function readWorkspaceTool(ctx: ToolCtx) {
       `(at most ${READ_WORKSPACE_IDS_MAX}), each element as stored. Call it when the conversation shows no workspace_index ` +
       "or you need an element's fields before changing it with edit_workspace. " +
       `For a code view you name it also returns its document in "html", inside a <code_view> block: the document is the text ` +
-      "between the line that says it is untrusted content and the closing tag, exactly as stored, so copy edit_code finds from it. " +
-      `It returns at most ${READ_WORKSPACE_DOCUMENTS_MAX} code view documents per call; for others, or when code views are off, ` +
-      "or the view cannot be edited, it returns htmlOmitted: true. A document you read is out of date after an edit_code, and a " +
+      "from the line after the line that says it is untrusted content up to, not including, the newline before the closing tag, " +
+      "exactly as stored, so copy edit_code finds from it. " +
+      `It returns at most ${READ_WORKSPACE_DOCUMENTS_MAX} code view documents per call and ${READ_WORKSPACE_DOCUMENTS_PER_RUN} per turn; for others, ` +
+      "or when code views are off, or the view cannot be edited, it returns htmlOmitted: true. A document you read is out of date after an edit_code, and a " +
       "read_workspace result from an earlier turn always shows htmlOmitted: true: call read_workspace again before edit_code.",
     inputSchema: ReadWorkspaceInputSchema,
     execute: (input): Promise<ReadWorkspaceOutput> => runReadWorkspace(ctx, input),

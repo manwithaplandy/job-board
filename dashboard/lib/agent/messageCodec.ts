@@ -235,10 +235,13 @@ const HTML_KEY: ReadonlySet<string> = new Set(["html"]);
  * A stored read_workspace output without any document (Task 4.2, spec S7.3). By structure: each entry
  * of `elements` that carries an `html` or is a code view gets `html: null` and `htmlOmitted: true`.
  * Then any other string `html` property, at any depth, becomes the omitted marker, so a change in the
- * output's shape cannot leak a document. An output that is not a plain object is returned as it is.
+ * output's shape cannot leak a document. Any other shape (a list, a string) gets the same scrub; a
+ * string that holds the block marker is replaced whole.
  */
 function readOutputWithoutDocuments(output: unknown): unknown {
-  if (!isRecord(output)) return output;
+  // A string is never parsed: one that holds a framed document is replaced whole.
+  if (typeof output === "string") return output.includes("<code_view") ? OMITTED_DOCUMENT : output;
+  if (!isRecord(output)) return withoutDocuments(output, HTML_KEY);
   const elements = Array.isArray(output.elements)
     ? output.elements.map((entry: unknown) => {
         if (!isRecord(entry)) return entry;

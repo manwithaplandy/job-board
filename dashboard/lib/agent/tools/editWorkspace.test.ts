@@ -74,7 +74,7 @@ const RUN = "22222222-2222-4222-8222-222222222222";
 function ctx(extra: Partial<ToolCtx> = {}): ToolCtx {
   return {
     userId: USER, email: null, threadId: THREAD, runId: RUN, variant: 1, unattended: false, gathered: emptyGathered(),
-    repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, fromView: false, ...extra,
+    repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 }, fromView: false, ...extra,
   };
 }
 

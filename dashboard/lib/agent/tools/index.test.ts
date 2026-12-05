@@ -24,7 +24,7 @@ function ctx(extra: Partial<ToolCtx> = {}): ToolCtx {
     gathered: emptyGathered(),
     repairsLeft: { n: 1 },
     views: { used: 0 },
-    edits: { reserved: 0, invalid: 0, invalidStep: null },
+    edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 },
     fromView: false,
     ...extra,
   };

@@ -460,12 +460,21 @@ describe("redactForStorage: read_workspace outputs", () => {
   });
 
   test("malformed outputs never throw and never drop the part", () => {
-    for (const bad of [null, "text", 5, [], { elements: "no" }, { elements: [null, 3, "x", { html: 4 }] }, { elements: [{ element: null, html: DOC }] }]) {
+    for (const bad of [null, "text", 5, [], { elements: "no" }, { elements: [null, 3, "x", { html: 4 }] }, { elements: [{ element: null, html: DOC }] },
+      [{ html: DOC }], [[{ html: DOC }], [[{ html: DOC }]]], { list: [[{ html: DOC }]] }, untrustedBlock("code_view", DOC)]) {
       const out = redactForStorage(message({ state: "output-available", input: {}, output: bad }));
       expect(out.parts).toHaveLength(2);
       expect(out.parts[0]).toMatchObject({ type: "tool-read_workspace", state: "output-available" });
       expect(JSON.stringify(out)).not.toContain("secret read document");
     }
+  });
+
+  test("an output of any shape loses its documents: lists are walked, a string holding the block marker is replaced whole", () => {
+    const at = (output: unknown) => (redactForStorage(message({ state: "output-available", input: {}, output })).parts[0] as { output: unknown }).output;
+    expect(at([{ html: DOC }])).toEqual([{ html: "[omitted]" }]);
+    expect(at([[{ html: DOC }], [[{ html: DOC }]]])).toEqual([[{ html: "[omitted]" }], [[{ html: "[omitted]" }]]]);
+    expect(at(untrustedBlock("code_view", DOC))).toBe("[omitted]");
+    expect(at("plain text")).toBe("plain text");
   });
 
   test("a call with no output yet, or an error, is untouched", () => {

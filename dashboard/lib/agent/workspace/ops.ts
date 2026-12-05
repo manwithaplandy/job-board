@@ -20,6 +20,7 @@ import {
   TradeoffMatrixSection,
 } from "@/lib/agent/surfaces/native/schema";
 import { HostActionIntentSchema, V3_LIMITS, validateSurfaceV3, type SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
+import { hasClosingTag } from "@/lib/agent/untrusted";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { applyCodeEdits, CodeEditSchema, type CodeRow } from "@/lib/agent/workspace/codeEdit";
 import { reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
@@ -46,6 +47,11 @@ export const CODE_VIEW_NOT_EDITABLE_MESSAGE = "This code view failed and cannot 
  * surrogate, so it is refused here with a line, before anything is stored, not by the database.
  */
 export const NOT_WELL_FORMED_LINE = "html: is not well-formed text (an unpaired surrogate)";
+/**
+ * A code view document, new or edited, that holds the closing tag of the untrusted code_view block
+ * (read_workspace frames the document in it): it could not be read back unchanged, so it is not stored.
+ */
+export const CLOSING_TAG_LINE = "html: the document contains the text </code_view, which is not allowed. Remove it.";
 /** The same for the rest of a code view's payload (a host action's text). Titles are made well-formed by safeText. */
 export const NOT_WELL_FORMED_PAYLOAD_LINE = "hostActions: holds text that is not well-formed (an unpaired surrogate)";
 
@@ -653,6 +659,10 @@ class Reducer {
   private checkedDocument(payload: SurfacePayloadV3, gathered: GatheredData, at: string): SurfacePayloadV3 | null {
     if (!payload.html.isWellFormed()) {
       this.errors.push(line(`${at}.${NOT_WELL_FORMED_LINE}`));
+      return null;
+    }
+    if (hasClosingTag("code_view", payload.html)) {
+      this.errors.push(line(`${at}.${CLOSING_TAG_LINE}`));
       return null;
     }
     if (!wellFormed(payload)) {

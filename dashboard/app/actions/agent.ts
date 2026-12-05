@@ -2,6 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { getUserClaims, requireUserId } from "@/lib/auth";
+
+// Sign-in in these actions. One that runs on the user's own press calls requireUserId, which
+// redirects a signed-out caller to /login. One the page calls with no press (the workspace
+// reload on focus, turn end, prep tracking or mount; the approval card's read at turn end; a
+// frame's own describe and failure report) reads the session with getUserClaims and answers a
+// signed-out caller as a failed read: a redirect there would navigate the whole page away from
+// whatever the user had not sent yet.
 import { assertNotDeleted } from "@/lib/tombstone";
 import { getViewerPlan } from "@/lib/subscriptions";
 import { loadAppSettings } from "@/lib/appSettings";
@@ -9,7 +16,7 @@ import { createThread, getThread, renameThread, setThreadVariant } from "@/lib/a
 import { setDefaultVariant } from "@/lib/agent/settings";
 import { isVariant } from "@/lib/agent/variants";
 import { undoAction, type UndoResult } from "@/lib/agent/actions/audit";
-import { confirmIntent, executeIntent } from "@/lib/agent/actions/handlers";
+import { confirmIntent, executeIntent, executeMemoIntent } from "@/lib/agent/actions/handlers";
 import type { ActionIntent, IntentOutcome } from "@/lib/agent/actions/intents";
 import { describeIntent, frameIntent, isDirectOpen, type IntentDescription } from "@/lib/agent/actions/describe";
 import { markSurfaceFailed, ownsVariant3Surface } from "@/lib/agent/surfaces/store";
@@ -17,7 +24,9 @@ import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfa
 import { isFrameFailure } from "@/lib/agent/surfaces/v3/bridge";
 import { parseOrNull } from "@/lib/zodParse";
 import { describePendingApproval, type PendingApproval } from "@/lib/agent/actions/approvalCard";
-import { loadHostSurface, type HostSurface } from "@/lib/agent/surfaces/host";
+import { memoRows } from "@/lib/agent/surfaces/host";
+import { loadThreadWorkspace, type HostWorkspace } from "@/lib/agent/workspace/host";
+import { getMemo } from "@/lib/workspaces/memo";
 import type { BlockRows } from "@/components/agent/blocks/types";
 
 // The pages that show agent writes, refreshed after a successful undo. undoAction does
@@ -48,9 +57,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // (lib/agent/threads.ts puts both in every WHERE, under RLS).
 
 /**
- * Starts a new conversation in the user's default variant (agent_settings.default_variant,
- * plan Task 2.8). A failed settings read starts it in variant 1. A variant 3 default is
- * kept as recorded: while variant 3 is switched off the thread presents as variant 1.
+ * Starts a new conversation, always recorded as variant 1 (spec 09). The user's default
+ * variant (agent_settings.default_variant), which the actions below still record, is not
+ * read here any more.
  */
 export async function newThread(): Promise<{ id: string }> {
   const userId = await requireUserId();
@@ -77,9 +86,12 @@ async function variantAllowed(userId: string, variant: unknown): Promise<Variant
 }
 
 /**
- * Sets the variant of one of the caller's threads. It applies from the next turn on (the
- * loop reads the thread's variant when a turn starts); surfaces already shown keep the
- * variant recorded on their rows.
+ * Sets the variant recorded on one of the caller's threads, read when its next turn starts.
+ * It no longer changes what the agent builds: every turn edits the workspace (spec 10), and
+ * present and present_visual are retired, and the output token cap follows the code view
+ * switch, not the thread. All it still affects is the variant recorded on the turn's run
+ * (agent_runs.variant) and its trace, a variant 3 thread counting as variant 1 while code
+ * views are off (presentVariant). Rows already stored keep the variant recorded on them.
  */
 export async function setThreadVariantAction(threadId: string, variant: number): Promise<VariantChange> {
   const userId = await requireUserId();
@@ -161,6 +173,18 @@ export async function executeIntentAction(
   return outcome;
 }
 
+/**
+ * A press on the chat's memo proposal card (spec 10 S9.2): memo.resolve for Approve and
+ * Decline, memo.review for Edit. executeMemoIntent accepts only those two intents and only
+ * for one of the caller's threads; a write refreshes the pages that show the memo.
+ */
+export async function executeMemoIntentAction(threadId: string, raw: unknown): Promise<IntentOutcome> {
+  const userId = await requireUserId();
+  await assertNotDeleted(userId);
+  if (typeof threadId !== "string") return { kind: "dropped" };
+  return executeMemoIntent(userId, { threadId, raw });
+}
+
 /** The chip a frame's action request becomes (D13): the parsed intent and its database-built text. */
 export interface FrameChip extends IntentDescription {
   intent: ActionIntent;
@@ -172,8 +196,8 @@ export interface FrameChip extends IntentDescription {
  * What a variant 3 frame's action message would do, for its chip (plan Task 2.6). Writes
  * nothing. The name and args are the frame's: they are parsed with the closed enum, and
  * the label is built from database values only (lib/agent/actions/describe.ts). Null when
- * they do not parse, the surface is not a variant 3 surface of the caller's in this
- * thread, or describeIntent offers no chip.
+ * they do not parse, code views are switched off, the surface is not a variant 3 surface of
+ * the caller's in this thread, or describeIntent offers no chip.
  */
 export async function describeFrameIntentAction(
   threadId: string,
@@ -181,9 +205,14 @@ export async function describeFrameIntentAction(
   name: unknown,
   args: unknown,
 ): Promise<FrameChip | null> {
-  const userId = await requireUserId();
+  // Asked for by the frame, not by a press: a signed-out caller gets no chip, not a redirect.
+  const claims = await getUserClaims();
+  if (!claims) return null;
+  const userId = claims.id;
   await assertNotDeleted(userId);
   if (typeof threadId !== "string" || typeof surfaceId !== "string" || typeof name !== "string") return null;
+  // With code views off a frame's request gets no chip (spec 12, G8), whatever an open page still shows.
+  if (!(await loadAppSettings()).agentVariant3Enabled) return null;
   const intent = frameIntent(name, args);
   if (intent === null) return null;
   if (!(await ownsVariant3Surface(userId, surfaceId, threadId))) return null;
@@ -195,10 +224,13 @@ export async function describeFrameIntentAction(
  * A variant 3 frame failed in the browser (plan Task 2.6): no handshake, an error, a
  * self-navigation or too many action requests. Marks the caller's surface as fallen back
  * with the reason (one of FRAME_FAILURES) and returns its stored variant 1 fallback, parsed
- * with the variant 1 schema, or null (the frame then shows the fallback it already has).
+ * with the variant 1 schema, or null (the frame then shows the fallback it already has). Null,
+ * with nothing written, for a caller who is not signed in: a frame fails with no press.
  */
 export async function reportSurfaceFailure(surfaceId: string, reason: string): Promise<SurfacePayloadV1 | null> {
-  const userId = await requireUserId();
+  const claims = await getUserClaims();
+  if (!claims) return null;
+  const userId = claims.id;
   await assertNotDeleted(userId);
   if (typeof surfaceId !== "string" || !isFrameFailure(reason)) return null;
   if (!(await ownsVariant3Surface(userId, surfaceId, null))) return null;
@@ -216,28 +248,51 @@ export async function confirmIntentAction(token: string): Promise<IntentOutcome>
   return outcome;
 }
 
-// Reads for the agent page's surface host (plan Task 1.20). They write nothing; the ids
-// are only ever matched together with the session user (lib/agent/surfaces/host.ts).
+// Reads for the agent page's workspace pane (plan Task 1.20, spec 10). They write nothing;
+// the ids are only ever matched together with the session user (lib/agent/surfaces/host.ts).
 
-/** A surface the turn just presented, parsed for BlockList, or null when it is not the caller's in this thread. */
-export async function loadSurfaceAction(threadId: string, surfaceId: string): Promise<HostSurface | null> {
-  const userId = await requireUserId();
-  if (typeof threadId !== "string" || typeof surfaceId !== "string") return null;
-  // A variant 3 surface mounts its frame only while the operator switch is on (R15).
-  const { agentVariant3Enabled } = await loadAppSettings();
-  return loadHostSurface(userId, threadId, surfaceId, { variant3Enabled: agentVariant3Enabled });
+/** What the workspace pane shows for a thread: its views and the memo rows its elements bind to. */
+export interface WorkspaceLoad {
+  workspace: HostWorkspace | null;
+  memo: BlockRows["memo"] | null;
+  /**
+   * The page's own read of the workspace failed, so `workspace` is null for that reason and not
+   * because the thread has none. Only the page sets it; this action answers a failure with null.
+   */
+  failed?: true;
 }
 
-/** A shown surface's database rows again (after a prep settles), keyed by the stored payload's ids. */
-export async function reloadSurfaceRowsAction(threadId: string, surfaceId: string): Promise<BlockRows | null> {
-  const surface = await loadSurfaceAction(threadId, surfaceId);
-  return surface?.rows ?? null;
-}
-
-/** The fixed confirm card for a pending tool approval, built from the stored part (never the client's copy). */
-export async function describeApprovalAction(threadId: string, approvalId: string): Promise<PendingApproval> {
-  const userId = await requireUserId();
-  if (typeof threadId !== "string" || typeof approvalId !== "string") return { status: "invalid" };
+/**
+ * The workspace pane's (re)load (spec 10). Null when the caller is not signed in or the thread
+ * is not the caller's (checked with getThread, as the other thread actions do). It runs in the
+ * background (focus, turn end, prep tracking), so a signed-out caller is never redirected: the
+ * pane shows its failure line and keeps what it has. A failed memo read leaves the memo out, as
+ * loadBlockRows does.
+ */
+export async function loadWorkspaceAction(threadId: string): Promise<WorkspaceLoad | null> {
   const claims = await getUserClaims();
-  return describePendingApproval(userId, threadId, approvalId, claims?.email ?? null);
+  if (!claims) return null;
+  const userId = claims.id;
+  if (typeof threadId !== "string" || !(await getThread(userId, threadId))) return null;
+  const { agentVariant3Enabled } = await loadAppSettings();
+  const [workspace, memo] = await Promise.all([
+    loadThreadWorkspace(userId, threadId, { variant3Enabled: agentVariant3Enabled }),
+    getMemo(userId).then(memoRows, (e) => {
+      console.error("workspace load: memo read failed", e);
+      return null;
+    }),
+  ]);
+  return { workspace, memo };
+}
+
+/**
+ * The fixed confirm card for a pending tool approval, built from the stored part (never the
+ * client's copy). Read when a turn ends, with no press: a signed-out caller gets "invalid", as a
+ * failed read does, not a redirect.
+ */
+export async function describeApprovalAction(threadId: string, approvalId: string): Promise<PendingApproval> {
+  const claims = await getUserClaims();
+  if (!claims) return { status: "invalid" };
+  if (typeof threadId !== "string" || typeof approvalId !== "string") return { status: "invalid" };
+  return describePendingApproval(claims.id, threadId, approvalId, claims.email);
 }

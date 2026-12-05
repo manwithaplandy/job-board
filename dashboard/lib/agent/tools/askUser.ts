@@ -5,11 +5,11 @@
 // on the next turn (PR I3b review I1). The page shows the questions as plain text for
 // now; the user answers in their next message.
 import { tool } from "ai";
-import { z } from "zod";
+import type { z } from "zod";
 import type { ToolCtx } from "@/lib/agent/tools";
-import { IntakeQuestionsShape } from "@/lib/agent/surfaces/v1/blocks";
+import { AskUserInputSchema } from "@/lib/agent/surfaces/v1/intakeQuestions";
 
-export const askUserInput = z.object(IntakeQuestionsShape).strict();
+export const askUserInput = AskUserInputSchema;
 export type AskUserInput = z.infer<typeof askUserInput>;
 
 /** The fixed result of an ask_user call: the questions are on the page, the answers come next turn. */

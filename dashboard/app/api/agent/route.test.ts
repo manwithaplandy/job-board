@@ -344,6 +344,20 @@ describe("POST /api/agent: a view's ask", () => {
     await refused(ask, "view_source_invalid");
   });
 
+  // Task 3.8 (spec S12, G8 item 5): with code views off a view's ask is refused by the server, for a
+  // view that would otherwise be accepted. An ordinary typed message is unaffected.
+  test("behaviour 5: with the code view flag off, a view's ask is 400 view_source_invalid, even for a valid view, and nothing starts", async () => {
+    m.surfaces = [surfaceRow()];
+    m.loadAppSettings.mockResolvedValue({ agentEnabled: true, agentVariant3Enabled: false });
+    await refused(ask, "view_source_invalid");
+    expect(m.getThread).not.toHaveBeenCalled();
+    // The same request passes with the flag on, and a typed message passes with it off.
+    m.loadAppSettings.mockResolvedValue({ agentEnabled: true, agentVariant3Enabled: true });
+    expect((await POST(post(ask))).status).toBe(200);
+    m.loadAppSettings.mockResolvedValue({ agentEnabled: true, agentVariant3Enabled: false });
+    expect((await POST(post(valid))).status).toBe(200);
+  });
+
   test("a valid view message reaches streamAgentTurn, stored from its text alone", async () => {
     m.surfaces = [surfaceRow()];
     const res = await POST(post(ask));

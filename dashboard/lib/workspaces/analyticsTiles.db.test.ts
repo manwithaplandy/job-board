@@ -25,7 +25,7 @@ afterAll(async () => {
 
 const ctx = (extra: Partial<ToolCtx> = {}): ToolCtx => ({
   userId: USER_A, email: null, threadId: THREAD, runId: RUN, variant: 1, unattended: false,
-  gathered: emptyGathered(), repairsLeft: { n: 1 }, views: { used: 0 }, fromView: false, ...extra,
+  gathered: emptyGathered(), repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 }, fromView: false, ...extra,
 });
 
 const layout = (title: string): TileLayout => ({

@@ -4,27 +4,27 @@
 export const AGENT_PAGE_FIXTURE_STATES = [
   "agent-page-empty",
   "agent-page-conversation",
-  "agent-page-surface",
   "agent-page-failed",
-  "agent-page-blocks",
-  "agent-page-layout",
-  "agent-page-code",
   "agent-page-steps-working",
   "agent-page-steps-done",
   "agent-page-steps-open",
-  "agent-page-view-building",
-  "agent-page-view-updated",
-  "agent-page-view-degraded",
-  "agent-page-view-expanded",
-  "agent-page-code-expanded",
-  "agent-page-views-multi",
   "agent-page-ask-pending",
   "agent-page-code-chart",
-  // Spec 09: Reactive Native composites, Contextual Split-Pane Canvas, and present_visual with hostActions.
+  // Spec 09: Reactive Native composites, and present_visual with hostActions.
   "agent-page-tradeoff-matrix",
-  "agent-page-canvas-prep",
   "agent-page-funnel-diagnostic",
   "agent-page-visual-pivot",
+  // Spec 10 (plan Task 1.9): the views in the workspace pane beside the chat.
+  "agent-page-workspace-one",
+  "agent-page-workspace-tabs",
+  "agent-page-workspace-updating",
+  "agent-page-workspace-degraded",
+  "agent-page-workspace-code",
+  "agent-page-pane-workspace",
+  "agent-page-chat-cards",
+  "agent-page-workspace-long-tabs",
+  // Plan Task 3.9: an old conversation's view kept as a LegacyView tab beside a native tab.
+  "agent-page-workspace-legacy",
 ] as const;
 
 export type AgentPageFixtureState = (typeof AGENT_PAGE_FIXTURE_STATES)[number];
@@ -57,3 +57,10 @@ export const CODE_CHART_STAGES = [
   { label: "Offer", value: 1 },
   { label: "Closed", value: 7 },
 ] as const;
+
+/**
+ * agent-page-workspace-long-tabs (plan Task 1.9): ten tabs, each label at the 40-character limit
+ * (WORKSPACE_LIMITS.labelMax), so the tab list must scroll sideways at 375 px without the page
+ * scrolling. Here, in the plain module, so the browser specs can import it.
+ */
+export const LONG_TAB_LABELS = Array.from({ length: 10 }, (_, i) => `Remote platform roles to compare, set ${String(i + 1).padStart(2, "0")}`);

@@ -1,6 +1,8 @@
 "use client";
 
 import { Icon } from "@/components/ui/Icon";
+import { VIEW_TITLE_MAX, WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import { safeText } from "@/lib/agent/workspace/text";
 
 export type PreviewSkeletonKind = "matrix" | "workspace" | "funnel" | "spotlight" | "visual" | "generic";
 
@@ -18,11 +20,69 @@ const KNOWN_SECTION_SKELETONS: Record<string, PreviewSkeletonKind> = {
   JobSpotlight: "spotlight",
 };
 
+export type PreviewToolName = "present" | "present_visual" | "edit_workspace";
+
+const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 /**
- * Safely parses partially streamed tool input from `present` or `present_visual`.
- * Never throws on malformed, partial, or primitive inputs.
+ * Streamed model text as the stored text would be: unsafe (bidi, zero-width, control) characters
+ * removed, whitespace collapsed, capped at `max`. Null when nothing visible is left.
  */
-export function parsePartialSurfacePreview(input: unknown, toolName: "present" | "present_visual"): PartialSurfacePreview {
+const shownText = (v: unknown, max: number): string | null => {
+  if (typeof v !== "string") return null;
+  const text = safeText(v, max);
+  return text === "" ? null : text;
+};
+const tabLabel = (v: unknown) => shownText(v, WORKSPACE_LIMITS.labelMax);
+
+/** The ops of a partial edit_workspace input that have arrived as objects, with their positions. */
+function partialOps(input: unknown): Array<{ op: Record<string, unknown>; at: number }> {
+  const ops = asRecord(input)?.ops;
+  if (!Array.isArray(ops)) return [];
+  return ops.flatMap((item, at) => {
+    const op = asRecord(item);
+    return op ? [{ op, at }] : [];
+  });
+}
+
+/**
+ * The tabs a streaming edit_workspace call is adding, for pending tabs in the bar (spec 10 S7.7):
+ * each add_tab op whose label has arrived with something visible in it, cleaned and capped as a
+ * stored label is, in order. The id holds an underscore, which a tab slug never does, so it can
+ * never equal a real tab's id; it is still a valid DOM id. Never throws.
+ */
+export function pendingTabsOf(input: unknown): Array<{ id: string; label: string }> {
+  return partialOps(input).flatMap(({ op, at }) => {
+    const label = op.op === "add_tab" ? tabLabel(op.label) : null;
+    return label ? [{ id: `pending_${at}`, label }] : [];
+  });
+}
+
+/** The partial input of edit_workspace: the first added tab's label, and the types of the elements it adds. */
+function parsePartialEdit(input: unknown): PartialSurfacePreview {
+  let title: string | null = null;
+  const sectionTypes: string[] = [];
+  for (const { op } of partialOps(input)) {
+    if (op.op === "add_tab") {
+      title ??= tabLabel(op.label);
+      for (const e of Array.isArray(op.elements) ? op.elements : []) {
+        const type = asRecord(e)?.type;
+        if (typeof type === "string") sectionTypes.push(type);
+      }
+    } else if (op.op === "add_element") {
+      const type = asRecord(op.element)?.type;
+      if (typeof type === "string") sectionTypes.push(type);
+    }
+  }
+  const firstKnown = sectionTypes.find((t) => Object.hasOwn(KNOWN_SECTION_SKELETONS, t));
+  return { title, sectionTypes, skeleton: firstKnown ? KNOWN_SECTION_SKELETONS[firstKnown] : "generic", isVisual: false };
+}
+
+/**
+ * Safely parses partially streamed tool input from `present`, `present_visual` or
+ * `edit_workspace`. Never throws on malformed, partial, or primitive inputs.
+ */
+export function parsePartialSurfacePreview(input: unknown, toolName: PreviewToolName): PartialSurfacePreview {
+  if (toolName === "edit_workspace") return parsePartialEdit(input);
   const isVisual = toolName === "present_visual";
   const base: PartialSurfacePreview = {
     title: null,
@@ -34,7 +94,7 @@ export function parsePartialSurfacePreview(input: unknown, toolName: "present" |
   const raw = input as Record<string, unknown>;
   const payload = raw.payload && typeof raw.payload === "object" ? (raw.payload as Record<string, unknown>) : raw;
 
-  const title = typeof payload.title === "string" && payload.title.trim() !== "" ? payload.title.trim() : null;
+  const title = shownText(payload.title, VIEW_TITLE_MAX);
   if (isVisual) {
     return { title, sectionTypes: [], skeleton: "visual", isVisual: true };
   }
@@ -47,7 +107,7 @@ export function parsePartialSurfacePreview(input: unknown, toolName: "present" |
       }
     }
   }
-  const firstKnown = sectionTypes.find((t) => t in KNOWN_SECTION_SKELETONS);
+  const firstKnown = sectionTypes.find((t) => Object.hasOwn(KNOWN_SECTION_SKELETONS, t));
   const skeleton: PreviewSkeletonKind = firstKnown ? KNOWN_SECTION_SKELETONS[firstKnown] : "generic";
 
   return { title, sectionTypes, skeleton, isVisual: false };
@@ -57,16 +117,17 @@ export function StreamingSurfacePreview({
   toolName,
   input,
 }: {
-  toolName: "present" | "present_visual";
+  toolName: PreviewToolName;
   input: unknown;
 }) {
   const preview = parsePartialSurfacePreview(input, toolName);
   const heading = preview.title ?? (preview.isVisual ? "Building interactive visual…" : "Building view…");
 
+  // Drawn in the workspace pane (spec 10 plan Task 1.5), whose header is the live region that
+  // says the workspace is updating; this section is not a second one.
   return (
     <section
       className="rf-view rf-view--streaming"
-      role="status"
       aria-busy="true"
       aria-label={heading}
       data-preview-kind={preview.skeleton}

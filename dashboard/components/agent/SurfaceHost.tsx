@@ -32,29 +32,6 @@ class SurfaceBoundary extends Component<{ children: ReactNode }, { failed: boole
   }
 }
 
-/**
- * Folds a surface row into the chains: an update (its `supersedes` is a row of a known
- * chain) replaces that chain's surface in place, so an updated surface stays one object;
- * anything else starts a new chain. Returns the same array when the row is already the
- * latest of its chain.
- */
-export function mergeSurface(chains: readonly HostChain[], surface: HostSurface): HostChain[] {
-  const known = chains.findIndex((c) => c.memberIds.includes(surface.id));
-  if (known !== -1) return chains as HostChain[];
-  // A re-render (Task 2.9) joins its original's chain as another version, in place.
-  const original = surface.rerenderOf === null ? -1 : chains.findIndex((c) => c.memberIds.includes(surface.rerenderOf as string));
-  if (original !== -1) {
-    const c = chains[original];
-    const joined: HostChain = { ...c, memberIds: [...c.memberIds, surface.id], rerenders: [...(c.rerenders ?? []), surface] };
-    return chains.map((x, i) => (i === original ? joined : x));
-  }
-  const parent = surface.supersedes === null ? -1 : chains.findIndex((c) => c.memberIds.includes(surface.supersedes as string));
-  if (parent === -1) return [...chains, { chainId: surface.id, memberIds: [surface.id], surface }];
-  const updated: HostChain = { ...chains[parent], memberIds: [...chains[parent].memberIds, surface.id], surface };
-  // The updated chain moves to the end: it is now the newest surface.
-  return [...chains.slice(0, parent), ...chains.slice(parent + 1), updated];
-}
-
 /** The caption under a view shown as blocks because it could not be built (spec 08 S11). */
 export const DEGRADED_CAPTION = "Shown as blocks because the view could not be built.";
 
@@ -138,7 +115,7 @@ export function SurfaceHost({
   initialRequest,
 }: {
   surface: HostSurface;
-  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void;
+  onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   /** A frame fell back (the server stored the failure): show this surface as blocks from now on. */
   onFallback?: (surfaceId: string) => void;
@@ -170,7 +147,7 @@ export function SurfaceHost({
             onLiftedStateChange={onLiftedStateChange}
           />
         ) : view.kind === "tree" ? (
-          <TreeRenderer payload={view.tree} gathered={surface.gathered} onIntent={intent} />
+          <TreeRenderer payload={view.tree} gathered={surface.gathered} rows={surface.rows} onIntent={intent} />
         ) : view.kind === "sandbox" ? (
           <SandboxFrame
             surface={toSandboxSurface(surface, view.document)}

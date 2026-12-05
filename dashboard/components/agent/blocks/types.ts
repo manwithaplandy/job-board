@@ -4,10 +4,14 @@
 // only (a value import of lib/agent/surfaces/v1/blocks.ts or lib/agent/actions/intents.ts
 // would pull the database module into the browser bundle).
 import type { ActionIntent } from "@/lib/agent/actions/intents";
-import type { MemoDoc, MemoProposal } from "@/lib/workspaces/types";
+import type { MemoDoc, MemoProposal, ShortlistState } from "@/lib/workspaces/types";
 
-/** A press on a block: one intent from the closed enum, executed by the host. */
-export type OnIntent = (intent: ActionIntent) => void;
+/**
+ * A press on a block: one intent from the closed enum, executed by the host. The page's host
+ * resolves true when the action was carried out and false when it was refused, dropped or
+ * failed, so a control can drop an optimistic state at once; a host that cannot tell returns nothing.
+ */
+export type OnIntent = (intent: ActionIntent) => void | Promise<boolean>;
 
 /** The fixed line a block shows when its job is not in the turn's gathered data. */
 export const UNAVAILABLE_TEXT = "This posting is no longer available";
@@ -54,4 +58,29 @@ export interface BlockRows {
   questions?: Record<string, unknown>;
   /** The catalog clock's now (catalogNow), ISO 8601, for StaleList's ages. */
   now?: string;
+  /** Job ids whose posting is gone (the live loader found no row): shown as "no longer available". */
+  missingJobs?: string[];
+  /** Indexes of `gathered.metrics` whose live run failed: an error line replaces the chart. */
+  metricErrors?: number[];
+  /** Job ids whose live review is not the one the evidence notes were written against. */
+  staleEvidence?: string[];
+  /**
+   * A stored workspace's ApplicationWorkspace elements whose evidence notes were written against
+   * another review than the live one, by element id: two elements for one job are judged apart.
+   */
+  staleEvidenceElements?: string[];
+  /**
+   * The stored record's lists that lost a member it names (deleted, or a posting that fails
+   * the gates). A position into such a list no longer means what the view was written
+   * against, so a tree node bound by position into it shows its placeholder.
+   */
+  shrunkLists?: LiveListName[];
+  /**
+   * The current shortlist state of the view's own jobs that pass the posting gate, by job id (no
+   * key: no shortlist row). What a host-drawn shortlist control shows; never handed to a frame.
+   */
+  shortlistStates?: Record<string, ShortlistState>;
 }
+
+/** The lists a stored record names by identity. */
+export type LiveListName = "shortlist" | "applications" | "documents";

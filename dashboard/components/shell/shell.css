@@ -21,6 +21,19 @@
     flex: 1;
   }
 }
+/* The agent page is one viewport tall at every width while its conversation shows a workspace
+   (spec 10 S10.2): below 900px too, so the chat and workspace panes each scroll inside themselves.
+   agent.css takes the height on down to the panes. */
+.app-shell--agent:has(.rf-agent-conversation[data-workspace-open="true"]) {
+  height: 100dvh;
+  overflow: hidden;
+}
+.app-shell--agent:has(.rf-agent-conversation[data-workspace-open="true"]) > .app-shell__content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
 
 .app-header {
   position: relative;

@@ -5,10 +5,11 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const m = vi.hoisted(() => ({
   rows: [] as unknown[],
   requireUserId: vi.fn(),
+  getUserClaims: vi.fn(),
   assertNotDeleted: vi.fn(),
   revalidatePath: vi.fn(),
 }));
-vi.mock("@/lib/auth", () => ({ requireUserId: m.requireUserId, getUserClaims: vi.fn(async () => ({ id: "u", email: "a@example.com" })) }));
+vi.mock("@/lib/auth", () => ({ requireUserId: m.requireUserId, getUserClaims: m.getUserClaims }));
 vi.mock("@/lib/tombstone", () => ({ assertNotDeleted: m.assertNotDeleted }));
 vi.mock("next/cache", async (orig) => ({ ...(await orig<typeof import("next/cache")>()), revalidatePath: m.revalidatePath }));
 vi.mock("@/lib/db", () => ({
@@ -44,7 +45,13 @@ vi.mock("@/lib/agent/actions/audit", async (orig) => ({
 const intents = vi.hoisted(() => ({ executeIntent: vi.fn(), confirmIntent: vi.fn() }));
 vi.mock("@/lib/agent/actions/handlers", () => intents);
 const host = vi.hoisted(() => ({ loadHostSurface: vi.fn(), describePendingApproval: vi.fn() }));
-vi.mock("@/lib/agent/surfaces/host", () => ({ loadHostSurface: host.loadHostSurface }));
+vi.mock("@/lib/agent/surfaces/host", async (orig) => ({
+  ...(await orig<typeof import("@/lib/agent/surfaces/host")>()),
+  loadHostSurface: host.loadHostSurface,
+}));
+const ws = vi.hoisted(() => ({ loadThreadWorkspace: vi.fn(), getMemo: vi.fn() }));
+vi.mock("@/lib/agent/workspace/host", () => ({ loadThreadWorkspace: ws.loadThreadWorkspace }));
+vi.mock("@/lib/workspaces/memo", () => ({ getMemo: ws.getMemo }));
 vi.mock("@/lib/agent/actions/approvalCard", () => ({ describePendingApproval: host.describePendingApproval }));
 const store = vi.hoisted(() => ({ getSurface: vi.fn(), markSurfaceFailed: vi.fn(), describeIntent: vi.fn() }));
 // ownsVariant3Surface (PR 6, moved to store.ts from this module) is the store's own rule,
@@ -69,9 +76,8 @@ import {
   describeApprovalAction,
   describeFrameIntentAction,
   executeIntentAction,
-  loadSurfaceAction,
+  loadWorkspaceAction,
   newThread,
-  reloadSurfaceRowsAction,
   renameThreadAction,
   reportSurfaceFailure,
   setDefaultVariantAction,
@@ -89,6 +95,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.rows = [];
   m.requireUserId.mockResolvedValue(USER);
+  m.getUserClaims.mockResolvedValue({ id: USER, email: "a@example.com" });
   m.assertNotDeleted.mockResolvedValue(undefined);
   gates.plan = { tier: "pro" };
   gates.variant3 = true;
@@ -172,19 +179,7 @@ test("confirmIntentAction passes the token with the session user", async () => {
   expect(intents.confirmIntent).toHaveBeenCalledWith(USER, "a@example.com", "tok");
 });
 
-test("the surface and approval readers take the user from the session, never from the client", async () => {
-  const SURFACE = "22222222-2222-4222-8222-222222222222";
-  host.loadHostSurface.mockResolvedValue({ id: SURFACE, rows: { packages: {} } });
-  expect(await loadSurfaceAction(THREAD, SURFACE)).toEqual({ id: SURFACE, rows: { packages: {} } });
-  expect(host.loadHostSurface).toHaveBeenCalledWith(USER, THREAD, SURFACE, { variant3Enabled: true });
-  // With variant 3 switched off the host is told so, and mounts no frame (R15).
-  gates.variant3 = false;
-  await loadSurfaceAction(THREAD, SURFACE);
-  expect(host.loadHostSurface).toHaveBeenLastCalledWith(USER, THREAD, SURFACE, { variant3Enabled: false });
-  expect(await reloadSurfaceRowsAction(THREAD, SURFACE)).toEqual({ packages: {} });
-  host.loadHostSurface.mockResolvedValue(null);
-  expect(await reloadSurfaceRowsAction(THREAD, SURFACE)).toBeNull();
-
+test("the approval reader takes the user from the session, never from the client", async () => {
   host.describePendingApproval.mockResolvedValue({ status: "pending" });
   expect(await describeApprovalAction(THREAD, "ap1")).toEqual({ status: "pending" });
   expect(host.describePendingApproval).toHaveBeenCalledWith(USER, THREAD, "ap1", "a@example.com");
@@ -296,6 +291,22 @@ test("reportSurfaceFailure refuses an unknown reason, another user's surface or 
   expect(await reportSurfaceFailure(V3, "self_navigation")).toBeNull();
 });
 
+// Task 3.8 ruling: reportSurfaceFailure is a safety record written when a frame fails, not an action the
+// frame asked for, so the code view flag does not gate it. It is still scoped to the caller's own variant 3 row.
+test("reportSurfaceFailure is not gated by the code view flag: it records the caller's own variant 3 row and nothing else", async () => {
+  gates.variant3 = false;
+  surfacesOf(USER, 3);
+  store.markSurfaceFailed.mockResolvedValue(FALLBACK);
+  expect(await reportSurfaceFailure(V3, "frame_error")).toEqual(FALLBACK);
+  expect(store.markSurfaceFailed).toHaveBeenCalledWith(USER, V3, "frame_error");
+  store.markSurfaceFailed.mockClear();
+  surfacesOf("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", 3);
+  expect(await reportSurfaceFailure(V3, "frame_error")).toBeNull();
+  surfacesOf(USER, 1);
+  expect(await reportSurfaceFailure(V3, "frame_error")).toBeNull();
+  expect(store.markSurfaceFailed).not.toHaveBeenCalled();
+});
+
 test("describeFrameIntentAction parses the frame's request on the server and describes it from the database", async () => {
   surfacesOf(USER, 3);
   store.describeIntent.mockResolvedValue({ label: "Shortlist Staff Engineer at Acme" });
@@ -318,6 +329,18 @@ test("describeFrameIntentAction parses the frame's request on the server and des
   expect(await describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).toBeNull();
 });
 
+// Task 3.8 (spec S12, G8 item 5): with code views off a frame's request gets no chip, whatever the surface.
+test("behaviour 5: with the code view flag off describeFrameIntentAction returns null and reads nothing", async () => {
+  surfacesOf(USER, 3);
+  store.describeIntent.mockResolvedValue({ label: "Open your shortlist" });
+  gates.variant3 = false;
+  expect(await describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).toBeNull();
+  expect(store.describeIntent).not.toHaveBeenCalled();
+  expect(store.getSurface).not.toHaveBeenCalled();
+  gates.variant3 = true;
+  expect(await describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).not.toBeNull();
+});
+
 test("describeFrameIntentAction refuses an erased account before reading anything (fix round 1, M1)", async () => {
   surfacesOf(USER, 3);
   store.describeIntent.mockResolvedValue({ label: "Open your shortlist" });
@@ -325,4 +348,111 @@ test("describeFrameIntentAction refuses an erased account before reading anythin
   await expect(describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).rejects.toThrow();
   expect(m.assertNotDeleted).toHaveBeenCalledWith(USER);
   expect(store.describeIntent).not.toHaveBeenCalled();
+});
+
+// The workspace pane's one reload action (plan Task 1.3).
+describe("loadWorkspaceAction", () => {
+  const OWN = { id: THREAD, title: "t", variant: 1, summary: null, createdAt: "x", updatedAt: "x" };
+  const MEMO = { version: 3, doc: { sections: [] }, pending: [{ id: "p1" }] };
+
+  test("a thread that is not the caller's loads nothing, not even the memo", async () => {
+    variants.getThread.mockResolvedValue(null);
+    expect(await loadWorkspaceAction(THREAD)).toBeNull();
+    expect(variants.getThread).toHaveBeenCalledWith(USER, THREAD);
+    expect(ws.loadThreadWorkspace).not.toHaveBeenCalled();
+    expect(ws.getMemo).not.toHaveBeenCalled();
+  });
+
+  test("a thread id that is not a string is refused", async () => {
+    expect(await loadWorkspaceAction(42 as unknown as string)).toBeNull();
+    expect(variants.getThread).not.toHaveBeenCalled();
+  });
+
+  test("a thread with no views gives no workspace and the memo rows", async () => {
+    variants.getThread.mockResolvedValue(OWN);
+    ws.loadThreadWorkspace.mockResolvedValue(null);
+    ws.getMemo.mockResolvedValue(MEMO);
+    expect(await loadWorkspaceAction(THREAD)).toEqual({
+      workspace: null,
+      memo: { current: MEMO.doc, version: 3, proposals: { p1: { id: "p1" } } },
+    });
+  });
+
+  test("no memo yet gives null", async () => {
+    variants.getThread.mockResolvedValue(OWN);
+    ws.loadThreadWorkspace.mockResolvedValue(null);
+    ws.getMemo.mockResolvedValue(null);
+    expect(await loadWorkspaceAction(THREAD)).toEqual({ workspace: null, memo: null });
+  });
+
+  test("a failed memo read leaves the memo out and keeps the workspace", async () => {
+    variants.getThread.mockResolvedValue(OWN);
+    const workspace = { tabs: [] };
+    ws.loadThreadWorkspace.mockResolvedValue(workspace);
+    ws.getMemo.mockRejectedValue(new Error("boom"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await loadWorkspaceAction(THREAD)).toEqual({ workspace, memo: null });
+    err.mockRestore();
+  });
+
+  test("variant3Enabled from the app settings is passed as the host option, for the session user", async () => {
+    variants.getThread.mockResolvedValue(OWN);
+    ws.loadThreadWorkspace.mockResolvedValue(null);
+    ws.getMemo.mockResolvedValue(null);
+    await loadWorkspaceAction(THREAD);
+    expect(ws.loadThreadWorkspace).toHaveBeenLastCalledWith(USER, THREAD, { variant3Enabled: true });
+    gates.variant3 = false;
+    await loadWorkspaceAction(THREAD);
+    expect(ws.loadThreadWorkspace).toHaveBeenLastCalledWith(USER, THREAD, { variant3Enabled: false });
+  });
+});
+
+// A signed-out caller (an expired session) of an action the page calls with no press of the user's:
+// the workspace reload (focus, turn end, prep tracking, mount retry), the approval card's read at
+// turn end, and a frame's own describe and failure report. Each answers as a failed read and never
+// redirects: requireUserId's redirect("/login") would navigate the whole page away from unsent input.
+describe("background actions for a signed-out caller", () => {
+  beforeEach(() => {
+    m.getUserClaims.mockResolvedValue(null);
+    // What requireUserId does for a signed-out caller: redirect() throws NEXT_REDIRECT.
+    m.requireUserId.mockRejectedValue(Object.assign(new Error("NEXT_REDIRECT"), { digest: "NEXT_REDIRECT;push;/login;307;" }));
+  });
+
+  test("loadWorkspaceAction answers null, reads nothing and does not redirect", async () => {
+    expect(await loadWorkspaceAction(THREAD)).toBeNull();
+    expect(m.requireUserId).not.toHaveBeenCalled();
+    expect(variants.getThread).not.toHaveBeenCalled();
+    expect(ws.loadThreadWorkspace).not.toHaveBeenCalled();
+    expect(ws.getMemo).not.toHaveBeenCalled();
+  });
+
+  test("describeApprovalAction answers invalid, reads nothing and does not redirect", async () => {
+    expect(await describeApprovalAction(THREAD, "ap1")).toEqual({ status: "invalid" });
+    expect(m.requireUserId).not.toHaveBeenCalled();
+    expect(host.describePendingApproval).not.toHaveBeenCalled();
+  });
+
+  test("describeFrameIntentAction answers null (no chip), reads nothing and does not redirect", async () => {
+    surfacesOf(USER, 3);
+    store.describeIntent.mockResolvedValue({ label: "Open your shortlist" });
+    expect(await describeFrameIntentAction(THREAD, V3, "open", { target: "shortlist" })).toBeNull();
+    expect(m.requireUserId).not.toHaveBeenCalled();
+    expect(m.assertNotDeleted).not.toHaveBeenCalled();
+    expect(store.getSurface).not.toHaveBeenCalled();
+    expect(store.describeIntent).not.toHaveBeenCalled();
+  });
+
+  test("reportSurfaceFailure answers null, writes nothing and does not redirect", async () => {
+    surfacesOf(USER, 3);
+    store.markSurfaceFailed.mockResolvedValue(FALLBACK);
+    expect(await reportSurfaceFailure(V3, "frame_error")).toBeNull();
+    expect(m.requireUserId).not.toHaveBeenCalled();
+    expect(m.assertNotDeleted).not.toHaveBeenCalled();
+    expect(store.markSurfaceFailed).not.toHaveBeenCalled();
+  });
+
+  test("an action that runs only on the user's press still redirects", async () => {
+    await expect(confirmIntentAction("tok")).rejects.toThrow("NEXT_REDIRECT");
+    expect(intents.confirmIntent).not.toHaveBeenCalled();
+  });
 });

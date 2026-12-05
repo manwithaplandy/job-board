@@ -1,0 +1,35 @@
+{
+  "variant": 1,
+  "version": 3,
+  "rev": 3,
+  "focusTabId": "compare",
+  "tabs": [
+    {
+      "id": "compare",
+      "label": "Compare",
+      "state": {
+        "weights": {
+          "fit": 40,
+          "pay": 30,
+          "remote": 20,
+          "requirements": 10
+        },
+        "remoteOnly": false
+      },
+      "elements": [
+        {
+          "id": "matrix",
+          "type": "TradeoffMatrix",
+          "jobIds": [
+            "greenhouse:acme:4012",
+            "lever:beta-labs:7f3a2c",
+            "workday:gamma:/job/Remote/Engineer_R-123"
+          ],
+          "showWeightSliders": true,
+          "payFloor": 150000,
+          "verdict": "Acme leads on pay; Beta Labs is the only fully remote role."
+        }
+      ]
+    }
+  ]
+}

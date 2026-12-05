@@ -35,6 +35,7 @@ import { INTAKE_ANSWER_MAX } from "./IntakeQuestionsBlock";
 import { MEMO_GONE_TEXT, MEMO_OUTDATED_TEXT } from "./MemoDiffBlock";
 import { METRIC_GONE_TEXT, NO_SINGLE_FIGURE } from "./metricLabels";
 import { pinTile } from "./MetricChartBlock";
+import { CHART_FAILED, EVIDENCE_STALE, POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { PREP_STATUS_UNAVAILABLE_TEXT } from "./PrepChecklistBlock";
 import { NO_PROFILE_TEXT } from "./ProfileReadbackBlock";
 import { NO_APPLICATIONS_TEXT, STALE_NO_CLOCK_TEXT } from "./StaleListBlock";
@@ -77,7 +78,9 @@ function emitted(onIntent: ReturnType<typeof vi.fn>): ActionIntent[] {
   });
 }
 
-const selectButtons = () => screen.getAllByRole("button", { name: /^Select .+ to compare$/ });
+const selectButtons = () => screen.getAllByRole("button", { name: /^Select(ed)? to compare: / });
+// The button's name starts with the words it shows, which change once it is pressed.
+const selectButton = (title: string) => screen.getByRole("button", { name: new RegExp(`^Select(ed)? to compare: ${title}$`) });
 
 describe("job blocks", () => {
   test("JobCard shows title, company, fit and pay from gathered data, not from the payload", () => {
@@ -145,11 +148,49 @@ describe("job blocks", () => {
   test("each Select to compare names its job", () => {
     renderBlocks([{ type: "ShortlistQueue", jobIds: [JOB_A, JOB_B] }]);
     expect(selectButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Select Staff Platform Engineer to compare",
-      "Select Backend Engineer to compare",
+      "Select to compare: Staff Platform Engineer",
+      "Select to compare: Backend Engineer",
     ]);
-    fireEvent.click(screen.getByRole("button", { name: "Select Backend Engineer to compare" }));
-    expect(screen.getByRole("button", { name: "Select Backend Engineer to compare" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(selectButton("Backend Engineer"));
+    expect(selectButton("Backend Engineer").getAttribute("aria-pressed")).toBe("true");
+    expect(selectButton("Backend Engineer").getAttribute("aria-label")).toBe("Selected to compare: Backend Engineer");
+    expect(selectButton("Backend Engineer").textContent).toBe("Selected to compare");
+  });
+
+  test("a selected job that becomes unavailable no longer counts toward Compare selected", () => {
+    const blocks: V1Block[] = [{ type: "ShortlistQueue", jobIds: [JOB_A, JOB_B] }];
+    const { rerender, onIntent } = renderBlocks(blocks);
+    fireEvent.click(selectButton("Staff Platform Engineer"));
+    fireEvent.click(selectButton("Backend Engineer"));
+    const compare = () => screen.getByRole("button", { name: "Compare selected" });
+    expect(compare().hasAttribute("disabled")).toBe(false);
+    // A refresh: JOB_B is now excluded, so the live data no longer holds it.
+    const live = gathered();
+    delete live.jobs[JOB_B];
+    delete live.reviews[JOB_B];
+    rerender(<BlockList surfaceKey={SURFACE} payload={payload(...blocks)} gathered={live} onIntent={onIntent} rows={{ missingJobs: [JOB_B] }} />);
+    expect(compare().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(compare());
+    expect(onIntent).not.toHaveBeenCalled();
+  });
+
+  test("an unavailable selection does not take a compare slot from a visible one", () => {
+    const C = "greenhouse:initech:303";
+    const blocks: V1Block[] = [{ type: "ShortlistQueue", jobIds: [JOB_A, JOB_B, C] }];
+    const g = gathered();
+    g.jobs[C] = { ...jobFacts(C), title: "Data Engineer", company: "Initech" };
+    const { rerender, onIntent } = renderBlocks(blocks, g);
+    fireEvent.click(selectButton("Staff Platform Engineer"));
+    fireEvent.click(selectButton("Backend Engineer"));
+    const live = { ...g, jobs: { ...g.jobs } };
+    delete live.jobs[JOB_B];
+    rerender(<BlockList surfaceKey={SURFACE} payload={payload(...blocks)} gathered={live} onIntent={onIntent} rows={{ missingJobs: [JOB_B] }} />);
+    fireEvent.click(selectButton("Data Engineer"));
+    expect(selectButton("Staff Platform Engineer").getAttribute("aria-pressed")).toBe("true");
+    const compare = screen.getByRole("button", { name: "Compare selected" });
+    expect(compare.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(compare);
+    expect(emitted(onIntent)).toEqual([{ name: "compare", jobIds: [JOB_A, C] }]);
   });
 
   test("the posting link href is gathered.jobs[id].url", () => {
@@ -650,6 +691,15 @@ describe("prep blocks", () => {
     expect(emitted(onIntent)).toEqual([{ name: "application.set_stage", jobId: JOB_A, stage: "applied" }]);
   });
 
+  test("DocumentPreview for a closed posting drops the apply controls and says the posting closed", () => {
+    const g = gathered();
+    g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+    renderBlocks([{ type: "DocumentPreview", jobId: JOB_A, doc: "resume" }], g, { packages: { [JOB_A]: pkg() } });
+    expect(screen.queryByRole("link", { name: "Apply on Greenhouse" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark applied" })).toBeNull();
+    expect(screen.getByText(POSTING_CLOSED)).toBeTruthy();
+  });
+
   test("DocumentPreview shows no apply link for a non-http apply_url and no Mark applied once applied", () => {
     renderBlocks([{ type: "DocumentPreview", jobId: JOB_A, doc: "cover" }], gathered(), {
       packages: { [JOB_A]: pkg({ applyUrl: "javascript:alert(1)", status: "applied", coverLetterEditedText: "My own letter." }) },
@@ -736,6 +786,67 @@ describe("prep blocks", () => {
     expect(gone[0].tagName).toBe("DD");
     expect(gone[0].parentElement!.querySelector("dt")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Pin to Analytics" })).toBeNull();
+  });
+
+  test("a metric ref in rows.metricErrors shows CHART_FAILED in MetricChart and StatRow, never the placeholder value, with no Pin button", () => {
+    const g = gathered();
+    g.metrics = [VALUE_METRIC, { spec: { metric: "response_rate", window: "all" }, n: 0, kind: "value", value: null }];
+    renderBlocks(
+      [{ type: "StatRow", metricRefs: [0, 1] }, { type: "MetricChart", metricRef: 1, viz: "stat", title: "Failed one" }, { type: "MetricChart", metricRef: 0, viz: "stat", title: "Fine one" }],
+      g,
+      { metricErrors: [1] },
+    );
+    const failed = screen.getAllByText(CHART_FAILED);
+    expect(failed).toHaveLength(2);
+    expect(failed[0].tagName).toBe("DD");
+    expect(screen.queryByText("Not enough data yet")).toBeNull();
+    // Only the healthy chart offers Pin.
+    expect(screen.getAllByRole("button", { name: "Pin to Analytics" })).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Failed one" })).toBeNull();
+  });
+
+  test("a closed job's JobCard shows Closed and offers no Prepare application", () => {
+    const g = gathered();
+    g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+    renderBlocks([{ type: "JobCard", jobId: JOB_A }], g);
+    expect(screen.getByText("Closed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Prepare application" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Shortlist" })).toBeTruthy();
+  });
+
+  test("a JobCard for a job in rows.missingJobs shows POSTING_GONE and no buttons; one merely absent keeps the older line", () => {
+    const { container } = renderBlocks([{ type: "JobCard", jobId: JOB_A }, { type: "JobCard", jobId: MISSING }], (() => { const g = gathered(); delete g.jobs[JOB_A]; return g; })(), { missingJobs: [JOB_A] });
+    expect(screen.getByText(POSTING_GONE)).toBeTruthy();
+    expect(screen.getByText(UNAVAILABLE_TEXT)).toBeTruthy();
+    expect(container.querySelector("button")).toBeNull();
+  });
+
+  test("a closed job's DocumentPreview and PrepChecklist offer no Apply link, Mark applied or Prepare application", () => {
+    const g = gathered();
+    g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+    const rows = { packages: { [JOB_A]: pkg() } };
+    renderBlocks([{ type: "DocumentPreview", jobId: JOB_A, doc: "resume" }], g, rows);
+    expect(screen.queryByRole("link", { name: /Apply on/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark applied" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+    cleanup();
+    renderBlocks([{ type: "PrepChecklist", jobId: JOB_A }], g, { packages: {} });
+    expect(screen.queryByRole("button", { name: "Prepare application" })).toBeNull();
+    cleanup();
+    renderBlocks([{ type: "DocumentPreview", jobId: JOB_A, doc: "resume" }], gathered(), rows);
+    expect(screen.getByRole("link", { name: /Apply on/ })).toBeTruthy();
+  });
+
+  test("EvidenceMap for a job in rows.staleEvidence hides its rows and shows EVIDENCE_STALE", () => {
+    const { container } = renderBlocks(
+      [{ type: "EvidenceMap", jobId: JOB_A, rows: [{ requirementIndex: 0, evidence: "Led the billing pipeline.", gap: false }] }],
+      gathered(),
+      { staleEvidence: [JOB_A], packages: { [JOB_A]: pkg() } },
+    );
+    expect(screen.getByText(EVIDENCE_STALE)).toBeTruthy();
+    expect(screen.queryByText("Led the billing pipeline.")).toBeNull();
+    expect(container.querySelectorAll("li")).toHaveLength(0);
+    expect(screen.queryByText(/gaps? noted/)).toBeNull();
   });
 
   test("Pin to Analytics emits analytics.pin with a tile that passes TileSpecSchema", () => {

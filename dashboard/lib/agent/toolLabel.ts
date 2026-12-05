@@ -18,6 +18,11 @@ const LABELS: Record<string, ToolLabels> = {
     failed: "Could not add a note to an application",
   },
   ask_user: { done: "Asked you a question", doing: "Asking you a question", failed: "Could not ask you a question" },
+  edit_workspace: {
+    done: "Updated the workspace",
+    doing: "Updating the workspace",
+    failed: "Could not update the workspace",
+  },
   get_job: { done: "Read a job posting", doing: "Reading a job posting", failed: "Could not read a job posting" },
   get_memo: {
     done: "Read what you're looking for",
@@ -62,6 +67,7 @@ const LABELS: Record<string, ToolLabels> = {
     doing: "Looking at your numbers",
     failed: "Could not look at your numbers",
   },
+  read_workspace: { done: "Read the workspace", doing: "Reading the workspace", failed: "Could not read the workspace" },
   read_document: { done: "Read a document", doing: "Reading a document", failed: "Could not read a document" },
   refine_documents: {
     done: "Worked on your documents",

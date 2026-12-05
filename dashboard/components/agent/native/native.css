@@ -15,6 +15,7 @@
 .rf-native-controls__title { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
 .rf-native-controls__toggles { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .rf-native-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); }
+.rf-native-controls__adjust.rf-button { display: none; }
 .rf-native-slider { display: grid; gap: var(--space-1); min-width: 0; }
 .rf-native-slider__top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); font-size: var(--font-size-caption); }
 .rf-native-slider__label { color: var(--text-secondary); font-weight: 600; }
@@ -60,6 +61,8 @@
 .rf-native-matrix__list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .rf-native-job-row { display: grid; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); min-width: 0; }
 .rf-native-job-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.rf-native-job-row__label { display: none; }
+.rf-native-job-row__field { display: grid; gap: var(--space-1); min-width: 0; }
 .rf-native-job-row__top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); min-width: 0; }
 .rf-native-job-row__id { display: flex; align-items: flex-start; gap: var(--space-3); flex: 1 1 18rem; min-width: 0; }
 .rf-native-job-row__meta-wrap { display: grid; gap: var(--space-1); min-width: 0; }
@@ -148,7 +151,7 @@
 
 /* FunnelDiagnostic */
 .rf-native-funnel__kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: var(--space-2); }
-@media (max-width: 639px) {
+@container workspace (max-width: 639px) {
   .rf-native-funnel__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .rf-native-funnel__kpi.rf-button { display: grid; justify-items: start; align-content: center; gap: 2px; min-height: 58px; padding: var(--space-2) var(--space-3); text-align: start; }
@@ -216,4 +219,18 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .rf-native-job-row { transition: none; }
+}
+
+/* A narrow workspace pane (479px or less): job rows stack as cards, and the weight sliders sit
+   behind the Adjust priorities toggle (hidden until aria-expanded is true). */
+@container workspace (max-width: 479px) {
+  .rf-native-controls__adjust.rf-button { display: inline-flex; }
+  .rf-native-controls[data-expanded="false"] .rf-native-sliders { display: none; }
+  .rf-native-sliders { grid-template-columns: minmax(0, 1fr); }
+  .rf-native-matrix__list { gap: var(--space-3); }
+  .rf-native-job-row { padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-surface); }
+  .rf-native-job-row:last-child { padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+  .rf-native-job-row__label { display: block; color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+  .rf-native-job-row__id { flex-basis: 100%; }
+  .rf-native-job-row__right { width: 100%; }
 }

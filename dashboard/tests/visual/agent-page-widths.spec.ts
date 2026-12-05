@@ -6,30 +6,31 @@ import { CODE_CHART_STAGES } from "../../components/agent/agentPageFixtureStates
 
 // The agent page across the width matrix (spec 08 S12, plan D10): 375 (a phone), 768 (a
 // tablet, the list still above the chat), 1024 (the list beside the chat from 900), 1280
-// and 1440 (where the old surface column used to split the page) and 2000 (the page wrap
+// and 1440 (the chat and the workspace pane side by side from 1100) and 2000 (the page wrap
 // capped at 1440). ui-cohesion.spec.ts adds 390 and 1440 for every route. Only the agent
 // page fixtures run here.
-// One conversation column at every width: views render inline in the reply, in their view
-// frame, and the surface column is gone (spec 08 S4.1). Each run checks the shared runtime
-// contracts, then that the conversation list, the toolbar, the transcript and the composer
-// never overlap, that no surface column exists, that every view frame sits in the
-// transcript or follows it as an orphan, and that the page never scrolls sideways; then it
-// takes a screenshot named <route id>-w<width>-<theme>.png (ui-cohesion uses
-// -desktop-/-mobile-, so the names cannot collide).
-// An expanded state (its name ends "-expanded", spec 08 S6) also checks that the expanded
-// frame's box is the viewport (1px slack), that the composer is visible and that the point
-// at its centre belongs to the dock, so the dock is on top of the view and nothing covers
-// it. The regions behind the expanded view overlap it by design, so the overlap check is
-// left out there, and the screenshot is of the viewport (the view is fixed to it).
-// agent-page-views-multi (spec 08 S4.4) also checks that its reply holds two views, in the
-// order text, view, text, view, text.
+// Views live in the workspace pane beside the chat (spec 10 S10, S11; plan Task 1.9), never in
+// the transcript. Each run checks the shared runtime contracts, then that the conversation
+// list, the toolbar, the transcript, the composer and (from 1100px, for a state with a
+// workspace) the workspace pane never overlap, that no view sits inside the transcript, that
+// at 375 and 1440 no workspace element is wider than its panel, and that the page never
+// scrolls sideways; then it takes a screenshot named <route id>-w<width>-<theme>.png
+// (ui-cohesion uses -desktop-/-mobile-, so the names cannot collide). Below 1100px the pane
+// off screen is inert, so a state whose checks act on a view starts on the workspace pane
+// (its fixture's pane: "workspace").
+// The workspace-* states are stored workspaces (plan Task 3.9): a tab's panel draws one view per
+// element, native or stored. agent-page-workspace-legacy (Task 3.9) checks its LegacyView tab
+// shown beside a native tab, which is marked.
+// agent-page-workspace-tabs also checks its three tabs, the newest selected and the second
+// marked; agent-page-workspace-long-tabs, at 375, that its ten tabs scroll sideways inside
+// the tab list without the page scrolling, and that End moves focus to the tenth tab.
 // agent-page-ask-pending (spec 08 S10.2) also checks that the pending ask shows its whole
 // text (nothing clipped or scrolled sideways) and overlaps neither the view's header nor the
 // composer.
-// Fix wave I3: at the phone width, a state with an inline code view (a sandbox frame, not
-// expanded) also gets an element screenshot of that view frame, <route id>-w375-<theme>-view.png,
-// taken after the frame is scrolled into view and its document has painted (sandbox-view.ts):
-// the full-page screenshot shows a below-the-fold frame's box without its content.
+// Fix wave I3: at the phone width, a state with a code view (a sandbox frame) also gets an
+// element screenshot of that view frame, <route id>-w375-<theme>-view.png, taken after the
+// frame is scrolled into view and its document has painted (sandbox-view.ts): the full-page
+// screenshot shows a below-the-fold frame's box without its content.
 // agent-page-ask-pending must have one.
 // agent-page-code-chart (polish wave, item A) also checks the code view's kit bar chart: its
 // SVG is not scaled (so its text renders at its CSS size), every label's box is the height
@@ -44,64 +45,70 @@ const WIDTHS = [375, 768, 1024, 1280, 1440, 2000] as const;
 const HEIGHT = 1000;
 const STATES = [
   "agent-page-conversation",
-  "agent-page-surface",
   "agent-page-failed",
-  "agent-page-view-building",
-  "agent-page-view-updated",
-  "agent-page-view-degraded",
   "agent-page-steps-working",
   "agent-page-steps-done",
   "agent-page-steps-open",
-  "agent-page-view-expanded",
-  "agent-page-code-expanded",
-  "agent-page-views-multi",
+  "agent-page-workspace-one",
+  "agent-page-workspace-tabs",
+  "agent-page-workspace-updating",
+  "agent-page-workspace-degraded",
+  "agent-page-workspace-code",
+  "agent-page-pane-workspace",
+  "agent-page-workspace-long-tabs",
+  "agent-page-workspace-legacy",
+  "agent-page-chat-cards",
   "agent-page-ask-pending",
   "agent-page-code-chart",
 ] as const;
+type State = (typeof STATES)[number];
 
 const REGIONS = [".rf-agent-threads", ".rf-agent-toolbar", ".rf-agent-transcript", ".rf-agent-composer"] as const;
 
-const isExpandedState = (state: string) => state.endsWith("-expanded");
-/** Fix wave I3: the width whose inline code views also get an element screenshot. */
+/** From this width the chat and the workspace pane show side by side (SPLIT_CANVAS_MEDIA). */
+const SIDE_BY_SIDE_FROM = 1100;
+/** The states with a workspace. conversation, failed, steps-working and chat-cards have none. */
+const WITH_WORKSPACE: ReadonlySet<State> = new Set([
+  "agent-page-steps-done",
+  "agent-page-steps-open",
+  "agent-page-workspace-one",
+  "agent-page-workspace-tabs",
+  "agent-page-workspace-updating",
+  "agent-page-workspace-degraded",
+  "agent-page-workspace-code",
+  "agent-page-pane-workspace",
+  "agent-page-workspace-long-tabs",
+  "agent-page-workspace-legacy",
+  "agent-page-ask-pending",
+  "agent-page-code-chart",
+]);
+/** The widths at which no workspace element may be wider than its panel. */
+const ELEMENT_FIT_WIDTHS: readonly number[] = [375, 1440];
+/** Fix wave I3: the width whose code views also get an element screenshot. */
 const PHONE_WIDTH = 375;
 
-async function assertExpanded(page: Page, width: number) {
-  const box = await page.locator('.rf-view[data-expanded="true"]').boundingBox();
-  expect(box, `the expanded view is laid out at ${width}px`).not.toBeNull();
-  const viewport = page.viewportSize()!;
-  for (const [got, want, what] of [
-    [box!.x, 0, "x"],
-    [box!.y, 0, "y"],
-    [box!.width, viewport.width, "width"],
-    [box!.height, viewport.height, "height"],
-  ] as const) {
-    expect(Math.abs(got - want), `the expanded view's ${what} is ${got}, the viewport's ${want}, at ${width}px`).toBeLessThanOrEqual(1);
-  }
-  const composer = page.locator(".rf-agent-composer");
-  await expect(composer, `the composer is visible at ${width}px`).toBeVisible();
-  await expect(composer, `the composer is on screen at ${width}px`).toBeInViewport();
-  const onTop = await composer.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return hit !== null && hit.closest(".rf-agent-dock") !== null;
-  });
-  expect(onTop, `the point at the composer's centre is in the dock at ${width}px`).toBe(true);
-}
-
-async function assertAgentLayout(page: Page, state: (typeof STATES)[number], width: number) {
+async function assertAgentLayout(page: Page, state: State, width: number) {
+  const regions = WITH_WORKSPACE.has(state) && width >= SIDE_BY_SIDE_FROM ? [...REGIONS, ".rf-workspace"] : [...REGIONS];
   const layout = await page.evaluate((selectors) => {
     const boxes = selectors.flatMap((selector) => {
       const element = document.querySelector(selector);
       if (!element) return [];
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return [];
-      return [{ selector, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }];
+      // Below 1100px the panes are a scrolling track that clips the pane off screen: only the part
+      // of a region inside the track's box is on the page.
+      const track = element.closest(".rf-agent-panes");
+      const clip = track && getComputedStyle(track).overflowX !== "visible" ? track.getBoundingClientRect() : null;
+      const left = clip ? Math.max(rect.left, clip.left) : rect.left;
+      const right = clip ? Math.min(rect.right, clip.right) : rect.right;
+      return [{ selector, left, right, top: rect.top, bottom: rect.bottom, onScreen: right - left > 1 }];
     });
     const overlaps: string[] = [];
-    for (let i = 0; i < boxes.length; i++) {
-      for (let j = i + 1; j < boxes.length; j++) {
-        const a = boxes[i];
-        const b = boxes[j];
+    const shown = boxes.filter((box) => box.onScreen);
+    for (let i = 0; i < shown.length; i++) {
+      for (let j = i + 1; j < shown.length; j++) {
+        const a = shown[i];
+        const b = shown[j];
         // One pixel of slack for borders that meet.
         const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
         const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
@@ -112,56 +119,104 @@ async function assertAgentLayout(page: Page, state: (typeof STATES)[number], wid
     const escapedTitles = [...document.querySelectorAll(".rf-agent-threads__item")]
       .filter((item) => list && item.getBoundingClientRect().right > list.right + 1)
       .map((item) => item.textContent?.trim().slice(0, 60) ?? "");
-    // Every view frame is in the transcript, or after it as an orphan (a chain no loaded
-    // message names), never anywhere else.
-    const transcript = document.querySelector(".rf-agent-transcript");
-    const lastReply = [...document.querySelectorAll(".rf-agent-transcript > li")].at(-1);
-    const replyOrder = lastReply
-      ? [...lastReply.querySelectorAll(".rf-md, .rf-view")].map((el) => (el.classList.contains("rf-view") ? "view" : "text"))
-      : [];
-    const misplacedViews = [...document.querySelectorAll(".rf-view")]
-      .filter((view) => !(transcript && (transcript.contains(view) || transcript.compareDocumentPosition(view) & Node.DOCUMENT_POSITION_FOLLOWING)))
-      .map((view) => view.getAttribute("aria-label") ?? "view");
+    // Each workspace element against its own panel, panels hidden or not mounted aside.
+    const wideElements = [...document.querySelectorAll<HTMLElement>(".rf-workspace__panel:not([hidden]) .rf-workspace__element")].flatMap((element) => {
+      const panel = element.closest(".rf-workspace__panel")!.getBoundingClientRect();
+      const own = element.getBoundingClientRect();
+      return own.width > panel.width + 1 ? [`${element.dataset.elementId}: ${own.width}px in a ${panel.width}px panel`] : [];
+    });
     return {
       found: boxes.map((box) => box.selector),
       overlaps,
       escapedTitles,
-      surfaceColumn: document.querySelector(".rf-agent-surface-column") !== null,
-      views: document.querySelectorAll(".rf-view").length,
-      replyOrder,
-      misplacedViews,
+      viewsInTranscript: document.querySelectorAll(".rf-agent-transcript .rf-view").length,
+      workspace: document.querySelector(".rf-workspace") !== null,
+      panelViews: document.querySelectorAll(".rf-workspace__panel:not([hidden]) .rf-view").length,
+      panelElements: document.querySelectorAll(".rf-workspace__panel:not([hidden]) .rf-workspace__element").length,
+      wideElements,
       scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
+      clientWidth: document.documentElement.clientWidth,
     };
-  }, [...REGIONS]);
-  if (!isExpandedState(state)) expect(layout.overlaps, `agent page regions overlap: ${JSON.stringify(layout)}`).toEqual([]);
+  }, regions);
+  expect(layout.overlaps, `agent page regions overlap at ${width}px: ${JSON.stringify(layout)}`).toEqual([]);
   expect(layout.escapedTitles, "conversation titles wider than the list").toEqual([]);
-  for (const selector of REGIONS) {
-    expect(layout.found, `${selector} is shown`).toContain(selector);
+  for (const selector of regions) {
+    expect(layout.found, `${selector} is shown at ${width}px`).toContain(selector);
   }
-  expect(layout.surfaceColumn, `no surface column at ${width}px`).toBe(false);
-  expect(layout.misplacedViews, `views outside the transcript at ${width}px`).toEqual([]);
-  if (
-    state === "agent-page-surface" ||
-    state === "agent-page-view-updated" ||
-    state === "agent-page-view-degraded" ||
-    state === "agent-page-ask-pending" ||
-    state === "agent-page-code-chart" ||
-    isExpandedState(state)
-  ) {
-    expect(layout.views, `${state} shows its view at ${width}px`).toBe(1);
+  expect(layout.viewsInTranscript, `no view inside the transcript at ${width}px`).toBe(0);
+  expect(layout.workspace, `${state} ${WITH_WORKSPACE.has(state) ? "has" : "has no"} workspace at ${width}px`).toBe(WITH_WORKSPACE.has(state));
+  // The shown tab's panel draws one view per element, a native element's or a stored view's (the
+  // updating state's pending tab and any preview sit outside it).
+  if (WITH_WORKSPACE.has(state)) {
+    expect(layout.panelElements, `${state} shows its tab's elements at ${width}px`).toBeGreaterThan(0);
+    expect(layout.panelViews, `${state} draws each element of its tab at ${width}px`).toBe(layout.panelElements);
   }
-  if (state === "agent-page-views-multi") {
-    expect(layout.views, `${state} shows two views at ${width}px`).toBe(2);
-    expect(layout.replyOrder, `${state} keeps text and views in stored order at ${width}px`).toEqual(["text", "view", "text", "view", "text"]);
-  }
-  expect(layout.scrollWidth, `no horizontal page scroll at ${width}px`).toBeLessThanOrEqual(layout.innerWidth);
+  if (ELEMENT_FIT_WIDTHS.includes(width)) expect(layout.wideElements, `workspace elements wider than their panel at ${width}px`).toEqual([]);
+  expect(layout.scrollWidth, `no horizontal page scroll at ${width}px`).toBeLessThanOrEqual(layout.clientWidth);
+}
+
+/** agent-page-workspace-legacy: the LegacyView tab shown, the native tab beside it marked. */
+async function assertLegacyTabs(page: Page, width: number) {
+  const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
+  await expect(tabs, `two tabs at ${width}px`).toHaveCount(2);
+  for (const [i, selected] of [true, false].entries()) await expect(tabs.nth(i)).toHaveAttribute("aria-selected", String(selected));
+  expect(await tabs.evaluateAll((all) => all.map((t) => t.querySelector(".rf-tablist__dot") !== null)), `only the native tab is marked at ${width}px`).toEqual([false, true]);
+  const shown = page.locator(".rf-workspace__panel:not([hidden])");
+  await expect(shown.locator('.rf-view[aria-label="View: Two strong matches"]'), `the legacy view is shown at ${width}px`).toHaveCount(1);
+  await expect(shown.locator("[data-native-element]"), `no native element in the legacy tab at ${width}px`).toHaveCount(0);
+}
+
+/** agent-page-workspace-tabs: three tabs, the newest selected and only the second marked. */
+async function assertWorkspaceTabs(page: Page, width: number) {
+  const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
+  await expect(tabs, `three tabs at ${width}px`).toHaveCount(3);
+  for (const [i, selected] of [false, false, true].entries()) await expect(tabs.nth(i)).toHaveAttribute("aria-selected", String(selected));
+  expect(await tabs.evaluateAll((all) => all.map((t) => t.querySelector(".rf-tablist__dot") !== null)), `only the second tab is marked at ${width}px`).toEqual([false, true, false]);
+}
+
+/**
+ * agent-page-workspace-long-tabs at 375 (Review Focus 4): the page does not scroll sideways, the
+ * tab list does, and End moves focus from the selected tab to the tenth. It runs before the
+ * screenshot and puts back the selection, focus and scroll it changed.
+ */
+async function assertLongTabs(page: Page) {
+  const list = page.getByRole("tablist", { name: "Workspace" });
+  const tabs = list.getByRole("tab");
+  await expect(tabs).toHaveCount(10);
+  const page375 = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  expect(page375.scroll, `the page does not scroll sideways: ${JSON.stringify(page375)}`).toBeLessThanOrEqual(page375.client);
+  const own = await list.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, left: el.scrollLeft }));
+  expect(own.scroll, `the tab list scrolls sideways: ${JSON.stringify(own)}`).toBeGreaterThan(own.client);
+  const selected = await tabs.evaluateAll((all) => all.findIndex((t) => t.getAttribute("aria-selected") === "true"));
+  const pageScroll = await page.evaluate(() => [window.scrollX, window.scrollY]);
+  // The fixture opens on the tenth tab, so End from there proves nothing: Home first, then End.
+  await list.getByRole("tab", { selected: true }).focus();
+  await page.keyboard.press("Home");
+  await expect(tabs.nth(0), "Home focuses the first tab").toBeFocused();
+  await expect(tabs.nth(0), "Home selects the first tab").toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("End");
+  await expect(tabs.nth(9), "End focuses the tenth tab").toBeFocused();
+  await expect(tabs.nth(9), "End selects the tenth tab").toHaveAttribute("aria-selected", "true");
+  // Put back what the screenshot that follows sees: the selected tab, no focus, the scroll positions.
+  if (selected >= 0 && selected !== 9) await tabs.nth(selected).click();
+  await expect(tabs.nth(Math.max(selected, 0))).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(
+    ({ left, x, y }) => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      const el = document.querySelector<HTMLElement>('[role="tablist"][aria-label="Workspace"]');
+      if (el) el.scrollLeft = left;
+      window.scrollTo(x, y);
+    },
+    { left: own.left, x: pageScroll[0], y: pageScroll[1] },
+  );
 }
 
 /** The pending ask (PR 6): its text is all shown, and it sits clear of the view header and the composer. */
 async function assertAskPending(page: Page, width: number) {
   const pending = page.locator("[data-sandbox-ask]");
   await expect(pending, `the pending ask is shown at ${width}px`).toBeVisible();
+  // The workspace panel scrolls inside itself: bring the ask into its view first.
+  await pending.scrollIntoViewIfNeeded();
   const box = await pending.evaluate((el) => {
     const text = el.querySelector(".rf-ask__text")!;
     const rect = (sel: string) => {
@@ -198,7 +253,7 @@ const CHART_FRAME_WIDTHS = [320, 768, 1000, 1440] as const;
  */
 async function assertChartText(page: Page, width: number) {
   const view = await inlineSandboxView(page);
-  expect(view, `agent-page-code-chart has an inline code view at ${width}px`).not.toBeNull();
+  expect(view, `agent-page-code-chart has a code view at ${width}px`).not.toBeNull();
   await view!.scrollIntoViewIfNeeded();
   const handle = await view!.locator("iframe.rf-sandbox__frame").first().elementHandle({ timeout: 8_000 });
   const frame = handle ? await handle.contentFrame() : null;
@@ -277,14 +332,18 @@ for (const width of WIDTHS) {
           await expect(page.locator("body")).toBeVisible();
           await assertRuntimeContracts(page);
           await assertAgentLayout(page, state, width);
-          if (isExpandedState(state)) await assertExpanded(page, width);
+          if (state === "agent-page-workspace-tabs") await assertWorkspaceTabs(page, width);
+          if (state === "agent-page-workspace-legacy") await assertLegacyTabs(page, width);
           if (state === "agent-page-ask-pending") await assertAskPending(page, width);
-          await expect(page).toHaveScreenshot(`${route!.id}-w${width}-${theme}.png`, { fullPage: !isExpandedState(state) });
-          if (width === PHONE_WIDTH && !isExpandedState(state)) {
+          // Before the screenshot, so a stale baseline cannot stop it (Review Focus 4); it restores focus and scroll.
+          if (state === "agent-page-workspace-long-tabs" && width === PHONE_WIDTH) await assertLongTabs(page);
+          await expect(page).toHaveScreenshot(`${route!.id}-w${width}-${theme}.png`, { fullPage: true });
+          if (width === PHONE_WIDTH) {
             const view = await inlineSandboxView(page);
-            if (state === "agent-page-ask-pending") expect(view, `${state} has an inline code view at ${width}px`).not.toBeNull();
+            if (state === "agent-page-ask-pending") expect(view, `${state} has a code view at ${width}px`).not.toBeNull();
             if (view) await screenshotSandboxView(view, `${route!.id}-w${width}-${theme}-view.png`);
           }
+          // After the screenshots: this changes the frame's layout.
           if (state === "agent-page-code-chart") await assertChartText(page, width);
         });
       }

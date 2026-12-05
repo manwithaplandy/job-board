@@ -15,12 +15,26 @@ vi.mock("@/lib/db", () => ({
 }));
 vi.mock("@/lib/catalogClock", () => ({ catalogNow: vi.fn(async () => ({ now: new Date("2026-11-20T00:00:00Z"), frozen: true })) }));
 vi.mock("@/lib/workspaces/memo", () => ({ getMemo: vi.fn() }));
+// The live loader (Task 2.2) has its own tests; here it records each call and returns what
+// the test sets, so the host's wiring of the projection is what is checked.
+const live = vi.hoisted(() => ({
+  calls: [] as unknown[][],
+  next: null as null | ((bindings: unknown[]) => unknown[]),
+}));
+vi.mock("@/lib/agent/workspace/liveData", () => ({
+  loadLiveData: vi.fn(async (_userId: string, bindings: unknown[]) => {
+    live.calls.push(bindings);
+    if (live.next) return live.next(bindings);
+    return bindings.map(() => ({ gathered: emptyGathered(), missingJobIds: [], failedMetricRefs: [], shrunkLists: [] }));
+  }),
+}));
 
 import { emptyGathered } from "@/lib/agent/gathered";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import { gatheredFixture, JOB_A } from "@/lib/agent/surfaces/v1/testFixtures";
 import type { StoredSurface } from "@/lib/agent/surfaces/store";
-import { groupChains, loadBlockRows, loadHostSurface, parseStoredSurface } from "@/lib/agent/surfaces/host";
+import { groupChains, loadBlockRows, loadHostSurface, loadThreadSurfaces, parseStoredSurface } from "@/lib/agent/surfaces/host";
+import { bindingsOfGathered } from "@/lib/agent/workspace/liveBindings";
 import { everyNodePayload } from "@/lib/agent/surfaces/v2/testFixtures";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -51,6 +65,8 @@ function stored(id: string, extra: Partial<StoredSurface> = {}): StoredSurface {
 beforeEach(() => {
   db.queue = [];
   db.calls = [];
+  live.calls = [];
+  live.next = null;
 });
 
 test("a stored payload that parses renders as is", () => {
@@ -197,4 +213,102 @@ test("the host surface carries the row's stored outcome", async () => {
   const host = await loadHostSurface(USER, THREAD, id, OFF);
   expect(host?.outcome).toBe("fallback");
   expect(host?.variant).toBe(2);
+});
+
+/** A database row of agent_surfaces, as getSurface and listLegacyChainRows read it. */
+function dbRow(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    thread_id: THREAD,
+    run_id: null,
+    variant: 1,
+    payload: GOOD,
+    fallback_payload: null,
+    gathered: gatheredFixture(),
+    outcome: "valid",
+    failure: null,
+    supersedes: null,
+    rerender_of: null,
+    model: null,
+    latency_ms: null,
+    created_at: new Date("2026-11-25T10:00:00.000Z"),
+    ...extra,
+  };
+}
+
+// Task 2.3: views draw from live data. The stored record names what to read; the values shown
+// are the loader's.
+test("a surface shows the live projection with its gone, failed and stale rows, never the stored values", async () => {
+  const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const stored = gatheredFixture();
+  const liveData = { ...emptyGathered(), jobs: { [JOB_A]: { ...stored.jobs[JOB_A], title: "Renamed live" } } };
+  const reviewed = Object.keys(stored.reviews);
+  live.next = () => [{ gathered: liveData, missingJobIds: ["gone"], failedMetricRefs: [1], shrunkLists: ["applications"] }];
+  db.queue = [[dbRow(id)]];
+  const host = await loadHostSurface(USER, THREAD, id, OFF);
+  expect(live.calls).toEqual([[bindingsOfGathered({ gathered: stored, badMetricRefs: [] })]]);
+  expect(host?.gathered).toEqual(liveData);
+  expect(host?.degraded).toBe(false);
+  expect(host?.rows.missingJobs).toEqual(["gone"]);
+  expect(host?.rows.metricErrors).toEqual([1]);
+  expect(host?.rows.shrunkLists).toEqual(["applications"]);
+  // Every review the record held is missing from the live data, so each is stale.
+  expect(host?.rows.staleEvidence).toEqual(reviewed);
+});
+
+test("an unchanged review is not stale; a retired metric slot is a metric error", async () => {
+  const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const stored = gatheredFixture();
+  const raw = { ...stored, metrics: [...stored.metrics, { spec: { metric: "retired", window: "all" }, n: 1, kind: "value", value: 1 }] };
+  const retired = stored.metrics.length;
+  live.next = () => [{ gathered: stored, missingJobIds: [], failedMetricRefs: [], shrunkLists: [] }];
+  db.queue = [[dbRow(id, { gathered: raw })]];
+  const host = await loadHostSurface(USER, THREAD, id, OFF);
+  expect(host?.degraded).toBe(false);
+  expect(host?.payload).toEqual(GOOD);
+  expect(host?.rows.staleEvidence).toEqual([]);
+  expect(host?.rows.metricErrors).toEqual([retired]);
+});
+
+test("a tree with a chart on a retired metric slot still renders as a tree; only that chart will show the failure", async () => {
+  const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const stored = gatheredFixture();
+  const raw = { ...stored, metrics: [stored.metrics[0], { spec: { metric: "retired", window: "all" }, n: 1, kind: "series", points: [] }] };
+  const tree = {
+    variant: 2,
+    root: { type: "Stack", gap: "2", children: [{ type: "Chart", viz: "line", bind: "/metrics/1", title: "Gone" }, { type: "Stat", label: "Rate", bind: "/metrics/0" }] },
+  };
+  live.next = () => [{ gathered: stored, missingJobIds: [], failedMetricRefs: [], shrunkLists: [] }];
+  db.queue = [[dbRow(id, { variant: 2, payload: tree, fallback_payload: STORED_FALLBACK, gathered: raw })]];
+  const host = await loadHostSurface(USER, THREAD, id, OFF);
+  expect(host?.view).toMatchObject({ kind: "tree", tree });
+  expect(host?.degraded).toBe(false);
+  expect(host?.rows.metricErrors).toEqual([1]);
+});
+
+test("a record that does not parse is degraded with empty data and adds nothing to the read", async () => {
+  const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  db.queue = [[dbRow(id, { gathered: { jobs: "not a list" } })]];
+  const host = await loadHostSurface(USER, THREAD, id, OFF);
+  expect(live.calls).toEqual([]);
+  expect(host).toMatchObject({ degraded: true, gathered: emptyGathered(), payload: fallbackSurface(emptyGathered()) });
+  expect(host?.rows.missingJobs).toBeUndefined();
+});
+
+test("a thread's surfaces are hydrated by one live read, in row order, skipping a record that does not parse", async () => {
+  const ids = ["c1", "c2", "c3"].map((n) => `${n}cccccc-cccc-4ccc-8ccc-cccccccccccc`);
+  const titled = (title: string) => ({ ...emptyGathered(), jobs: { [JOB_A]: { ...gatheredFixture().jobs[JOB_A], title } } });
+  live.next = (bindings) => bindings.map((_, i) => ({ gathered: titled(`live ${i}`), missingJobIds: [], failedMetricRefs: [], shrunkLists: [] }));
+  db.queue = [[
+    dbRow(ids[0], { created_at: new Date("2026-11-25T10:00:00.000Z") }),
+    dbRow(ids[1], { created_at: new Date("2026-11-25T10:01:00.000Z"), gathered: { jobs: "not a list" } }),
+    dbRow(ids[2], { created_at: new Date("2026-11-25T10:02:00.000Z"), rerender_of: ids[0], variant: 2 }),
+  ]];
+  const chains = await loadThreadSurfaces(USER, THREAD, OFF);
+  expect(live.calls).toHaveLength(1);
+  expect(live.calls[0]).toHaveLength(2);
+  const first = chains.find((c) => c.chainId === ids[0]);
+  expect(first?.surface.gathered.jobs[JOB_A].title).toBe("live 0");
+  expect(first?.rerenders?.[0].gathered.jobs[JOB_A].title).toBe("live 1");
+  expect(chains.find((c) => c.chainId === ids[1])?.surface.degraded).toBe(true);
 });

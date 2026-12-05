@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import type { UIMessage } from "ai";
 import { currentStepLabel, formatElapsed, STEPS_PENDING_LABEL, stepsHeadline, summarizeSteps, type StepSummary } from "./steps";
 import { toolActivityLabel, toolFailureLabel, toolProgressLabel } from "./toolLabel";
+import { POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 
 type Part = UIMessage["parts"][number];
 let n = 0;
@@ -25,6 +26,22 @@ const text = (t: string): Part => ({ type: "text", text: t });
 const empty: StepSummary = { groups: [], failures: [], declined: [], total: 0, failed: 0 };
 
 describe("summarizeSteps", () => {
+  test("edit_workspace outcomes: accepted edits share one group, invalid is a rework, limit is not counted", () => {
+    const edit = (outcome: string) => tool("edit_workspace", "output-available", { outcome });
+    const s = summarizeSteps([edit("invalid"), edit("repaired"), edit("valid"), edit("limit"), tool("edit_workspace", "input-streaming")]);
+    expect(s.groups.map((g) => [g.label, g.count, g.running])).toEqual([
+      ["Reworked a workspace edit that did not pass checks", 1, false],
+      ["Updated the workspace", 3, true],
+    ]);
+    expect(s.total).toBe(4);
+    expect(currentStepLabel([edit("valid"), tool("edit_workspace", "input-streaming")])).toBe("Updating the workspace");
+    expect(summarizeSteps([tool("edit_workspace", "output-error")]).failures).toEqual(["Could not update the workspace"]);
+  });
+
+  test("read_workspace reads as reading the workspace", () => {
+    expect(summarizeSteps([done("read_workspace")]).groups.map((g) => g.label)).toEqual(["Read the workspace"]);
+  });
+
   test("groups by tool in first-occurrence order with counts", () => {
     const s = summarizeSteps([...five("search_jobs"), done("get_job"), text("Here")]);
     expect(s.groups.map((g) => [g.label, g.count])).toEqual([
@@ -77,6 +94,20 @@ describe("summarizeSteps", () => {
     expect(s.failures).toEqual([toolFailureLabel("get_job")]);
     expect(s.total).toBe(2);
     expect(s.failed).toBe(1);
+  });
+
+  test("F11: a prep the posting gate refused is a step that did not work, and says why", () => {
+    const s = summarizeSteps([
+      tool("start_application_prep", "output-available", { status: "refused", reason: "posting_gone" }),
+      tool("refine_documents", "output-available", { status: "refused", reason: "posting_closed" }),
+      tool("start_application_prep", "output-available", { status: "started", generationId: "g1" }),
+    ]);
+    expect(s.failures).toEqual([
+      `${toolFailureLabel("start_application_prep")}. ${POSTING_GONE}`,
+      `${toolFailureLabel("refine_documents")}. ${POSTING_CLOSED}`,
+    ]);
+    expect(s.groups.map((g) => [g.label, g.count])).toEqual([[toolActivityLabel("start_application_prep"), 1]]);
+    expect(s.failed).toBe(2);
   });
 
   test("a group is running while one of its calls has no output", () => {

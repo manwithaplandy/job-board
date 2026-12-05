@@ -182,7 +182,8 @@ describe("agent tracing", () => {
     for (const s of spans) {
       expect(attrs(s)["session.id"]).toBe(thread.id);
       expect(attrs(s)["langfuse.trace.tags"]).toEqual(["agent", "variant-2", "interactive"]);
-      expect(attrs(s)["langfuse.trace.metadata.variant"]).toBe("2");
+      // Langfuse SDK v6 JSON-encodes metadata values on the span (strings included).
+      expect(attrs(s)["langfuse.trace.metadata.variant"]).toBe(JSON.stringify("2"));
     }
     expect(spans.map((s) => attrs(s)["gen_ai.response.finish_reasons"]).flat()).toContain("stop");
   });

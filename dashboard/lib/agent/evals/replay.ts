@@ -159,6 +159,15 @@ export function replayRuns(env: Readonly<Record<string, string | undefined>> = p
 }
 
 /**
+ * A workspace row (variant 1, payload version 3; plan Task 3.9) is the conversation's set of tabs,
+ * not a view: the pane draws its native elements itself and each code view from its own variant 3
+ * row, which is listed. So it is never on the list (its index in the recording is still the name's).
+ */
+function isWorkspaceRow(surface: StoredSurface): boolean {
+  return surface.variant === 1 && surface.payload.version === 3;
+}
+
+/**
  * The list for `runs`, read from the evals folder `dir` (tests pass a temporary one). A
  * rerender-only matrix run's own surfaces are listed after its source run's variant 1
  * surfaces, each under its own run's name, so a render result names the run its surface is in.
@@ -167,6 +176,7 @@ export function buildReplayList(runs: ReplayRuns, dir: string = EVALS_DIR): List
   const out: ListedSurface[] = [];
   for (const rel of jsonFiles(path.join(dir, "recordings", "v1"))) {
     recordedSurfaces("v1", rel, dir).forEach((surface, i) => {
+      if (isWorkspaceRow(surface)) return;
       out.push({ name: `v1/${rel}#${i}`, source: "v1", variant: surface.variant, handwritten: rel.endsWith(".handwritten.json"), evalRun: null, surface });
     });
   }
@@ -182,6 +192,7 @@ export function buildReplayList(runs: ReplayRuns, dir: string = EVALS_DIR): List
       recordedSurfaces(source, rel, dir).forEach((surface, i) => {
         // The source run's files hold only variant 1 surfaces; anything else there is not listed.
         if (only && surface.variant !== 1) return;
+        if (isWorkspaceRow(surface)) return;
         out.push({ name: `${source}/${rel}#${i}`, source, variant: surface.variant, handwritten: false, evalRun: run, surface });
       });
     }

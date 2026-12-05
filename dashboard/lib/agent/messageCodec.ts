@@ -8,12 +8,20 @@
 // Anything else (custom, reasoning-file, data-*, steering-message) is unknown and makes
 // the message unparseable; a later task that needs one adds it here.
 //
+// Plan Task 3.6 (spec 10 S7.3): a code view's document is kept out of stored messages; it lives in
+// its variant 3 row only. Plan Task 4.1: so is the find and replace text of an edit_code op.
+//
 // Tool-part fields are kept, not stripped, where the SDK needs them on a round trip:
 // approval ids and signatures (Spike B: a signed approval part is patched and replayed)
 // and provider metadata.
-import type { UIMessage } from "ai";
+import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
 import { parseOrNull } from "@/lib/zodParse";
+import { V3_LIMITS } from "@/lib/agent/surfaces/v3/document";
+import { VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
+import { safeText } from "@/lib/agent/workspace/text";
+import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
+import { OMITTED_DOCUMENT } from "@/lib/agent/omittedMarker";
 
 export type AgentUIMessage = UIMessage;
 
@@ -182,14 +190,204 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 type Part = AgentUIMessage["parts"][number];
 
+export { OMITTED_DOCUMENT };
+
+/**
+ * The edit_workspace fields that can hold a document: a new code view's `html`, and an `edit_code`
+ * edit's `find` and `replace` (Task 4.1). No other edit_workspace field has one of these names.
+ */
+const DOCUMENT_KEYS: ReadonlySet<string> = new Set(["html", "find", "replace"]);
+
+/**
+ * `value` with the whole value of every `html`, `find` and `replace` property, at any depth and of
+ * any type (a string, a list, an object, a number), replaced by the omitted marker; the same object
+ * when there is none. Any type, because an invalid call (`find: [document]`) is refused by the reducer
+ * but still stored (stage 4 review F1). Nothing waits for the element's `type` or the op's name: JSON
+ * properties arrive in any order, and a call cut off mid-stream may hold a document with neither
+ * (stage 3 review F1), or an edit's `find` before its op's `op`.
+ */
+function withoutDocuments(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(withoutDocuments);
+    return items.some((v, i) => v !== value[i]) ? items : value;
+  }
+  if (!isRecord(value)) return value;
+  const entries = Object.entries(value);
+  const next = entries.map(([key, v]): [string, unknown] => [key, DOCUMENT_KEYS.has(key) ? OMITTED_DOCUMENT : withoutDocuments(v)]);
+  // fromEntries defines own properties, so a model-written "__proto__" key stays a plain key.
+  return next.some(([, v], i) => v !== entries[i][1]) ? Object.fromEntries(next) : value;
+}
+
+/**
+ * An edit_workspace input with every code view document and edit text replaced (`withoutDocuments`).
+ * The input is model output of any shape, possibly cut off mid-stream, so nothing is assumed about
+ * its structure.
+ */
+function editInputWithoutDocuments(input: unknown): unknown {
+  // Not a plain object (the raw text of a call whose JSON did not parse, a list): never parsed, replaced whole.
+  if (input !== undefined && !isRecord(input)) return OMITTED_DOCUMENT;
+  return withoutDocuments(input);
+}
+
+/**
+ * A stored read_workspace output without any document (Task 4.2, spec S7.3). An output that parses
+ * with ReadWorkspaceOutputSchema is stored as parsed (a key the schema does not name is dropped), with
+ * every entry that carries an `html` or is a code view given `html: null` and `htmlOmitted: true`. Any
+ * other output is replaced whole by the omitted marker (stage 4 review F1): a malformed output is never
+ * stored piecemeal. A later turn sends that string as a text tool result (the SDK's default model
+ * output for a string), which every provider accepts.
+ */
+function readOutputWithoutDocuments(output: unknown): unknown {
+  const parsed = ReadWorkspaceOutputSchema.safeParse(output);
+  if (!parsed.success) return output === OMITTED_DOCUMENT ? output : OMITTED_DOCUMENT;
+  const elements = parsed.data.elements.map((entry) =>
+    entry.html !== undefined || entry.element.type === "CodeView" ? { ...entry, html: null, htmlOmitted: true as const } : entry,
+  );
+  return { ...parsed.data, elements };
+}
+
+// A retired view call's title, where a payload (or a made-up call) puts it.
+const TitledSchema = z.union([z.object({ payload: z.object({ title: z.string() }) }), z.object({ title: z.string() })]);
+
+/** A retired view call's input reduced to its cleaned title, `{ payload: { title } }`, or the omitted marker. */
+function titleOnly(input: unknown): unknown {
+  const parsed = TitledSchema.safeParse(input);
+  if (!parsed.success) return OMITTED_DOCUMENT;
+  const title = "payload" in parsed.data ? parsed.data.payload.title : parsed.data.title;
+  return { payload: { title: safeText(title, VIEW_TITLE_MAX) } };
+}
+
+/**
+ * A present_visual input (a retired tool, but a model can still call it by name, with no schema
+ * to say where a document sits): nothing is kept but its title. The chat reads only the output's
+ * surfaceId for such a part, never its input.
+ */
+function visualInputWithoutDocument(input: unknown): unknown {
+  return input === undefined ? input : titleOnly(input);
+}
+
+/**
+ * The most bytes of a present input kept in storage: a native payload has no document, but a
+ * made-up call could carry anything. The cap is the code view document cap (V3_LIMITS.maxBytes):
+ * no view payload, document included, was ever allowed to be larger.
+ */
+export const PRESENT_INPUT_MAX_BYTES = V3_LIMITS.maxBytes;
+
+/** A present input as it is, unless it is not a plain object or is over PRESENT_INPUT_MAX_BYTES: then its title only. */
+function presentInputCapped(input: unknown): unknown {
+  if (input === undefined) return input;
+  if (isRecord(input) && Buffer.byteLength(JSON.stringify(input), "utf8") <= PRESENT_INPUT_MAX_BYTES) return input;
+  return titleOnly(input);
+}
+
+/**
+ * A part, in any state, whose input may hold a document (edit_workspace, present_visual), with the
+ * document removed by `strip`; a part that holds `rawInput`, the call's raw text, loses it too.
+ */
+function redactDocumentInput(part: Part, strip: (input: unknown) => unknown): Part {
+  if (!("state" in part) || !("input" in part || "rawInput" in part)) return part;
+  const input = "input" in part ? strip(part.input) : undefined;
+  const hasRaw = "rawInput" in part;
+  if (!hasRaw && (!("input" in part) || input === part.input)) return part;
+  const { rawInput: _raw, ...rest } = part as Part & { rawInput?: unknown };
+  return ("input" in part ? { ...rest, input } : rest) as Part;
+}
+
 function redactPart(part: Part): Part {
-  const rule = REDACTED_FIELDS.get(part.type);
+  // By tool name, so a static part (tool-<name>) and a dynamic-tool part (an invalid call the SDK
+  // stores as dynamic) are treated alike.
+  const key = isToolUIPart(part) ? `tool-${getToolName(part)}` : part.type;
+  if (key === "tool-edit_workspace") return redactDocumentInput(part, editInputWithoutDocuments);
+  if (key === "tool-read_workspace") {
+    if (!("output" in part)) return part;
+    const output = readOutputWithoutDocuments(part.output);
+    return output === part.output ? part : ({ ...part, output } as Part);
+  }
+  if (key === "tool-present_visual") return redactDocumentInput(part, visualInputWithoutDocument);
+  if (key === "tool-present") {
+    const capped = "input" in part ? presentInputCapped(part.input) : undefined;
+    return "input" in part && capped !== part.input ? ({ ...part, input: capped } as Part) : part;
+  }
+  const rule = REDACTED_FIELDS.get(key);
   if (!rule || !("state" in part) || part.state !== "output-available") return part;
   if (!("output" in part) || !isRecord(part.output) || !(rule.field in part.output)) return part;
   return { ...part, output: { ...part.output, [rule.field]: null, ...rule.flags } };
 }
 
-/** A copy of `m` safe to store: get_job descriptions and read_document text removed. */
+/** True when jsonb would refuse `s`: it holds U+0000 or is not well-formed UTF-16 (an unpaired surrogate). */
+function unstorable(s: string): boolean {
+  return s.includes("\u0000") || !s.isWellFormed();
+}
+
+/** `s` as jsonb accepts it: U+0000 removed, each unpaired surrogate replaced with U+FFFD. */
+function storableText(s: string): string {
+  return s.replaceAll("\u0000", "").toWellFormed();
+}
+
+/** True when any string value or key in `value`, at any depth, is one jsonb refuses. Iterative. */
+function holdsUnstorableText(value: unknown): boolean {
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (typeof v === "string") {
+      if (unstorable(v)) return true;
+    } else if (Array.isArray(v)) {
+      stack.push(...v);
+    } else if (isRecord(v)) {
+      for (const [key, inner] of Object.entries(v)) {
+        if (unstorable(key)) return true;
+        stack.push(inner);
+      }
+    }
+  }
+  return false;
+}
+
+/** Makes every string value and key of `root`, at any depth, storable, in place. Iterative. */
+function makeTextStorable(root: unknown): void {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (Array.isArray(v)) {
+      v.forEach((item, i) => {
+        if (typeof item === "string") v[i] = storableText(item);
+        else stack.push(item);
+      });
+    } else if (isRecord(v)) {
+      for (const [key, inner] of Object.entries(v)) {
+        const next = typeof inner === "string" ? storableText(inner) : inner;
+        const name = storableText(key);
+        if (name !== key) delete v[key];
+        // defineProperty, so a model-written "__proto__" key stays a plain key.
+        if (name !== key || next !== inner) Object.defineProperty(v, name, { value: next, enumerable: true, writable: true, configurable: true });
+        if (typeof inner !== "string") stack.push(inner);
+      }
+    }
+  }
+}
+
+/**
+ * `value` with U+0000 removed and every unpaired surrogate replaced with U+FFFD in each string and
+ * key at any depth (final review M3): jsonb refuses both, so a model that emitted either would make
+ * the save fail. The same value when nothing needs it; otherwise a copy, so the caller's is untouched.
+ * Never throws: a value that cannot be copied is returned as it is.
+ */
+function withStorableText<T>(value: T): T {
+  if (!holdsUnstorableText(value)) return value;
+  try {
+    const copy = structuredClone(value);
+    makeTextStorable(copy);
+    return copy;
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * A copy of `m` safe to store: get_job descriptions, read_document text, the documents in
+ * edit_workspace and present_visual inputs, and the documents in read_workspace outputs removed;
+ * and every string in its parts made storable as jsonb (`withStorableText`).
+ */
 export function redactForStorage(m: AgentUIMessage): AgentUIMessage {
-  return { ...m, parts: m.parts.map(redactPart) };
+  return { ...m, parts: withStorableText(m.parts.map(redactPart)) };
 }

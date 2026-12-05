@@ -153,7 +153,7 @@ type JobRow = z.infer<typeof jobRowSchema>;
 // test; `excluded` is the board's company gate failing for the caller.
 const gateColumnsSchema = z.object({ reviewed: z.boolean(), closed: z.boolean(), excluded: z.boolean() });
 
-const getJobRowSchema = jobRowSchema.extend(gateColumnsSchema.shape);
+export const getJobRowSchema = jobRowSchema.extend(gateColumnsSchema.shape);
 
 const searchDbRowSchema = jobRowSchema.extend({
   verdict: z.enum(["approve", "deny"]).nullable(),
@@ -165,7 +165,7 @@ const searchDbRowSchema = jobRowSchema.extend({
   total: z.coerce.number().int().min(0),
 });
 
-const reviewDbRowSchema = gateColumnsSchema.extend({
+export const reviewDbRowSchema = gateColumnsSchema.extend({
   verdict: z.enum(["approve", "deny"]).nullable(),
   fit_score: z.number().nullable(),
   skills_score: z.number().nullable(),
@@ -184,7 +184,7 @@ const reviewDbRowSchema = gateColumnsSchema.extend({
   stale: z.boolean(),
 });
 
-function toJobFacts(row: JobRow, now: Date, closed: boolean): JobFacts {
+export function toJobFacts(row: JobRow, now: Date, closed: boolean): JobFacts {
   const firstSeenAt = row.first_seen_at.toISOString();
   return {
     jobId: row.id,
@@ -202,11 +202,12 @@ function toJobFacts(row: JobRow, now: Date, closed: boolean): JobFacts {
 const unknownJob: NotAvailable = { status: "not_available", reason: "unknown_job" };
 
 /**
- * The FROM clause and gate columns shared by get_job and get_review: one job, the
- * caller's review and correction, and the board's closed test and company gate. $1 is
- * the caller's user id and $2 the job id.
+ * The FROM clause and gate columns shared by get_job, get_review and the batched
+ * workspace readers: the caller's review and correction, and the board's closed test and
+ * company gate, for the jobs `where` selects. $1 is the caller's user id; `where` reads
+ * the job id parameter ($2).
  */
-function oneJobSql(extraColumns: string): string {
+export function jobsSql(extraColumns: string, where: string): string {
   const gate = companyGateSql("$1");
   return [
     "SELECT j.id, j.title, COALESCE(c.display_name, c.name) AS company, j.location, j.remote, j.url, j.first_seen_at,",
@@ -221,14 +222,19 @@ function oneJobSql(extraColumns: string): string {
     "LEFT JOIN review_corrections rc ON rc.job_id = j.id AND rc.user_id = $1::uuid",
     "LEFT JOIN profiles p ON p.user_id = $1::uuid",
     gate.join,
-    "WHERE j.id = $2",
+    `WHERE ${where}`,
   ]
     .filter(Boolean)
     .join("\n");
 }
 
+/** One job by id ($2 is the job id). */
+function oneJobSql(extraColumns: string): string {
+  return jobsSql(extraColumns, "j.id = $2");
+}
+
 /** The not_available answer for a job the caller may not see, in the board's order. */
-function gateAnswer(g: z.infer<typeof gateColumnsSchema>): NotAvailable | null {
+export function gateAnswer(g: z.infer<typeof gateColumnsSchema>): NotAvailable | null {
   if (!g.reviewed) return { status: "not_available", reason: "not_reviewed" };
   if (g.closed) return { status: "not_available", reason: "closed" };
   if (g.excluded) return { status: "not_available", reason: "excluded" };
@@ -278,7 +284,7 @@ export async function getJob(ctx: ToolCtx, input: { jobId: string }): Promise<Jo
 // get_review
 // ---------------------------------------------------------------------------
 
-const REVIEW_COLUMNS = [
+export const REVIEW_COLUMNS = [
   "COALESCE(rc.verdict, r.verdict) AS verdict",
   "COALESCE(rc.fit_score, r.fit_score) AS fit_score",
   "COALESCE(rc.skills_score, r.skills_score) AS skills_score",
@@ -299,6 +305,33 @@ const REVIEW_COLUMNS = [
   .map((c) => `       ${c}`)
   .join(",\n");
 
+/** A review row (already past the gates) as ReviewFacts, posting-derived text capped. */
+export function toReviewFacts(jobId: string, r: z.infer<typeof reviewDbRowSchema>): ReviewFacts {
+  const list = (items: string[]) => items.map((s) => cap(s, TEXT_CAPS.listItem));
+  return {
+    jobId,
+    verdict: r.verdict,
+    fitScore: r.fit_score,
+    skillsScore: r.skills_score,
+    experienceScore: r.experience_score,
+    compScore: r.comp_score,
+    payMin: r.pay_min,
+    payMax: r.pay_max,
+    payCurrency: r.pay_currency,
+    payPeriod: r.pay_period,
+    workArrangement: r.work_arrangement,
+    seniority: r.seniority,
+    redFlags: list(listOrEmpty(r.red_flags, parseStringList, "red_flags", jobId)),
+    skillGaps: list(listOrEmpty(r.skill_gaps, parseStringList, "skill_gaps", jobId)),
+    requirements: listOrEmpty(r.requirements, parseRequirements, "requirements", jobId).map((q) => ({
+      text: cap(q.text, TEXT_CAPS.listItem),
+      met: q.met,
+    })),
+    reasoning: r.reasoning === null ? null : cap(r.reasoning, TEXT_CAPS.reasoning),
+    stale: r.stale,
+  };
+}
+
 export async function getReview(ctx: ToolCtx, input: { jobId: string }): Promise<ReviewFacts | NotAvailable> {
   if (!JOB_ID_RE.test(input.jobId)) return unknownJob;
   const text = oneJobSql(REVIEW_COLUMNS);
@@ -312,29 +345,7 @@ export async function getReview(ctx: ToolCtx, input: { jobId: string }): Promise
   const r = parsed.data;
   const hidden = gateAnswer(r);
   if (hidden) return hidden;
-  const list = (items: string[]) => items.map((s) => cap(s, TEXT_CAPS.listItem));
-  const facts: ReviewFacts = {
-    jobId: input.jobId,
-    verdict: r.verdict,
-    fitScore: r.fit_score,
-    skillsScore: r.skills_score,
-    experienceScore: r.experience_score,
-    compScore: r.comp_score,
-    payMin: r.pay_min,
-    payMax: r.pay_max,
-    payCurrency: r.pay_currency,
-    payPeriod: r.pay_period,
-    workArrangement: r.work_arrangement,
-    seniority: r.seniority,
-    redFlags: list(listOrEmpty(r.red_flags, parseStringList, "red_flags", input.jobId)),
-    skillGaps: list(listOrEmpty(r.skill_gaps, parseStringList, "skill_gaps", input.jobId)),
-    requirements: listOrEmpty(r.requirements, parseRequirements, "requirements", input.jobId).map((q) => ({
-      text: cap(q.text, TEXT_CAPS.listItem),
-      met: q.met,
-    })),
-    reasoning: r.reasoning === null ? null : cap(r.reasoning, TEXT_CAPS.reasoning),
-    stale: r.stale,
-  };
+  const facts = toReviewFacts(input.jobId, r);
   ctx.gathered.reviews[input.jobId] = facts;
   return facts;
 }
@@ -525,12 +536,10 @@ export function yearsOfExperience(dates: string[], now: Date): number | null {
   return years <= 60 ? years : null;
 }
 
-export async function getProfileSummary(ctx: ToolCtx): Promise<ProfileSummary> {
-  const row = await getProfile(ctx.userId);
-  if (!row) {
-    ctx.gathered.profile = { ...EMPTY_PROFILE };
-    return ctx.gathered.profile;
-  }
+/** The user's profile summary as the agent sees it (and as a live view reloads it). */
+export async function readProfileSummary(userId: string): Promise<ProfileSummary> {
+  const row = await getProfile(userId);
+  if (!row) return { ...EMPTY_PROFILE };
   const parsed = parseProfileText(row.resume_text ?? null);
   const titles: string[] = [];
   for (const role of parsed.experience) {
@@ -546,7 +555,7 @@ export async function getProfileSummary(ctx: ToolCtx): Promise<ProfileSummary> {
   const locations = Array.isArray(row.preferred_locations)
     ? row.preferred_locations.filter((l): l is string => typeof l === "string").slice(0, 20)
     : [];
-  const summary: ProfileSummary = {
+  return {
     name: safeName(row.full_name) ?? safeName(parsed.name),
     titles,
     yearsOfExperience: yearsOfExperience(
@@ -558,6 +567,10 @@ export async function getProfileSummary(ctx: ToolCtx): Promise<ProfileSummary> {
     workAuthorized: typeof row.work_authorized === "boolean" ? row.work_authorized : null,
     needsSponsorship: typeof row.needs_sponsorship === "boolean" ? row.needs_sponsorship : null,
   };
+}
+
+export async function getProfileSummary(ctx: ToolCtx): Promise<ProfileSummary> {
+  const summary = await readProfileSummary(ctx.userId);
   ctx.gathered.profile = summary;
   return summary;
 }

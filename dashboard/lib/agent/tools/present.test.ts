@@ -28,6 +28,8 @@ import {
   finishPendingRepair,
   PRESENT_GRAMMAR,
   presentDescription,
+  presentJsonSchema,
+  presentSchemaFor,
   presentTool,
   presentToolOutput,
   REPAIR_NOT_ATTEMPTED,
@@ -36,6 +38,7 @@ import {
   VIEW_LIMIT_ERROR,
 } from "@/lib/agent/tools/present";
 import { AGENT_LIMITS } from "@/lib/agent/config";
+import { ReactiveSurfacePayloadSchema } from "@/lib/agent/surfaces/native/schema";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import { gatheredFixture, JOB_A } from "@/lib/agent/surfaces/v1/testFixtures";
 
@@ -48,7 +51,7 @@ const NEW = "99999999-9999-4999-8999-999999999999";
 function ctx(extra: Partial<ToolCtx> = {}): ToolCtx {
   return {
     userId: USER, email: "me@example.test", threadId: THREAD, runId: RUN, variant: 1, unattended: false,
-    gathered: gatheredFixture(), repairsLeft: { n: 1 }, views: { used: 0 }, fromView: false, ...extra,
+    gathered: gatheredFixture(), repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 }, fromView: false, ...extra,
   };
 }
 
@@ -141,7 +144,8 @@ describe("present", () => {
   // Anthropic refused the whole call with "tools.21.custom.input_schema: JSON schema is
   // invalid. It must match JSON Schema draft 2020-12" while present sent draft 7 tuples.
   test.each([1, 2, 3] as const)("variant %i: no tool schema uses a draft 7 tuple (list items or additionalItems)", async (variant) => {
-    const tools = buildTools(ctx({ variant }));
+    // Code views on, so edit_workspace shows its widest schema (Task 3.6).
+    const tools = buildTools(ctx({ variant, variant3Enabled: true }));
     const offenders: string[] = [];
     const visit = (node: unknown, path: string): void => {
       if (Array.isArray(node)) return node.forEach((n, i) => visit(n, `${path}/${i}`));
@@ -153,7 +157,7 @@ describe("present", () => {
     for (const [name, t] of Object.entries(tools)) {
       visit(await (t.inputSchema as unknown as { jsonSchema: unknown | PromiseLike<unknown> }).jsonSchema, name);
     }
-    expect(Object.keys(tools)).toContain("present");
+    expect(Object.keys(tools)).toContain("edit_workspace");
     expect(offenders).toEqual([]);
   });
 });
@@ -631,6 +635,27 @@ test.each([1, 2, 3] as const)("variant %i: present's description allows up to 3 
 });
 
 // Spec 09: reactive native v2 grammar for variant 1 and bespoke visual grammar for variant 3.
+describe("the model's present schema leaves questions and memo proposals to the chat cards (Task 1.7)", () => {
+  const intake = {
+    variant: 1,
+    version: 2,
+    sections: [{ type: "IntakeForm", questions: [{ id: "q1", label: "Where?", kind: "text" }] }],
+  };
+  const memo = { variant: 1, version: 2, sections: [{ type: "MemoProposal", proposalId: "55555555-5555-4555-8555-555555555555" }] };
+  test("presentSchemaFor(1) rejects IntakeForm and MemoProposal; the storage schema still accepts them", () => {
+    for (const payload of [intake, memo]) {
+      expect(presentSchemaFor(1).safeParse(payload).success).toBe(false);
+      expect(ReactiveSurfacePayloadSchema.safeParse(payload).success).toBe(true);
+    }
+    expect(presentSchemaFor(1).safeParse({ variant: 1, version: 2, sections: [{ type: "Callout", tone: "info", text: "hi" }] }).success).toBe(true);
+  });
+  test("the JSON schema shown to the model names neither section", () => {
+    const json = JSON.stringify(presentJsonSchema(1));
+    expect(json).not.toContain("IntakeForm");
+    expect(json).not.toContain("MemoProposal");
+  });
+});
+
 describe("PRESENT_GRAMMAR (Spec 09)", () => {
   test("variant 1 describes reactive native sections, variant 3 describes bespoke visual, variant 2 is unchanged", () => {
     expect(PRESENT_GRAMMAR[3]).toContain("bespoke interactive visual");

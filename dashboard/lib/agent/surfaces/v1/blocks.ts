@@ -10,12 +10,11 @@
 import { z } from "zod";
 import { JOB_ID_RE } from "@/lib/jobIdValidator";
 import { VIZ } from "@/lib/workspaces/analyticsTiles";
+import { IntakeQuestionsShape } from "./intakeQuestions";
+
+export { IntakeQuestionsShape, QUESTION_KINDS } from "./intakeQuestions";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// The answer intent's question id (lib/agent/actions/intents.ts), so an answer always
-// names a question this block asked.
-const QUESTION_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
-
 export const V1_TITLE_MAX = 80;
 export const V1_BLOCKS_MAX = 8;
 
@@ -26,7 +25,6 @@ const text = (max: number) =>
 const metricRef = z.number().int().min(0).max(49);
 
 export const COMPARISON_ROWS = ["requirements", "pay", "arrangement", "red_flags", "age", "unknowns"] as const;
-export const QUESTION_KINDS = ["text", "choice", "multi", "locations"] as const;
 
 const JobCard = z.object({ type: z.literal("JobCard"), jobId, note: text(200).optional() }).strict();
 
@@ -71,34 +69,6 @@ const DocumentPreview = z.object({ type: z.literal("DocumentPreview"), jobId, do
 const StatRow = z.object({ type: z.literal("StatRow"), metricRefs: z.array(metricRef).min(1).max(4) }).strict();
 
 const MetricChart = z.object({ type: z.literal("MetricChart"), metricRef, viz: z.enum(VIZ), title: text(60) }).strict();
-
-const IntakeQuestion = z
-  .object({
-    id: z.string().regex(QUESTION_ID_RE),
-    label: text(120),
-    kind: z.enum(QUESTION_KINDS),
-    // Options are selected by their text, so two equal options (after trimming) would
-    // toggle together: refused, and validateSurface then renders the fallback.
-    options: z
-      .array(text(60))
-      .min(2)
-      .max(10)
-      .refine((opts) => new Set(opts.map((o) => o.trim())).size === opts.length, { message: "options must be unique" })
-      .optional(),
-  })
-  .strict()
-  .refine((q) => (q.kind === "choice" || q.kind === "multi") === (q.options !== undefined), {
-    message: "choice and multi questions need options; text and locations take none",
-    path: ["options"],
-  });
-
-export const IntakeQuestionsShape = {
-  questions: z
-    .array(IntakeQuestion)
-    .min(1)
-    .max(6)
-    .refine((qs) => new Set(qs.map((q) => q.id)).size === qs.length, { message: "question ids must be unique" }),
-};
 
 const IntakeQuestions = z.object({ type: z.literal("IntakeQuestions"), ...IntakeQuestionsShape }).strict();
 

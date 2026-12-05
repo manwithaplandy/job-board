@@ -2,7 +2,7 @@
 import { describe, expect, test } from "vitest";
 import { AGENT_EVAL_DEFAULT_MODEL, AGENT_EVAL_MODELS, AGENT_LIMITS, AGENT_MODEL_DEFAULT, outputTokensFor } from "@/lib/agent/config";
 import { PERSONA_IDS } from "@/lib/agent/evals/personas";
-import { SCENARIO_IDS } from "@/lib/agent/evals/scenarios";
+import { GOLDEN_SCENARIO_IDS } from "@/lib/agent/evals/scenarios";
 import { PRICE_PER_MTOK_MICROS } from "@/lib/agent/budget";
 import { profileDefaults, TOTAL_CAP_SPECS, parseTotalCaps } from "@/lib/agent/evals/budget";
 import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/agent/evals/judge";
@@ -54,7 +54,7 @@ import { variantGrammar } from "@/lib/agent/context";
 
 describe("matrixPlan", () => {
   test("the plan's scenarios and personas are the eval's own", () => {
-    expect([...MATRIX_SCENARIOS]).toEqual([...SCENARIO_IDS]);
+    expect([...MATRIX_SCENARIOS]).toEqual([...GOLDEN_SCENARIO_IDS]);
     expect([...MATRIX_PERSONAS]).toEqual([...PERSONA_IDS]);
   });
 

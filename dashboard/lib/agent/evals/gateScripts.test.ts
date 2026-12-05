@@ -1,7 +1,7 @@
 // The phase 1 gate's scripted model turns (gateScripts.ts), checked in the default lane:
 // the gate itself (phase1.db.test.ts) runs only in CI's db lane. Every script is played
 // against stand-in prompts; each tool call must name a real tool and pass its input
-// schema, each present payload must pass the variant 1 grammar, and each approval the
+// schema, each edit_workspace call must pass the ops grammar (Task 3.6), and each approval the
 // scenario answers must be the last call of the turn before it.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { asSchema } from "ai";
@@ -13,9 +13,9 @@ vi.mock("next/cache", () => ({ unstable_cache: (fn: unknown) => fn, revalidatePa
 import { buildTools, type ToolCtx } from "@/lib/agent/tools";
 import { emptyGathered } from "@/lib/agent/gathered";
 import { resetApprovalSecretWarning } from "@/lib/agent/approvalSecret";
-import { SurfacePayloadV1Schema } from "@/lib/agent/surfaces/v1/blocks";
+import { OpsInputSchema } from "@/lib/agent/workspace/ops";
 import { PERSONAS } from "@/lib/agent/evals/personas";
-import { SCENARIOS, SCENARIO_IDS } from "@/lib/agent/evals/scenarios";
+import { SCENARIOS, SCENARIO_IDS, startingWorkspace } from "@/lib/agent/evals/scenarios";
 import { GATE_PERSONAS, gateScript, jobIdsIn, proposalIdIn } from "@/lib/agent/evals/gateScripts";
 
 const PROPOSAL = "9a000000-0000-4000-8000-0000000000aa";
@@ -36,7 +36,7 @@ const ctx = (): ToolCtx => ({
   variant: 1,
   unattended: false,
   gathered: emptyGathered(),
-  repairsLeft: { n: 1 }, views: { used: 0 }, fromView: false,
+  repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 }, fromView: false,
 });
 
 /** A prompt whose tool results hold the persona's top jobs and one memo proposal, as the real tools return them. */
@@ -70,13 +70,14 @@ const toolCallsOf = (chunks: LanguageModelV4StreamPart[]) => chunks.filter((c): 
 const turnsOf = (id: (typeof SCENARIO_IDS)[number]) => SCENARIOS[id].steps.filter((s) => s.kind !== "memo_resolve").length;
 
 describe("gate scripts", () => {
-  test.each(SCENARIO_IDS)("%s: every call is a real tool with a valid input, every surface passes the grammar", async (id) => {
+  test.each(SCENARIO_IDS)("%s: every call is a real tool with a valid input, every workspace edit passes the grammar", async (id) => {
     const persona = PERSONAS[GATE_PERSONAS[id]];
     const script = gateScript(id, persona);
     expect(script.turns).toHaveLength(turnsOf(id));
     const tools: Record<string, { inputSchema: unknown }> = buildTools(ctx());
     const prompt = standInPrompt(persona.jobs.slice(0, 10).map((j) => j.jobId));
     const lastCalls: string[] = [];
+    let edits = 0;
     for (const turn of script.turns) {
       let last = "";
       for (const step of turn) {
@@ -86,17 +87,20 @@ describe("gate scripts", () => {
           const input: unknown = JSON.parse(c.input);
           const valid = await asSchema(tool.inputSchema as Parameters<typeof asSchema>[0]).validate?.(input);
           expect(valid?.success, `${c.toolName} ${c.input}`).toBe(true);
-          if (c.toolName === "present") {
-            const payload = (input as { payload: unknown }).payload;
-            const parsed = SurfacePayloadV1Schema.safeParse(payload);
+          // edit_workspace's own schema is permissive (its ops are judged in execute), so the grammar is checked here.
+          if (c.toolName === "edit_workspace") {
+            const parsed = OpsInputSchema.safeParse(input);
             expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+            edits += 1;
           }
+          expect(c.toolName).not.toBe("present");
           last = c.toolName;
         }
       }
       lastCalls.push(last);
     }
     expect(script.errors).toEqual([]);
+    expect(edits).toBeGreaterThan(0);
     // Each approve step answers the call that ended the turn before it.
     let turnIndex = -1;
     for (const step of SCENARIOS[id].steps) {
@@ -121,4 +125,20 @@ describe("gate scripts", () => {
       "a_resume_upload: search_jobs found no jobs",
     ]);
   });
+});
+
+// Plan Task 3.9 (spec 14): the small change. The comparison is the thread's starting workspace
+// (scenarios.ts `workspace`), so the scripted turn's one edit is one set_element and no add_tab.
+test("e_small_change: the script's edits are exactly one set_element on the starting comparison and no add_tab", () => {
+  const persona = PERSONAS[GATE_PERSONAS.e_small_change];
+  const script = gateScript("e_small_change", persona);
+  const ops = script.turns
+    .flat()
+    .flatMap((step) => toolCallsOf(step(standInPrompt([]))))
+    .filter((c) => c.toolName === "edit_workspace")
+    .flatMap((c) => (JSON.parse(c.input) as { ops: Array<{ op: string; elementId?: string }> }).ops);
+  expect(ops.map((o) => o.op)).toEqual(["set_element"]);
+  const start = startingWorkspace(SCENARIOS.e_small_change, persona);
+  expect(start?.tabs.flatMap((t) => t.elements.map((e) => e.id))).toContain(ops[0].elementId);
+  expect(script.errors).toEqual([]);
 });

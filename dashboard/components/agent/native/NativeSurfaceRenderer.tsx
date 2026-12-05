@@ -60,6 +60,7 @@ export function NativeSurfaceRenderer({
             <TradeoffMatrixSection
               section={section}
               gathered={gathered}
+              rows={rows}
               state={state}
               initialWeights={payload.state?.weights}
               onStateChange={updateState}
@@ -86,7 +87,7 @@ export function NativeSurfaceRenderer({
               onIntent={onIntent}
             />
           ) : section.type === "JobSpotlight" ? (
-            <JobSpotlightSection section={section} gathered={gathered} onIntent={onIntent} />
+            <JobSpotlightSection section={section} gathered={gathered} rows={rows} onIntent={onIntent} />
           ) : section.type === "MemoProposal" ? (
             <MemoDiffBlock block={{ type: "MemoDiff", proposalId: section.proposalId }} rows={rows} onIntent={onIntent} />
           ) : section.type === "IntakeForm" ? (

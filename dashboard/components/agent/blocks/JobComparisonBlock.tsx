@@ -138,7 +138,7 @@ export function JobComparisonBlock({ block, gathered, onIntent }: { block: JobCo
       {pair.map(({ job }) => (
         <div key={job.jobId} className="rf-block__labelled">
           <p className="rf-block__label">{job.title}</p>
-          <JobActions jobId={job.jobId} title={job.title} onIntent={onIntent} prepare />
+          <JobActions jobId={job.jobId} title={job.title} onIntent={onIntent} prepare closed={job.closed} />
         </div>
       ))}
     </BlockFrame>

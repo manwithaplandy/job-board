@@ -9,6 +9,16 @@ import {
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
+// The agent page fixture states after plan Task 1.9 (each "agent-page-" plus the name). Removed:
+// surface, canvas-prep, views-multi, view-updated, view-building, view-degraded, code,
+// code-expanded, view-expanded, blocks and layout. Plan Task 3.9 added workspace-legacy.
+const AGENT_PAGE_STATES = [
+  "empty", "conversation", "failed", "steps-working", "steps-done", "steps-open", "ask-pending", "code-chart",
+  "tradeoff-matrix", "funnel-diagnostic", "visual-pivot",
+  "workspace-one", "workspace-tabs", "workspace-updating", "workspace-degraded", "workspace-code", "pane-workspace",
+  "chat-cards", "workspace-long-tabs", "workspace-legacy",
+] as const;
+
 function pages(directory = "app", output: string[] = []): string[] {
   for (const name of readdirSync(directory)) {
     const entry = path.join(directory, name);
@@ -31,7 +41,9 @@ describe("visual regression route inventory", () => {
     expect(statesFor("companies").has("empty")).toBe(true);
     expect(statesFor("analytics").has("data-viz")).toBe(true);
     for (const state of ["default", "empty", "budget", "disabled", "blocks-jobs", "blocks-prep", "tree-sample"]) expect(statesFor("agent").has(state)).toBe(true);
-    for (const state of ["page-empty", "page-conversation", "page-surface", "page-failed", "page-blocks", "page-layout", "page-code", "page-view-building", "page-view-updated", "page-view-degraded", "page-views-multi", "page-ask-pending", "page-tradeoff-matrix", "page-canvas-prep", "page-funnel-diagnostic", "page-visual-pivot"]) expect(statesFor("agent").has(state)).toBe(true);
+    // The agent page fixtures (plan Task 1.9): exactly these states, views in the workspace pane.
+    expect([...AGENT_PAGE_FIXTURE_STATES].sort()).toEqual(AGENT_PAGE_STATES.map((name) => `agent-page-${name}`).sort());
+    expect([...statesFor("agent")].filter((state) => state.startsWith("page-")).sort()).toEqual(AGENT_PAGE_STATES.map((name) => `page-${name}`).sort());
     for (const state of ["default", "applications", "looking-for", "documents", "empty", "agent-marker", "memo-diff"]) expect(statesFor("workspaces").has(state)).toBe(true);
   });
 
@@ -123,13 +135,10 @@ describe("visual regression route inventory", () => {
     }
     const spec = readFileSync("tests/visual/ui-cohesion.spec.ts", "utf8");
     expect(spec).toContain("route.live");
-    // Full page for every route but the expanded agent views (spec 08 S6.1: fixed to the
-    // viewport, page scrolling off), which are the only viewport-only routes.
+    // Full page for every route. The expanded agent views were the only viewport-only routes, and
+    // they are gone with Expand (spec 10, plan Task 1.9): no agent fixture is viewport-only.
     expect(spec).toContain("fullPage: !route.viewportOnly");
-    expect(VISUAL_ROUTES.filter((route) => route.viewportOnly).map((route) => route.id).sort()).toEqual([
-      "agent-page-code-expanded-fixture",
-      "agent-page-view-expanded-fixture",
-    ]);
+    expect(VISUAL_ROUTES.filter((route) => route.family === "agent" && route.viewportOnly).map((route) => route.id)).toEqual([]);
   });
 
   test("skips test-driver routes in the screenshot matrix, so they need no baseline", () => {
@@ -144,7 +153,7 @@ describe("visual regression route inventory", () => {
     expect(spec).toContain("test.skip(Boolean(route.harness)");
   });
 
-  test("screenshots every agent page fixture state, and the inline-view states at the extra agent widths", () => {
+  test("screenshots every agent page fixture state, and the workspace states at the extra agent widths", () => {
     // Every gallery state AgentPageFixture renders is a public, screenshotted fixture route.
     const paths = new Set(VISUAL_ROUTES.filter((route) => route.access === "public" && !route.harness).map((route) => route.path));
     expect(AGENT_PAGE_FIXTURE_STATES.filter((state) => !paths.has(`/ui-gallery/states/${state}`))).toEqual([]);
@@ -156,19 +165,21 @@ describe("visual regression route inventory", () => {
     expect(spec).toContain("const WIDTHS = [375, 768, 1024, 1280, 1440, 2000] as const;");
     for (const state of [
       "agent-page-conversation",
-      "agent-page-surface",
       "agent-page-failed",
-      "agent-page-view-building",
-      "agent-page-view-updated",
-      "agent-page-view-degraded",
       "agent-page-steps-working",
       "agent-page-steps-done",
       "agent-page-steps-open",
-      // PR 3 (spec 08 S6, S14.2): an expanded blocks view and an expanded code view.
-      "agent-page-view-expanded",
-      "agent-page-code-expanded",
-      // PR 4 (spec 08 S4.4): one reply with two views between its paragraphs.
-      "agent-page-views-multi",
+      // Plan Task 1.9 (spec 10 S10, S11): the views in the workspace pane.
+      "agent-page-workspace-one",
+      "agent-page-workspace-tabs",
+      "agent-page-workspace-updating",
+      "agent-page-workspace-degraded",
+      "agent-page-workspace-code",
+      "agent-page-pane-workspace",
+      "agent-page-workspace-long-tabs",
+      // Plan Task 3.9: a LegacyView tab beside a native one.
+      "agent-page-workspace-legacy",
+      "agent-page-chat-cards",
       // PR 6 (spec 08 S10.2): a view's ask pending under the view.
       "agent-page-ask-pending",
       // Polish wave, item A: a code view's kit bar chart, its text at its CSS size at every width.

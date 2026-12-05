@@ -13,6 +13,7 @@ import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { packageFields } from "./packageFields";
 import { BlockFrame, Unavailable, own } from "./shared";
 import type { BlockRows, OnIntent } from "./types";
+import { POSTING_CLOSED } from "@/components/agent/native/liveStates";
 
 type DocumentPreview = Extract<V1Block, { type: "DocumentPreview" }>;
 
@@ -133,6 +134,7 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
 
   return (
     <BlockFrame title={`${title} for ${job.title} at ${job.company}`} className="rf-block-doc">
+      {job.closed && <Badge tone="warning">{POSTING_CLOSED}</Badge>}
       {text === null ? (
         <p className="rf-block__unavailable">
           {block.doc === "resume" ? "No tailored résumé for this job yet." : "No cover letter for this job yet."}
@@ -155,7 +157,7 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
             </Button>
           </>
         )}
-        {applyHref && (
+        {!job.closed && applyHref && (
           <ButtonLink href={applyHref} size="sm" target="_blank" rel="noopener noreferrer">
             {applyLabel(view?.ats ?? null)}
           </ButtonLink>
@@ -163,7 +165,8 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
         {view?.status === "applied" ? (
           <Badge tone="success">Applied</Badge>
         ) : (
-          view && (
+          view &&
+          !job.closed && (
             <Button variant="ghost" size="sm" onClick={() => onIntent({ name: "application.set_stage", jobId: block.jobId, stage: "applied" })}>
               Mark applied
             </Button>

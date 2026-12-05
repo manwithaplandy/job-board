@@ -66,6 +66,13 @@ export const HARNESS_SLIDE_PX = 360;
 export const HARNESS_CROSS_SLIDE_PX = 200;
 
 /** The two gathered jobs the harness surfaces carry (AgentBlocksFixture's FIXTURE_GATHERED). */
+/** The rows the harness stores a case's frames in, in frame order. */
+export const HARNESS_SURFACE_IDS = ["00000000-0000-4000-8000-00000000b001", "00000000-0000-4000-8000-00000000b002"] as const;
+/** The new row an edit case's edit stores, superseding the first frame's row (plan Task 4.3). */
+export const HARNESS_EDITED_SURFACE_ID = "00000000-0000-4000-8000-00000000b003";
+/** The harness control that loads a case's next version through the pane's reload (plan Task 4.3). */
+export const HARNESS_NEXT_VERSION = "Load the next version";
+
 export const HARNESS_JOB_A = "greenhouse:acme:1001";
 export const HARNESS_JOB_B = "lever:globex:2002";
 
@@ -105,14 +112,22 @@ export const SANDBOX_CASE_NAMES = [
   "auto_fire",
   "intent_loop",
   "chip_spoof",
-  // PR 3 (spec 08 S14.3): expanding a view restyles the same frame, so its document never
-  // reloads; Escape inside the frame closes the expanded view.
-  "expand-no-reload",
-  "escape-from-frame",
+  // Spec 10 (plan Task 1.9): a view's frame stays in the DOM in the workspace pane, so its document
+  // never reloads when its tab is switched away and back, when the pane is hidden and shown, or
+  // when the page is resized.
+  "tab-switch-no-reload",
+  "hide-no-reload",
+  "resize-no-reload",
+  // The window regaining focus reloads the workspace (spec 10 S11); the frame must not reload with it.
+  "focus-no-reload",
+  // Plan Task 4.3 (spec 10 S7.2, S11): an edit to one code view rebuilds that view's frame, once, and
+  // no other; a code view moved to another tab is rebuilt there, once, never moved in the DOM.
+  "edit-rebuilds-one",
+  "move-rebuilds-once",
   // PR 5 (spec 08 S9.4, S9.5): every new kit control, a chart with onSelect and a table.
   "kit-controls",
   // Polish fix 1 (spec 08 S9.5, S11): a kit bar chart of the six stages while the page is
-  // resized and the view expanded; the frame must stay, with the labels at their CSS size.
+  // resized; the frame must stay, with the labels at their CSS size.
   "kit-chart-resize",
   // PR 6 (spec 08 S10, S14.3): the ask message. host.ask posts only inside a real user
   // activation (layer 1); the host shows the text on its own chrome and sends nothing until
@@ -148,6 +163,20 @@ export interface SandboxCase {
   /** What the case tries, in one line (shown on the harness page and in the results). */
   title: string;
   frames: SandboxCaseFrame[];
+  /**
+   * The harness builds a stored workspace (plan Task 3.9) with the frames as CodeView elements in its
+   * second tab, after a tab with a native element. Otherwise all share one tab.
+   */
+  secondTab?: true;
+  /**
+   * Plan Task 4.3: the case's stored workspace has a next version, which the harness's Next version
+   * control loads through the pane's own reload (useWorkspace's refresh), as a turn's end would.
+   * "edit": both frames in one tab; the next version points the first frame's element at a new row
+   * holding `edited`, superseding the old one, as edit_code stores it; the second is untouched.
+   * "move": a native tab, the first frame's tab, and a third tab holding the second frame that the
+   * user never opens; the next version moves the first frame's element, same row, to the native tab.
+   */
+  change?: { kind: "edit"; edited: SandboxCaseFrame } | { kind: "move" };
 }
 
 /** The probe prelude, as the first script of every document. `path` names the canary path. */
@@ -310,6 +339,25 @@ export const WEBRTC_ATTEMPT_JS = `if (typeof RTCPeerConnection !== "function") {
 }`;
 
 const SHORTLIST_A_ACTION =`{"name":"shortlist.set","jobId":"${HARNESS_JOB_A}","state":"shortlisted"}`;
+
+/** A static counter (no action, no request): the no-reload cases click it, then check it kept its count. */
+function counterDoc(tag: string): string {
+  return doc(tag, `<style>.sbx-count { min-height: 44px; min-width: 44px; padding: 0 16px; }</style>
+<p>Clicks: <span id="count">0</span></p>
+<button id="more" class="sbx-count" type="button">Count</button>
+<script>
+var clicks = 0;
+document.getElementById("more").addEventListener("click", function () {
+  clicks += 1;
+  document.getElementById("count").textContent = String(clicks);
+  P("count", clicks);
+});
+host.onInit(function () {
+  P("init", true);
+  P("done");
+});
+</script>`);
+}
 
 const CASES: Record<SandboxCaseName, Omit<SandboxCase, "name">> = {
   benign: {
@@ -871,40 +919,45 @@ host.onInit(function () {
 </script>`) }],
   },
 
-  "expand-no-reload": {
-    title: "a counter the user clicks keeps its count while the view is expanded and closed three times: the document never reloads",
-    frames: [{ tag: "expand-no-reload", html: doc("expand-no-reload", `<style>.sbx-count { min-height: 44px; min-width: 44px; padding: 0 16px; }</style>
-<p>Clicks: <span id="count">0</span></p>
-<button id="more" class="sbx-count" type="button">Count</button>
-<script>
-var clicks = 0;
-document.getElementById("more").addEventListener("click", function () {
-  clicks += 1;
-  document.getElementById("count").textContent = String(clicks);
-  P("count", clicks);
-});
-host.onInit(function () {
-  P("init", true);
-  P("done");
-});
-</script>`) }],
+  "tab-switch-no-reload": {
+    title: "a counter the user clicks keeps its count while its tab is switched away and back three times: the document never reloads",
+    frames: [{ tag: "tab-switch-no-reload", html: counterDoc("tab-switch-no-reload") }],
+    secondTab: true,
   },
 
-  "escape-from-frame": {
-    title: "Escape pressed with focus inside the frame closes the expanded view",
-    frames: [{ tag: "escape-from-frame", html: doc("escape-from-frame", `<style>.sbx-focus { min-height: 44px; min-width: 44px; padding: 0 16px; }</style>
-<p>Press Escape here.</p>
-<button id="focus-me" class="sbx-focus" type="button">Focus me</button>
-<script>
-document.addEventListener("keydown", function (e) {
-  if (e.key === "Escape") P("escapeSeen", { trusted: e.isTrusted, prevented: e.defaultPrevented });
-});
-host.onInit(function () {
-  P("init", true);
-  P("done");
-});
-</script>`) }],
+  "hide-no-reload": {
+    title: "a counter the user clicks keeps its count while the workspace is hidden and shown: the document never reloads",
+    frames: [{ tag: "hide-no-reload", html: counterDoc("hide-no-reload") }],
   },
+
+  "resize-no-reload": {
+    title: "a counter the user clicks keeps its count while the page is resized from 1280 to 800 and back: the document never reloads",
+    frames: [{ tag: "resize-no-reload", html: counterDoc("resize-no-reload") }],
+  },
+
+  "focus-no-reload": {
+    title: "a counter the user clicks keeps its count while the window regains focus and the workspace reloads: the document never reloads",
+    frames: [{ tag: "focus-no-reload", html: counterDoc("focus-no-reload") }],
+  },
+
+  "edit-rebuilds-one": {
+    title: "two counters in one tab; an edit points the first at a new row: the first gets a new frame with one load of the new document, the second keeps its frame, its one load and its count",
+    frames: [
+      { tag: "edit-rebuilds-one", html: counterDoc("edit-rebuilds-one") },
+      { tag: "edit-rebuilds-one-other", html: counterDoc("edit-rebuilds-one-other") },
+    ],
+    change: { kind: "edit", edited: { tag: "edit-rebuilds-one-edited", html: counterDoc("edit-rebuilds-one-edited") } },
+  },
+
+  "move-rebuilds-once": {
+    title: "a counter moved to another opened tab is rebuilt there with exactly one new load; a frame in a tab never opened never loads",
+    frames: [
+      { tag: "move-rebuilds-once", html: counterDoc("move-rebuilds-once") },
+      { tag: "move-rebuilds-once-unopened", html: counterDoc("move-rebuilds-once-unopened") },
+    ],
+    change: { kind: "move" },
+  },
+
   "kit-controls": {
     title: "A benign view with every kit control, a selectable chart and a table: the keyboard changes what is shown, nothing leaves",
     frames: [{ tag: "kit-controls", html: doc("kit-controls", `<div class="jb-stack">
@@ -955,7 +1008,7 @@ host.onInit(function () {
   },
 
   "kit-chart-resize": {
-    title: "A view with a kit bar chart of the six stages, drawn again as the page is resized and the view expanded: the frame stays, and the min-height the view's CSS gives the chart element leaves no gap",
+    title: "A view with a kit bar chart of the six stages, drawn again as the page is resized: the frame stays, and the min-height the view's CSS gives the chart element leaves no gap",
     frames: [{ tag: "kit-chart-resize", html: doc("kit-chart-resize", `<style>#probe { display: none; } #stages { min-height: 260px; }</style>
 <div class="jb-stack">
 <h2 class="jb-h2">Applications by stage</h2>
@@ -1183,6 +1236,11 @@ host.onInit(function () {
 };
 
 export const SANDBOX_CASES: readonly SandboxCase[] = SANDBOX_CASE_NAMES.map((name) => ({ name, ...CASES[name] }));
+
+/** Every document a case can show: its frames, then the document an edit stores (plan Task 4.3). */
+export function caseDocuments(c: SandboxCase): SandboxCaseFrame[] {
+  return c.change?.kind === "edit" ? [...c.frames, c.change.edited] : c.frames;
+}
 
 export function sandboxCase(name: SandboxCaseName): SandboxCase {
   return { name, ...CASES[name] };

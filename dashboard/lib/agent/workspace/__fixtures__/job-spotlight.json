@@ -1,0 +1,21 @@
+{
+  "variant": 1,
+  "version": 3,
+  "rev": 1,
+  "focusTabId": "acme",
+  "tabs": [
+    {
+      "id": "acme",
+      "label": "Acme",
+      "elements": [
+        {
+          "id": "acme-spotlight",
+          "type": "JobSpotlight",
+          "jobId": "greenhouse:acme:4012",
+          "pitch": "Senior platform role with the pay range you asked for.",
+          "watchout": "On-site three days a week."
+        }
+      ]
+    }
+  ]
+}

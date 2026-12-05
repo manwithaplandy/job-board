@@ -6,17 +6,19 @@
 // is left unchanged (it does not neutralize, promptPolicy.ts) so its callers are too.
 import { untrustedJobDescriptionBlock } from "@/lib/rolefit/promptPolicy";
 
-export type UntrustedKind = "job_description" | "document" | "company_blurb";
+export type UntrustedKind = "job_description" | "document" | "company_blurb" | "code_view";
 
 const TAG: Record<UntrustedKind, string> = {
   job_description: "job_description",
   document: "uploaded_document",
   company_blurb: "company_blurb",
+  code_view: "code_view",
 };
 
 const NOUN: Record<Exclude<UntrustedKind, "job_description">, string> = {
   document: "uploaded document",
   company_blurb: "company description",
+  code_view: "code view document",
 };
 
 /**
@@ -26,7 +28,16 @@ const NOUN: Record<Exclude<UntrustedKind, "job_description">, string> = {
  * "</tag/>", "</ tag>" and "< /tag>"; a longer name such as "</tags>" is left alone.
  */
 export function neutralizeClosingTag(text: string, tag: string): string {
-  return text.replace(new RegExp(`<\\s*/\\s*(?=${tag}\\b)`, "gi"), "&lt;/");
+  return text.replace(closingTagPattern(tag), "&lt;/");
+}
+
+function closingTagPattern(tag: string): RegExp {
+  return new RegExp(`<\\s*/\\s*(?=${tag}\\b)`, "gi");
+}
+
+/** True when `text` holds anything `neutralizeClosingTag` would alter for the block of `kind`: the one test for both. */
+export function hasClosingTag(kind: UntrustedKind, text: string): boolean {
+  return closingTagPattern(TAG[kind]).test(text);
 }
 
 export function untrustedBlock(kind: UntrustedKind, text: string | null): string {

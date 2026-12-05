@@ -5,7 +5,8 @@
 //
 // The model is a MockLanguageModelV4 playing the golden scenario's script
 // (lib/agent/evals/gateScripts.ts, checked in the default lane by gateScripts.test.ts),
-// one scripted turn per POST. Application prep is stood in: it writes the persona's fixed
+// one scripted turn per POST. Since plan Task 3.6 the scripts show their views as workspace
+// tabs (edit_workspace); present is no longer offered. Application prep is stood in: it writes the persona's fixed
 // tailored résumé (writeStandInPackage) instead of fetching a posting and generating
 // documents. Each scenario's run is read back as a Recording and must pass the same
 // deterministic asserts as the live golden runs (lib/agent/evals/asserts.ts).
@@ -76,6 +77,7 @@ import { getMemo } from "@/lib/workspaces/memo";
 import { listDocuments } from "@/lib/workspaces/documents";
 import { getTileLayout } from "@/lib/workspaces/analyticsTiles";
 import { runMetric } from "@/lib/workspaces/metrics/queries";
+import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
 
 /** The only intent the scenarios press. */
 const MemoResolvePress = z.object({
@@ -219,6 +221,15 @@ describe("phase 1 gate", () => {
     });
     // Every scripted surface binds to data its turn read, so none falls back.
     expect(recording.surfaces.length).toBeGreaterThan(0);
+    // Task 3.6: every view is a version of the conversation's one workspace, made by edit_workspace.
+    // Task 3.9: a scenario's starting workspace (no run) is rev 1, stored before the first step.
+    expect(recording.toolCalls.map((c) => c.name)).not.toContain("present");
+    const edited = recording.surfaces.filter((s) => s.runId !== null);
+    expect(recording.surfaces.filter((s) => s.runId === null)).toHaveLength(scenario.workspace ? 1 : 0);
+    expect(recording.toolCalls.filter((c) => c.name === "edit_workspace").map((c) => c.state)).toEqual(edited.map(() => "executed"));
+    // Each edit's output is recorded, so the asserts can re-run it on its base.
+    expect(recording.toolCalls.filter((c) => c.name === "edit_workspace").map((c) => c.output !== undefined)).toEqual(edited.map(() => true));
+    expect(recording.surfaces.map((s) => parseWorkspacePayload(s.payload)?.rev)).toEqual(recording.surfaces.map((_, i) => i + 1));
     expect(recording.surfaces.map((s) => [s.outcome, s.failure])).toEqual(recording.surfaces.map(() => ["valid", null]));
     expect(assertRecording(recording)).toEqual([]);
 
@@ -247,8 +258,14 @@ describe("phase 1 gate", () => {
     } else if (id === "c_prep") {
       expect(startApplicationPrep).toHaveBeenCalledTimes(1);
       expect(after.packages.map((p) => [p.jobId, p.status])).toEqual([[persona.jobs[0].jobId, "prepared"]]);
-    } else {
+    } else if (id === "d_weekly") {
       expect(recording.toolCalls.filter((c) => c.name === "query_metrics")).toHaveLength(3);
+    } else {
+      // e_small_change: the starting comparison changed in place, nothing else written.
+      expect(after).toEqual(dbBefore);
+      const head = parseWorkspacePayload(recording.surfaces.at(-1)?.payload);
+      expect(head?.tabs.map((t) => t.id)).toEqual(["compare"]);
+      expect(head?.tabs[0]?.elements[0]).toMatchObject({ id: "compare-roles", type: "TradeoffMatrix", showWeightSliders: false });
     }
   });
 

@@ -1,5 +1,6 @@
 // The host-side intent handlers (plan Task 1.14). The database, the surface store and
 // the workspace writers are fakes; the schema, dispatch and confirm code are real.
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ const m = vi.hoisted(() => ({
   resolveMemoProposal: vi.fn(),
   revalidatePath: vi.fn(),
   getSurface: vi.fn(),
+  getThread: vi.fn(),
   setShortlistState: vi.fn(),
   setApplicationStage: vi.fn(),
   getTileLayout: vi.fn(),
@@ -20,6 +22,12 @@ const m = vi.hoisted(() => ({
   getViewerPlan: vi.fn(),
   monthlyGenerationSpend: vi.fn(),
   startApplicationPrep: vi.fn(),
+  // The live posting gate (readJobFactsByIds): every job is open and visible unless listed here.
+  gone: new Set<string>(),
+  closed: new Set<string>(),
+  readJobFactsByIds: vi.fn(),
+  /** The code view flag as loadAppSettings answers it now (Task 3.8). */
+  codeViews: true,
 }));
 
 function fakeTx() {
@@ -59,6 +67,7 @@ vi.mock("@/lib/db", () => ({
   withUserMutation: vi.fn(async (_u: string, fn: (t: unknown) => Promise<unknown>) => fn(fakeTx())),
 }));
 vi.mock("@/lib/agent/surfaces/store", () => ({ getSurface: m.getSurface }));
+vi.mock("@/lib/agent/threads", async (orig) => ({ ...(await orig<typeof import("@/lib/agent/threads")>()), getThread: m.getThread }));
 vi.mock("@/lib/workspaces/shortlist", async (orig) => ({
   ...(await orig<typeof import("@/lib/workspaces/shortlist")>()),
   setShortlistState: m.setShortlistState,
@@ -78,8 +87,10 @@ vi.mock("@/lib/workspaces/memo", async (orig) => ({
 }));
 vi.mock("next/cache", async (orig) => ({ ...(await orig<typeof import("next/cache")>()), revalidatePath: m.revalidatePath }));
 vi.mock("@/lib/subscriptions", () => ({ getViewerPlan: m.getViewerPlan }));
+vi.mock("@/lib/appSettings", () => ({ loadAppSettings: vi.fn(async () => ({ agentEnabled: true, agentVariant3Enabled: m.codeViews })) }));
 vi.mock("@/lib/applicationPrep", () => ({ startApplicationPrep: m.startApplicationPrep }));
 vi.mock("@/lib/usage", () => ({ monthlyGenerationSpend: m.monthlyGenerationSpend }));
+vi.mock("@/lib/workspaces/liveFacts", () => ({ readJobFactsByIds: m.readJobFactsByIds }));
 vi.mock("@/lib/tierConfig", async () => {
   const { ENTITLEMENTS, PLAN_PRICE_USD } = await import("@/lib/entitlements");
   return { loadTierConfig: async () => ({ entitlements: ENTITLEMENTS, prices: PLAN_PRICE_USD }) };
@@ -87,9 +98,10 @@ vi.mock("@/lib/tierConfig", async () => {
 
 import { CONFIRMATIONS_UNAVAILABLE, resetApprovalSecretWarning } from "@/lib/agent/approvalSecret";
 import { INTENT_NAMES } from "@/lib/agent/actions/intents";
-import { CONFIRM_ALREADY_USED, INTENT_HANDLERS, MEMO_TOASTS, confirmIntent, executeIntent } from "@/lib/agent/actions/handlers";
+import { CONFIRM_ALREADY_USED, INTENT_HANDLERS, MEMO_TOASTS, confirmIntent, executeIntent, executeMemoIntent } from "@/lib/agent/actions/handlers";
 import { MemoInputError } from "@/lib/workspaces/memo";
 import { ENTITLEMENTS } from "@/lib/entitlements";
+import { POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -113,11 +125,23 @@ beforeEach(() => {
   m.resolveMemoProposal.mockResolvedValue({ version: 4 });
   m.questions = { [JOB]: COVER_Q };
   m.preps = [];
+  m.gone = new Set();
+  m.closed = new Set();
+  m.codeViews = true;
+  m.readJobFactsByIds.mockImplementation(async (_u: string, ids: readonly string[]) =>
+    Object.fromEntries(
+      ids.filter((id) => !m.gone.has(id)).map((id) => [id, {
+        jobId: id, title: "T", company: "C", location: null, remote: false, url: "https://x.example/", firstSeenAt: "2026-11-01T00:00:00.000Z",
+        ageDays: 1, closed: m.closed.has(id),
+      }]),
+    ),
+  );
   vi.stubEnv("AGENT_TOOL_APPROVAL_SECRET", TEST_KEY);
   resetApprovalSecretWarning();
   m.getSurface.mockImplementation(async (userId: string, id: string) =>
     userId === USER && id === SURFACE ? { id, threadId: THREAD } : null,
   );
+  m.getThread.mockImplementation(async (userId: string, id: string) => (userId === USER && id === THREAD ? { id } : null));
   m.getViewerPlan.mockResolvedValue("standard");
   m.monthlyGenerationSpend.mockResolvedValue(1);
   m.setShortlistState.mockResolvedValue({ before: null, after: null, actionId: 7 });
@@ -304,6 +328,51 @@ describe("memo.resolve", () => {
   });
 });
 
+describe("executeMemoIntent (the chat's memo card, no surface row)", () => {
+  const proposal = "77777777-7777-4777-8777-777777777777";
+  const memo = (raw: unknown, over: Partial<{ userId: string; threadId: string }> = {}) =>
+    executeMemoIntent(over.userId ?? USER, { threadId: over.threadId ?? THREAD, raw });
+
+  test("resolves a pending proposal of the thread with no surface row", async () => {
+    m.proposals.add(proposal);
+    m.getSurface.mockResolvedValue(null);
+    expect(await memo({ name: "memo.resolve", proposalId: proposal, decision: "approve" })).toEqual({ kind: "done", toast: MEMO_TOASTS.approved });
+    expect(m.resolveMemoProposal).toHaveBeenCalledWith(USER, proposal, "approve");
+    expect(m.getSurface).not.toHaveBeenCalled();
+  });
+
+  test("memo.review opens the memo page for a pending proposal", async () => {
+    m.proposals.add(proposal);
+    expect(await memo({ name: "memo.review", proposalId: proposal })).toEqual({ kind: "navigate", href: "/looking-for" });
+  });
+
+  test("any other intent, or a parse failure, is dropped and touches nothing", async () => {
+    m.proposals.add(proposal);
+    expect(await memo({ name: "shortlist.set", jobId: JOB, state: "shortlisted" })).toEqual({ kind: "dropped" });
+    expect(await memo({ name: "open", target: "shortlist" })).toEqual({ kind: "dropped" });
+    expect(await memo({ name: "memo.resolve", proposalId: "nope", decision: "approve" })).toEqual({ kind: "dropped" });
+    expect(await memo("memo.resolve")).toEqual({ kind: "dropped" });
+    expect(await memo(null)).toEqual({ kind: "dropped" });
+    expect(m.setShortlistState).not.toHaveBeenCalled();
+    expect(m.resolveMemoProposal).not.toHaveBeenCalled();
+  });
+
+  test("another user's thread, or a malformed thread id, is dropped before anything is read", async () => {
+    m.proposals.add(proposal);
+    expect(await memo({ name: "memo.resolve", proposalId: proposal, decision: "approve" }, { threadId: OTHER_THREAD })).toEqual({ kind: "dropped" });
+    expect(await memo({ name: "memo.resolve", proposalId: proposal, decision: "approve" }, { userId: OTHER })).toEqual({ kind: "dropped" });
+    expect(m.resolveMemoProposal).not.toHaveBeenCalled();
+    expect(m.queries).toEqual([]);
+  });
+
+  test("a proposal whose base version is no longer the memo's gets the existing closed toast", async () => {
+    m.proposals.add(proposal);
+    m.outdated.add(proposal);
+    expect(await memo({ name: "memo.resolve", proposalId: proposal, decision: "approve" })).toEqual({ kind: "done", toast: MEMO_TOASTS.closed });
+    expect(m.resolveMemoProposal).not.toHaveBeenCalled();
+  });
+});
+
 describe("a frame chip press (source frame, Task 2.6)", () => {
   const V3 = "44444444-4444-4444-8444-444444444444";
   function frame(raw: unknown, surfaceId = V3) {
@@ -368,6 +437,62 @@ describe("a frame chip press (source frame, Task 2.6)", () => {
     const out = await frame({ name: "application.prepare", jobId: JOB });
     expect(out.kind).toBe("confirm");
     expect(m.startApplicationPrep).not.toHaveBeenCalled();
+  });
+
+  // Task 3.8 (spec S12, G8 item 5): with code views off every request that began in a frame is
+  // refused by the server at request time: the press, and the redemption of a confirm token a frame's
+  // press earned while the flag was on. A host press on the same surface is not a frame request.
+  test("behaviour 5: with the code view flag off a frame press is dropped before anything is read or written", async () => {
+    m.codeViews = false;
+    m.setShortlistState.mockClear();
+    m.getSurface.mockClear();
+    expect(await frame({ name: "open", target: "shortlist" })).toEqual({ kind: "dropped" });
+    expect(await frame({ name: "shortlist.set", jobId: JOB, state: "shortlisted" })).toEqual({ kind: "dropped" });
+    expect(await frame({ name: "answer", questionId: "q1", value: "remote only" })).toEqual({ kind: "dropped" });
+    expect(m.getSurface).not.toHaveBeenCalled();
+    expect(writers()).toEqual([]);
+    expect(warn).toHaveBeenCalledWith("agent: intent dropped", { reason: "code_views_off", surfaceId: V3 });
+    // The fallback blocks of the same row still answer the host's own presses.
+    expect(await run({ name: "open", target: "shortlist" }, { surfaceId: V3 })).toEqual({ kind: "navigate", href: "/shortlist" });
+    m.codeViews = true;
+    expect(await frame({ name: "open", target: "shortlist" })).toEqual({ kind: "navigate", href: "/shortlist" });
+  });
+
+  test("behaviour 5: a confirm token a frame earned is refused at redemption once code views are off, and a host token is not", async () => {
+    m.getViewerPlan.mockResolvedValue("pro");
+    m.monthlyGenerationSpend.mockResolvedValue(0);
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    const fromFrame = await frame({ name: "application.prepare", jobId: JOB });
+    const fromHost = await run({ name: "application.prepare", jobId: JOB }, { surfaceId: V3 });
+    if (fromFrame.kind !== "confirm" || fromHost.kind !== "confirm") throw new Error("expected confirms");
+    m.codeViews = false;
+    expect(await confirmIntent(USER, null, fromFrame.token)).toEqual({ kind: "dropped" });
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("agent: intent dropped", { reason: "code_views_off", surfaceId: V3 });
+    expect(await confirmIntent(USER, null, fromHost.token)).toMatchObject({ kind: "done", toast: "Preparing your application. It takes a minute or two." });
+    // Back on, the frame's token redeems.
+    m.codeViews = true;
+    expect(await confirmIntent(USER, null, fromFrame.token)).toMatchObject({ kind: "done", toast: "Preparing your application. It takes a minute or two." });
+  });
+
+  // Stage 3 review F7: a token issued before tokens carried their source (a frame's, possibly) is
+  // refused while code views are off and redeemed while they are on.
+  test("a token with no source is refused with code views off and redeemed with them on", async () => {
+    m.getViewerPlan.mockResolvedValue("pro");
+    m.monthlyGenerationSpend.mockResolvedValue(0);
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    const t0 = Date.now();
+    const body = Buffer.from(
+      JSON.stringify({ v: 1, intent: { name: "application.prepare", jobId: JOB }, threadId: THREAD, surfaceId: V3, iat: t0, exp: t0 + 60_000 }),
+      "utf8",
+    ).toString("base64url");
+    const legacy = `${body}.${createHmac("sha256", TEST_KEY).update(`agent-confirm:v1:${USER}:${body}`, "utf8").digest("base64url")}`;
+    m.codeViews = false;
+    expect(await confirmIntent(USER, null, legacy)).toEqual({ kind: "dropped" });
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("agent: intent dropped", { reason: "code_views_off", surfaceId: V3 });
+    m.codeViews = true;
+    expect(await confirmIntent(USER, null, legacy)).toMatchObject({ kind: "done", toast: "Preparing your application. It takes a minute or two." });
   });
 
   test("an unknown source is dropped", async () => {
@@ -455,4 +580,68 @@ test("a confirm token starts at most one prep: a replay after its prep was creat
   if (again.kind !== "confirm") throw new Error("expected a confirm");
   expect(await confirmIntent(USER, null, again.token)).toMatchObject({ toast: "Preparing your application. It takes a minute or two." });
   expect(m.startApplicationPrep).toHaveBeenCalledTimes(2);
+});
+
+// F10: the server holds the live posting rule for intents from agent views, frames and confirm
+// cards. A posting that is gone (deleted, unreviewed, or excluded by the company filter: absent
+// from readJobFactsByIds) has no actions; a closed one has no apply or prep actions.
+describe("the live posting gate", () => {
+  const OTHER_JOB = "lever:beta:2";
+
+  test("application.prepare for a company-excluded (gone) job is refused with no card, no token and no generation", async () => {
+    m.gone.add(JOB);
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    expect(await run({ name: "application.prepare", jobId: JOB })).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+    expect(m.readJobFactsByIds).toHaveBeenCalledWith(USER, [JOB]);
+  });
+
+  test("application.prepare and application.set_stage to applied for a closed job are refused; other stages still run", async () => {
+    m.closed.add(JOB);
+    expect(await run({ name: "application.prepare", jobId: JOB })).toEqual({ kind: "done", toast: POSTING_CLOSED, refused: true });
+    expect(await run({ name: "application.set_stage", jobId: JOB, stage: "applied" })).toEqual({ kind: "done", toast: POSTING_CLOSED, refused: true });
+    expect(writers()).toEqual([]);
+    // Withdrawing, or shortlisting, a closed posting is not an apply or prep action.
+    expect(await run({ name: "application.set_stage", jobId: JOB, stage: "closed", closedReason: "withdrawn" })).toMatchObject({ actionId: 8 });
+    expect(await run({ name: "shortlist.set", jobId: JOB, state: "skipped", reasonCode: "stale" })).toMatchObject({ actionId: 7 });
+  });
+
+  test("a confirm token issued while the job was open is refused at redemption once it closed or went", async () => {
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    const out = await run({ name: "application.prepare", jobId: JOB });
+    if (out.kind !== "confirm") throw new Error("expected a confirm");
+    m.closed.add(JOB);
+    expect(await confirmIntent(USER, null, out.token)).toEqual({ kind: "done", toast: POSTING_CLOSED, refused: true });
+    m.closed.delete(JOB);
+    m.gone.add(JOB);
+    expect(await confirmIntent(USER, null, out.token)).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+  });
+
+  test("every job-naming intent about a gone (for example unreviewed) job is refused, from a host press or a frame chip", async () => {
+    m.gone.add(OTHER_JOB);
+    for (const raw of [
+      { name: "shortlist.set", jobId: OTHER_JOB, state: "shortlisted" },
+      { name: "shortlist.set", jobId: OTHER_JOB, state: "skipped", reasonCode: "pay" },
+      { name: "application.set_stage", jobId: OTHER_JOB, stage: "closed", closedReason: "withdrawn" },
+      { name: "application.prepare", jobId: OTHER_JOB },
+      { name: "compare", jobIds: [JOB, OTHER_JOB] },
+      { name: "open", target: "posting", jobId: OTHER_JOB },
+    ]) {
+      expect(await run(raw), raw.name).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
+    }
+    m.getSurface.mockImplementation(async () => ({ id: SURFACE, threadId: THREAD, variant: 3 }));
+    const fromFrame = await executeIntent(USER, {
+      threadId: THREAD, surfaceId: SURFACE, raw: { name: "shortlist.set", jobId: OTHER_JOB, state: "shortlisted" }, source: "frame", email: null,
+    });
+    expect(fromFrame).toEqual({ kind: "done", toast: POSTING_GONE, refused: true });
+    expect(writers()).toEqual([]);
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+  });
+
+  test("intents that name no job are not gated", async () => {
+    m.gone.add(JOB);
+    expect(await run({ name: "open", target: "analytics" })).toEqual({ kind: "navigate", href: "/analytics" });
+    expect(m.readJobFactsByIds).not.toHaveBeenCalled();
+  });
 });

@@ -33,7 +33,9 @@ describe("render smoke results", () => {
     const spec = readFileSync(path.join(process.cwd(), "tests/sandbox/render-smoke.spec.ts"), "utf8");
     expect(spec).toContain('page.locator("[data-sandbox-ask]").count()');
     expect(spec).toContain("checked.asksWithoutClick = asksWithoutClick;");
-    expect(spec).toMatch(/if \(frame && mode === "inline"\)/);
+    // Every row is inline since the expanded mode went (plan Task 1.9), so every frame row counts.
+    expect(spec).toContain('const MODES = ["inline"] as const;');
+    expect(spec).toMatch(/if \(frame\) \{\n\s+const pendingAsks/);
     expect(spec).toContain("expect(asksWithoutClick, ");
     // Follow-up round: a replaced or torn-down pending ask cannot read as zero.
     expect(spec).toContain('page.locator("[data-sandbox-asks-received]")');

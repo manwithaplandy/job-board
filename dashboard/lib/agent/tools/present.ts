@@ -53,7 +53,7 @@ import { withUserSql } from "@/lib/db";
 import { parseOrNull } from "@/lib/zodParse";
 import { saveSurface, setSurfaceFailure, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
 import { V1_TITLE_MAX, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
-import { ReactiveSurfacePayloadSchema } from "@/lib/agent/surfaces/native/schema";
+import { ModelReactiveSurfacePayloadSchema } from "@/lib/agent/surfaces/native/schema";
 import { SurfacePayloadV2Schema } from "@/lib/agent/surfaces/v2/tree";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { validateSurface, type SurfacePayload } from "@/lib/agent/surfaces/v1/validate";
@@ -120,7 +120,7 @@ export function presentToolOutput(result: PresentResult): PresentToolOutput {
 export function presentSchemaFor(variant: Variant): z.ZodType {
   if (variant === 2) return SurfacePayloadV2Schema;
   if (variant === 3) return SurfacePayloadV3Schema;
-  return ReactiveSurfacePayloadSchema;
+  return ModelReactiveSurfacePayloadSchema;
 }
 
 /**
@@ -180,7 +180,7 @@ export const PRESENT_GRAMMAR: Record<Variant, string> = {
   1:
     "Show the user a Reactive Native surface: { variant: 1, version: 2, title?, displayMode?, state?, sections } " +
     "with 1 to 6 interactive domain sections (TradeoffMatrix, ApplicationWorkspace, FunnelDiagnostic, JobSpotlight, " +
-    "MemoProposal, IntakeForm, ProfileSummary, Callout). Sections bind to jobIds, metricRefs and proposalIds your " +
+    "ProfileSummary, Callout). Sections bind to jobIds and metricRefs your " +
     "tools returned this turn; the app fills in grounded DB values and runs client-side sliders/filters at 60fps.",
   2:
     "Show the user a surface: a tree of layout, content, input and bound nodes styled only by token enums. Bound " +

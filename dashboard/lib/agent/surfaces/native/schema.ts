@@ -70,7 +70,7 @@ export const ReactiveSurfaceStateSchema = z
   .strict();
 export type ReactiveSurfaceState = z.infer<typeof ReactiveSurfaceStateSchema>;
 
-const TradeoffMatrixSection = z
+export const TradeoffMatrixSection = z
   .object({
     type: z.literal("TradeoffMatrix"),
     jobIds: z
@@ -84,7 +84,7 @@ const TradeoffMatrixSection = z
   })
   .strict();
 
-const ApplicationWorkspaceSection = z
+export const ApplicationWorkspaceSection = z
   .object({
     type: z.literal("ApplicationWorkspace"),
     jobId,
@@ -102,7 +102,7 @@ const ApplicationWorkspaceSection = z
   })
   .strict();
 
-const FunnelDiagnosticSection = z
+export const FunnelDiagnosticSection = z
   .object({
     type: z.literal("FunnelDiagnostic"),
     stageMetricRef: metricRef.optional(),
@@ -112,7 +112,7 @@ const FunnelDiagnosticSection = z
   })
   .strict();
 
-const JobSpotlightSection = z
+export const JobSpotlightSection = z
   .object({
     type: z.literal("JobSpotlight"),
     jobId,
@@ -135,14 +135,14 @@ const IntakeFormSection = z
   })
   .strict();
 
-const ProfileSummarySection = z
+export const ProfileSummarySection = z
   .object({
     type: z.literal("ProfileSummary"),
     note: text(200).optional(),
   })
   .strict();
 
-const CalloutSection = z
+export const CalloutSection = z
   .object({
     type: z.literal("Callout"),
     tone: z.enum(["info", "warning"]),
@@ -167,15 +167,34 @@ export const REACTIVE_SECTION_TYPES: readonly ReactiveSectionType[] = ReactiveSe
   (o) => o.shape.type.value,
 );
 
+const payloadShape = {
+  variant: z.literal(1),
+  version: z.literal(2),
+  title: text(V1_TITLE_MAX).optional(),
+  displayMode: z.enum(DISPLAY_MODES).optional(),
+  state: ReactiveSurfaceStateSchema.optional(),
+};
+
+/** The storage schema: every section type, so rows written before the chat cards (IntakeForm, MemoProposal) still parse. */
 export const ReactiveSurfacePayloadSchema = z
-  .object({
-    variant: z.literal(1),
-    version: z.literal(2),
-    title: text(V1_TITLE_MAX).optional(),
-    displayMode: z.enum(DISPLAY_MODES).optional(),
-    state: ReactiveSurfaceStateSchema.optional(),
-    sections: z.array(ReactiveSectionSchema).min(1).max(NATIVE_SECTIONS_MAX),
-  })
+  .object({ ...payloadShape, sections: z.array(ReactiveSectionSchema).min(1).max(NATIVE_SECTIONS_MAX) })
+  .strict();
+
+/**
+ * Questions and memo proposals are chat cards (ask_user, propose_memo_change), not views
+ * (spec 10 S9.2). The sections the model may write for `present` leave out IntakeForm and
+ * MemoProposal; the storage schema above keeps them for old rows.
+ */
+export const ModelReactiveSectionSchema = z.discriminatedUnion("type", [
+  TradeoffMatrixSection,
+  ApplicationWorkspaceSection,
+  FunnelDiagnosticSection,
+  JobSpotlightSection,
+  ProfileSummarySection,
+  CalloutSection,
+]);
+export const ModelReactiveSurfacePayloadSchema = z
+  .object({ ...payloadShape, sections: z.array(ModelReactiveSectionSchema).min(1).max(NATIVE_SECTIONS_MAX) })
   .strict();
 export type ReactiveSurfacePayload = z.infer<typeof ReactiveSurfacePayloadSchema>;
 

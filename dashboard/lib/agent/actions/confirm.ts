@@ -33,6 +33,10 @@ import { loadTierConfig } from "@/lib/tierConfig";
 import { approvalSecret } from "@/lib/agent/approvalSecret";
 import { ActionIntentSchema, type ActionIntent, type ConfirmDescriptor } from "@/lib/agent/actions/intents";
 import { PROFILE_DETAIL_LABELS, ProfileDetailsInputSchema } from "@/lib/agent/actions/profileDetails";
+import { clamp } from "@/lib/agent/workspace/text";
+
+// Moved to a pure module (the workspace receipt and index use them); kept here for existing importers.
+export { UNSAFE_CHARS, clamp } from "@/lib/agent/workspace/text";
 
 export type ConfirmKind = "application.prepare" | "set_resume" | "propose_profile_details" | "refine_documents";
 export const CONFIRM_TTL_MS = 10 * 60 * 1000;
@@ -40,7 +44,6 @@ export const CONFIRM_TTL_MS = 10 * 60 * 1000;
 export const CONFIRM_INTENTS: ReadonlySet<ActionIntent["name"]> = new Set(["application.prepare"]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DB_TEXT_MAX = 120;
 
 const jobInput = z.object({ jobId: z.string().regex(JOB_ID_RE) });
 const refineInput = z.object({
@@ -57,34 +60,6 @@ export const PROPOSED_ANSWERS_SHOWN = 10;
 
 const LINK_LABELS = { linkedin: "LinkedIn link", github: "GitHub link", portfolio: "Portfolio link" } as const;
 const REFINE_TARGET_LABELS = { resume: "Résumé", cover: "Cover letter", both: "Résumé and cover letter" } as const;
-
-// Control, bidi and zero-width characters would let a value break its line, reorder what
-// the user reads, or hide part of it; they become spaces. The ranges are written as code
-// points so the source holds no invisible characters (U+2028 is a line terminator, which
-// a regular expression literal may not hold).
-const UNSAFE_CODE_POINTS: ReadonlyArray<readonly [number, number]> = [
-  [0x0000, 0x001f], // C0 controls
-  [0x007f, 0x009f], // DEL and C1 controls
-  [0x061c, 0x061c], // Arabic letter mark
-  [0x200b, 0x200f], // zero-width space, non-joiner, joiner, LRM, RLM
-  [0x2028, 0x202e], // line and paragraph separators, bidi embeddings and overrides
-  [0x2060, 0x2060], // word joiner
-  [0x2066, 0x2069], // bidi isolates
-  [0xfeff, 0xfeff], // zero-width no-break space (BOM)
-];
-function hexEscape(cp: number): string {
-  return "\\" + "u" + cp.toString(16).padStart(4, "0");
-}
-export const UNSAFE_CHARS = new RegExp(
-  `[${UNSAFE_CODE_POINTS.map(([a, b]) => (a === b ? hexEscape(a) : `${hexEscape(a)}-${hexEscape(b)}`)).join("")}]`,
-  "g",
-);
-
-/** One line of display text: unsafe characters and runs of whitespace become one space, capped. */
-export function clamp(text: string, max: number = DB_TEXT_MAX): string {
-  const flat = text.replace(UNSAFE_CHARS, " ").replace(/\s+/g, " ").trim();
-  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
-}
 
 const yesNo = (b: boolean) => (b ? "Yes" : "No");
 
@@ -254,6 +229,11 @@ const tokenPayloadSchema = z
     intent: z.unknown(),
     threadId: z.string().regex(UUID_RE),
     surfaceId: z.string().regex(UUID_RE),
+    /**
+     * Where the press began (Task 3.8). Every token issued now carries it; one issued before it did
+     * has none, and could have come from a frame (stage 3 review F7).
+     */
+    src: z.enum(["host", "frame"]).optional(),
     iat: z.number().int().positive(),
     exp: z.number().int().positive(),
   })
@@ -263,14 +243,21 @@ export interface ConfirmedIntent {
   intent: ActionIntent;
   threadId: string;
   surfaceId: string;
+  /**
+   * Where the press that earned the token began: "frame" for a code view's frame, so redeeming it can
+   * be refused once code views are switched off (spec 12, G8), "host" for host UI. Always signed in.
+   */
+  source: "host" | "frame";
 }
 
 /**
  * A verified token: the intent plus its issue time (epoch ms). confirmIntent refuses a
  * token whose job already has a prep created after `issuedAt`, so a token starts at most
- * one prep (a double press or a retried request cannot spend twice).
+ * one prep (a double press or a retried request cannot spend twice). `source` is "unknown" for a
+ * token signed before tokens carried one: it may have been a frame's.
  */
-export interface VerifiedConfirm extends ConfirmedIntent {
+export interface VerifiedConfirm extends Omit<ConfirmedIntent, "source"> {
+  source: ConfirmedIntent["source"] | "unknown";
   issuedAt: number;
 }
 
@@ -287,7 +274,15 @@ export function signConfirmToken(
   const secret = approvalSecret();
   if (!secret) return null;
   const body = Buffer.from(
-    JSON.stringify({ v: 1, intent: c.intent, threadId: c.threadId, surfaceId: c.surfaceId, iat: now, exp: now + CONFIRM_TTL_MS }),
+    JSON.stringify({
+      v: 1,
+      intent: c.intent,
+      threadId: c.threadId,
+      surfaceId: c.surfaceId,
+      src: c.source,
+      iat: now,
+      exp: now + CONFIRM_TTL_MS,
+    }),
     "utf8",
   ).toString("base64url");
   return `${body}.${mac(secret, userId, body).toString("base64url")}`;
@@ -313,5 +308,11 @@ export function verifyConfirmToken(userId: string, token: unknown, now: number =
   if (!payload || payload.exp <= now || payload.iat > payload.exp) return null;
   const intent = ActionIntentSchema.safeParse(payload.intent);
   if (!intent.success || !CONFIRM_INTENTS.has(intent.data.name)) return null;
-  return { intent: intent.data, threadId: payload.threadId, surfaceId: payload.surfaceId, issuedAt: payload.iat };
+  return {
+    intent: intent.data,
+    threadId: payload.threadId,
+    surfaceId: payload.surfaceId,
+    source: payload.src ?? "unknown",
+    issuedAt: payload.iat,
+  };
 }

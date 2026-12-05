@@ -66,6 +66,8 @@ describe("runMatrix", () => {
     expect(log[0]).toBe("start m/one");
     expect(log.at(-1)).toBe("end m/one");
     for (const r of result.recordings.filter((x) => x.variant !== 1)) {
+      // The small change is scripted only (scenarios.ts GOLDEN_SCENARIO_IDS), never a matrix cell.
+      if (r.scenario === "e_small_change") throw new Error("the matrix played e_small_change");
       const key = cellKey({ model: r.model, scenario: r.scenario, persona: r.persona, repeat: r.seed, variant: r.variant });
       const from = runner.rerenderedFrom.get(key)!;
       expect(from.variant).toBe(1);

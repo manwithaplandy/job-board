@@ -220,7 +220,7 @@ export function PrepChecklistBlock({
       {settled?.error && !running && <p className="rf-block-prep__note">{settled.error}</p>}
       {(!running || anyDone) && (
         <div className="rf-block__actions">
-          {!running && !anyDone && (
+          {!running && !anyDone && !job.closed && (
             <Button size="sm" onClick={() => onIntent({ name: "application.prepare", jobId: block.jobId })}>
               Prepare application
             </Button>

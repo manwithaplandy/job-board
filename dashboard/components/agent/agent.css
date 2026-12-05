@@ -1,9 +1,13 @@
-/* The agent workspace (Spec 09 + full-viewport locked-sidebar paradigm):
-   - below 900px: single-column document flow; compact thread list above the chat.
-   - 900px and up: edge-to-edge 100vw × calc(100dvh - AppHeader) viewport-locked workspace
-     with a flush-left collapsible sidebar (268px expanded / 56px icon rail), independently
-     scrollable centered chat spine (780px prose / 1040px inline card breakout), bottom-pinned
-     composer, and full-height edge-to-edge 42% / 58% Split-Pane Canvas (>= 1100px). */
+/* The agent page (Spec 09 full-viewport locked-sidebar paradigm; spec 10 S10.1, S10.2):
+   - below 900px: single-column document flow; compact thread list above the chat. With a
+     workspace the page is one viewport tall too, and the thread list shrinks to its head row.
+   - 900px and up: edge-to-edge 100vw × calc(100dvh - AppHeader) viewport-locked page with a
+     flush-left collapsible sidebar (268px expanded / 56px icon rail), an independently
+     scrollable centred chat spine (780px prose), and a bottom-pinned composer.
+   - below 1100px with a workspace: the chat and the workspace are two panes in one horizontal
+     scroll-snap track, with a Chat | Workspace switch above them and the dock below both.
+   - 1100px and up with a workspace: the conversation and the workspace pane side by side,
+     5fr / 7fr (workspace/workspace.css styles the pane itself). */
 
 .rf-agent-shell {
   display: grid;
@@ -32,10 +36,16 @@
 .rf-agent-threads__footer .rf-ws-activity { border: 0; border-radius: 0; padding: 0; background: transparent; }
 .rf-agent-threads__footer .rf-ws-disclosure[open] .rf-ws-activity__list { max-height: 30dvh; overflow-y: auto; }
 
-/* Mobile (< 900px): compact list above the chat; hide desktop rail toggle. */
+/* Mobile (< 900px): compact list above the chat. The toggle shows only where there is something
+   to toggle: while a workspace is shown (the list starts collapsed to its head row) or once the
+   list is collapsed. */
 @media (max-width: 899px) {
   .rf-agent-threads__toggle { display: none; }
-  .rf-agent-threads__list { max-height: 148px; overflow-y: auto; }
+  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) .rf-agent-threads__toggle,
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__toggle { display: inline-flex; }
+  /* Two classes: globals.css turns .rf-scroll's overflow off below 760px, which let the list spill over the footer. */
+  .rf-agent-threads .rf-agent-threads__list { max-height: 148px; overflow-y: auto; }
+  .rf-agent-threads[data-collapsed="true"] > :not(.rf-agent-threads__head) { display: none; }
 }
 
 /* Desktop (>= 900px): full-viewport edge-to-edge workspace with locked flush-left sidebar. */
@@ -67,15 +77,14 @@
   .rf-agent-threads__footer {
     margin-top: auto;
   }
-  /* Collapsed 56px icon rail (manual toggle or auto-collapsed when Split Canvas opens). */
-  .rf-agent-threads[data-collapsed="true"],
-  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) {
+  /* Collapsed 56px icon rail (the user's toggle, or by default while the workspace pane shows:
+     AgentPageView's collapsed state). */
+  .rf-agent-threads[data-collapsed="true"] {
     width: 56px;
     padding: var(--space-2);
     align-items: center;
   }
-  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__brand,
-  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__brand {
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__brand {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -83,8 +92,7 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
   }
-  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__new.rf-button,
-  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__new.rf-button {
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__new.rf-button {
     width: var(--target-size);
     min-width: var(--target-size);
     padding-inline: 0;
@@ -93,11 +101,7 @@
   .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__new-label,
   .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__heading,
   .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__list,
-  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__footer,
-  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__new-label,
-  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__heading,
-  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__list,
-  .rf-agent-shell:has(.rf-agent-conversation[data-canvas-open="true"]) .rf-agent-threads:not([data-pinned="true"]) .rf-agent-threads__footer {
+  .rf-agent-threads[data-collapsed="true"] .rf-agent-threads__footer {
     display: none;
   }
   .rf-agent-main {
@@ -110,9 +114,57 @@
   }
 }
 
-/* The conversation: slim toolbar row, then full-height workspace. */
-.rf-agent-conversation { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+/* Below 900px with a workspace (spec 10 S10.2): the page is one viewport tall, as it is from
+   900px, so the two panes do not stretch to the taller one's height and each scrolls inside
+   itself. shell.css passes the height down to the content; these rules take it to the panes. */
+@media (max-width: 899px) {
+  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .rf-agent-shell:has(.rf-agent-conversation[data-workspace-open="true"]) > .rf-agent-main {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .rf-agent-conversation[data-workspace-open="true"] {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
+/* The conversation (spec 10 S10.1): every child is placed by grid-area, never by source order,
+   since the toolbar is absent without a title and the switch (Task 1.6) without a workspace.
+   The rows are the toolbar, the pane switch, the panes, and the dock. The dock is a sibling of
+   the panes, never inside one. Below 1100px with a workspace the panes are a swipe track; from
+   1100px they are display: contents, so the chat section and the workspace aside are themselves
+   the grid's items. */
+.rf-agent-conversation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "toolbar" "switch" "chat" "dock";
+  gap: 0;
+  min-width: 0;
+}
+.rf-agent-conversation > .rf-agent-toolbar { grid-area: toolbar; }
+.rf-agent-conversation > .rf-agent-pane-switch { grid-area: switch; }
+.rf-agent-conversation > .rf-agent-panes { grid-area: chat; }
+.rf-agent-conversation > .rf-agent-dock { grid-area: dock; }
+.rf-agent-panes { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-4); min-width: 0; min-height: 0; }
 .rf-agent-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); min-width: 0; padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+.rf-agent-toolbar__show.rf-button { flex: none; margin-left: auto; }
+@media (max-width: 899px) {
+  .rf-agent-conversation > .rf-agent-toolbar { margin-bottom: var(--space-4); }
+  .rf-agent-conversation > .rf-agent-dock { margin-top: var(--space-4); }
+}
 .rf-agent-toolbar__title { flex: 1 1 14rem; min-width: 0; margin: 0; overflow: hidden; color: var(--text-primary); font-size: var(--font-size-body); font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (min-width: 900px) {
@@ -120,12 +172,9 @@
     flex: 1;
     min-height: 0;
     height: 100%;
-    grid-template-rows: auto minmax(0, 1fr);
-    gap: 0;
   }
-  .rf-agent-conversation:not(:has(> .rf-agent-toolbar)) {
-    grid-template-rows: minmax(0, 1fr);
-  }
+  /* The chat fills the panes' row. */
+  .rf-agent-panes { grid-template-rows: minmax(0, 1fr); gap: 0; }
   .rf-agent-toolbar {
     min-height: 48px;
     padding: var(--space-2) var(--space-5);
@@ -136,8 +185,7 @@
 .rf-agent-surface { min-width: 0; }
 .rf-agent-surface__failed { margin: 0; color: var(--text-secondary); }
 
-/* The view frame (spec 08 S5, unified in Spec 09): every chain renders in one, inline in
-   the reply, at the full width of the conversation column. */
+/* The view frame (spec 08 S5): the chrome of a stored view inside a workspace element. */
 .rf-view { display: grid; min-width: 0; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--bg-surface); box-shadow: var(--elevation-card); }
 .rf-view > * + * { margin-top: var(--space-3); }
 .rf-view__header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2) var(--space-4); min-width: 0; }
@@ -152,90 +200,15 @@
 .rf-view__requests { min-width: 0; }
 .rf-view__requests:not(:has(.rf-sandbox__chip)) { margin-top: 0; }
 .rf-view__host-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border); min-width: 0; }
-.rf-view__expand { flex: none; }
 
-/* Expand (spec 08 S6.1, S6.4): the same <section>, restyled to fill the viewport. It is
-   never moved in the DOM, so a sandbox iframe is not reloaded; nothing above it may set
-   transform, filter, contain or will-change, or `position: fixed` would be relative to that
-   ancestor. Above the app header (z-index 20) and its menu (40), below the toasts. The dock
-   (.rf-agent-dock) sits one above it, and the view keeps its height clear at the bottom
-   through --rf-dock-h. */
-html.rf-view-expanded { overflow: hidden; }
-.rf-view:is([data-expanded="true"], [data-fade="close"]) {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  height: 100dvh;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  padding: calc(var(--space-4) + env(safe-area-inset-top, 0px)) calc(var(--space-4) + env(safe-area-inset-right, 0px))
-    calc(var(--space-3) + max(var(--rf-dock-h, 0px), env(safe-area-inset-bottom, 0px))) calc(var(--space-4) + env(safe-area-inset-left, 0px));
-  border: 0;
-  border-radius: 0;
-  background: var(--bg-page);
-}
-/* The 120ms opacity fade both ways (spec 08 S6.3), set by ViewFrame. A closing view keeps
-   the layout above (data-fade="close") only for its fade out, and takes no pointer events:
-   the page under it is already live again. */
-.rf-view[data-fade="open"] { animation: rf-view-open 120ms ease-out; }
-.rf-view[data-fade="close"] { animation: rf-view-close 120ms ease-in forwards; pointer-events: none; }
-@keyframes rf-view-open { from { opacity: 0; } to { opacity: 1; } }
-@keyframes rf-view-close { from { opacity: 1; } to { opacity: 0; } }
-.rf-view:is([data-expanded="true"], [data-fade="close"]) > .rf-view__body { min-height: 0; overflow: auto; }
-/* Blocks and trees are centred at the workspace width; a sandbox document fills the body
-   and scrolls inside its own frame (sandbox.css). */
-.rf-view:is([data-expanded="true"], [data-fade="close"]) > .rf-view__body > .rf-agent-surface:not([data-surface-view="sandbox"]) { max-width: var(--content-workspace); margin-inline: auto; }
-.rf-view:is([data-expanded="true"], [data-fade="close"]) > .rf-view__body > .rf-agent-surface[data-surface-view="sandbox"] { height: 100%; }
-@media (prefers-reduced-motion: reduce) {
-  .rf-view[data-fade] { animation: none; }
-}
-/* Below 900px the expanded view is a full-screen sheet with Close at the top right. */
-@media (max-width: 899px) {
-  .rf-view:is([data-expanded="true"], [data-fade="close"]) > .rf-view__header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "heading close";
-    align-items: start;
-  }
-  .rf-view:is([data-expanded="true"], [data-fade="close"]) .rf-view__heading { grid-area: heading; }
-  .rf-view:is([data-expanded="true"], [data-fade="close"]) .rf-view__expand { grid-area: close; min-width: var(--target-size); min-height: var(--target-size); }
-}
-
-/* The dock (spec 08 S6.2): the bottom of the chat, in the flow inline. While a view is
-   expanded it is fixed along the bottom edge, one above the view, never moved in the DOM;
-   useExpandedDock writes its height (--rf-dock-h) and, on phones, how far the on-screen
-   keyboard covers the layout viewport (--rf-dock-bottom), both on the conversation root. */
+/* The dock (spec 10 S10.2): the bottom of the conversation (status line, approval alert,
+   confirm card, composer), a sibling of the panes in the grid's dock area. */
 .rf-agent-dock { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
-.rf-agent-dock[data-expanded="true"] {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: var(--rf-dock-bottom, 0px);
-  z-index: 51;
-  max-height: 60dvh;
-  overflow: auto;
-  padding: var(--space-3) calc(var(--space-4) + env(safe-area-inset-right, 0px)) calc(var(--space-3) + env(safe-area-inset-bottom, 0px)) calc(var(--space-4) + env(safe-area-inset-left, 0px));
-  border-top: 1px solid var(--border);
-  background: var(--bg-surface);
-}
-.rf-agent-dock[data-expanded="true"] > * { width: 100%; max-width: var(--content-workspace); margin-inline: auto; }
-/* The turn status line, only while a view is expanded. */
+/* The turn status line, only on the workspace pane below 1100px (Task 1.6). */
 .rf-expanded-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 600; }
 .rf-expanded-status__text { min-width: 0; }
 .rf-expanded-status__timer { color: var(--text-muted); font-variant-numeric: tabular-nums; font-weight: 400; }
 .rf-expanded-status--error { color: var(--danger); }
-
-/* What stands at a present part while its view is not there (spec 08 S7.3, S11): the sized
-   placeholder (the frame's border, a quiet shimmer, none under reduced motion), the one
-   line where an updated view used to be, and the load failure with Try again. */
-.rf-view-placeholder { display: grid; place-items: center; min-width: 0; min-height: 200px; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: linear-gradient(90deg, var(--bg-surface) 0%, var(--bg-muted) 50%, var(--bg-surface) 100%); background-size: 200% 100%; animation: rf-view-shimmer 1.6s ease-in-out infinite; color: var(--text-muted); font-size: var(--font-size-caption); }
-.rf-view-placeholder--code { min-height: 320px; border-style: dashed; border-color: var(--border-strong); }
-@keyframes rf-view-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .rf-view-placeholder { animation: none; background: var(--bg-surface); }
-}
-.rf-view-stub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; margin: 0; color: var(--text-secondary); font-size: var(--font-size-caption); }
-.rf-view-failed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--bg-surface); }
-.rf-view-failed__text { flex: 1 1 16rem; min-width: 0; margin: 0; color: var(--text-secondary); }
 
 .rf-agent-chat { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 .rf-agent-chat__empty { margin: 0; color: var(--text-secondary); }
@@ -249,11 +222,11 @@ html.rf-view-expanded { overflow: hidden; }
   .rf-agent-chat {
     height: 100%;
     min-height: 0;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
     gap: 0;
   }
   .rf-agent-chat:has(> .rf-agent-chat__notices) {
-    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(0, 1fr) auto;
   }
   .rf-agent-chat:has(> .rf-agent-empty) {
     grid-template-rows: auto;
@@ -289,22 +262,19 @@ html.rf-view-expanded { overflow: hidden; }
   .rf-agent-transcript > .rf-agent-message--assistant > * {
     grid-column: prose;
   }
-  .rf-agent-transcript > .rf-agent-message--assistant > :is(.rf-view, .rf-view-placeholder, .rf-view-failed, .rf-canvas-anchor) {
-    grid-column: wide;
-  }
   .rf-agent-chat__notices {
     width: min(100%, 780px);
     margin-inline: auto;
     padding: var(--space-2) var(--space-5) 0;
   }
-  .rf-agent-dock:not([data-expanded="true"]) {
+  .rf-agent-dock {
     position: relative;
     width: min(100%, 780px);
     margin-inline: auto;
     padding: var(--space-2) var(--space-5) var(--space-4);
     background: var(--bg-page);
   }
-  .rf-agent-dock:not([data-expanded="true"])::before {
+  .rf-agent-dock::before {
     content: "";
     position: absolute;
     left: 0;
@@ -315,6 +285,12 @@ html.rf-view-expanded { overflow: hidden; }
     pointer-events: none;
   }
 }
+/* With a workspace the chat scrolls inside itself at every width (spec 10 S10.2), as it does from
+   900px without one. */
+.rf-agent-conversation[data-workspace-open="true"] .rf-agent-chat { height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.rf-agent-conversation[data-workspace-open="true"] .rf-agent-chat:has(> .rf-agent-chat__notices) { grid-template-rows: minmax(0, 1fr) auto; }
+.rf-agent-conversation[data-workspace-open="true"] .rf-agent-transcript { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+
 .rf-agent-message { display: grid; gap: var(--space-2); min-width: 0; max-width: 100%; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--bg-surface); }
 .rf-agent-message--user { justify-self: end; max-width: min(85%, 640px); border-color: var(--accent-border); border-bottom-right-radius: var(--space-1); background: var(--accent-bg); }
 /* An assistant reply has no bubble (spec 08 section 4.2): views sit inside it, and a box in a
@@ -448,111 +424,65 @@ html.rf-view-expanded { overflow: hidden; }
   .rf-stream-skel__chart { animation: none; }
 }
 
-/* Spec 09 S6: Contextual Split-Pane Canvas (>= 1100px) */
-.rf-agent-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); align-items: start; min-width: 0; }
-.rf-canvas-anchor {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  min-width: 0;
-}
-.rf-canvas-anchor[data-active="true"] { border-color: var(--accent); background: var(--accent-bg); }
-.rf-canvas-anchor__meta { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-.rf-canvas-anchor__copy { display: grid; gap: 2px; min-width: 0; }
-.rf-canvas-anchor__title { color: var(--text-primary); font-size: var(--font-size-body); font-weight: 600; overflow-wrap: anywhere; }
-.rf-canvas-anchor__status { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: var(--font-size-caption); }
-.rf-canvas-anchor__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-solid); flex: none; }
-.rf-canvas-anchor__actions { flex: none; }
-
-.rf-agent-canvas { min-width: 0; }
-.rf-agent-canvas__card {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: var(--space-3);
-  padding: var(--space-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  box-shadow: var(--elevation-card);
-  min-width: 0;
-}
-.rf-agent-canvas__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); min-width: 0; }
-.rf-agent-canvas__heading { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.rf-agent-canvas__title { margin: 0; color: var(--text-primary); font-size: var(--font-size-body); font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
-.rf-agent-canvas__body { min-width: 0; overflow: auto; }
-.rf-agent-canvas__sandbox-slot { width: 100%; height: 100%; min-height: min(76dvh, 720px); }
-
+/* The Chat | Workspace switch (spec 10 S10.2): above the panes below 1100px, hidden from 1100px
+   where both panes show (it stays in the DOM). */
+.rf-agent-pane-switch { min-width: 0; padding-bottom: var(--space-3); }
+.rf-agent-pane-switch .rf-segments { display: flex; width: 100%; }
+.rf-agent-pane-switch .rf-segments__item { flex: 1; min-width: 0; }
 @media (min-width: 900px) {
-  .rf-agent-workspace {
-    height: 100%;
-    min-height: 0;
-    gap: 0;
-    align-items: stretch;
-  }
+  .rf-agent-pane-switch { padding: var(--space-2) var(--space-5); border-bottom: 1px solid var(--border); background: var(--bg-surface); }
 }
 
+/* Small screens (spec 10 S10.2): with a workspace, the panes are a horizontal scroll-snap track,
+   each pane the track's full width and height, each scrolling inside itself. usePanes keeps the
+   track and the switch in step; the pane off screen is inert. */
+@media (max-width: 1099px) {
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes {
+    grid-template-columns: none;
+    grid-template-rows: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: 100%;
+    align-content: stretch;
+    /* As wide as the page's side gutter below 900px, so the pane off screen lies wholly past the
+       viewport's edge rather than peeking into the gutter. */
+    gap: var(--space-4);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+    /* The containing block of anything absolutely positioned in the panes (a marked tab's
+       sr-only text), so the track's overflow clips it and the pane off screen never widens the
+       page. */
+    position: relative;
+  }
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes::-webkit-scrollbar { display: none; }
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes > * {
+    height: 100%;
+    min-height: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+}
+@media (max-width: 1099px) and (prefers-reduced-motion: reduce) {
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes { scroll-behavior: auto; }
+}
+/* From 1100px both panes show, so the switch and the workspace pane's status line are hidden;
+   both stay in the DOM, so crossing 1100px changes only CSS. */
 @media (min-width: 1100px) {
-  .rf-agent-conversation[data-canvas-open="true"] > .rf-agent-workspace {
-    grid-template-columns: minmax(380px, 42%) minmax(520px, 58%);
-    gap: 0;
-    align-items: stretch;
+  .rf-agent-pane-switch,
+  .rf-agent-dock > .rf-expanded-status { display: none; }
+}
+
+/* Large screens (spec 10 S10.1): with a workspace, the conversation is two columns. The chat and
+   its dock take the first, the workspace the second, the full height below the toolbar. */
+@media (min-width: 1100px) {
+  .rf-agent-conversation[data-workspace-open="true"] {
+    grid-template-columns: minmax(380px, 5fr) minmax(480px, 7fr);
+    grid-template-areas: "toolbar toolbar" "switch switch" "chat workspace" "dock workspace";
   }
-  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas {
-    height: 100%;
-    min-height: 0;
-    border-left: 1px solid var(--border);
-    background: var(--bg-surface);
-    overflow: hidden;
-  }
-  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__card {
-    height: 100%;
-    min-height: 0;
-    padding: 0;
-    gap: 0;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
-  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__header {
-    align-items: center;
-    min-height: 48px;
-    padding: var(--space-2) var(--space-5);
-    border-bottom: 1px solid var(--border);
-  }
-  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__body {
-    min-height: 0;
-    padding: var(--space-5);
-    overflow-y: auto;
-  }
-  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__card > .rf-view__host-actions {
-    padding: var(--space-3) var(--space-5);
-  }
-  .rf-agent-conversation[data-canvas-open="true"] .rf-agent-canvas__sandbox-slot {
-    min-height: 0;
-    height: 100%;
-  }
-  /* Non-reparenting sandbox dock: overlays the full-height CanvasPane slot via measured viewport coordinates. */
-  .rf-view[data-canvas-docked="true"] {
-    position: fixed;
-    left: var(--rf-canvas-left, 50vw);
-    top: var(--rf-canvas-top, 96px);
-    width: var(--rf-canvas-w, 46vw);
-    height: var(--rf-canvas-h, 76dvh);
-    max-height: var(--rf-canvas-h, 76dvh);
-    z-index: 30;
-    grid-template-rows: auto minmax(0, auto) auto auto;
-    align-content: start;
-    margin: 0;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
-  .rf-view[data-canvas-docked="true"] > .rf-view__body { min-height: 0; overflow: auto; }
-  .rf-view[data-canvas-docked="true"] > .rf-view__body > .rf-agent-surface[data-surface-view="sandbox"] { height: 100%; }
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes { display: contents; }
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes > .rf-agent-chat { grid-area: chat; min-height: 0; }
+  .rf-agent-conversation[data-workspace-open="true"] > .rf-agent-panes > .rf-workspace { grid-area: workspace; }
 }

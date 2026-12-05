@@ -11,7 +11,9 @@
 //
 // Server only: it reads the database (jobLine) and parses with ActionIntentSchema.
 import { ActionIntentSchema, OPEN_TARGETS, type ActionIntent, type IntentOf } from "@/lib/agent/actions/intents";
+import { answerText } from "@/lib/agent/actions/answerText";
 import { UNSAFE_CHARS, clamp, jobLine } from "@/lib/agent/actions/confirm";
+import { postingRefusal } from "@/lib/agent/actions/postingGate";
 import { CLOSED_REASON_LABELS, STAGE_LABELS, skipReasonLabel } from "@/lib/workspaces/labels";
 import { USER_SKIP_REASONS } from "@/lib/workspaces/shortlist";
 import type { ShortlistState } from "@/lib/workspaces/types";
@@ -39,7 +41,7 @@ const WORKSPACE_LABELS: Record<Exclude<(typeof OPEN_TARGETS)[number], "posting">
 
 /** The message the answer intent sends (the handler and the chip share it). */
 export function answerMessage(i: IntentOf<"answer">): string {
-  return `Answer to ${i.questionId}: ${Array.isArray(i.value) ? i.value.join(", ") : i.value}`;
+  return answerText(i.questionId, i.value);
 }
 
 /** The intent an action message from the frame asks for, or null. The message's name wins. */
@@ -130,6 +132,8 @@ function result(label: string, proposed: string[] = []): IntentDescription {
  */
 export async function describeIntent(userId: string, intent: ActionIntent): Promise<IntentDescription | null> {
   if (frameTextProblem(intent) !== null) return null;
+  // Not offered (no chip, no footer button) for a gone job, nor an apply or prep for a closed one.
+  if ((await postingRefusal(userId, intent)) !== null) return null;
   switch (intent.name) {
     case "shortlist.set": {
       const job = await jobLine(userId, intent.jobId);

@@ -27,6 +27,7 @@ import {
   resolveRowBind,
   resolveRowsBind,
 } from "@/lib/agent/surfaces/v2/bind";
+import { intentJobIds } from "@/lib/agent/surfaces/v2/intentJobs";
 import { checkA11y } from "@/lib/agent/surfaces/v2/a11y";
 
 export { BIND_RE, resolveBind } from "@/lib/agent/surfaces/v2/bind";
@@ -209,15 +210,8 @@ function isScalar(v: unknown): boolean {
 
 const has = (o: object, key: string) => Object.prototype.hasOwnProperty.call(o, key);
 
-/** The job ids an intent names. */
-function intentJobIds(action: ActionIntent): Array<[string, string]> {
-  if (action.name === "compare") return action.jobIds.map((id, k) => [id, `jobIds.${k}`]);
-  if ("jobId" in action && typeof action.jobId === "string") return [[action.jobId, "jobId"]];
-  return [];
-}
-
 /** The checks against the gathered data, on a schema-valid tree, in document order. */
-function dataErrors(root: V2Node, g: GatheredData): string[] {
+function dataErrors(root: V2Node, g: GatheredData, unreadable: ReadonlySet<number>): string[] {
   const errors: string[] = [];
   const fieldIds = new Set<string>();
   const unresolved = (path: string, pointer: string) =>
@@ -249,7 +243,7 @@ function dataErrors(root: V2Node, g: GatheredData): string[] {
         if (v === undefined) unresolved(`${path}.bind`, n.bind);
         else if (!METRIC_BIND_RE.test(n.bind) || !isMetric(v)) {
           errors.push(`${path}.bind: a Chart binds one metric, like /metrics/0`);
-        } else if (!VIZ_FOR_KIND[v.kind].includes(n.viz)) {
+        } else if (!VIZ_FOR_KIND[v.kind].includes(n.viz) && !unreadable.has(Number(n.bind.slice("/metrics/".length)))) {
           errors.push(`${path}.viz: ${n.viz} cannot draw a ${v.kind} metric`);
         }
         return;
@@ -303,8 +297,17 @@ function dataErrors(root: V2Node, g: GatheredData): string[] {
  * The variant 2 gate. All errors are short plain strings (at most 20, each under 200
  * characters), usable as repair feedback: caps, schema, then data binding, ids and
  * accessibility.
+ *
+ * `unreadableMetricRefs` are metric slots of a stored record that no longer parse (their
+ * result is a placeholder whose kind is not the original's). A Chart on such a slot skips
+ * the viz-versus-kind check, which cannot be answered; nothing else is relaxed (the bind
+ * must still resolve to a metric). The renderer shows that chart as failed.
  */
-export function validateSurfaceV2(payload: unknown, gathered: GatheredData): SurfaceValidationV2 {
+export function validateSurfaceV2(
+  payload: unknown,
+  gathered: GatheredData,
+  options: { unreadableMetricRefs?: readonly number[] } = {},
+): SurfaceValidationV2 {
   if (isRecord(payload) && has(payload, "root")) {
     const caps = capErrors(payload.root);
     if (caps.length > 0) return { ok: false, errors: caps };
@@ -316,6 +319,6 @@ export function validateSurfaceV2(payload: unknown, gathered: GatheredData): Sur
       errors: parsed.error.issues.slice(0, ERRORS_MAX).map((i) => line(`${i.path.join(".") || "payload"}: ${i.message}`)),
     };
   }
-  const errors = [...dataErrors(parsed.data.root, gathered), ...checkA11y(parsed.data.root)];
+  const errors = [...dataErrors(parsed.data.root, gathered, new Set(options.unreadableMetricRefs)), ...checkA11y(parsed.data.root)];
   return errors.length > 0 ? { ok: false, errors: errors.slice(0, ERRORS_MAX).map(line) } : { ok: true, payload: parsed.data };
 }

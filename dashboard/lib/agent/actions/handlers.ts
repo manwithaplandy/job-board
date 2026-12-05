@@ -11,9 +11,11 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { withUserSql } from "@/lib/db";
+import { loadAppSettings } from "@/lib/appSettings";
 import { parseOrNull } from "@/lib/zodParse";
 import type { AuditCtx } from "@/lib/agent/actions/audit";
 import { getSurface } from "@/lib/agent/surfaces/store";
+import { getThread } from "@/lib/agent/threads";
 import { CONFIRMATIONS_UNAVAILABLE, approvalSecret } from "@/lib/agent/approvalSecret";
 import { ActionIntentSchema, type IntentName, type IntentOf, type IntentOutcome } from "@/lib/agent/actions/intents";
 import { describeConfirmation, signConfirmToken, verifyConfirmToken } from "@/lib/agent/actions/confirm";
@@ -24,6 +26,7 @@ import { TILE_LAYOUT_MAX_ITEMS, TileLayoutError, getTileLayout, saveTileLayout }
 import { MemoInputError, MemoNotFoundError, resolveMemoProposal } from "@/lib/workspaces/memo";
 import { compareMessage } from "@/lib/agent/actions/compareText";
 import { answerMessage, frameTextProblem } from "@/lib/agent/actions/describe";
+import { postingRefusal } from "@/lib/agent/actions/postingGate";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -32,6 +35,8 @@ export interface IntentCtx {
   email: string | null;
   threadId: string;
   surfaceId: string;
+  /** Where the press began: a frame's request is refused while code views are off (spec 12, G8). */
+  source: "host" | "frame";
   audit: AuditCtx;
 }
 type Handler<N extends IntentName> = (ctx: IntentCtx, intent: IntentOf<N>) => Promise<IntentOutcome>;
@@ -78,7 +83,7 @@ function refused(error: unknown): IntentOutcome {
     error instanceof ApplicationInputError ||
     error instanceof TileLayoutError
   ) {
-    return { kind: "done", toast: NOT_ALLOWED };
+    return { kind: "done", toast: NOT_ALLOWED, refused: true };
   }
   throw error;
 }
@@ -86,6 +91,11 @@ function refused(error: unknown): IntentOutcome {
 function logDropped(reason: string, surfaceId: unknown): void {
   const id = typeof surfaceId === "string" && UUID_RE.test(surfaceId) ? surfaceId : "invalid";
   console.warn("agent: intent dropped", { reason, surfaceId: id });
+}
+
+/** The code view flag now, through the settings cache. loadAppSettings never throws; a failed read is off. */
+async function codeViewsOn(): Promise<boolean> {
+  return (await loadAppSettings()).agentVariant3Enabled;
 }
 
 async function postingUrl(userId: string, jobId: string): Promise<string | null> {
@@ -120,6 +130,29 @@ async function currentPendingProposal(userId: string, proposalId: string): Promi
   return rows.length > 0;
 }
 
+/** memo.review: opens "What I'm looking for" for a pending proposal of the user's; anything else is dropped. */
+export async function reviewMemoProposal(userId: string, i: IntentOf<"memo.review">): Promise<IntentOutcome> {
+  return (await pendingProposalExists(userId, i.proposalId)) ? { kind: "navigate", href: MEMO_PAGE } : { kind: "dropped" };
+}
+
+// The memo store as the user, as the memo page's own action does: not an approval tool
+// and no confirm card, because every memo change is a restorable version, and approve
+// already queues the scoped re-review (afterMemoChange). The store re-checks the
+// proposal under a row lock, so a press that races another resolve gets the fixed toast.
+export async function resolveMemoProposalIntent(userId: string, i: IntentOf<"memo.resolve">): Promise<IntentOutcome> {
+  if (!(await currentPendingProposal(userId, i.proposalId))) return { kind: "done", toast: MEMO_TOASTS.closed };
+  let out: { version: number } | null;
+  try {
+    out = await resolveMemoProposal(userId, i.proposalId, i.decision);
+  } catch (error) {
+    if (error instanceof MemoInputError || error instanceof MemoNotFoundError) return { kind: "done", toast: MEMO_TOASTS.refused };
+    throw error;
+  }
+  if (!out) return { kind: "done", toast: MEMO_TOASTS.closed };
+  revalidatePath(MEMO_PAGE);
+  return { kind: "done", toast: i.decision === "approve" ? MEMO_TOASTS.approved : MEMO_TOASTS.declined };
+}
+
 /** The registered handler for every intent name, and no other. */
 export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
   "shortlist.set": async (ctx, i) => {
@@ -132,7 +165,7 @@ export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
         setBy: "user",
         audit: ctx.audit,
       });
-      if ("skipped" in out) return { kind: "done", toast: NOT_ALLOWED };
+      if ("skipped" in out) return { kind: "done", toast: NOT_ALLOWED, refused: true };
       return { kind: "done", toast: "Shortlist updated.", ...(out.actionId === null ? {} : { actionId: out.actionId }) };
     } catch (error) {
       return refused(error);
@@ -156,7 +189,12 @@ export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
     if (!approvalSecret()) return { kind: "done", toast: CONFIRMATIONS_UNAVAILABLE };
     const confirm = await describeConfirmation(ctx.userId, "application.prepare", { jobId: i.jobId }, ctx.email);
     if (!confirm) return { kind: "dropped" };
-    const token = signConfirmToken(ctx.userId, { intent: i, threadId: ctx.threadId, surfaceId: ctx.surfaceId });
+    const token = signConfirmToken(ctx.userId, {
+      intent: i,
+      threadId: ctx.threadId,
+      surfaceId: ctx.surfaceId,
+      source: ctx.source === "frame" ? "frame" : "host",
+    });
     if (!token) return { kind: "done", toast: CONFIRMATIONS_UNAVAILABLE };
     return { kind: "confirm", confirm, token };
   },
@@ -181,25 +219,8 @@ export const INTENT_HANDLERS: { [N in IntentName]: Handler<N> } = {
     const href = await postingUrl(ctx.userId, i.jobId);
     return href ? { kind: "navigate", href } : { kind: "done", toast: "That posting has no link." };
   },
-  "memo.review": async (ctx, i) =>
-    (await pendingProposalExists(ctx.userId, i.proposalId)) ? { kind: "navigate", href: MEMO_PAGE } : { kind: "dropped" },
-  // The memo store as the user, as the memo page's own action does: not an approval tool
-  // and no confirm card, because every memo change is a restorable version, and approve
-  // already queues the scoped re-review (afterMemoChange). The store re-checks the
-  // proposal under a row lock, so a press that races another resolve gets the fixed toast.
-  "memo.resolve": async (ctx, i) => {
-    if (!(await currentPendingProposal(ctx.userId, i.proposalId))) return { kind: "done", toast: MEMO_TOASTS.closed };
-    let out: { version: number } | null;
-    try {
-      out = await resolveMemoProposal(ctx.userId, i.proposalId, i.decision);
-    } catch (error) {
-      if (error instanceof MemoInputError || error instanceof MemoNotFoundError) return { kind: "done", toast: MEMO_TOASTS.refused };
-      throw error;
-    }
-    if (!out) return { kind: "done", toast: MEMO_TOASTS.closed };
-    revalidatePath(MEMO_PAGE);
-    return { kind: "done", toast: i.decision === "approve" ? MEMO_TOASTS.approved : MEMO_TOASTS.declined };
-  },
+  "memo.review": (ctx, i) => reviewMemoProposal(ctx.userId, i),
+  "memo.resolve": (ctx, i) => resolveMemoProposalIntent(ctx.userId, i),
 };
 
 function dispatch(ctx: IntentCtx, intent: z.infer<typeof ActionIntentSchema>): Promise<IntentOutcome> {
@@ -237,6 +258,12 @@ export async function executeIntent(
     logDropped("unknown_source", a.surfaceId);
     return { kind: "dropped" };
   }
+  // A request that began in a frame needs code views on, read now, on the server (spec 12, G8): an open
+  // page that still shows a frame cannot keep it working. Before any other read.
+  if (a.source === "frame" && !(await codeViewsOn())) {
+    logDropped("code_views_off", a.surfaceId);
+    return { kind: "dropped" };
+  }
   const parsed = ActionIntentSchema.safeParse(a.raw);
   if (!parsed.success) {
     logDropped("invalid_intent", a.surfaceId);
@@ -255,10 +282,37 @@ export async function executeIntent(
     logDropped("frame_not_variant_3", a.surfaceId);
     return { kind: "dropped" };
   }
+  // The live posting rule, before any write, confirm card or token (postingGate.ts).
+  const refusal = await postingRefusal(userId, parsed.data);
+  if (refusal !== null) return { kind: "done", toast: refusal, refused: true };
   return dispatch(
-    { userId, email: a.email ?? null, threadId: a.threadId, surfaceId: a.surfaceId, audit: auditFor(userId, a.threadId) },
+    { userId, email: a.email ?? null, threadId: a.threadId, surfaceId: a.surfaceId, source: a.source, audit: auditFor(userId, a.threadId) },
     parsed.data,
   );
+}
+
+/**
+ * A press on the chat's memo proposal card. The card belongs to the thread, not to a
+ * surface, so there is no surface row to check: the intent is parsed with the closed enum,
+ * only memo.resolve and memo.review are accepted, and the thread must be the caller's
+ * (getThread filters on both ids). Anything else is dropped before any proposal is read.
+ */
+export async function executeMemoIntent(userId: string, a: { threadId: string; raw: unknown }): Promise<IntentOutcome> {
+  const parsed = ActionIntentSchema.safeParse(a.raw);
+  if (!parsed.success) {
+    logDropped("invalid_intent", null);
+    return { kind: "dropped" };
+  }
+  const intent = parsed.data;
+  if (intent.name !== "memo.resolve" && intent.name !== "memo.review") {
+    logDropped("not_a_memo_intent", null);
+    return { kind: "dropped" };
+  }
+  if (typeof a.threadId !== "string" || !UUID_RE.test(a.threadId) || (await getThread(userId, a.threadId)) === null) {
+    logDropped("thread_not_found", null);
+    return { kind: "dropped" };
+  }
+  return intent.name === "memo.resolve" ? resolveMemoProposalIntent(userId, intent) : reviewMemoProposal(userId, intent);
 }
 
 /**
@@ -285,24 +339,33 @@ export async function confirmIntent(userId: string, email: string | null, token:
     logDropped("bad_confirm_token", null);
     return { kind: "dropped" };
   }
+  // A token earned by a frame's press is refused once code views are off, as the press would be; so
+  // is one with no recorded source, signed before tokens carried one (stage 3 review F7).
+  if (confirmed.source !== "host" && !(await codeViewsOn())) {
+    logDropped("code_views_off", confirmed.surfaceId);
+    return { kind: "dropped" };
+  }
   if (!(await surfaceInThread(userId, confirmed.threadId, confirmed.surfaceId))) {
     logDropped("surface_not_in_thread", confirmed.surfaceId);
     return { kind: "dropped" };
   }
   switch (confirmed.intent.name) {
-    case "application.prepare":
+    case "application.prepare": {
+      // Checked again at redemption: a token issued while the posting was open is refused once
+      // it is gone or closed, before any paid work.
+      const refusal = await postingRefusal(userId, confirmed.intent);
+      if (refusal !== null) return { kind: "done", toast: refusal, refused: true };
       if (await prepCreatedSince(userId, confirmed.intent.jobId, confirmed.issuedAt)) {
         logDropped("confirm_token_used", confirmed.surfaceId);
         return { kind: "done", toast: CONFIRM_ALREADY_USED };
       }
-      {
-        const prep = await startApplicationPrep(userId, email, confirmed.intent.jobId);
-        const toast = PREP_TOASTS[prep.status];
-        // The tracker toasts this job and tells the prep checklist when it settles.
-        return prep.status === "started" || prep.status === "already_running"
-          ? { kind: "done", toast, generation: prep.generation }
-          : { kind: "done", toast };
-      }
+      const prep = await startApplicationPrep(userId, email, confirmed.intent.jobId);
+      const toast = PREP_TOASTS[prep.status];
+      // The tracker toasts this job and tells the prep checklist when it settles.
+      return prep.status === "started" || prep.status === "already_running"
+        ? { kind: "done", toast, generation: prep.generation }
+        : { kind: "done", toast };
+    }
     default:
       return { kind: "dropped" };
   }

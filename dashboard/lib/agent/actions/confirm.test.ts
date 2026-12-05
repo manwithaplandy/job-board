@@ -1,4 +1,5 @@
 // Confirm tokens and fixed confirm cards (plan Task 1.14). The database is a fake.
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
@@ -42,13 +43,42 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-const prepare = (jobId: string) => ({ intent: { name: "application.prepare" as const, jobId }, threadId: THREAD, surfaceId: SURFACE });
+const prepare = (jobId: string) => ({ intent: { name: "application.prepare" as const, jobId }, threadId: THREAD, surfaceId: SURFACE, source: "host" as const });
+
+test("every new token records where its press began, host or frame, inside the signature (Task 3.8, stage 3 review F7)", () => {
+  const t0 = 1_800_000_000_000;
+  const fromFrame = signConfirmToken(USER, { ...prepare("greenhouse:acme:1"), source: "frame" }, t0);
+  const fromHost = signConfirmToken(USER, { ...prepare("greenhouse:acme:1"), source: "host" }, t0);
+  if (!fromFrame || !fromHost) throw new Error("expected tokens");
+  const bodyOf = (token: string) => JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
+  expect(bodyOf(fromFrame).src).toBe("frame");
+  expect(bodyOf(fromHost).src).toBe("host");
+  expect(verifyConfirmToken(USER, fromFrame, t0)).toEqual({ ...prepare("greenhouse:acme:1"), source: "frame", issuedAt: t0 });
+  expect(verifyConfirmToken(USER, fromHost, t0)).toEqual({ ...prepare("greenhouse:acme:1"), source: "host", issuedAt: t0 });
+  // Changing or dropping the marker to pass as a host token breaks the signature.
+  const [body, sig] = fromFrame.split(".");
+  for (const edit of [(j: Record<string, unknown>) => delete j.src, (j: Record<string, unknown>) => (j.src = "host")]) {
+    const json = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+    edit(json);
+    expect(verifyConfirmToken(USER, `${Buffer.from(JSON.stringify(json), "utf8").toString("base64url")}.${sig}`, t0)).toBeNull();
+  }
+});
+
+test("a token signed before tokens carried a source verifies as of unknown source, not as a host token", () => {
+  const t0 = 1_800_000_000_000;
+  const body = Buffer.from(
+    JSON.stringify({ v: 1, intent: prepare("greenhouse:acme:1").intent, threadId: THREAD, surfaceId: SURFACE, iat: t0, exp: t0 + CONFIRM_TTL_MS }),
+    "utf8",
+  ).toString("base64url");
+  const sig = createHmac("sha256", TEST_KEY).update(`agent-confirm:v1:${USER}:${body}`, "utf8").digest("base64url");
+  expect(verifyConfirmToken(USER, `${body}.${sig}`, t0)).toEqual({ ...prepare("greenhouse:acme:1"), source: "unknown", issuedAt: t0 });
+});
 
 test("a confirm token expires after 10 minutes and cannot be replayed for another job", () => {
   const t0 = 1_800_000_000_000;
   const token = signConfirmToken(USER, prepare("greenhouse:acme:1"), t0);
   if (!token) throw new Error("expected a token");
-  expect(verifyConfirmToken(USER, token, t0 + CONFIRM_TTL_MS - 1)).toEqual({ ...prepare("greenhouse:acme:1"), issuedAt: t0 });
+  expect(verifyConfirmToken(USER, token, t0 + CONFIRM_TTL_MS - 1)).toEqual({ ...prepare("greenhouse:acme:1"), source: "host", issuedAt: t0 });
   expect(verifyConfirmToken(USER, token, t0 + CONFIRM_TTL_MS)).toBeNull();
   // Swapping the job inside the payload breaks the signature.
   const [body, sig] = token.split(".");
@@ -75,6 +105,7 @@ test("only confirm intents are carried by a token", () => {
     intent: { name: "open", target: "shortlist" },
     threadId: THREAD,
     surfaceId: SURFACE,
+    source: "host",
   });
   expect(verifyConfirmToken(USER, token)).toBeNull();
 });

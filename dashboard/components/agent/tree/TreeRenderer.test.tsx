@@ -11,6 +11,7 @@ import { gatheredFixture, jobFacts, reviewFacts, JOB_A, JOB_B } from "@/lib/agen
 import { V2_LIMITS, V2_NODE_TYPES, validateSurfaceV2, type SurfacePayloadV2, type V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { everyNodePayload } from "@/lib/agent/surfaces/v2/testFixtures";
 import { AgentTreeFixture, TREE_FIXTURE_GATHERED, TREE_FIXTURE_PAYLOAD } from "./AgentTreeFixture";
+import { CHART_FAILED, POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { TREE_NA_TEXT, TREE_RENDER_DEPTH_MAX } from "./nodes";
 import { TreeRenderer } from "./TreeRenderer";
 
@@ -207,6 +208,126 @@ describe("TreeRenderer", () => {
     cleanup();
     draw(tree({ type: "Stat", label: "Job", bind: `/jobs/${JOB_A}` as string }), gathered());
     expect(screen.getByText(TREE_NA_TEXT)).toBeTruthy();
+  });
+
+  test("a Chart or Stat on a failed metric slot shows CHART_FAILED in its place; the rest of the tree is intact and nothing offers Pin", () => {
+    const g = gathered();
+    g.metrics = [{ spec: { metric: "applications_by_stage", window: "all" }, n: 0, kind: "value", value: null }];
+    const onIntent = vi.fn<(i: ActionIntent) => void>();
+    const { container } = render(
+      <TreeRenderer
+        payload={tree({ type: "Stack", gap: "1", children: [
+          { type: "Chart", viz: "bar", bind: "/metrics/0", title: "By stage" },
+          { type: "Stat", label: "Stages", bind: "/metrics/0" },
+          { type: "JobTitle", jobId: JOB_A },
+        ] })}
+        gathered={g}
+        rows={{ metricErrors: [0] }}
+        onIntent={onIntent}
+      />,
+    );
+    expect(screen.getAllByText(CHART_FAILED)).toHaveLength(2);
+    expect(container.querySelector('[data-tree-node="Chart"] [data-ui-visual="data-viz"]')).toBeNull();
+    expect(screen.queryByText("Not enough data yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Pin/ })).toBeNull();
+    expect(screen.getByText("Staff Platform Engineer")).toBeTruthy();
+  });
+
+  test("a Stat or Table bound below a failed metric slot shows CHART_FAILED, never the placeholder's zero", () => {
+    const g = gathered();
+    g.metrics = [{ spec: { metric: "applications_by_stage", window: "all" }, n: 0, kind: "rows", columns: ["stage", "n"], rows: [] }];
+    render(
+      <TreeRenderer
+        payload={tree({ type: "Stack", gap: "1", children: [
+          { type: "Stat", label: "Counted", bind: "/metrics/0/n" },
+          { type: "Table", columns: [{ header: "Stage", bind: "/0" }], rowsBind: "/metrics/0/rows" },
+        ] })}
+        gathered={g}
+        rows={{ metricErrors: [0] }}
+        onIntent={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByText(CHART_FAILED)).toHaveLength(2);
+    expect(screen.queryByText("0")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  describe("live job states", () => {
+    const btn = (label: string, action: ActionIntent): V2Node => ({ type: "Button", label, variant: "secondary", action });
+    const buttons = (): V2Node => ({
+      type: "Stack", gap: "1", children: [
+        btn("Shortlist it", { name: "shortlist.set", jobId: JOB_A, state: "shortlisted" }),
+        btn("Prepare it", { name: "application.prepare", jobId: JOB_A }),
+        btn("Mark applied", { name: "application.set_stage", jobId: JOB_A, stage: "applied" }),
+        btn("Close it", { name: "application.set_stage", jobId: JOB_A, stage: "closed" }),
+        btn("Open docs", { name: "open", target: "documents" }),
+        btn("Compare them", { name: "compare", jobIds: [JOB_A, JOB_B] }),
+      ],
+    });
+
+    test("a Button naming a job in rows.missingJobs is not drawn; buttons about other jobs stay", () => {
+      draw(tree(buttons()), gathered());
+      expect(screen.getAllByRole("button")).toHaveLength(6);
+      cleanup();
+      render(<TreeRenderer payload={tree(buttons())} gathered={gathered()} rows={{ missingJobs: [JOB_B] }} onIntent={vi.fn()} />);
+      expect(screen.queryByRole("button", { name: "Compare them" })).toBeNull();
+      expect(screen.getAllByRole("button")).toHaveLength(5);
+      cleanup();
+      render(<TreeRenderer payload={tree(buttons())} gathered={gathered()} rows={{ missingJobs: [JOB_A] }} onIntent={vi.fn()} />);
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open docs"]);
+    });
+
+    test("for a closed job the prepare and mark-applied buttons are not drawn; the rest stay", () => {
+      const g = gathered();
+      g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+      draw(tree(buttons()), g);
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Shortlist it", "Close it", "Open docs", "Compare them"]);
+    });
+
+    test("a JobTitle on a closed job says POSTING_CLOSED beside the title, where the apply buttons went", () => {
+      const g = gathered();
+      g.jobs[JOB_A] = { ...g.jobs[JOB_A], closed: true };
+      draw(tree({ type: "Stack", gap: "1", children: [{ type: "JobTitle", jobId: JOB_A }, btn("Prepare it", { name: "application.prepare", jobId: JOB_A }), { type: "JobTitle", jobId: JOB_B }] }), g);
+      expect(screen.queryByRole("button", { name: "Prepare it" })).toBeNull();
+      expect(screen.getByText("Staff Platform Engineer")).toBeTruthy();
+      expect(screen.getAllByText(POSTING_CLOSED)).toHaveLength(1);
+    });
+
+    test("an atom on a gone job says POSTING_GONE; one on a job that is merely absent keeps n/a", () => {
+      const nodes: V2Node = { type: "Stack", gap: "1", children: [{ type: "JobTitle", jobId: JOB_A }, { type: "PostingLink", jobId: JOB_A }, { type: "FitScore", jobId: JOB_A }, { type: "Pay", jobId: JOB_A }, { type: "JobTitle", jobId: JOB_B }] };
+      const g = gathered();
+      delete g.jobs[JOB_A];
+      delete g.jobs[JOB_B];
+      render(<TreeRenderer payload={tree(nodes)} gathered={g} rows={{ missingJobs: [JOB_A] }} onIntent={vi.fn()} />);
+      expect(screen.getAllByText(POSTING_GONE)).toHaveLength(4);
+      expect(screen.getAllByText(TREE_NA_TEXT)).toHaveLength(1);
+    });
+  });
+
+  test("a node bound by position into a list that lost a member shows the placeholder, not the row that moved into its slot", () => {
+    const g = gathered();
+    const app = (jobId: string, stage: "applied" | "offer") => ({
+      id: `app-${jobId}`, jobId, stage, closedReason: null, nextStepOn: null, updatedAt: "2026-11-24T00:00:00.000Z",
+      job: g.jobs[jobId], events: [], documents: { resume: false, cover: false, outdated: false },
+    });
+    // The record named Acme (JOB_A) then Globex (JOB_B); Acme's application is gone, so Globex is now at 0.
+    g.applications = [app(JOB_B, "offer")];
+    g.shortlist = [{
+      jobId: JOB_B, state: "suggested", reasonCode: null, reasonText: null, briefWhy: null, briefRisk: null,
+      setBy: "agent", updatedAt: "2026-11-24T00:00:00.000Z", job: g.jobs[JOB_B], fitScore: 70,
+    }];
+    const payload = tree({ type: "Stack", gap: "1", children: [
+      { type: "Stat", label: "Acme stage", bind: "/applications/0/stage" },
+      { type: "Table", columns: [{ header: "Stage", bind: "/toStage" }], rowsBind: "/applications/0/events" },
+      { type: "Stat", label: "Shortlisted", bind: "/shortlist/0/state" },
+      { type: "Table", columns: [{ header: "Job", bind: "/job/title" }], rowsBind: "/applications" },
+    ] });
+    render(<TreeRenderer payload={payload} gathered={g} rows={{ shrunkLists: ["applications"] }} onIntent={vi.fn()} />);
+    expect(screen.queryByText("offer")).toBeNull();
+    expect(screen.getAllByText(TREE_NA_TEXT)).toHaveLength(2);
+    // A list that did not shrink still draws by position, and a whole-list table still iterates.
+    expect(screen.getByText("suggested")).toBeTruthy();
+    expect(screen.getByText("Backend Engineer")).toBeTruthy();
   });
 
   test("a tree deeper than the cap or with an unknown node renders placeholders, not a crash", () => {

@@ -77,6 +77,21 @@ describe("structuralSignature", () => {
     expect(structuralSignature({ nonsense: true })).toBe("invalid");
   });
 
+  // Plan Task 3.9: a workspace row signs as its tabs, each "tab" and then its element types.
+  test("a workspace row: each tab, then its element types, in order", () => {
+    const tab = (id: string, elements: Array<Record<string, unknown>>) => ({ id, label: id, elements });
+    expect(
+      structuralSignature({
+        variant: 1,
+        version: 3,
+        rev: 2,
+        focusTabId: "a",
+        tabs: [tab("a", [{ id: "m", type: "TradeoffMatrix" }, { id: "c", type: "Callout" }]), tab("b", [{ id: "f", type: "FunnelDiagnostic" }])],
+      }),
+    ).toBe("tab TradeoffMatrix Callout tab FunnelDiagnostic");
+    expect(structuralSignature({ variant: 1, version: 3, rev: 1, focusTabId: null, tabs: [] })).toBe("empty");
+  });
+
   test("a run's signature joins its surfaces in order", () => {
     expect(recordingSignature(committed("b_compare"))).toBe("JobComparison | MemoDiff Callout");
   });

@@ -7,8 +7,9 @@ import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import type { TileSpec } from "@/lib/workspaces/analyticsTiles";
 import type { MetricResult, MetricSpec } from "@/lib/workspaces/types";
 import { METRIC_GONE_TEXT, METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "./metricLabels";
+import { CHART_FAILED } from "@/components/agent/native/liveStates";
 import { BlockFrame } from "./shared";
-import type { OnIntent } from "./types";
+import type { BlockRows, OnIntent } from "./types";
 
 type MetricChart = Extract<V1Block, { type: "MetricChart" }>;
 type Viz = MetricChart["viz"];
@@ -82,7 +83,15 @@ export function MetricVisual({ m, viz, title, subtitle }: { m: MetricResult; viz
  * renders as plain text; the subtitle and its count line are fixed (metricLabels). "Pin to Analytics" emits
  * analytics.pin with the tile.
  */
-export function MetricChartBlock({ block, gathered, onIntent }: { block: MetricChart; gathered: GatheredData; onIntent: OnIntent }) {
+export function MetricChartBlock({ block, gathered, rows, onIntent }: { block: MetricChart; gathered: GatheredData; rows: BlockRows; onIntent: OnIntent }) {
+  // A failed slot holds a placeholder, so only metricErrors says it failed: no chart, no Pin.
+  if (rows.metricErrors?.includes(block.metricRef)) {
+    return (
+      <BlockFrame title="Chart" className="rf-block-chart">
+        <p className="rf-block__unavailable">{CHART_FAILED}</p>
+      </BlockFrame>
+    );
+  }
   const m = gathered.metrics[block.metricRef];
   if (!m) {
     return (

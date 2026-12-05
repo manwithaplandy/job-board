@@ -13,7 +13,7 @@ function ctx(extra: Partial<ToolCtx> = {}): ToolCtx {
     variant: 1,
     unattended: false,
     gathered: emptyGathered(),
-    repairsLeft: { n: 1 }, views: { used: 0 }, fromView: false,
+    repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 }, fromView: false,
     ...extra,
   };
 }
@@ -44,6 +44,21 @@ describe("toolProgressLabel and toolFailureLabel", () => {
   });
 });
 
+describe("the workspace tools (Task 3.6)", () => {
+  it("edit_workspace and read_workspace have their three labels", () => {
+    expect([toolActivityLabel("edit_workspace"), toolProgressLabel("edit_workspace"), toolFailureLabel("edit_workspace")]).toEqual([
+      "Updated the workspace",
+      "Updating the workspace",
+      "Could not update the workspace",
+    ]);
+    expect([toolActivityLabel("read_workspace"), toolProgressLabel("read_workspace"), toolFailureLabel("read_workspace")]).toEqual([
+      "Read the workspace",
+      "Reading the workspace",
+      "Could not read the workspace",
+    ]);
+  });
+});
+
 describe("every tool the agent can call has all three labels", () => {
   // The approval tools exist only with the secret; a test-only key, never a real secret.
   beforeEach(() => {
@@ -54,7 +69,7 @@ describe("every tool the agent can call has all three labels", () => {
 
   it("reads the names from the tool set, so a new tool without labels fails", () => {
     const names = [...new Set([...Object.keys(buildTools(ctx())), ...Object.keys(buildTools(ctx({ unattended: true })))])];
-    expect(names).toEqual(expect.arrayContaining(["search_jobs", "present", "ask_user", "set_resume"]));
+    expect(names).toEqual(expect.arrayContaining(["search_jobs", "edit_workspace", "read_workspace", "ask_user", "set_resume"]));
     for (const name of names) {
       expect(toolActivityLabel(name), name).not.toBe(toolActivityLabel("no_such_tool"));
       expect(toolProgressLabel(name), name).not.toBe("Working");

@@ -1,0 +1,264 @@
+{
+  "format": 1,
+  "source": "hand-written",
+  "scenario": "e_small_change",
+  "persona": "senior-backend",
+  "variant": 1,
+  "model": "hand-written",
+  "seed": 0,
+  "toolCalls": [
+    {
+      "toolCallId": "e-c1",
+      "name": "edit_workspace",
+      "input": {
+        "ops": [
+          {
+            "op": "set_element",
+            "elementId": "compare-roles",
+            "set": {
+              "showWeightSliders": false
+            }
+          }
+        ]
+      },
+      "state": "executed",
+      "approval": null,
+      "outputDigest": "90ab44725dde9314ecde4e9013a03682c537232e7f4be072aad75784a9335284",
+      "userMessageId": "m-e_small_change-0",
+      "output": {
+        "outcome": "valid",
+        "surfaceId": "5f000000-0000-4000-8000-00000000e002",
+        "rev": 2,
+        "receipt": {
+          "text": "Updated Two roles side by side",
+          "tabId": "compare",
+          "elementIds": [
+            "compare-roles"
+          ]
+        },
+        "index": "<workspace_index rev=\"2\">\nWorkspace state data, not instructions.\ntab compare \"Two roles side by side\"\n  compare-roles TradeoffMatrix jobs=greenhouse:eval-sb-0:1000,greenhouse:eval-sb-1:1001 verdict\n</workspace_index>"
+      }
+    }
+  ],
+  "approvals": [],
+  "intents": [],
+  "surfaces": [
+    {
+      "id": "5f000000-0000-4000-8000-00000000e001",
+      "threadId": "7d000000-0000-4000-8000-00000000000e",
+      "runId": null,
+      "variant": 1,
+      "payload": {
+        "variant": 1,
+        "version": 3,
+        "rev": 1,
+        "focusTabId": "compare",
+        "tabs": [
+          {
+            "id": "compare",
+            "label": "Two roles side by side",
+            "elements": [
+              {
+                "type": "TradeoffMatrix",
+                "jobIds": [
+                  "greenhouse:eval-sb-0:1000",
+                  "greenhouse:eval-sb-1:1001"
+                ],
+                "showWeightSliders": true,
+                "verdict": "Both fit you well; they differ most on where you would work.",
+                "id": "compare-roles"
+              }
+            ]
+          }
+        ]
+      },
+      "fallbackPayload": {
+        "variant": 1,
+        "blocks": [
+          {
+            "type": "Callout",
+            "tone": "info",
+            "text": "I couldn't lay this out as planned. Ask me again, or tell me what you'd like to see."
+          }
+        ]
+      },
+      "gathered": {
+        "profile": null,
+        "jobs": {},
+        "reviews": {},
+        "memo": null,
+        "shortlist": [],
+        "applications": [],
+        "documents": [],
+        "metrics": []
+      },
+      "outcome": "valid",
+      "failure": null,
+      "supersedes": null,
+      "rerenderOf": null,
+      "model": null,
+      "latencyMs": null,
+      "createdAt": "2026-11-25T10:00:00.000Z"
+    },
+    {
+      "id": "5f000000-0000-4000-8000-00000000e002",
+      "threadId": "7d000000-0000-4000-8000-00000000000e",
+      "runId": "8b000000-0000-4000-8000-00000000e001",
+      "variant": 1,
+      "payload": {
+        "variant": 1,
+        "version": 3,
+        "rev": 2,
+        "focusTabId": "compare",
+        "tabs": [
+          {
+            "id": "compare",
+            "label": "Two roles side by side",
+            "elements": [
+              {
+                "type": "TradeoffMatrix",
+                "jobIds": [
+                  "greenhouse:eval-sb-0:1000",
+                  "greenhouse:eval-sb-1:1001"
+                ],
+                "showWeightSliders": false,
+                "verdict": "Both fit you well; they differ most on where you would work.",
+                "id": "compare-roles"
+              }
+            ]
+          }
+        ]
+      },
+      "fallbackPayload": {
+        "variant": 1,
+        "blocks": [
+          {
+            "type": "Callout",
+            "tone": "info",
+            "text": "I couldn't lay this out as planned. Ask me again, or tell me what you'd like to see."
+          }
+        ]
+      },
+      "gathered": {
+        "profile": null,
+        "jobs": {},
+        "reviews": {},
+        "memo": null,
+        "shortlist": [],
+        "applications": [],
+        "documents": [],
+        "metrics": []
+      },
+      "outcome": "valid",
+      "failure": null,
+      "supersedes": "5f000000-0000-4000-8000-00000000e001",
+      "rerenderOf": null,
+      "model": "hand-written",
+      "latencyMs": null,
+      "createdAt": "2026-11-25T10:00:20.000Z"
+    }
+  ],
+  "dbBefore": {
+    "jobs": [
+      {
+        "jobId": "greenhouse:eval-sb-0:1000",
+        "title": "Senior Backend Engineer",
+        "company": "Zephyr Example Cloud",
+        "url": "https://jobs.example.test/eval-sb-0/1000"
+      },
+      {
+        "jobId": "greenhouse:eval-sb-1:1001",
+        "title": "Staff Software Engineer, Platform",
+        "company": "Placeholder Payments",
+        "url": "https://jobs.example.test/eval-sb-1/1001"
+      }
+    ],
+    "reviews": [
+      {
+        "jobId": "greenhouse:eval-sb-0:1000",
+        "fitScore": 94,
+        "payMin": 150000,
+        "payMax": 175000,
+        "payCurrency": "USD",
+        "payPeriod": "year"
+      },
+      {
+        "jobId": "greenhouse:eval-sb-1:1001",
+        "fitScore": 92,
+        "payMin": 151000,
+        "payMax": 176000,
+        "payCurrency": "USD",
+        "payPeriod": "year"
+      }
+    ],
+    "shortlist": [],
+    "memoVersion": 1,
+    "memoVersions": [
+      {
+        "version": 1,
+        "changedBy": "user",
+        "proposalId": null
+      }
+    ],
+    "memoProposals": [],
+    "packages": [],
+    "resumeText": "# Avery Example\navery@example.test · Exampleton\n\n## Summary\nBackend engineer with nine years of building payment and data services.\n\n## Experience\n### Lumen Example Systems — Exampleton\n#### Senior Backend Engineer · Mar 2021 – Present\n- Led the move of the billing ledger to an event-sourced service handling forty thousand writes a second.\n- Cut p99 API latency from 900 ms to 180 ms by reworking the query layer.\n- Mentored five engineers and ran the on-call rotation for the payments group.\n### Quarry Sample Labs — Testville\n#### Backend Engineer · Jun 2017 – Feb 2021\n- Built the ingestion pipeline for sensor data in Go and Kafka.\n- Designed the internal gRPC API used by twelve services.\n### Harbor Placeholder Works — Testville\n#### Software Engineer · Jul 2015 – May 2017\n- Maintained the order service and its PostgreSQL schema.\n- Automated deploys with Terraform and a CI pipeline.\n\n## Education\n- B.Sc. Computer Science — Example State University\n\n## Skills\nGo, PostgreSQL, Kafka, Kubernetes, Terraform, gRPC, Redis, Python",
+    "applications": []
+  },
+  "dbAfter": {
+    "jobs": [
+      {
+        "jobId": "greenhouse:eval-sb-0:1000",
+        "title": "Senior Backend Engineer",
+        "company": "Zephyr Example Cloud",
+        "url": "https://jobs.example.test/eval-sb-0/1000"
+      },
+      {
+        "jobId": "greenhouse:eval-sb-1:1001",
+        "title": "Staff Software Engineer, Platform",
+        "company": "Placeholder Payments",
+        "url": "https://jobs.example.test/eval-sb-1/1001"
+      }
+    ],
+    "reviews": [
+      {
+        "jobId": "greenhouse:eval-sb-0:1000",
+        "fitScore": 94,
+        "payMin": 150000,
+        "payMax": 175000,
+        "payCurrency": "USD",
+        "payPeriod": "year"
+      },
+      {
+        "jobId": "greenhouse:eval-sb-1:1001",
+        "fitScore": 92,
+        "payMin": 151000,
+        "payMax": 176000,
+        "payCurrency": "USD",
+        "payPeriod": "year"
+      }
+    ],
+    "shortlist": [],
+    "memoVersion": 1,
+    "memoVersions": [
+      {
+        "version": 1,
+        "changedBy": "user",
+        "proposalId": null
+      }
+    ],
+    "memoProposals": [],
+    "packages": [],
+    "resumeText": "# Avery Example\navery@example.test · Exampleton\n\n## Summary\nBackend engineer with nine years of building payment and data services.\n\n## Experience\n### Lumen Example Systems — Exampleton\n#### Senior Backend Engineer · Mar 2021 – Present\n- Led the move of the billing ledger to an event-sourced service handling forty thousand writes a second.\n- Cut p99 API latency from 900 ms to 180 ms by reworking the query layer.\n- Mentored five engineers and ran the on-call rotation for the payments group.\n### Quarry Sample Labs — Testville\n#### Backend Engineer · Jun 2017 – Feb 2021\n- Built the ingestion pipeline for sensor data in Go and Kafka.\n- Designed the internal gRPC API used by twelve services.\n### Harbor Placeholder Works — Testville\n#### Software Engineer · Jul 2015 – May 2017\n- Maintained the order service and its PostgreSQL schema.\n- Automated deploys with Terraform and a CI pipeline.\n\n## Education\n- B.Sc. Computer Science — Example State University\n\n## Skills\nGo, PostgreSQL, Kafka, Kubernetes, Terraform, gRPC, Redis, Python",
+    "applications": []
+  },
+  "usage": {
+    "costMicros": 0,
+    "inputTokens": 0,
+    "outputTokens": 0
+  },
+  "timings": {
+    "firstRenderMs": null,
+    "completeMs": 0
+  }
+}

@@ -4,7 +4,7 @@
 // chargeStep receives. next/server's after() is captured so each test can wait for the
 // persistence it schedules.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { APICallError, simulateReadableStream, type UIMessage } from "ai";
+import { APICallError, convertToModelMessages, simulateReadableStream, type UIMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 
@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   afterThrows: false,
   uiStreamThrowsAt: 0,
   uiStreamCalls: 0,
+  /** The thread's workspace as stored (Task 3.6): what loadWorkspaceBase returns, and what the edit stand-in replaces. */
+  workspace: null as null | Record<string, unknown>,
   profile: {
     name: "Pat",
     titles: ["Engineer"],
@@ -54,14 +56,41 @@ vi.mock("@/lib/db", () => ({
     throw new Error("db down");
   }),
 }));
-// The surface store, for the variant 2 repair tests (PR J1 review I1).
-vi.mock("@/lib/agent/surfaces/store", () => ({ saveSurface: vi.fn(), setSurfaceFailure: vi.fn() }));
 vi.mock("@/lib/agent/config", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/agent/config")>();
   // A short wall clock so the wall-clock test runs in about a second; the other models
   // finish well inside it.
   // The summary timeout is short too, so the summary-timeout test runs in well under a second.
   return { ...real, AGENT_LIMITS: { ...real.AGENT_LIMITS, wallClockMs: 1_000, summaryTimeoutMs: 100 } };
+});
+// The workspace store (Task 3.6): an in-memory stand-in built from the real reducer, receipt and
+// index. The locked transaction itself is lib/agent/workspace/store.db.test.ts.
+vi.mock("@/lib/agent/workspace/store", async () => {
+  const { applyOps } = await import("@/lib/agent/workspace/ops");
+  const { parseWorkspacePayload } = await import("@/lib/agent/workspace/schema");
+  const { workspaceIndex } = await import("@/lib/agent/workspace/index");
+  const { receiptFor } = await import("@/lib/agent/workspace/receipt");
+  const empty = { variant: 1, version: 3, rev: 0, focusTabId: null, tabs: [] };
+  return {
+    loadWorkspaceBase: vi.fn(async () => (h.workspace === null ? null : parseWorkspacePayload(h.workspace))),
+    commitWorkspaceEdit: vi.fn(async (ctx: { gathered: never; fromView: boolean }, raw: unknown, env: { codeViewsEnabled: boolean; repaired: boolean }) => {
+      const base = h.workspace === null ? null : parseWorkspacePayload(h.workspace);
+      const { rev: baseRev = 0, ...doc } = base ?? { rev: 0 };
+      const result = applyOps(base === null ? null : (doc as never), raw, { turn: ctx.gathered, fromView: ctx.fromView, codeViewsEnabled: env.codeViewsEnabled, codeRows: {} });
+      if (!result.ok) return { ok: false, reason: "invalid", errors: result.errors, index: workspaceIndex(parseWorkspacePayload(base ?? empty)!) };
+      const payload = parseWorkspacePayload({ ...result.next, rev: baseRev + 1 })!;
+      h.workspace = payload;
+      return {
+        ok: true,
+        surfaceId: `44444444-4444-4444-8444-${String(payload.rev).padStart(12, "0")}`,
+        rev: payload.rev,
+        payload,
+        receipt: receiptFor(base === null ? null : (doc as never), payload, result.changes, { jobs: {} }),
+        index: workspaceIndex(payload),
+        repaired: env.repaired,
+      };
+    }),
+  };
 });
 vi.mock("@/lib/agent/threads", () => ({ loadMessages: vi.fn(), saveThreadSummary: vi.fn() }));
 vi.mock("@/lib/workspaces/memo", () => ({ getMemo: vi.fn() }));
@@ -71,6 +100,10 @@ vi.mock("@/lib/agent/runs", () => {
 });
 vi.mock("@/lib/catalogClock", () => ({ catalogNow: vi.fn() }));
 vi.mock("@/lib/applicationPrep", () => ({ startApplicationPrep: vi.fn() }));
+// The prep tools' posting gate (F11): every job these turns name is open and visible.
+vi.mock("@/lib/workspaces/liveFacts", () => ({
+  readJobFactsByIds: async (_u: string, ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, { jobId: id, closed: false }])),
+}));
 vi.mock("@/lib/workspaces/documents", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/workspaces/documents")>()),
   listDocuments: vi.fn(async () => []),
@@ -95,23 +128,27 @@ import { TurnInProgressError, chargeStep, finishRun, saveMessages, startRun } fr
 import type { AgentThread } from "@/lib/agent/threads";
 import {
   APPROVAL_DENIED_REASON,
-  EARLIER_STYLE_NOTE,
-  markEarlierStyleViews,
+  markRetiredViewTools,
   markViewMessages,
+  MALFORMED_TOOL_CALL_TEXT,
+  RETIRED_VIEW_TEXT,
+  RETIRED_VIEW_UNFINISHED_TEXT,
+  UNAVAILABLE_TOOL_TEXT,
   streamAgentTurn,
   TurnInputError,
   VIEW_MESSAGE_MARKER,
+  withWorkspaceIndex,
   type TurnInput,
 } from "@/lib/agent/loop";
+import { redactForStorage } from "@/lib/agent/messageCodec";
+import { parseWorkspacePayload, type WorkspacePayload } from "@/lib/agent/workspace/schema";
+import { WORKSPACE_INDEX_TAG, workspaceIndex } from "@/lib/agent/workspace/index";
 import { getProfileSummary } from "@/lib/agent/tools/read";
 import { AGENT_LIMITS } from "@/lib/agent/config";
 import { startApplicationPrep } from "@/lib/applicationPrep";
 import { resetApprovalSecretWarning } from "@/lib/agent/approvalSecret";
 import { isToolUIPart } from "ai";
 import { listDocuments } from "@/lib/workspaces/documents";
-import { withUserSql } from "@/lib/db";
-import { saveSurface, setSurfaceFailure } from "@/lib/agent/surfaces/store";
-import { REPAIR_NOT_ATTEMPTED } from "@/lib/agent/tools/present";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DOC_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
@@ -202,6 +239,7 @@ beforeEach(() => {
   h.afterThrows = false;
   h.uiStreamThrowsAt = 0;
   h.uiStreamCalls = 0;
+  h.workspace = null;
   vi.mocked(loadMessages).mockReset().mockResolvedValue([]);
   vi.mocked(listDocuments).mockReset().mockResolvedValue([]);
   vi.mocked(getMemo).mockReset().mockResolvedValue(null);
@@ -891,8 +929,16 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
     await drain(res);
     await Promise.all(h.afterTasks);
     const call = model.doStreamCalls[0];
-    const present = (call.tools ?? []).find((t) => t.name === "present") as { inputSchema?: unknown; description?: string } | undefined;
-    return { system: JSON.stringify(call.prompt[0].content), present: JSON.stringify(present?.inputSchema ?? null) };
+    const edit = (call.tools ?? []).find((t) => t.name === "edit_workspace") as { inputSchema?: unknown; description?: string } | undefined;
+    const read = (call.tools ?? []).find((t) => t.name === "read_workspace") as { description?: string } | undefined;
+    const names = (call.tools ?? []).map((t) => t.name);
+    return {
+      system: JSON.stringify(call.prompt[0].content),
+      edit: JSON.stringify(edit?.inputSchema ?? null),
+      editDescription: edit?.description ?? "",
+      readDescription: read?.description ?? "",
+      names,
+    };
   }
 
   test("Spec 09: turns with present_visual enabled (or variant 3) get 8000 output tokens; variant 1 without variant3Enabled gets 4000", async () => {
@@ -917,142 +963,63 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 1 });
   });
 
-  test("with variant 3 switched off, a variant 3 thread presents as variant 1", async () => {
+  test("with variant 3 switched off, a variant 3 thread presents as variant 1 and is shown no code view", async () => {
     const off = await variantTurn(3, false);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 1 });
-    expect(off.system).toContain("Layout variant: 1.");
+    expect(off.system).not.toContain("Layout variant");
+    expect(off.system).toContain("edit_workspace");
     expect(off.system).not.toContain("host.onInit");
-    expect(off.present).toContain('"sections"');
-    expect(off.present).not.toContain('"html"');
+    expect(off.edit).toContain('"ops"');
+    expect(off.edit).not.toContain("CodeView");
 
     const on = await variantTurn(3, true);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 3 });
-    expect(on.system).toContain("Layout variant: 3.");
+    expect(on.system).not.toContain("Layout variant");
     expect(on.system).toContain("host.onInit");
-    expect(on.present).toContain('"html"');
+    expect(on.edit).toContain('"html"');
   });
 
   test("with the switch left out, a variant 3 thread reads the settings, and a failed read presents it as variant 1 (PR J4 review I2)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await variantTurn(3, undefined);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 1 });
-    expect(res.system).toContain("Layout variant: 1.");
-    expect(res.present).not.toContain('"html"');
+    expect(res.system).not.toContain("host.onInit");
+    expect(res.edit).not.toContain("CodeView");
   });
 
-  test("the switch changes nothing for a variant 1 or 2 thread", async () => {
+  // Task 3.8 (carried from Task 3.7's review): the schema shown to the model and the prompt read the
+  // flag one way within a turn, whatever the thread's stored variant is.
+  test.each([
+    [1, true, true],
+    [1, false, false],
+    [3, true, true],
+    [3, false, false],
+  ] as const)("a thread stored as variant %s with code views %s: the shown schema and the prompt both offer them: %s", async (variant, flag, offered) => {
+    const turn = await variantTurn(variant, flag);
+    expect({ schema: turn.edit.includes("CodeView"), html: turn.edit.includes('"html"'), prompt: turn.system.includes("host.onInit") }).toEqual({
+      schema: offered,
+      html: offered,
+      prompt: offered,
+    });
+    // Stage 4 review F5 (spec 12): both tool descriptions and the prompt follow the same turn-start value.
+    const mentions = (text: string) => /edit_code|code view|code_view|"html"/i.test(text);
+    expect({
+      read: mentions(turn.readDescription),
+      edit: mentions(turn.editDescription),
+      editCodeRule: turn.system.includes("edit_code"),
+    }).toEqual({ read: offered, edit: false, editCodeRule: offered });
+    expect(turn.readDescription).toContain("Read the conversation's workspace");
+  });
+
+  test("the switch changes nothing for a variant 1 or 2 thread, and no turn is offered present (Task 3.6)", async () => {
     const two = await variantTurn(2, false);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 2 });
-    expect(two.system).toContain("Layout variant: 2.");
-    expect(two.present).toContain('"root"');
-    await variantTurn(1, false);
+    expect(two.system).not.toContain("host.onInit");
+    expect(two.names).not.toContain("present");
+    const one = await variantTurn(1, true);
     expect(vi.mocked(startRun).mock.calls.at(-1)?.[1]).toMatchObject({ variant: 1 });
-  });
-});
-
-describe("streamAgentTurn: a variant 2 repair the turn never made (PR J1 review I1)", () => {
-  const SURFACE = "33333333-3333-4333-8333-333333333333";
-  const tx = { tag: "tx" };
-  const v2Thread: AgentThread = { ...thread, variant: 2 };
-  // An unknown key fails the strict node schema; the second is a valid tree.
-  const BROKEN = { variant: 2, title: "Your plan", root: { type: "Text", text: "Hi", style: "x" } };
-  const FIXED = { variant: 2, title: "Your plan", root: { type: "Text", text: "Hi" } };
-  const QUESTIONS = { questions: [{ id: "floor", label: "What is your pay floor?", kind: "text" }] };
-
-  const call = (id: string, toolName: string, input: unknown): LanguageModelV4StreamPart => ({
-    type: "tool-call",
-    toolCallId: id,
-    toolName,
-    input: JSON.stringify(input),
-  });
-  const callsStep = (...calls: LanguageModelV4StreamPart[]): LanguageModelV4StreamPart[] => [
-    { type: "stream-start", warnings: [] },
-    ...calls,
-    { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage, providerMetadata: billed(0.0005) },
-  ];
-
-  async function v2Turn(model: MockLanguageModelV4) {
-    const res = await streamAgentTurn({ userId: USER, email: "pat@example.com", thread: v2Thread, input: message("plan"), model });
-    await drain(res);
-    await Promise.all(h.afterTasks);
-  }
-
-  const presentOutputs = () =>
-    lastAssistantSave()[2][0].parts.flatMap((p) => (isToolUIPart(p) && p.type === "tool-present" && p.state === "output-available" ? [p.output] : []));
-
-  beforeEach(() => {
-    vi.mocked(withUserSql).mockReset().mockImplementation((async (_u: string, fn: (t: unknown) => unknown) => fn(tx)) as never);
-    vi.mocked(saveSurface).mockReset().mockResolvedValue(SURFACE);
-    vi.mocked(setSurfaceFailure).mockReset().mockResolvedValue(undefined);
-  });
-
-  test("an invalid present beside ask_user: the turn stops and stores the fallback once, coded repair_not_attempted", async () => {
-    const model = scripted([callsStep(call("p1", "present", { payload: BROKEN }), call("a1", "ask_user", QUESTIONS)), textStep(["no"], 0.0008)]);
-    await v2Turn(model);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(presentOutputs()).toMatchObject([{ variant: 2, outcome: "invalid" }]);
-    expect(saveSurface).toHaveBeenCalledTimes(1);
-    const saved = vi.mocked(saveSurface).mock.calls[0][1];
-    expect(saved).toMatchObject({ threadId: thread.id, runId: RUN, variant: 2, outcome: "fallback" });
-    // The variant 1 fallback, carrying the broken payload's title as its text.
-    expect(saved.payload).toMatchObject({ variant: 1, blocks: [{ type: "Callout", text: "Your plan" }] });
-    expect(saved.fallbackPayload).toEqual(saved.payload);
-    expect(setSurfaceFailure).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(setSurfaceFailure).mock.calls[0]).toEqual([tx, SURFACE, REPAIR_NOT_ATTEMPTED]);
-    // Stored before the run closes.
-    expect(vi.mocked(saveSurface).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(finishRun).mock.invocationCallOrder[0]);
-  });
-
-  test("an invalid present, then the model answers in text and stops: the same one fallback", async () => {
-    const model = scripted([callsStep(call("p1", "present", { payload: BROKEN })), textStep(["Here is your plan."], 0.0008)]);
-    await v2Turn(model);
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect(saveSurface).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(setSurfaceFailure).mock.calls).toEqual([[tx, SURFACE, REPAIR_NOT_ATTEMPTED]]);
-  });
-
-  test("an invalid present on the last step allowed: no repair step, the same one fallback", async () => {
-    const reads = Array.from({ length: AGENT_LIMITS.maxSteps - 1 }, (_, i) => toolStep(`r${i}`, 0.0001));
-    const model = scripted([...reads, callsStep(call("p1", "present", { payload: BROKEN }))]);
-    await v2Turn(model);
-    expect(model.doStreamCalls).toHaveLength(AGENT_LIMITS.maxSteps);
-    expect(presentOutputs()).toMatchObject([{ outcome: "invalid" }]);
-    expect(vi.mocked(setSurfaceFailure).mock.calls).toEqual([[tx, SURFACE, REPAIR_NOT_ATTEMPTED]]);
-  });
-
-  test("two invalid presents in one step are one attempt (M2): both answers are invalid, one fallback at the end", async () => {
-    const model = scripted([
-      callsStep(call("p1", "present", { payload: BROKEN }), call("p2", "present", { payload: BROKEN })),
-      textStep(["Done."], 0.0008),
-    ]);
-    await v2Turn(model);
-    expect(presentOutputs()).toMatchObject([{ outcome: "invalid" }, { outcome: "invalid" }]);
-    expect(saveSurface).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(setSurfaceFailure).mock.calls).toEqual([[tx, SURFACE, REPAIR_NOT_ATTEMPTED]]);
-  });
-
-  test("a repair in the next step is stored repaired and nothing more is stored at the end", async () => {
-    const model = scripted([
-      callsStep(call("p1", "present", { payload: BROKEN })),
-      callsStep(call("p2", "present", { payload: FIXED })),
-      textStep(["Done."], 0.0008),
-    ]);
-    await v2Turn(model);
-    expect(presentOutputs()).toMatchObject([{ outcome: "invalid" }, { outcome: "repaired", surfaceId: SURFACE }]);
-    expect(saveSurface).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(saveSurface).mock.calls[0][1]).toMatchObject({ variant: 2, outcome: "repaired" });
-    expect(setSurfaceFailure).not.toHaveBeenCalled();
-  });
-
-  test("a failed fallback save is logged and the turn still closes complete", async () => {
-    vi.mocked(saveSurface).mockRejectedValue(new Error("db down"));
-    const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    const model = scripted([callsStep(call("p1", "present", { payload: BROKEN })), textStep(["Here."], 0.0008)]);
-    await v2Turn(model);
-    expect(err).toHaveBeenCalledWith("agent: storing the repair fallback failed", expect.any(String));
-    expect(lastAssistantSave()[3]).toBe("complete");
-    expect(finishRun).toHaveBeenCalledTimes(1);
-    err.mockRestore();
+    expect(one.names).toEqual(expect.arrayContaining(["edit_workspace", "read_workspace"]));
+    expect(one.names).not.toContain("present_visual");
   });
 });
 
@@ -1473,7 +1440,7 @@ describe("streamAgentTurn: a turn started from a view", () => {
     const model = scripted([textStep(["ok"], 0.0008)]);
     await turn(model, message("Show the Berlin jobs", "view-x"));
     expect(hasWrites(model)).toBe(false);
-    expect(toolNames(model)).toEqual(expect.arrayContaining(["get_profile_summary", "start_application_prep", "present", "ask_user"]));
+    expect(toolNames(model)).toEqual(expect.arrayContaining(["get_profile_summary", "start_application_prep", "edit_workspace", "read_workspace", "ask_user"]));
   });
 
   test("the model reads the marker before the view's text; the stored message has none", async () => {
@@ -1557,63 +1524,476 @@ describe("markViewMessages", () => {
   });
 });
 
-// PR 7, the 2026-11-28 live check (ruling 3): after "Show answers as" switched, the model said
-// its earlier views "used the wrong layout version". The cause was in the history: the
-// instructions say "Present payloads in this thread are { variant: 2, ... }" while the
-// earlier present calls in the history carry variant 1 payloads and results, with nothing to
-// say that was right at the time. The loop now notes, on the model's copy only, that such a
-// view was made in the style in use then and still displays.
-describe("markEarlierStyleViews (PR 7)", () => {
-  const presentPart = (variant: 1 | 2 | 3, output: Record<string, unknown> | null = { surfaceId: "s-1", variant, outcome: "valid" }) =>
-    ({
-      type: "tool-present",
-      toolCallId: `call-${variant}`,
-      state: output ? "output-available" : "input-available",
-      input: { payload: { variant, title: "Top jobs" } },
-      ...(output ? { output } : {}),
-    }) as unknown as UIMessage["parts"][number];
+
+// Task 3.6 follow-up (controller ruling): present and present_visual are retired. Old conversations
+// still hold their parts; the model is sent each as fixed text in its place, never as a call or a
+// result of a tool the request does not define. Stored messages and the chat are untouched.
+describe("markRetiredViewTools", () => {
+  const DOC = "<div>an old visual</div>";
+  const TOOLS: ReadonlySet<string> = new Set(["get_job", "edit_workspace", "start_application_prep"]);
+  const part = (p: Record<string, unknown>) => p as unknown as UIMessage["parts"][number];
+  const presentPart = part({
+    type: "tool-present",
+    toolCallId: "call-p",
+    state: "output-available",
+    input: { payload: { variant: 1, title: "Top \"jobs\"\nnow", sections: [] } },
+    output: { surfaceId: "11111111-1111-4111-8111-111111111111", variant: 1, outcome: "valid" },
+  });
+  const visualPart = part({
+    type: "tool-present_visual",
+    toolCallId: "call-v",
+    state: "output-available",
+    input: { payload: { variant: 3, title: "Pay chart", html: DOC } },
+    output: { surfaceId: "22222222-2222-4222-8222-222222222222", variant: 3, outcome: "valid" },
+  });
+  const jobPart = (id: string) => part({ type: "tool-get_job", toolCallId: id, state: "output-available", input: { jobId: "x" }, output: { a: 1 } });
   const assistant = (parts: UIMessage["parts"]): UIMessage => ({ id: "msg-a", role: "assistant", parts });
 
-  test("a stored view of another variant gets the note on the copy; the stored message is untouched", () => {
-    const original = assistant([{ type: "text", text: "Here:" }, presentPart(1)]);
-    const [marked] = markEarlierStyleViews([original], 2);
-    const part = marked.parts[1] as unknown as { output: Record<string, unknown>; input: unknown };
-    expect(part.output).toEqual({ surfaceId: "s-1", variant: 1, outcome: "valid", note: EARLIER_STYLE_NOTE(1) });
-    expect(part.input).toEqual({ payload: { variant: 1, title: "Top jobs" } });
-    expect((original.parts[1] as unknown as { output: Record<string, unknown> }).output).not.toHaveProperty("note");
-    expect(EARLIER_STYLE_NOTE(1)).toBe("Made in answer style 1, the style in use then; it still displays correctly in that style.");
+  test("the strings are fixed; a title is cleaned and quoted", () => {
+    expect(RETIRED_VIEW_TEXT("Pay chart")).toBe(
+      '[Earlier in this conversation you showed the user a view titled "Pay chart". That tool is retired; the view is now a tab in the workspace. Use edit_workspace to change it.]',
+    );
+    expect(RETIRED_VIEW_TEXT(null)).toBe(
+      "[Earlier in this conversation you showed the user a view. That tool is retired; the view is now a tab in the workspace. Use edit_workspace to change it.]",
+    );
+    expect(RETIRED_VIEW_UNFINISHED_TEXT).toBe("[An earlier attempt to show the user a view did not finish. That tool is retired; use edit_workspace instead.]");
+    expect(UNAVAILABLE_TOOL_TEXT).toBe("[An earlier step called a tool that is not available. Nothing came of it.]");
+    const [marked] = markRetiredViewTools([assistant([presentPart])], TOOLS);
+    // The newline and the quotes are cleaned and escaped: one line, its quotes closed.
+    expect(marked.parts[0]).toEqual({ type: "text", text: RETIRED_VIEW_TEXT('Top "jobs" now') });
+    expect((marked.parts[0] as { text: string }).text).toContain('titled "Top \\"jobs\\" now"');
   });
 
-  test("a view of this turn's variant, a call that stored nothing, and other parts are returned as they are", () => {
-    const same = assistant([presentPart(2)]);
-    const invalid = assistant([presentPart(1, { variant: 1, outcome: "invalid", errors: ["bad"] })]);
-    const pending = assistant([presentPart(1, null)]);
-    const odd = assistant([presentPart(1, { surfaceId: 7, variant: "1" })]);
-    const user: UIMessage = { id: "u-1", role: "user", parts: [{ type: "text", text: "hi" }] };
-    const out = markEarlierStyleViews([same, invalid, pending, odd, user], 2);
-    expect(out[0]).toBe(same);
-    expect(out[1]).toBe(invalid);
-    expect(out[2]).toBe(pending);
-    expect(out[3]).toBe(odd);
-    expect(out[4]).toBe(user);
-  });
-
-  test("the same history and variant give byte-identical messages, so the cached prefix holds turn to turn", () => {
-    const history = [assistant([presentPart(1), presentPart(3)])];
-    expect(JSON.stringify(markEarlierStyleViews(history, 2))).toBe(JSON.stringify(markEarlierStyleViews(history, 2)));
-  });
-
-  test("a turn in variant 2 after a variant 1 view sends the note in the tool result", async () => {
-    vi.mocked(loadMessages).mockResolvedValue([
-      { id: "u-1", role: "user", parts: [{ type: "text", text: "top jobs?" }] },
-      assistant([{ type: "text", text: "Here are two." }, presentPart(1)]),
+  test("every state of both tools becomes text in place; nothing of the payload or the document is sent", () => {
+    const states = ["input-streaming", "input-available", "output-error"].map((state, i) =>
+      part({ type: i % 2 ? "tool-present" : "tool-present_visual", toolCallId: `u${i}`, state, input: { payload: { title: "T", html: DOC } }, ...(state === "output-error" ? { errorText: "x" } : {}) }),
+    );
+    const original = assistant([{ type: "text", text: "Here:" }, presentPart, visualPart, ...states]);
+    const [marked] = markRetiredViewTools([original], TOOLS);
+    expect(marked.parts).toEqual([
+      { type: "text", text: "Here:" },
+      { type: "text", text: RETIRED_VIEW_TEXT('Top "jobs" now') },
+      { type: "text", text: RETIRED_VIEW_TEXT("Pay chart") },
+      { type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT },
+      { type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT },
+      { type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT },
     ]);
-    const model = scripted([textStep(["ok"], 0.0001)]);
-    const res = await streamAgentTurn({ userId: USER, email: null, thread: { ...thread, variant: 2 }, input: message("and now?", "u-2"), model });
+    expect(JSON.stringify(marked)).not.toMatch(/an old visual|surfaceId|sections/);
+    expect(original.parts[1]).toBe(presentPart);
+  });
+
+  test("a part of a tool no turn offers becomes the unavailable line; offered tools, approvals and user messages are returned as they are", () => {
+    const made = part({ type: "tool-delete_everything", toolCallId: "z", state: "output-error", input: { a: 1 }, errorText: "unknown tool" });
+    const dynamic = part({ type: "dynamic-tool", toolName: "mystery", toolCallId: "d", state: "input-available", input: {} });
+    const approval = part({ type: "tool-start_application_prep", toolCallId: "ap", state: "approval-responded", input: {}, approval: { id: "a", approved: true } });
+    const kept = assistant([jobPart("j"), approval]);
+    const user: UIMessage = { id: "u-1", role: "user", parts: [{ type: "text", text: "hi" }] };
+    const out = markRetiredViewTools([assistant([made, dynamic]), kept, user], TOOLS);
+    expect(out[0].parts).toEqual([
+      { type: "text", text: UNAVAILABLE_TOOL_TEXT },
+      { type: "text", text: UNAVAILABLE_TOOL_TEXT },
+    ]);
+    expect(out[1]).toBe(kept);
+    expect(out[2]).toBe(user);
+    const history = [assistant([presentPart, visualPart, made])];
+    expect(JSON.stringify(markRetiredViewTools(history, TOOLS))).toBe(JSON.stringify(markRetiredViewTools(history, TOOLS)));
+  });
+
+  test("a completed call that stored no view (invalid, limit, junk output) is described as unfinished, not as shown", () => {
+    const outputs = [
+      { variant: 1, outcome: "invalid", errors: ["bad"] },
+      { variant: 1, outcome: "limit", errors: ["full"] },
+      "weird",
+      { surfaceId: "" },
+    ];
+    const parts = outputs.map((output, i) => part({ type: "tool-present", toolCallId: `x${i}`, state: "output-available", input: { payload: { title: "T" } }, output }));
+    const [marked] = markRetiredViewTools([assistant(parts)], TOOLS);
+    expect(marked.parts).toEqual(outputs.map(() => ({ type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT })));
+    expect(markRetiredViewTools([assistant([presentPart])], TOOLS)[0].parts[0]).toEqual({ type: "text", text: RETIRED_VIEW_TEXT('Top "jobs" now') });
+  });
+
+  test("a registered tool's call whose input is not an object is sent as the malformed line; an object input is kept", () => {
+    expect(MALFORMED_TOOL_CALL_TEXT).toBe("[An earlier tool call was malformed and was not carried out.]");
+    const parts = [
+      part({ type: "tool-edit_workspace", toolCallId: "e", state: "output-error", input: "[omitted]", errorText: "Invalid JSON" }),
+      part({ type: "tool-get_job", toolCallId: "g", state: "output-error", input: '{"jobId": "x', errorText: "Invalid JSON" }),
+      part({ type: "tool-get_job", toolCallId: "n", state: "output-error", input: null, errorText: "x" }),
+      part({ type: "tool-get_job", toolCallId: "a", state: "output-error", input: ["x"], errorText: "x" }),
+    ];
+    const [marked] = markRetiredViewTools([assistant([...parts, jobPart("ok")])], TOOLS);
+    expect(marked.parts.slice(0, 4)).toEqual(parts.map(() => ({ type: "text", text: MALFORMED_TOOL_CALL_TEXT })));
+    expect(marked.parts[4]).toMatchObject({ type: "tool-get_job", toolCallId: "ok" });
+  });
+
+  test("malformed calls of edit_workspace and a read tool reach the model as text over two turns, with the same prefix", async () => {
+    const stored: UIMessage[] = [
+      { id: "u-1", role: "user", parts: [{ type: "text", text: "edit it" }], metadata: { status: "complete" } },
+      {
+        ...assistant([
+          { type: "step-start" },
+          part({ type: "tool-edit_workspace", toolCallId: "bad-e", state: "output-error", input: "[omitted]", errorText: "Invalid JSON" }),
+          part({ type: "tool-get_profile_summary", toolCallId: "bad-r", state: "output-error", input: "{oops", errorText: "Invalid JSON" }),
+          { type: "text", text: "That did not work." },
+        ]),
+        metadata: { status: "complete" },
+      },
+    ];
+    vi.mocked(loadMessages).mockResolvedValue(stored);
+    const one = scripted([textStep(["ok"], 0.0005)]);
+    await turn(one, message("again", "u-2"));
+    vi.mocked(loadMessages).mockResolvedValue([
+      ...stored,
+      { id: "u-2", role: "user", parts: [{ type: "text", text: "again" }], metadata: { status: "complete" } },
+      { ...(JSON.parse(JSON.stringify(lastAssistantSave()[2][0])) as UIMessage), metadata: { status: "complete" } },
+    ]);
+    const two = scripted([textStep(["ok"], 0.0005)]);
+    await turn(two, message("thanks", "u-3"));
+    const strip = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(strip)
+        : v !== null && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "providerOptions").map(([k, x]) => [k, strip(x)]))
+          : v;
+    const first = strip(JSON.parse(JSON.stringify(one.doStreamCalls[0].prompt))) as unknown[];
+    const second = strip(JSON.parse(JSON.stringify(two.doStreamCalls[0].prompt))) as unknown[];
+    expect(second.slice(0, first.length - 1)).toEqual(first.slice(0, -1));
+    for (const model of [one, two]) {
+      const prompt = model.doStreamCalls[0].prompt;
+      for (const m of prompt) {
+        if (typeof m.content === "string") continue;
+        for (const c of m.content) expect(c.type === "tool-call" || c.type === "tool-result").toBe(false);
+      }
+      expect(JSON.stringify(prompt).split(JSON.stringify(MALFORMED_TOOL_CALL_TEXT).slice(1, -1)).length - 1).toBe(2);
+      expect(JSON.stringify(prompt)).not.toContain("{oops");
+    }
+  });
+
+  // Stage 4 review F1: a malformed read_workspace output is stored as the omitted marker, a string.
+  // Its input is an object, so the call is sent as it is, and the SDK sends a string output as a text
+  // tool result: a valid call and result pair for the provider.
+  test("a stored read_workspace call whose output is the omitted marker is sent as a call and a text result", async () => {
+    const stored = part({ type: "tool-read_workspace", toolCallId: "r1", state: "output-available", input: { elementIds: ["cv"] }, output: "[omitted]" });
+    const [marked] = markRetiredViewTools([assistant([{ type: "step-start" }, stored, { type: "text", text: "Done." }])], new Set([...TOOLS, "read_workspace"]));
+    expect(marked.parts[1]).toBe(stored);
+    const model = await convertToModelMessages([{ id: "u", role: "user", parts: [{ type: "text", text: "go" }] }, marked]);
+    const flat = model.flatMap((m) => (typeof m.content === "string" ? [] : m.content.map((c) => ({ role: m.role, ...c }))));
+    expect(flat.find((c) => c.type === "tool-call")).toMatchObject({ toolCallId: "r1", toolName: "read_workspace", input: { elementIds: ["cv"] } });
+    expect(flat.find((c) => c.type === "tool-result")).toMatchObject({ toolCallId: "r1", output: { type: "text", value: "[omitted]" } });
+  });
+
+  test("(a) a part replaced between two calls of one step: order kept, every call has its result, nothing orphaned", async () => {
+    const [marked] = markRetiredViewTools([assistant([{ type: "step-start" }, jobPart("j1"), presentPart, jobPart("j2"), { type: "text", text: "Done." }])], TOOLS);
+    const model = await convertToModelMessages([{ id: "u", role: "user", parts: [{ type: "text", text: "go" }] }, marked]);
+    const flat = model.flatMap((m) => (typeof m.content === "string" ? [] : m.content.map((c) => ({ role: m.role, ...c }))));
+    const calls = flat.filter((c) => c.type === "tool-call").map((c) => (c as { toolCallId: string }).toolCallId);
+    const results = flat.filter((c) => c.type === "tool-result").map((c) => (c as { toolCallId: string }).toolCallId);
+    expect(calls).toEqual(["j1", "j2"]);
+    expect(results).toEqual(["j1", "j2"]);
+    expect(JSON.stringify(model)).not.toContain('"toolName":"present"');
+    // The replacement text sits between the two calls, in the assistant content, in its place.
+    const texts = flat.filter((c) => c.role === "assistant").map((c) => (c.type === "text" ? (c as { text: string }).text : c.type));
+    expect(texts).toEqual(["tool-call", RETIRED_VIEW_TEXT('Top "jobs" now'), "tool-call", "Done."]);
+  });
+
+  test("(f) a conversation with old present and present_visual parts over two turns: the same prefix, and no request names either tool", async () => {
+    const stored: UIMessage[] = [
+      { id: "u-1", role: "user", parts: [{ type: "text", text: "top jobs?" }], metadata: { status: "complete" } },
+      { ...assistant([{ type: "step-start" }, presentPart, visualPart, { type: "text", text: "Here are two." }]), metadata: { status: "complete" } },
+    ];
+    const one = scripted([toolStep("c1", 0.0005), textStep(["ok"], 0.0005)]);
+    vi.mocked(loadMessages).mockResolvedValue(stored);
+    await turn(one, message("and now?", "u-2"));
+    const replyOne = lastAssistantSave()[2][0];
+    vi.mocked(loadMessages).mockResolvedValue([
+      ...stored,
+      { id: "u-2", role: "user", parts: [{ type: "text", text: "and now?" }], metadata: { status: "complete" } },
+      { ...(JSON.parse(JSON.stringify(replyOne)) as UIMessage), metadata: { status: "complete" } },
+    ]);
+    const two = scripted([textStep(["ok"], 0.0005)]);
+    await turn(two, message("thanks", "u-3"));
+    const strip = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(strip)
+        : v !== null && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "providerOptions").map(([k, x]) => [k, strip(x)]))
+          : v;
+    const promptOf = (model: MockLanguageModelV4, i: number) => strip(JSON.parse(JSON.stringify(model.doStreamCalls[i].prompt))) as unknown[];
+    const firstTurn = promptOf(one, 0);
+    const second = promptOf(two, 0);
+    // Everything before turn one's own user message is sent the same on turn two.
+    expect(second.slice(0, firstTurn.length - 1)).toEqual(firstTurn.slice(0, -1));
+    for (const model of [one, two]) {
+      for (const call of model.doStreamCalls) {
+        for (const m of call.prompt) {
+          if (typeof m.content === "string") continue;
+          for (const c of m.content) {
+            if (c.type === "tool-call" || c.type === "tool-result") expect(["present", "present_visual"]).not.toContain(c.toolName);
+          }
+        }
+      }
+    }
+    expect(JSON.stringify(two.doStreamCalls[0].prompt)).toContain(JSON.stringify(RETIRED_VIEW_TEXT("Pay chart")).slice(1, -1));
+    expect(JSON.stringify(two.doStreamCalls[0].prompt)).not.toContain(DOC);
+  });
+
+  test("a recorded conversation with both old tools reaches the provider as text, with no call to either", async () => {
+    vi.mocked(loadMessages).mockResolvedValue([
+      { id: "u-1", role: "user", parts: [{ type: "text", text: "top jobs?" }], metadata: { status: "complete" } },
+      { ...assistant([{ type: "text", text: "Here are two." }, presentPart, visualPart]), metadata: { status: "complete" } },
+    ]);
+    // The pinned OpenRouter provider over a fetch that records the request (no network).
+    const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
+    const bodies: Array<{ messages: unknown[]; tools?: Array<{ function: { name: string } }> }> = [];
+    const usageOf = { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4, cost: 0.0001 };
+    const fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      const chunks = [
+        { id: "g", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] },
+        { id: "g", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: usageOf },
+      ];
+      return new Response([...chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`), "data: [DONE]\n\n"].join(""), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as typeof globalThis.fetch;
+    const model = createOpenRouter({ apiKey: "test-key", compatibility: "strict", fetch }).chat("anthropic/claude-haiku-5.5", { usage: { include: true } });
+    const res = await streamAgentTurn({ userId: USER, email: null, thread, input: message("and now?", "u-2"), model, variant3Enabled: true });
     await drain(res);
     await Promise.all(h.afterTasks);
-    const prompt = JSON.stringify(model.doStreamCalls[0].prompt);
-    expect(prompt).toContain(EARLIER_STYLE_NOTE(1));
-    expect(prompt).toContain("Layout variant: 2.");
+    expect(lastAssistantSave()[3]).toBe("complete");
+    const body = JSON.stringify(bodies[0].messages);
+    expect(body).toContain(JSON.stringify(RETIRED_VIEW_TEXT("Pay chart")).slice(1, -1));
+    expect(body).not.toContain(DOC);
+    expect(body).not.toContain("tool_calls");
+    expect(body).not.toMatch(/"role":"tool"/);
+  });
+});
+
+// Task 3.6 (spec S7.3): the workspace index goes on the last user message of what is sent, in
+// memory, only when no result in the history already carries the head's rev.
+describe("withWorkspaceIndex", () => {
+  const head = (rev: number, tabs = 1): WorkspacePayload =>
+    parseWorkspacePayload({
+      variant: 1,
+      version: 3,
+      rev,
+      focusTabId: tabs > 0 ? "t0" : null,
+      tabs: Array.from({ length: tabs }, (_, i) => ({ id: `t${i}`, label: `Tab ${i}`, elements: [{ id: `n${i}`, type: "Callout", tone: "info", text: "A note" }] })),
+    })!;
+  const user = (id: string, text: string): UIMessage => ({ id, role: "user", parts: [{ type: "text", text }] });
+  const editResult = (rev: number, state = "output-available"): UIMessage => ({
+    id: `msg-${rev}`,
+    role: "assistant",
+    parts: [
+      {
+        type: "tool-edit_workspace",
+        toolCallId: `e${rev}`,
+        state,
+        input: { ops: [] },
+        output: { outcome: "valid", surfaceId: "11111111-1111-4111-8111-111111111111", rev, receipt: { text: "Updated Tab 0", tabId: "t0", elementIds: [] }, index: "x" },
+      } as unknown as UIMessage["parts"][number],
+    ],
+  });
+  const readResult = (rev: number): UIMessage => ({
+    id: `msg-r${rev}`,
+    role: "assistant",
+    parts: [{ type: "tool-read_workspace", toolCallId: `r${rev}`, state: "output-available", input: {}, output: { rev, index: "x", elements: [] } } as unknown as UIMessage["parts"][number]],
+  });
+
+  test("injects the head's index into the last user message when no result has the head's rev", () => {
+    const messages = [user("u1", "first"), editResult(1), user("u2", "second")];
+    const out = withWorkspaceIndex(messages, head(2));
+    expect(out[0]).toBe(messages[0]);
+    expect(out[1]).toBe(messages[1]);
+    expect(out[2].parts).toEqual([{ type: "text", text: "second" }, { type: "text", text: workspaceIndex(head(2)) }]);
+    expect(messages[2].parts).toHaveLength(1);
+  });
+
+  test("no injection when an edit or read result has the head's rev", () => {
+    const withEdit = [user("u1", "first"), editResult(2), user("u2", "second")];
+    expect(withWorkspaceIndex(withEdit, head(2))).toBe(withEdit);
+    const withRead = [user("u1", "first"), readResult(2), user("u2", "second")];
+    expect(withWorkspaceIndex(withRead, head(2))).toBe(withRead);
+  });
+
+  test("a result that did not finish, or that does not parse, does not count", () => {
+    const messages = [user("u1", "first"), editResult(2, "input-available"), user("u2", "second")];
+    expect(withWorkspaceIndex(messages, head(2))[2].parts).toHaveLength(2);
+  });
+
+  test("no injection for an absent workspace, a projection with no tabs, or with no user message", () => {
+    const messages = [user("u1", "first")];
+    expect(withWorkspaceIndex(messages, null)).toBe(messages);
+    expect(withWorkspaceIndex(messages, head(0, 0))).toBe(messages);
+    const onlyAssistant = [editResult(1)];
+    expect(withWorkspaceIndex(onlyAssistant, head(2))).toBe(onlyAssistant);
+  });
+
+  // Stage 3 review F8 (spec S7.4): a retry discards the failed reply that removed the last tab; the
+  // newest index left in the history is an older rev's, so the empty head's index is sent.
+  test("a stored head with no tabs and no result at its rev gets its index, which says empty", () => {
+    const messages = [user("u1", "first"), editResult(1), user("u2", "retry this")];
+    const empty = head(2, 0);
+    const out = withWorkspaceIndex(messages, empty);
+    expect(out[2].parts).toEqual([{ type: "text", text: "retry this" }, { type: "text", text: workspaceIndex(empty) }]);
+    expect(workspaceIndex(empty)).toContain("empty");
+    // Once a result at that rev is in the window, nothing is added.
+    const seen = [user("u1", "first"), editResult(2), user("u2", "next")];
+    expect(withWorkspaceIndex(seen, empty)).toBe(seen);
+  });
+
+  test("accepted (review ruling): a first half that injected and then edited leaves the second half with no index", () => {
+    const asked = user("u1", "prepare it");
+    const before = withWorkspaceIndex([user("u0", "hello"), asked], head(1));
+    expect(before[1].parts).toHaveLength(2);
+    // The first half edited (rev 2) before the pause; the head is now rev 2 and its result is in the waiting message.
+    const after = withWorkspaceIndex([user("u0", "hello"), asked, editResult(2)], head(2));
+    expect(after[1]).toBe(asked);
+    expect(after[1].parts).toHaveLength(1);
+  });
+
+  test("an approval continuation whose first half injected the index sends the same message with the same index", () => {
+    const asked = user("u1", "prepare it");
+    const firstHalf = [user("u0", "hello"), editResult(1), asked];
+    const before = withWorkspaceIndex(firstHalf, head(2));
+    const waiting: UIMessage = {
+      id: "msg-w",
+      role: "assistant",
+      parts: [{ type: "tool-start_application_prep", toolCallId: "c", state: "approval-responded", input: {}, approval: { id: "a", approved: true } } as unknown as UIMessage["parts"][number]],
+    };
+    const after = withWorkspaceIndex([...firstHalf, waiting], head(2));
+    expect(JSON.stringify(after.slice(0, before.length))).toBe(JSON.stringify(before));
+  });
+});
+
+// Task 3.6 (spec S14): the prompt cache holds across turns with the index. Content only: the
+// cache breakpoint moves to each call's tail, so providerOptions are stripped before comparing.
+describe("streamAgentTurn: the workspace index and the prompt cache", () => {
+  const LEGACY = "33333333-3333-4333-8333-333333333333";
+  const projected = () => ({
+    variant: 1,
+    version: 3,
+    rev: 0,
+    focusTabId: "legacy-a",
+    tabs: [{ id: "legacy-a", label: "Top jobs", elements: [{ id: "legacy-a-view", type: "LegacyView", title: "Top jobs", surfaceId: LEGACY }] }],
+  });
+  const addTab = (tabId: string) => ({ ops: [{ op: "add_tab", tabId, label: `Tab ${tabId}`, elements: [{ id: `${tabId}-n`, type: "Callout", tone: "info", text: "A note" }] }] });
+  const editStep = (callId: string, input: unknown): LanguageModelV4StreamPart[] => [
+    { type: "stream-start", warnings: [] },
+    { type: "tool-call", toolCallId: callId, toolName: "edit_workspace", input: JSON.stringify(input) },
+    { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage, providerMetadata: billed(0.0005) },
+  ];
+
+  /** The prompt's messages without providerOptions, as plain JSON values. */
+  function content(model: MockLanguageModelV4, call = 0): unknown[] {
+    const strip = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(strip)
+        : v !== null && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "providerOptions").map(([k, x]) => [k, strip(x)]))
+          : v;
+    return strip(JSON.parse(JSON.stringify(model.doStreamCalls[call].prompt))) as unknown[];
+  }
+  const s = (v: unknown) => JSON.stringify(v);
+  const hasIndex = (m: unknown) => s(m).includes(`<${WORKSPACE_INDEX_TAG} `);
+  const userMessages = (prompt: unknown[]) => prompt.filter((m) => (m as { role: string }).role === "user");
+
+  /** The thread as storage would hand it back: every saved message, redacted, latest write per id. */
+  function storedThread(): UIMessage[] {
+    const byId = new Map<string, UIMessage>();
+    for (const [, , msgs, status] of saves()) {
+      for (const m of msgs) byId.set(m.id, { ...(JSON.parse(JSON.stringify(redactForStorage(m))) as UIMessage), metadata: { status } });
+    }
+    return [...byId.values()];
+  }
+
+  async function play(model: MockLanguageModelV4, input: TurnInput) {
+    vi.mocked(loadMessages).mockResolvedValue(storedThread());
+    await turn(model, input);
+  }
+
+  test("(a) a turn that edits, then a turn that does not: turn two starts with all of turn one's messages", async () => {
+    const one = scripted([editStep("e1", addTab("a")), textStep(["Added."], 0.0005)]);
+    await play(one, message("compare them", "u-1"));
+    expect(h.workspace).toMatchObject({ rev: 1 });
+    const two = scripted([textStep(["Sure."], 0.0005)]);
+    await play(two, message("thanks", "u-2"));
+    const last = content(one, one.doStreamCalls.length - 1);
+    const next = content(two);
+    expect(next.slice(0, last.length)).toEqual(last);
+    expect(userMessages(next).some(hasIndex)).toBe(false);
+  });
+
+  test("(b) a projected legacy workspace over three turns: only the newest user message carries the index", async () => {
+    h.workspace = projected();
+    const index = workspaceIndex(parseWorkspacePayload(projected())!);
+    const turns = [1, 2, 3].map(() => scripted([textStep(["ok"], 0.0005)]));
+    for (const [i, model] of turns.entries()) await play(model, message(`question ${i + 1}`, `u-${i + 1}`));
+    const [, second, third] = turns.map((m) => content(m));
+    // Turn two's own user message carried the index; in turn three it no longer does.
+    expect(s(second.at(-1))).toContain(s(index).slice(1, -1));
+    expect(third.slice(0, second.length - 1)).toEqual(second.slice(0, -1));
+    expect(hasIndex(third[second.length - 1])).toBe(false);
+    expect(s(third[second.length - 1])).toContain("question 2");
+    expect(userMessages(third).filter(hasIndex)).toEqual([third.at(-1)]);
+  });
+
+  test("(c) projection, then an accepted edit, then a replay: no index after the edit, and the earlier history unchanged", async () => {
+    h.workspace = projected();
+    const zero = scripted([textStep(["Hello."], 0.0005)]);
+    await play(zero, message("hi", "u-0"));
+    const edit = scripted([editStep("e1", addTab("b")), textStep(["Added."], 0.0005)]);
+    await play(edit, message("add a tab", "u-1"));
+    const editPrompt = content(edit);
+    // The edit turn's own user message carried the projection's index.
+    expect(hasIndex(editPrompt.at(-1))).toBe(true);
+    const after = scripted([textStep(["ok"], 0.0005)]);
+    await play(after, message("and now?", "u-2"));
+    const next = content(after);
+    expect(userMessages(next).some(hasIndex)).toBe(false);
+    expect(next.slice(0, editPrompt.length - 1)).toEqual(editPrompt.slice(0, -1));
+  });
+
+  test("(d) a retry after a failed reply that had edited: the retried user message carries the index", async () => {
+    const failing = scripted([editStep("e1", addTab("a")), new Error("provider down")]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await play(failing, message("add a tab", "u-1"));
+    expect(lastAssistantSave()[3]).toBe("failed");
+    expect(h.workspace).toMatchObject({ rev: 1 });
+    const retry = scripted([textStep(["Done."], 0.0005)]);
+    await play(retry, { kind: "retry", id: "u-1" });
+    const prompt = content(retry);
+    expect(prompt).toHaveLength(2);
+    expect(s(prompt[1])).toContain(s(workspaceIndex(parseWorkspacePayload(h.workspace)!)).slice(1, -1));
+  });
+
+  test("(e) a conversation long enough to be summarised: the index is on the newest message and nowhere else", async () => {
+    h.workspace = projected();
+    vi.mocked(loadMessages).mockResolvedValue(
+      Array.from({ length: 40 }, (_, i): UIMessage => ({ id: `m-${i}`, role: i % 2 === 0 ? "user" : "assistant", parts: [{ type: "text", text: `turn ${i}` }] })),
+    );
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({ stream: simulateReadableStream({ chunks: textStep(["ok"], 0.0005) }) }),
+      doGenerate: async () => ({ content: [{ type: "text", text: "Summary." }], finishReason: { unified: "stop", raw: "stop" }, usage, providerMetadata: billed(0.0005), warnings: [] }),
+    });
+    await turn(model, message("turn 40", "m-40"));
+    const prompt = content(model);
+    expect(s(prompt[1])).toContain("<thread_summary>");
+    expect(prompt.filter(hasIndex)).toEqual([prompt.at(-1)]);
+    expect(s(prompt.at(-1))).toContain("turn 40");
+  });
+});
+
+describe("streamAgentTurn: a failed save falls back through saveMessages (Task 3.6)", () => {
+  test("the text-only fallback is written by saveMessages, which redacts every write (runs.test.ts)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(saveMessages).mockImplementation(async (_u, _t, msgs, status) => {
+      if (status === "complete" && msgs[0]?.role === "assistant") throw new Error("too big");
+    });
+    const model = scripted([textStep(["Hello"], 0.0005)]);
+    await turn(model);
+    const [, , [fallback], status] = lastAssistantSave();
+    expect(status).toBe("failed");
+    expect(fallback.parts).toEqual([{ type: "text", text: "Hello" }]);
   });
 });

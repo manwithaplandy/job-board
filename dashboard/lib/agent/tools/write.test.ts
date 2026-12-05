@@ -45,7 +45,7 @@ function ctx(extra: Partial<ToolCtx> = {}): ToolCtx {
     variant: 1,
     unattended: false,
     gathered: emptyGathered(),
-    repairsLeft: { n: 1 }, views: { used: 0 }, fromView: false,
+    repairsLeft: { n: 1 }, views: { used: 0 }, edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 }, fromView: false,
     ...extra,
   };
 }
@@ -58,16 +58,17 @@ describe("tool surface", () => {
   test("buildTools exposes the phase 0 and phase 1 read tools and the write tools", () => {
     expect(Object.keys(buildTools(ctx())).sort()).toEqual(
       [
-        "add_application_note", "ask_user", "get_job", "get_memo", "get_profile_summary", "get_review", "list_applications",
-        "list_documents", "list_shortlist", "present", "propose_memo_change", "query_metrics", "read_document", "request_review",
+        "add_application_note", "ask_user", "edit_workspace", "get_job", "get_memo", "get_profile_summary", "get_review", "list_applications",
+        "list_documents", "list_shortlist", "propose_memo_change", "query_metrics", "read_document", "read_workspace", "request_review",
         "search_jobs", "set_analytics_tiles", "set_application_stage", "set_shortlist_state", "update_document_draft",
       ].sort(),
     );
   });
 
-  test("an unattended run gets neither present nor ask_user", () => {
+  test("an unattended run gets neither the workspace tools nor ask_user", () => {
     const names = Object.keys(buildTools(ctx({ unattended: true })));
-    expect(names).not.toContain("present");
+    expect(names).not.toContain("edit_workspace");
+    expect(names).not.toContain("read_workspace");
     expect(names).not.toContain("ask_user");
   });
 

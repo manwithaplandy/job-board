@@ -25,9 +25,9 @@ export interface VisualRoute {
   /** A test driver rather than a product surface: declared so the inventory stays complete,
    *  and skipped by the screenshot matrix (no baseline). The value says which suite drives it. */
   harness?: string;
-  /** Screenshot the viewport, not the full page: an expanded agent view (spec 08 S6.1) is
-   *  fixed to the viewport with the page's scrolling off, and a full-page capture would lay
-   *  the fixed view out again at the document's height. */
+  /** Screenshot the viewport, not the full page: for a route fixed to the viewport with the
+   *  page's scrolling off, where a full-page capture would lay it out again at the document's
+   *  height. No route uses it since the expanded agent views went (spec 10, plan Task 1.9). */
   viewportOnly?: true;
 }
 
@@ -100,28 +100,28 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   fixture("agent", "blocks-prep"),
   fixture("agent", "tree-sample"),
   // The agent page itself (PR K1): the production page layout and chat with fixed threads
-  // and messages (components/agent/AgentPageFixture.tsx). The conversation, surface,
-  // failed, steps and view states also run at 375, 768, 1024, 1280, 1440 and 2000 wide in
+  // and messages (components/agent/AgentPageFixture.tsx). The conversation, failed, steps,
+  // workspace and chat card states also run at 375, 768, 1024, 1280, 1440 and 2000 wide in
   // agent-page-widths.spec.ts.
   // The steps row (spec 08 section 14.2): a turn in progress with a frozen timer, and a
   // finished turn's eight steps collapsed and open.
-  // Inline views (spec 08 S4.1, S7.3, S11): the placeholder between two paragraphs, the
-  // "updated below" stub with the updated view, and a layout view shown as blocks with
-  // the "could not be built" caption.
-  ...["empty", "conversation", "surface", "failed", "blocks", "layout", "code", "steps-working", "steps-done", "steps-open", "view-building", "view-updated", "view-degraded"].map((state) => fixture("agent", `page-${state}`)),
-  // Expand (spec 08 S6): a blocks view and a code (variant 3) view expanded over the page,
-  // with the dock at the bottom.
-  ...["view-expanded", "code-expanded"].map((state): VisualRoute => ({ ...fixture("agent", `page-${state}`), viewportOnly: true })),
-  // Up to 3 views per turn (spec 08 S4.4): one reply with two views between its paragraphs.
-  fixture("agent", "page-views-multi"),
+  ...["empty", "conversation", "failed", "steps-working", "steps-done", "steps-open"].map((state) => fixture("agent", `page-${state}`)),
   // A view's ask (spec 08 S10.2): the code view's 280-character ask pending on host chrome
   // under the view, wrapping inside its unbroken second half at 375.
   fixture("agent", "page-ask-pending"),
   // Kit chart text (polish wave, item A): a code view's bar chart of the six application
   // stages, whose labels must stay at their CSS size and keep apart at every width.
   fixture("agent", "page-code-chart"),
-  // Spec 09: Reactive Native composites, Contextual Split-Pane Canvas, and present_visual with hostActions.
-  ...["tradeoff-matrix", "canvas-prep", "funnel-diagnostic", "visual-pivot"].map((state) => fixture("agent", `page-${state}`)),
+  // Spec 09: Reactive Native composites, and present_visual with hostActions.
+  ...["tradeoff-matrix", "funnel-diagnostic", "visual-pivot"].map((state) => fixture("agent", `page-${state}`)),
+  // The workspace pane (spec 10 S10, S11; plan Tasks 1.9 and 3.9), each a stored workspace with
+  // native elements: one tab; three tabs with the second marked; an edit being written, its tab
+  // pending under "Updating…"; a code view shown as blocks with its caption; a code view; below
+  // 1100px the workspace pane shown first; ten tabs at the label limit; an old view kept as a
+  // LegacyView tab beside a native one; and the question and memo cards that stay in the chat (S9.2).
+  ...["workspace-one", "workspace-tabs", "workspace-updating", "workspace-degraded", "workspace-code", "pane-workspace", "workspace-long-tabs", "workspace-legacy", "chat-cards"].map((state) =>
+    fixture("agent", `page-${state}`),
+  ),
   fixture("workspaces", "empty"), fixture("workspaces", "agent-marker"), fixture("workspaces", "memo-diff"),
   fixture("system-states", "focus"), fixture("system-states", "destructive"),
 ];

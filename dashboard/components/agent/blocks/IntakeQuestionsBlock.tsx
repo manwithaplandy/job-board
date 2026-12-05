@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { TextArea, TextField } from "@/components/ui/FormControls";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
@@ -78,25 +78,53 @@ function OptionGroup({
   );
 }
 
+export type IntakeAnswer = { questionId: string; value: Value };
+
 /**
  * The agent's short intake (spec 5(a) step 4). Labels and options are the agent's plain
  * text; the answers are the user's own, typed or picked in fixed controls. Send answers
- * is enabled once every question has an answer and emits one answer intent per
- * question, in order.
+ * is enabled once every question has an answer. It emits one answer intent per question,
+ * in order, through `onIntent`; with `onSubmitAll` (the chat's AskUserCard) it hands every
+ * answer over at once instead, and the caller decides whether they went out (`answered`): it
+ * may refuse them (too long to send) or open the card again (the send was refused), so the
+ * block keeps no lock of its own then. `disabled` locks the controls. A press sends once: the
+ * guard is a ref, so two presses before a re-render still send one.
  */
-export function IntakeQuestionsBlock({ block, onIntent }: { block: IntakeQuestions; onIntent: OnIntent }) {
+export function IntakeQuestionsBlock({
+  block,
+  onIntent,
+  onSubmitAll,
+  answered = false,
+  disabled = false,
+}: {
+  block: IntakeQuestions;
+  onIntent?: OnIntent;
+  onSubmitAll?: (answers: IntakeAnswer[]) => void;
+  /** With `onSubmitAll`: the answers went out, so the card reads "Answers sent" and is locked. */
+  answered?: boolean;
+  disabled?: boolean;
+}) {
   const formId = useId();
   const [values, setValues] = useState<Record<string, Value>>({});
-  const [sent, setSent] = useState(false);
+  const [sentState, setSent] = useState(false);
+  const sentRef = useRef(false);
+  const sentShown = onSubmitAll ? answered : sentState;
+  const sent = sentShown || disabled;
   const set = (id: string, value: Value) => setValues((v) => ({ ...v, [id]: value }));
   const answers = block.questions.map((q) => answerOf(q, values[q.id]));
   const complete = answers.every((a) => a !== null);
   const submit = () => {
     if (!complete || sent) return;
+    const given: IntakeAnswer[] = [];
     block.questions.forEach((q, i) => {
       const value = answers[i];
-      if (value !== null) onIntent({ name: "answer", questionId: q.id, value });
+      if (value !== null) given.push({ questionId: q.id, value });
     });
+    // The caller guards its own send (AskUserCard holds a ref of its own).
+    if (onSubmitAll) return onSubmitAll(given);
+    if (sentRef.current) return;
+    sentRef.current = true;
+    for (const a of given) onIntent?.({ name: "answer", ...a });
     setSent(true);
   };
   return (
@@ -138,7 +166,7 @@ export function IntakeQuestionsBlock({ block, onIntent }: { block: IntakeQuestio
       </div>
       <div className="rf-block__actions">
         <Button disabled={!complete || sent} onClick={submit}>
-          {sent ? "Answers sent" : "Send answers"}
+          {sentShown ? "Answers sent" : "Send answers"}
         </Button>
       </div>
     </BlockFrame>

@@ -36,7 +36,7 @@ function Block({
 }) {
   switch (block.type) {
     case "JobCard":
-      return <JobCardBlock block={block} gathered={gathered} onIntent={onIntent} />;
+      return <JobCardBlock block={block} gathered={gathered} rows={rows} onIntent={onIntent} />;
     case "JobComparison":
       return <JobComparisonBlock block={block} gathered={gathered} onIntent={onIntent} />;
     case "ShortlistQueue":
@@ -56,9 +56,9 @@ function Block({
     case "DocumentPreview":
       return <DocumentPreviewBlock block={block} gathered={gathered} rows={rows} onIntent={onIntent} />;
     case "StatRow":
-      return <StatRowBlock block={block} gathered={gathered} />;
+      return <StatRowBlock block={block} gathered={gathered} rows={rows} />;
     case "MetricChart":
-      return <MetricChartBlock block={block} gathered={gathered} onIntent={onIntent} />;
+      return <MetricChartBlock block={block} gathered={gathered} rows={rows} onIntent={onIntent} />;
     case "StaleList":
       return <StaleListBlock block={block} gathered={gathered} rows={rows} onIntent={onIntent} />;
   }

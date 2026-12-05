@@ -9,7 +9,8 @@ vi.mock("@/lib/appSettings", () => ({
 }));
 vi.mock("@/lib/jobLifecycle", () => ({ acquireLifecycleGate: vi.fn(async () => {}) }));
 
-import { chargeStep, RerenderInProgressError, startRun } from "@/lib/agent/runs";
+import { chargeStep, RerenderInProgressError, saveMessages, startRun } from "@/lib/agent/runs";
+import type { AgentUIMessage } from "@/lib/agent/messageCodec";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const RUN = "11111111-1111-4111-8111-111111111111";
@@ -84,9 +85,61 @@ describe("startRun for a re-render", () => {
     expect(await startRun(USER, rerender)).toBe(RUN);
   });
 
-  test("an interactive turn takes no re-render lock", async () => {
+  test("an interactive turn takes no re-render lock; it takes the thread's workspace lock first, before the thread row and the stale abort", async () => {
     const statements = stubTx([{ "?column?": 1 }]);
     expect(await startRun(USER, { ...rerender, kind: "interactive" })).toBe(RUN);
-    expect(statements.some((s) => s.includes("pg_advisory_xact_lock"))).toBe(false);
+    const locks = statements.filter((s) => s.includes("pg_advisory_xact_lock"));
+    expect(locks).toEqual(["SELECT pg_advisory_xact_lock(hashtextextended(? || ?::uuid::text, 0))"]);
+    expect(statements[0]).toBe(locks[0]);
+    expect(statements.findIndex((s) => s.includes("FOR UPDATE"))).toBeGreaterThan(0);
+    expect(statements.findIndex((s) => s.includes("'stale_turn'"))).toBeGreaterThan(0);
+  });
+
+  test("a re-render takes no workspace lock", async () => {
+    const statements = stubTx([]);
+    await startRun(USER, rerender);
+    expect(statements.filter((s) => s.includes("pg_advisory_xact_lock"))).toEqual(["SELECT pg_advisory_xact_lock(hashtextextended(?, 0))"]);
+  });
+});
+
+// Task 3.6 (spec S7.3): every save path goes through saveMessages, and saveMessages redacts what it
+// writes, so no code view document reaches agent_messages. The statements are stubbed; the parts
+// written are read from the INSERT's parameters.
+describe("saveMessages redacts every write", () => {
+  const THREAD = "22222222-2222-4222-8222-222222222222";
+  const DOC = "<div>secret document</div>";
+
+  function stubWrites(): string[] {
+    const written: string[] = [];
+    db.begin.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn((strings: TemplateStringsArray, ...values: unknown[]) => {
+        const text = strings.join("?");
+        if (text.includes("SELECT 1 FROM agent_threads")) return Promise.resolve([{ "?column?": 1 }]);
+        if (text.includes("INSERT INTO agent_messages")) written.push(String(values[4]));
+        return Promise.resolve([]);
+      }),
+    );
+    return written;
+  }
+
+  test.each(["complete", "pending", "failed"] as const)("a %s save of an edit_workspace call stores no document", async (status) => {
+    const written = stubWrites();
+    const message = {
+      id: "msg-1",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-edit_workspace",
+          toolCallId: "c1",
+          state: "input-streaming",
+          input: { ops: [{ op: "add_element", tabId: "t", element: { id: "v", type: "CodeView", title: "T", html: DOC } }] },
+          rawInput: `{"ops":[{"op":"add_element","tabId":"t","element":{"id":"v","type":"CodeView","title":"T","html":"${DOC}`,
+        },
+      ],
+    } as AgentUIMessage;
+    await saveMessages(USER, THREAD, [message], status);
+    expect(written).toHaveLength(1);
+    expect(written[0]).not.toContain("secret document");
+    expect(written[0]).toContain("[omitted]");
   });
 });

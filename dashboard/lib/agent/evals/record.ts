@@ -1,6 +1,7 @@
 // Reads a finished scenario run back out of the harness database into a Recording
 // (plan Task 1.22): the database snapshot the asserts compare against, the tool calls
-// from the stored messages, the stored surfaces and the run ledger's usage. Shared by
+// from the stored messages (an edit_workspace call keeps its output, Task 3.9), the stored
+// surfaces and the run ledger's usage. Shared by
 // the live harness (harness.ts) and the phase 1 gate (phase1.db.test.ts).
 //
 // The snapshot reads with the owner connection the caller opened through
@@ -161,6 +162,8 @@ export async function threadToolCalls(userId: string, threadId: string): Promise
         approval: approval ? { id: approval.id, approved: approval.approved ?? null } : null,
         outputDigest: output === null ? null : createHash("sha256").update(output, "utf8").digest("hex"),
         ...(userMessageId === undefined ? {} : { userMessageId }),
+        // Task 3.9: an edit's output names the row it stored (asserts.ts re-runs its ops).
+        ...(getToolName(part) === "edit_workspace" && part.state === "output-available" ? { output: part.output ?? null } : {}),
       });
     }
   }

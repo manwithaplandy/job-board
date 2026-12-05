@@ -1,0 +1,19 @@
+{
+  "variant": 1,
+  "version": 3,
+  "rev": 1,
+  "focusTabId": "me",
+  "tabs": [
+    {
+      "id": "me",
+      "label": "Your profile",
+      "elements": [
+        {
+          "id": "profile",
+          "type": "ProfileSummary",
+          "note": "Based on the résumé uploaded on 2 December."
+        }
+      ]
+    }
+  ]
+}

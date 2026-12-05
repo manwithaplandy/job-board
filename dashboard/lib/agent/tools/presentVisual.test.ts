@@ -21,15 +21,16 @@ function makeCtx(overrides: Partial<ToolCtx> = {}): ToolCtx {
     gathered: emptyGathered(),
     repairsLeft: { n: 1 },
     views: { used: 0 },
+    edits: { reserved: 0, invalid: 0, invalidStep: null }, documentsRead: { n: 0 },
     fromView: false,
     ...overrides,
   };
 }
 
 describe("present_visual tool exposure & schema", () => {
-  test("exposed only when attended and variant3Enabled is true", () => {
+  test("never exposed: edit_workspace replaces it (Task 3.6); its code stays for old conversations", () => {
     expect("present_visual" in buildTools(makeCtx({ variant3Enabled: false }))).toBe(false);
-    expect("present_visual" in buildTools(makeCtx({ variant3Enabled: true }))).toBe(true);
+    expect("present_visual" in buildTools(makeCtx({ variant3Enabled: true }))).toBe(false);
     expect("present_visual" in buildTools(makeCtx({ variant3Enabled: true, unattended: true }))).toBe(false);
   });
 

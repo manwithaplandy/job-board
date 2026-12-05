@@ -4,7 +4,8 @@ import { useId } from "react";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { AgentText, JobActions, JobHeadline, Unavailable, own } from "./shared";
-import type { OnIntent } from "./types";
+import { POSTING_GONE } from "@/components/agent/native/liveStates";
+import type { BlockRows, OnIntent } from "./types";
 
 type JobCard = Extract<V1Block, { type: "JobCard" }>;
 
@@ -13,13 +14,13 @@ type JobCard = Extract<V1Block, { type: "JobCard" }>;
  * gathered data by id; the agent's note is plain text. A job missing from gathered
  * data renders the fixed unavailable line and no buttons.
  */
-export function JobCardBlock({ block, gathered, onIntent }: { block: JobCard; gathered: GatheredData; onIntent: OnIntent }) {
+export function JobCardBlock({ block, gathered, rows, onIntent }: { block: JobCard; gathered: GatheredData; rows: BlockRows; onIntent: OnIntent }) {
   const titleId = useId();
   const job = own(gathered.jobs, block.jobId);
   if (!job) {
     return (
       <article className="rf-block rf-block-job">
-        <Unavailable />
+        {rows.missingJobs?.includes(block.jobId) ? <p className="rf-block__unavailable">{POSTING_GONE}</p> : <Unavailable />}
       </article>
     );
   }
@@ -28,7 +29,7 @@ export function JobCardBlock({ block, gathered, onIntent }: { block: JobCard; ga
     <article className="rf-block rf-block-job" aria-labelledby={titleId}>
       <JobHeadline job={job} review={review} titleId={titleId} />
       {block.note && <AgentText text={block.note} />}
-      <JobActions jobId={block.jobId} title={job.title} onIntent={onIntent} prepare />
+      <JobActions jobId={block.jobId} title={job.title} onIntent={onIntent} prepare closed={job.closed} />
     </article>
   );
 }

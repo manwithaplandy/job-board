@@ -70,9 +70,22 @@ export function JobHeadline({ job, review, titleId }: { job: JobFacts; review: R
 
 /**
  * Triage for one job: Shortlist, Later, Skip (with the user's reason) and, when asked
- * for, Prepare application. Each press emits one closed-enum intent.
+ * for and the posting is still open, Prepare application. Each press emits one closed-enum intent.
  */
-export function JobActions({ jobId, title, onIntent, prepare = false }: { jobId: string; title: string; onIntent: OnIntent; prepare?: boolean }) {
+export function JobActions({
+  jobId,
+  title,
+  onIntent,
+  prepare = false,
+  closed = false,
+}: {
+  jobId: string;
+  title: string;
+  onIntent: OnIntent;
+  prepare?: boolean;
+  /** The posting has closed: nothing can be applied to, so Prepare application is not offered. */
+  closed?: boolean;
+}) {
   const [picking, setPicking] = useState(false);
   if (picking) {
     return (
@@ -96,7 +109,7 @@ export function JobActions({ jobId, title, onIntent, prepare = false }: { jobId:
       <Button variant="ghost" size="sm" onClick={() => setPicking(true)}>
         Skip
       </Button>
-      {prepare && (
+      {prepare && !closed && (
         <Button size="sm" onClick={() => onIntent({ name: "application.prepare", jobId })}>
           Prepare application
         </Button>

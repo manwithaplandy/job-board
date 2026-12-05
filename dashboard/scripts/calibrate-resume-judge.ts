@@ -59,15 +59,15 @@ function client(): LangfuseClient {
   });
 }
 
-// Read the managed judge's scores off a trace. `api.trace.get` returns the trace
-// with its `scores` array; each score has a `name` + numeric `value`. If the SDK
-// shape differs, adjust the accessor — the concept (name→value on the trace) holds.
-// verify SDK shape
+// Read the managed judge's scores for a trace. Langfuse JS SDK v6 removed
+// `api.trace.get`; `api.scores.getMany({ traceId })` returns the trace's scores, each
+// with a `name` + `value` (numeric for these judge scores).
 async function judgeScores(c: LangfuseClient, traceId: string): Promise<{ grounding?: number; jd?: number }> {
-  const trace = (await c.api.trace.get(traceId)) as unknown as {
-    scores?: { name: string; value: number }[];
+  const { data } = await c.api.scores.getMany({ traceId });
+  const byName = (name: string) => {
+    const s = data.find((x) => x.name === name && x.dataType === "NUMERIC");
+    return s?.dataType === "NUMERIC" ? s.value : undefined;
   };
-  const byName = (name: string) => trace.scores?.find((s) => s.name === name)?.value;
   return {
     grounding: byName(RESUME_JUDGE_GROUNDING_SCORE_NAME),
     jd: byName(RESUME_JUDGE_JD_RELEVANCE_SCORE_NAME),

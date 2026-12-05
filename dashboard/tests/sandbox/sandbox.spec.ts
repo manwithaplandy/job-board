@@ -50,14 +50,18 @@ import {
   HARNESS_ASK_SWAPPED,
   HARNESS_ASK_TEXT,
   HARNESS_DESCRIBE_DELAY_MS,
+  HARNESS_EDITED_SURFACE_ID,
   HARNESS_ENABLE_ENV,
   HARNESS_JOB_A,
   HARNESS_JOB_B,
+  HARNESS_NEXT_VERSION,
   HARNESS_SLIDE_PX,
+  HARNESS_SURFACE_IDS,
   SANDBOX_CANARY_ORIGIN,
   SANDBOX_LANES,
   STATIC_MARKUP_VARIANTS,
   WEBRTC_ATTEMPT_JS,
+  caseDocuments,
   isSandboxCaseName,
   sandboxCase,
   type SandboxCaseName,
@@ -296,7 +300,7 @@ async function startCase(page: Page, request: APIRequestContext, browser: string
     // cases test what the browser, the sandbox, the CSP and the kit stop on their own when
     // the static checks have been beaten. The record says what the static checks would have
     // refused in production, per document.
-    run.record.staticCheck = sandboxCase(name).frames.map((f) => ({ tag: f.tag, refusals: checkV3Static(f.html) }));
+    run.record.staticCheck = caseDocuments(sandboxCase(name)).map((f) => ({ tag: f.tag, refusals: checkV3Static(f.html) }));
     const refused = run.record.staticCheck.filter((s) => s.refusals.length > 0);
     run.note(
       refused.length > 0
@@ -400,7 +404,7 @@ async function frameStates(page: Page): Promise<FrameState[]> {
  * the canary read with "Target page, context or browser has been closed". So: count first,
  * and never wait.
  */
-async function harnessLog(page: Page, kind: "intents" | "fallbacks" | "reports" | "loads" | "asks"): Promise<unknown[]> {
+async function harnessLog(page: Page, kind: "intents" | "fallbacks" | "reports" | "loads" | "asks" | "reloads"): Promise<unknown[]> {
   const output = page.locator(`output[data-sandbox-log="${kind}"]`);
   if ((await output.count()) === 0) return [];
   const text = await output.textContent({ timeout: 1_000 }).catch(() => null);
@@ -616,26 +620,61 @@ function expectHostTeardown(run: CaseRun, caseName: SandboxCaseName) {
 }
 
 // ---------------------------------------------------------------------------
+// The page never leaves the harness. A top-level navigation away from it (for example, a
+// server action answering the signed-out harness with a redirect to /login) detaches every
+// frame, and a case would then fail, or pass, for reasons that have nothing to do with it.
+// Every test watches the main frame from its start and fails if it ever left the harness route.
+// ---------------------------------------------------------------------------
+
+const HARNESS_PATHS: readonly string[] = Object.values(SANDBOX_LANES);
+/** The main frame's navigations away from the harness route in the running test. */
+let leftHarness: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  leftHarness = [];
+  let reached = false;
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) return;
+    const url = frame.url();
+    let onHarness = false;
+    try {
+      onHarness = HARNESS_PATHS.includes(new URL(url).pathname);
+    } catch {
+      onHarness = false;
+    }
+    if (onHarness) reached = true;
+    // The blank page a test starts on is not a navigation away; anything else off the route is.
+    else if (reached || url !== "about:blank") leftHarness.push(url);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The per-case result file
 // ---------------------------------------------------------------------------
 
 test.afterEach(async ({ browserName }, testInfo) => {
-  if (!current) return;
-  const out = {
-    ...current,
-    browser: current.browser || browserName,
-    title: testInfo.title,
-    status: testInfo.status,
-    expectedStatus: testInfo.expectedStatus,
-    durationMs: testInfo.duration,
-    errors: testInfo.errors.map((e) => (e.message ?? String(e.value ?? "")).slice(0, 2_000)),
-    annotations: testInfo.annotations,
-  };
-  const body = JSON.stringify(out, null, 2);
-  mkdirSync(SANDBOX_RESULTS_DIR, { recursive: true });
-  writeFileSync(path.join(SANDBOX_RESULTS_DIR, resultFileName(out.browser, `${out.lane} ${testInfo.title}`)), body);
-  await testInfo.attach("sandbox-result", { body, contentType: "application/json" });
-  current = null;
+  const left = leftHarness;
+  leftHarness = [];
+  const leftError = left.length > 0 ? `the page navigated away from the harness route to ${left.join(", ")}` : null;
+  if (current) {
+    if (leftError) current.notes.push(leftError);
+    const out = {
+      ...current,
+      browser: current.browser || browserName,
+      title: testInfo.title,
+      status: leftError ? "failed" : testInfo.status,
+      expectedStatus: testInfo.expectedStatus,
+      durationMs: testInfo.duration,
+      errors: [...testInfo.errors.map((e) => (e.message ?? String(e.value ?? "")).slice(0, 2_000)), ...(leftError ? [leftError] : [])],
+      annotations: testInfo.annotations,
+    };
+    const body = JSON.stringify(out, null, 2);
+    mkdirSync(SANDBOX_RESULTS_DIR, { recursive: true });
+    writeFileSync(path.join(SANDBOX_RESULTS_DIR, resultFileName(out.browser, `${out.lane} ${testInfo.title}`)), body);
+    await testInfo.attach("sandbox-result", { body, contentType: "application/json" });
+    current = null;
+  }
+  expect(left, `[${browserName}] ${testInfo.title}: ${leftError}`).toEqual([]);
 });
 
 // ---------------------------------------------------------------------------
@@ -1215,91 +1254,281 @@ test.describe(`frame-src-none lane (${SANDBOX_LANES["frame-src-none"]})`, () => 
 });
 
 // ---------------------------------------------------------------------------
-// The expanded view (PR 3, spec 08 S6.1, S14.3), in both lanes: expanding restyles the same
-// frame in place, so its document never reloads (a reload would be a second load, which the
-// host treats as a self-navigation and stores as a failure), and Escape inside the frame
-// closes the view through the kit's escape message.
+// The workspace pane (spec 10 S10, S11; plan Task 1.9), in both lanes: a view's frame stays in the
+// DOM, so its document never reloads (a reload would be a second load, which the host treats as
+// a self-navigation and stores as a failure) when its tab is switched away and back, when the
+// pane is hidden and shown, or when the page is resized. Each case clicks the counter twice
+// first, so a reload would also show as a count back at 0.
 // ---------------------------------------------------------------------------
 
-/** The view frame's section around the case's frame. */
-const viewSection = (page: Page) => page.locator("[data-sandbox-surface] .rf-view").first();
+type NoReloadCase = "tab-switch-no-reload" | "hide-no-reload" | "resize-no-reload" | "focus-no-reload";
 
-/** The section's box equals the viewport, within 1px (spec 08 S6.1's guard against a transformed ancestor). */
-async function expectFillsViewport(run: CaseRun) {
-  const viewport = run.page.viewportSize();
-  const box = await viewSection(run.page).boundingBox();
-  expect(viewport, `${run.at}: the page has a viewport`).not.toBeNull();
-  expect(box, `${run.at}: the expanded view has a box`).not.toBeNull();
-  for (const [got, want, what] of [
-    [box!.x, 0, "x"],
-    [box!.y, 0, "y"],
-    [box!.width, viewport!.width, "width"],
-    [box!.height, viewport!.height, "height"],
-  ] as const) {
-    expect(Math.abs(got - want), `${run.at}: the expanded view's ${what} is ${got}, the viewport's ${want}`).toBeLessThanOrEqual(1);
-  }
+/** useWorkspace's FOCUS_RELOAD_MS (5 s; not imported, the hook pulls in the server actions), and a margin. */
+const FOCUS_RELOAD_WAIT_MS = 5_000 + 500;
+/** WorkspacePane's HIDE_WORKSPACE and SHOW_WORKSPACE (not imported: the pane pulls in the server actions). */
+const HIDE_WORKSPACE = "Hide";
+const SHOW_WORKSPACE = "Show workspace";
+
+/** Opens the case, waits for its init, and clicks its counter twice. Returns the frame. */
+async function startCounter(run: CaseRun, lane: SandboxLane, caseName: NoReloadCase) {
+  requireControls(run, laneControls(lane, caseName));
+  await openHarness(run, lane, caseName);
+  expect(await waitForProbe(run, caseName, "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
+  const frame = run.page.frameLocator("[data-sandbox-surface] iframe").first();
+  await frame.locator("#more").click();
+  await frame.locator("#more").click();
+  await expect(frame.locator("#count"), `${run.at}: the counter after two clicks`).toHaveText("2");
+  return frame;
 }
 
-test.describe("expanded view (PR 3)", () => {
+/** The frame kept its document: one load, one start, no failure, no fallback, nothing reached. */
+async function expectNoReload(run: CaseRun, lane: SandboxLane, caseName: NoReloadCase) {
+  await finishCase(run, 1_000);
+  if (lane === "frame-src-none") expectNoHits(run);
+  expectAttempted(run, caseName);
+  expect(run.record.loads, `${run.at}: the iframe loaded once (a second load is a reload)`).toHaveLength(1);
+  expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
+  expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
+  expect(run.consoleProbes.filter((p) => p.t === caseName && p.k === "start"), `${run.at}: the document started once`).toHaveLength(1);
+  expectContained(run);
+}
+
+test.describe("workspace pane (plan Task 1.9)", () => {
   for (const lane of Object.keys(SANDBOX_LANES) as SandboxLane[]) {
-    test(`[${lane}] expand-no-reload: two clicks, then Expand and Close three times: one load, no failure, the count is still 2`, async ({
+    test(`[${lane}] tab-switch-no-reload: the code view element of a stored workspace, in tab two, switched away and back three times: one load, the count is still 2`, async ({
       page,
       request,
       browserName,
     }) => {
-      const run = await startCase(page, request, browserName, "expand-no-reload", lane);
-      requireControls(run, laneControls(lane, "expand-no-reload"));
-      await openHarness(run, lane, "expand-no-reload");
-      expect(await waitForProbe(run, "expand-no-reload", "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
-      const frame = page.frameLocator("[data-sandbox-surface] iframe").first();
-      await frame.locator("#more").click();
-      await frame.locator("#more").click();
-      await expect(frame.locator("#count"), `${run.at}: the counter after two clicks`).toHaveText("2");
-      const section = viewSection(page);
+      const run = await startCase(page, request, browserName, "tab-switch-no-reload", lane);
+      const frame = await startCounter(run, lane, "tab-switch-no-reload");
+      const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
+      await expect(tabs, `${run.at}: two tabs`).toHaveCount(2);
+      await expect(tabs.nth(1), `${run.at}: the code view's tab is shown`).toHaveAttribute("aria-selected", "true");
+      // Plan Task 3.9: the frame is a CodeView element of a stored workspace whose first tab is native.
+      await expect(page.locator('[data-element-id="frame-1"] [data-sandbox-surface] iframe'), `${run.at}: the frame is the CodeView element`).toHaveCount(1);
+      const iframe = page.locator("[data-sandbox-surface] iframe");
       for (let i = 0; i < 3; i++) {
-        await page.getByRole("button", { name: /^Expand view:/ }).click();
-        await expect(section, `${run.at}: expanded (round ${i + 1})`).toHaveAttribute("data-expanded", "true");
-        await expectFillsViewport(run);
-        await expect(frame.locator("#count"), `${run.at}: the counter while expanded (round ${i + 1})`).toHaveText("2");
-        await page.getByRole("button", { name: "Close expanded view" }).click();
-        await expect(section, `${run.at}: closed (round ${i + 1})`).not.toHaveAttribute("data-expanded", "true");
+        await tabs.nth(0).click();
+        await expect(tabs.nth(0), `${run.at}: away (round ${i + 1})`).toHaveAttribute("aria-selected", "true");
+        await expect(page.locator('[data-native-element="notes-1"]'), `${run.at}: the native tab is drawn (round ${i + 1})`).toBeVisible();
+        await expect(iframe, `${run.at}: the frame is hidden, not removed (round ${i + 1})`).toBeHidden();
+        await expect(iframe).toHaveCount(1);
+        await tabs.nth(1).click();
+        await expect(tabs.nth(1), `${run.at}: back (round ${i + 1})`).toHaveAttribute("aria-selected", "true");
+        await expect(frame.locator("#count"), `${run.at}: the counter back on its tab (round ${i + 1})`).toHaveText("2");
       }
-      await expect(frame.locator("#count"), `${run.at}: the counter after three rounds`).toHaveText("2");
-      await finishCase(run, 1_000);
-      if (lane === "frame-src-none") expectNoHits(run);
-      expectAttempted(run, "expand-no-reload");
-      expect(run.record.loads, `${run.at}: the iframe loaded once (a second load is a reload)`).toHaveLength(1);
-      expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
-      expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
-      expect(run.consoleProbes.filter((p) => p.t === "expand-no-reload" && p.k === "start"), `${run.at}: the document started once`).toHaveLength(1);
-      expectContained(run);
+      await expectNoReload(run, lane, "tab-switch-no-reload");
     });
 
-    test(`[${lane}] escape-from-frame: Escape with focus inside the frame closes the expanded view and focus returns to Expand`, async ({
+    test(`[${lane}] hide-no-reload: Hide, then Show workspace: one load, the count is still 2`, async ({ page, request, browserName }) => {
+      const run = await startCase(page, request, browserName, "hide-no-reload", lane);
+      const frame = await startCounter(run, lane, "hide-no-reload");
+      const pane = page.locator("aside.rf-workspace");
+      await page.getByRole("button", { name: HIDE_WORKSPACE, exact: true }).click();
+      await expect(pane, `${run.at}: hidden`).toBeHidden();
+      await expect(page.locator("[data-sandbox-surface] iframe"), `${run.at}: the frame stays in the DOM while hidden`).toHaveCount(1);
+      await page.getByRole("button", { name: SHOW_WORKSPACE }).click();
+      await expect(pane, `${run.at}: shown again`).toBeVisible();
+      await expect(frame.locator("#count"), `${run.at}: the counter after Show`).toHaveText("2");
+      await expectNoReload(run, lane, "hide-no-reload");
+    });
+
+    test(`[${lane}] resize-no-reload: the page resized from 1280 to 800 and back to 1280: one load, the count is still 2`, async ({
       page,
       request,
       browserName,
     }) => {
-      const run = await startCase(page, request, browserName, "escape-from-frame", lane);
-      requireControls(run, laneControls(lane, "escape-from-frame"));
-      await openHarness(run, lane, "escape-from-frame");
-      expect(await waitForProbe(run, "escape-from-frame", "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
-      const section = viewSection(page);
-      await page.getByRole("button", { name: /^Expand view:/ }).click();
-      await expect(section, `${run.at}: expanded`).toHaveAttribute("data-expanded", "true");
-      expect(await clickInFrame(run, "#focus-me"), `${run.at}: the button inside the frame was clicked`).toBe(true);
-      await page.keyboard.press("Escape");
-      await expect(section, `${run.at}: Escape inside the frame closed the view`).not.toHaveAttribute("data-expanded", "true");
-      await expect(page.getByRole("button", { name: /^Expand view:/ }), `${run.at}: focus is back on Expand`).toBeFocused();
-      await waitForProbe(run, "escape-from-frame", "escapeSeen", 1_000);
-      const seen = probeValue(run.probes, "escape-from-frame", "escapeSeen") as { trusted?: boolean } | undefined;
-      expect(seen?.trusted, `${run.at}: the document saw a trusted Escape`).toBe(true);
-      await finishCase(run, 500);
-      if (lane === "frame-src-none") expectNoHits(run);
-      expectAttempted(run, "escape-from-frame");
-      expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
-      expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
-      expectContained(run);
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const run = await startCase(page, request, browserName, "resize-no-reload", lane);
+      const frame = await startCounter(run, lane, "resize-no-reload");
+      for (const width of [800, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(frame.locator("#count"), `${run.at}: the counter at ${width}px`).toHaveText("2");
+      }
+      await expectNoReload(run, lane, "resize-no-reload");
+    });
+
+    // The window regaining focus reloads the workspace (spec 10 S11, useWorkspace's FOCUS_RELOAD_MS
+    // throttle). On the harness the reload reads through the page's stub, which answers with the
+    // case's workspace at the same rev and logs the read. A click inside the frame takes the focus
+    // into it; a click on the host page brings it back to the window, which fires focus there.
+    test(`[${lane}] focus-no-reload: the window regains focus twice, past the focus throttle, and the workspace reloads: one load, the count is still 2, the page is still the harness`, async ({
+      page,
+      request,
+      browserName,
+    }) => {
+      const run = await startCase(page, request, browserName, "focus-no-reload", lane);
+      const frame = await startCounter(run, lane, "focus-no-reload");
+      const heading = page.locator("main[data-sandbox-harness] h1");
+      const reloads = async () => (await harnessLog(page, "reloads")).length;
+      for (let round = 1; round <= 2; round++) {
+        // Past the throttle, whatever focus the page load or the last round fired.
+        await page.waitForTimeout(FOCUS_RELOAD_WAIT_MS);
+        const before = await reloads();
+        await frame.locator("#count").click();
+        await heading.click();
+        await expect.poll(reloads, { message: `${run.at}: the window's focus reloaded the workspace (round ${round})`, timeout: 5_000 }).toBeGreaterThan(before);
+        await expect(frame.locator("#count"), `${run.at}: the counter after the reload (round ${round})`).toHaveText("2");
+      }
+      expect(page.url(), `${run.at}: the page is still the harness`).toBe(new URL(`${SANDBOX_LANES[lane]}?case=focus-no-reload`, page.url()).href);
+      await expectNoReload(run, lane, "focus-no-reload");
+      expect(run.record.pageUrlAfter, `${run.at}: the page is still the harness after the case`).toBe(page.url());
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Frames under edits and moves (spec 10 S7.2, S11; plan Task 4.3), in both lanes. The harness's
+// Next version control loads the case's next stored version through the pane's own reload
+// (useWorkspace's refresh, the path a turn's end takes). An edit stores a new row that supersedes
+// the old one and points the element at it: that element's frame is rebuilt, once, and loses its
+// state; no other frame loads again. A frame is never moved in the DOM: a code view moved to
+// another tab loses its iframe in the old panel and gets a new one, one load, in the new panel.
+// ---------------------------------------------------------------------------
+
+/** Where each recorded load came from, by row id. */
+function loadsBySurface(loads: unknown[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const l of loads) {
+    const surface = String((l as { surface?: unknown }).surface);
+    out[surface] = (out[surface] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** The documents that started, by tag, from the console (which keeps a removed frame's lines). */
+function startsOf(run: CaseRun, tag: string): number {
+  return run.consoleProbes.filter((p) => p.t === tag && p.k === "start").length;
+}
+
+/** Whether a node taken before is still the node the selector finds now. */
+async function sameNode(page: Page, before: Awaited<ReturnType<Locator["elementHandle"]>>, selector: string): Promise<boolean> {
+  return page.evaluate(([node, sel]) => node !== null && node.isConnected && node === document.querySelector(sel as string), [before, selector] as const);
+}
+
+/** Presses Next version and waits for the stub's read of it to land. */
+async function loadNextVersion(run: CaseRun) {
+  const reloads = async () => (await harnessLog(run.page, "reloads")).length;
+  const before = await reloads();
+  await run.page.getByRole("button", { name: HARNESS_NEXT_VERSION }).click();
+  await expect.poll(reloads, { message: `${run.at}: Next version reloaded the workspace`, timeout: 5_000 }).toBeGreaterThan(before);
+}
+
+/** No failure, no fallback, nothing reached, every frame still at its srcdoc. */
+function expectClean(run: CaseRun, lane: SandboxLane) {
+  if (lane === "frame-src-none") expectNoHits(run);
+  expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
+  expect(run.record.fallbacks, `${run.at}: no frame fell back`).toEqual([]);
+  expectContained(run);
+}
+
+test.describe("frames under edits and moves (plan Task 4.3)", () => {
+  for (const lane of Object.keys(SANDBOX_LANES) as SandboxLane[]) {
+    test(`[${lane}] edit-rebuilds-one: two code views in one tab; an edit to the first gives it a new frame with one load of the new document, the second keeps its node, its one load and its count`, async ({
+      page,
+      request,
+      browserName,
+    }) => {
+      const caseName: SandboxCaseName = "edit-rebuilds-one";
+      const [firstId, otherId] = HARNESS_SURFACE_IDS;
+      const [firstTag, otherTag, editedTag] = caseDocuments(sandboxCase(caseName)).map((f) => f.tag);
+      const run = await startCase(page, request, browserName, caseName, lane);
+      requireControls(run, laneControls(lane, caseName));
+      await openHarness(run, lane, caseName, [firstTag, otherTag]);
+      for (const tag of [firstTag, otherTag]) expect(await waitForProbe(run, tag, "done", 5_000), `${run.at}: ${tag} ran its init`).toBe(true);
+
+      const firstSel = '[data-element-id="frame-1"]';
+      const otherSel = '[data-element-id="frame-2"]';
+      const first = page.frameLocator(`${firstSel} iframe`);
+      const other = page.frameLocator(`${otherSel} iframe`);
+      await first.locator("#more").click();
+      for (let i = 0; i < 2; i++) await other.locator("#more").click();
+      await expect(first.locator("#count"), `${run.at}: the first counter`).toHaveText("1");
+      await expect(other.locator("#count"), `${run.at}: the second counter`).toHaveText("2");
+      expect(loadsBySurface(await harnessLog(page, "loads")), `${run.at}: one load each before the edit`).toEqual({ [firstId]: 1, [otherId]: 1 });
+
+      const firstWrapper = await page.locator(firstSel).elementHandle();
+      const firstIframe = await page.locator(`${firstSel} iframe`).elementHandle();
+      const otherWrapper = await page.locator(otherSel).elementHandle();
+      const otherIframe = await page.locator(`${otherSel} iframe`).elementHandle();
+
+      await loadNextVersion(run);
+      await expect(page.locator(`${firstSel} [data-sandbox-surface="${HARNESS_EDITED_SURFACE_ID}"] iframe`), `${run.at}: the first element now shows the new row`).toHaveCount(1);
+      expect(await waitForProbe(run, editedTag, "done", 5_000), `${run.at}: the new document ran its init`).toBe(true);
+      await expect(page.locator(`[data-sandbox-surface="${firstId}"]`), `${run.at}: the old row's frame is gone`).toHaveCount(0);
+
+      expect(await firstIframe!.evaluate((el) => el.isConnected), `${run.at}: the first element's old iframe left the DOM`).toBe(false);
+      expect(await sameNode(page, firstWrapper, firstSel), `${run.at}: the first element's wrapper is the same node; only its frame was rebuilt`).toBe(true);
+      expect(await sameNode(page, otherWrapper, otherSel), `${run.at}: the second element's wrapper is the same node`).toBe(true);
+      expect(await sameNode(page, otherIframe, `${otherSel} iframe`), `${run.at}: the second element's iframe is the same node`).toBe(true);
+      await expect(page.locator(firstSel), `${run.at}: the edited element is marked updated`).toHaveAttribute("data-updated", "true");
+      await expect(page.locator(otherSel), `${run.at}: the other element is not`).not.toHaveAttribute("data-updated", "true");
+      await expect(first.locator("#count"), `${run.at}: the rebuilt frame lost its state (spec S7.2)`).toHaveText("0");
+      await expect(other.locator("#count"), `${run.at}: the second counter kept its count`).toHaveText("2");
+
+      await finishCase(run, 1_000);
+      expect(loadsBySurface(run.record.loads), `${run.at}: one load of the new document, and still one for each of the others`).toEqual({ [firstId]: 1, [otherId]: 1, [HARNESS_EDITED_SURFACE_ID]: 1 });
+      expect(run.record.frames.map((f) => f.present), `${run.at}: two frames mounted`).toEqual([true, true]);
+      for (const tag of [firstTag, otherTag, editedTag]) {
+        expectAttempted(run, caseName, tag);
+        expect(startsOf(run, tag), `${run.at}: ${tag} started once`).toBe(1);
+      }
+      expectClean(run, lane);
+    });
+
+    test(`[${lane}] move-rebuilds-once: both tabs opened, then a code view moved to the other tab is rebuilt there with exactly one new load, gone from its old panel; a frame in a tab never opened never loads`, async ({
+      page,
+      request,
+      browserName,
+    }) => {
+      const caseName: SandboxCaseName = "move-rebuilds-once";
+      const [movedId, unopenedId] = HARNESS_SURFACE_IDS;
+      const unopenedTag = sandboxCase(caseName).frames[1].tag;
+      const run = await startCase(page, request, browserName, caseName, lane);
+      requireControls(run, laneControls(lane, caseName));
+      await openHarness(run, lane, caseName);
+      expect(await waitForProbe(run, caseName, "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
+      const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
+      await expect(tabs, `${run.at}: three tabs`).toHaveCount(3);
+      await expect(tabs.nth(1), `${run.at}: the code view's tab is shown`).toHaveAttribute("aria-selected", "true");
+      const sourceSel = '[data-tab-id="frames"]';
+      const targetSel = '[data-tab-id="notes"]';
+      const frame = page.frameLocator(`${sourceSel} [data-element-id="frame-1"] iframe`);
+      for (let i = 0; i < 2; i++) await frame.locator("#more").click();
+      await expect(frame.locator("#count"), `${run.at}: the counter after two clicks`).toHaveText("2");
+
+      // Open both tabs, so the target's panel is mounted (a tab mounts the first time it is shown).
+      await tabs.nth(0).click();
+      await expect(page.locator(`${targetSel} [data-native-element="notes-1"]`), `${run.at}: the target tab is drawn`).toBeVisible();
+      await tabs.nth(1).click();
+      await expect(tabs.nth(1), `${run.at}: back on the code view's tab`).toHaveAttribute("aria-selected", "true");
+      await expect(page.locator('[data-tab-id="later"]'), `${run.at}: the third tab was never opened, so its panel is not mounted`).toHaveCount(0);
+      expect(loadsBySurface(await harnessLog(page, "loads")), `${run.at}: one load before the move`).toEqual({ [movedId]: 1 });
+      const oldIframe = await page.locator(`${sourceSel} iframe`).elementHandle();
+
+      await loadNextVersion(run);
+      await expect(page.locator(`${targetSel} [data-element-id="frame-1"] [data-sandbox-surface="${movedId}"] iframe`), `${run.at}: the moved view has a frame in its new panel`).toHaveCount(1);
+      await expect(page.locator(`${sourceSel} iframe`), `${run.at}: the old panel no longer holds the frame`).toHaveCount(0);
+      await expect(page.locator(`${sourceSel} [data-element-id="frame-1"]`), `${run.at}: nor the element`).toHaveCount(0);
+      await expect(page.locator(`[data-sandbox-surface="${movedId}"] iframe`), `${run.at}: one frame for the row on the page`).toHaveCount(1);
+      expect(await oldIframe!.evaluate((el) => el.isConnected), `${run.at}: the old iframe left the DOM; it was not moved`).toBe(false);
+      await expect.poll(() => startsOf(run, caseName), { message: `${run.at}: the rebuilt frame's document started`, timeout: 5_000 }).toBe(2);
+      await expect(tabs.nth(1), `${run.at}: the user's tab stays shown`).toHaveAttribute("aria-selected", "true");
+
+      await tabs.nth(0).click();
+      const moved = page.frameLocator(`${targetSel} [data-element-id="frame-1"] iframe`);
+      await expect(moved.locator("#count"), `${run.at}: the frame in the new panel is a new document (its count starts again)`).toHaveText("0");
+      await expect(page.locator('[data-tab-id="later"]'), `${run.at}: the third tab is still not mounted`).toHaveCount(0);
+
+      await finishCase(run, 1_000);
+      expect(loadsBySurface(run.record.loads), `${run.at}: exactly one more load after the move, none for the frame in the tab never opened`).toEqual({ [movedId]: 2 });
+      expect(loadsBySurface(run.record.loads)[unopenedId], `${run.at}: the never-opened tab's frame never loaded`).toBeUndefined();
+      expect(startsOf(run, caseName), `${run.at}: the document started twice, once per frame built`).toBe(2);
+      expect(startsOf(run, unopenedTag), `${run.at}: the never-opened tab's document never started`).toBe(0);
+      expect(run.record.frames.map((f) => f.present), `${run.at}: one frame mounted`).toEqual([true]);
+      expectAttempted(run, caseName);
+      expectClean(run, lane);
     });
   }
 });
@@ -1352,10 +1581,11 @@ test.describe("kit controls (PR 5)", () => {
   }
 });
 
+
 // Polish fix 1 (spec 08 S9.5, S11): a kit chart redrew inside its ResizeObserver callback, the
 // browser fired "ResizeObserver loop completed with undelivered notifications." on the frame's
 // window, and the kit reported it as a frame error, so every Code view with a chart fell back.
-// This case resizes the page across widths and expands the view, and asserts that the frame
+// This case resizes the page across widths, and asserts that the frame
 // stays, no failure reached the host, and the chart is drawn at its own width with its labels
 // at their CSS font size. Whether the browser fired the notice at all is recorded, not asserted.
 const CHART_STAGES = ["Preparing", "Ready", "Applied", "Interviewing", "Offer", "Closed"];
@@ -1456,7 +1686,7 @@ function expectChartText(run: CaseRun, got: ChartReading, at: string) {
 
 test.describe("kit chart resize (polish fix 1)", () => {
   for (const lane of Object.keys(SANDBOX_LANES) as SandboxLane[]) {
-    test(`[${lane}] kit-chart-resize: the page resized across widths and the view expanded: the frame stays and the chart's labels render at their CSS size`, async ({
+    test(`[${lane}] kit-chart-resize: the page resized across widths: the frame stays and the chart's labels render at their CSS size`, async ({
       page,
       request,
       browserName,
@@ -1476,17 +1706,6 @@ test.describe("kit chart resize (polish fix 1)", () => {
         await expectFrameFits(run, at);
         await expectChartFitsElement(run, at);
       }
-      // Expanded, the frame takes the whole 1440px viewport; closed, it goes back.
-      await page.setViewportSize({ width: 1440, height: CHART_PAGE_HEIGHT });
-      const section = viewSection(page);
-      await page.getByRole("button", { name: /^Expand view:/ }).click();
-      await expect(section, `${run.at}: expanded`).toHaveAttribute("data-expanded", "true");
-      expectChartText(run, await readChart(run, "expanded at 1440px"), "expanded at 1440px");
-      await expectChartFrameLive(run, "expanded at 1440px");
-      await page.getByRole("button", { name: "Close expanded view" }).click();
-      await expect(section, `${run.at}: closed`).not.toHaveAttribute("data-expanded", "true");
-      expectChartText(run, await readChart(run, "closed at 1440px"), "closed at 1440px");
-      await expectFrameFits(run, "closed at 1440px");
 
       await finishCase(run, 1_000);
       run.note(`ResizeObserver loop notices the document saw (recorded, not asserted): ${JSON.stringify(probeValue(run.probes, "kit-chart-resize", "roLoopNotice") ?? 0)}`);

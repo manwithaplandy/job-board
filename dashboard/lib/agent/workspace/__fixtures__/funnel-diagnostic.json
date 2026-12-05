@@ -1,0 +1,36 @@
+{
+  "variant": 1,
+  "version": 3,
+  "rev": 1,
+  "focusTabId": "funnel-tab",
+  "tabs": [
+    {
+      "id": "funnel-tab",
+      "label": "Funnel",
+      "state": {
+        "activeStage": "applied"
+      },
+      "elements": [
+        {
+          "id": "funnel",
+          "type": "FunnelDiagnostic",
+          "stageMetric": {
+            "metric": "applications_by_stage",
+            "groupBy": "stage",
+            "window": "90d"
+          },
+          "trendMetric": {
+            "metric": "applications_over_time",
+            "groupBy": "week",
+            "window": "90d"
+          },
+          "responseRateMetric": {
+            "metric": "response_rate",
+            "window": "90d"
+          },
+          "takeaway": "Most applications stall after Applied; follow up on the four oldest."
+        }
+      ]
+    }
+  ]
+}

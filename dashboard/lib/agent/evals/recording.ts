@@ -49,6 +49,13 @@ const ToolCallSchema = z
      * ("view-" ids). Optional, so RECORDING_FORMAT stays 1 and older recordings still parse.
      */
     userMessageId: z.string().optional(),
+    /**
+     * Plan Task 3.9: the stored output of an edit_workspace call (no other tool's), so asserts.ts
+     * can find the row an accepted edit stored and re-run its ops on that row's base. Untrusted
+     * here; asserts.ts reads it through EditWorkspaceOutputSchema. Optional, so RECORDING_FORMAT
+     * stays 1 and older recordings still parse.
+     */
+    output: z.unknown().optional(),
   })
   .strict();
 export type RecordedToolCall = z.infer<typeof ToolCallSchema>;

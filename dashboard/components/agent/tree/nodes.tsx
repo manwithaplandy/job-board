@@ -9,10 +9,13 @@ import { JobLink } from "@/components/workspaces/JobLink";
 import { fitLabel } from "@/components/workspaces/ShortlistRowCard";
 import { MetricVisual } from "@/components/agent/blocks/MetricChartBlock";
 import { METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "@/components/agent/blocks/metricLabels";
+import { CHART_FAILED, POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 import { own, payLabel } from "@/components/agent/blocks/shared";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
+import type { LiveListName } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V2Node } from "@/lib/agent/surfaces/v2/tree";
+import { intentJobIds, isApplyOrPrepIntent } from "@/lib/agent/surfaces/v2/intentJobs";
 import { resolveBind, resolveRowBind, resolveRowsBind } from "@/lib/agent/surfaces/v2/bind";
 import type { MetricResult } from "@/lib/workspaces/types";
 
@@ -38,6 +41,12 @@ const ANSWER_MAX = 2000;
 
 export interface TreeCtx {
   gathered: GatheredData;
+  /** Metric slots whose live run failed: their placeholder results are never drawn. */
+  metricErrors: readonly number[];
+  /** Job ids with no readable row any more: their atoms say so and their buttons are not drawn. */
+  missingJobs: readonly string[];
+  /** Lists that lost a member the stored record names: a position into one no longer means its row. */
+  shrunkLists: readonly LiveListName[];
   values: Record<string, string>;
   setValue: (id: string, value: string) => void;
   press: (action: ActionIntent) => void;
@@ -49,6 +58,14 @@ function useTree(): TreeCtx {
   const ctx = useContext(TreeContext);
   if (!ctx) throw new Error("tree nodes render inside TreeRenderer");
   return ctx;
+}
+
+function Gone({ type }: { type: string }) {
+  return (
+    <span className="rf-tree-na" data-tree-node={type}>
+      {POSTING_GONE}
+    </span>
+  );
 }
 
 function Na({ type }: { type?: string }) {
@@ -125,9 +142,36 @@ function HeadingNode({ node }: { node: Extract<V2Node, { type: "Heading" }> }) {
   return <h5 {...props}>{node.text}</h5>;
 }
 
+/** A bind at or below one metric slot, like /metrics/0 or /metrics/0/n. */
+const AT_OR_BELOW_METRIC_RE = /^\/metrics\/(0|[1-9]\d{0,5})(\/|$)/;
+
+/** The metric slot a bind reads (the slot itself or anything below it), or null when it reads something else. */
+function metricRefOf(bind: string): number | null {
+  const m = AT_OR_BELOW_METRIC_RE.exec(bind);
+  return m ? Number(m[1]) : null;
+}
+
+/** A bind into a list by position, like /applications/0/stage: the list it indexes, or null. */
+const POSITIONAL_BIND_RE = /^\/(shortlist|applications)\/\d+(\/|$)/;
+
+/** Whether a bind reads a row by position from a list that lost a member since the view was written. */
+function shiftedPosition(bind: string, shrunk: readonly LiveListName[]): boolean {
+  const m = POSITIONAL_BIND_RE.exec(bind);
+  return m !== null && (m[1] === "shortlist" || m[1] === "applications") && shrunk.includes(m[1]);
+}
+
 function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
-  const { gathered } = useTree();
-  const v = resolveBind(gathered, node.bind);
+  const { gathered, metricErrors, shrunkLists } = useTree();
+  const ref = metricRefOf(node.bind);
+  if (ref !== null && metricErrors.includes(ref)) {
+    return (
+      <dl className="rf-tree-stat" data-tree-node="Stat">
+        <dt>{node.label}</dt>
+        <dd className="rf-tree-stat__value">{CHART_FAILED}</dd>
+      </dl>
+    );
+  }
+  const v = shiftedPosition(node.bind, shrunkLists) ? undefined : resolveBind(gathered, node.bind);
   const m = asMetric(v);
   const shown = m ? metricValue(m) : valueText(v);
   return (
@@ -139,8 +183,16 @@ function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
 }
 
 function TableNode({ node }: { node: Extract<V2Node, { type: "Table" }> }) {
-  const { gathered } = useTree();
-  const rows = resolveRowsBind(gathered, node.rowsBind);
+  const { gathered, metricErrors, shrunkLists } = useTree();
+  const ref = metricRefOf(node.rowsBind);
+  if (ref !== null && metricErrors.includes(ref)) {
+    return (
+      <p className="rf-tree-na" data-tree-node="Table">
+        {CHART_FAILED}
+      </p>
+    );
+  }
+  const rows = shiftedPosition(node.rowsBind, shrunkLists) ? undefined : resolveRowsBind(gathered, node.rowsBind);
   if (!Array.isArray(rows)) return <Na type="Table" />;
   return (
     <div className="rf-tree-table__scroll" data-tree-node="Table">
@@ -169,7 +221,15 @@ function TableNode({ node }: { node: Extract<V2Node, { type: "Table" }> }) {
 }
 
 function ChartNode({ node }: { node: Extract<V2Node, { type: "Chart" }> }) {
-  const { gathered } = useTree();
+  const { gathered, metricErrors } = useTree();
+  const ref = metricRefOf(node.bind);
+  if (ref !== null && metricErrors.includes(ref)) {
+    return (
+      <section className="rf-tree-chart" aria-label={node.title} data-tree-node="Chart">
+        <p className="rf-tree-na">{CHART_FAILED}</p>
+      </section>
+    );
+  }
   const m = asMetric(resolveBind(gathered, node.bind));
   if (!m) return <Na type="Chart" />;
   return (
@@ -184,7 +244,12 @@ function ChartNode({ node }: { node: Extract<V2Node, { type: "Chart" }> }) {
 const BUTTON_VARIANT = { primary: "primary", secondary: "outline", ghost: "ghost" } as const;
 
 function ButtonNode({ node }: { node: Extract<V2Node, { type: "Button" }> }) {
-  const { press } = useTree();
+  const { press, gathered, missingJobs } = useTree();
+  // The tree was validated against the stored record, so a job can be gone or closed since:
+  // no action about a gone job, and no apply or prep action for a closed one.
+  const ids = intentJobIds(node.action).map(([id]) => id);
+  if (ids.some((id) => missingJobs.includes(id))) return null;
+  if (isApplyOrPrepIntent(node.action) && ids.some((id) => own(gathered.jobs, id)?.closed)) return null;
   return (
     <span className="rf-tree-button" data-tree-node="Button">
       <Button variant={BUTTON_VARIANT[node.variant] ?? "outline"} size="sm" onClick={() => press(node.action)}>
@@ -230,18 +295,28 @@ function SelectNode({ node }: { node: Extract<V2Node, { type: "Select" }> }) {
 }
 
 function JobTitleNode({ jobId }: { jobId: string }) {
-  const { gathered } = useTree();
+  const { gathered, missingJobs } = useTree();
+  if (missingJobs.includes(jobId)) return <Gone type="JobTitle" />;
   const job = own(gathered.jobs, jobId);
   if (!job) return <Na type="JobTitle" />;
+  // A closed posting says so beside its title: that is where its apply and prep buttons went.
   return (
-    <span className="rf-tree-atom rf-tree-atom--title" data-tree-node="JobTitle">
-      {job.title}
-    </span>
+    <>
+      <span className="rf-tree-atom rf-tree-atom--title" data-tree-node="JobTitle">
+        {job.title}
+      </span>
+      {job.closed && (
+        <span className="rf-tree-atom">
+          <Badge tone="warning">{POSTING_CLOSED}</Badge>
+        </span>
+      )}
+    </>
   );
 }
 
 function FitScoreNode({ jobId }: { jobId: string }) {
-  const { gathered } = useTree();
+  const { gathered, missingJobs } = useTree();
+  if (missingJobs.includes(jobId)) return <Gone type="FitScore" />;
   const fit = fitLabel(own(gathered.reviews, jobId)?.fitScore ?? null);
   if (!own(gathered.jobs, jobId) || !fit) return <Na type="FitScore" />;
   return (
@@ -252,7 +327,8 @@ function FitScoreNode({ jobId }: { jobId: string }) {
 }
 
 function PayNode({ jobId }: { jobId: string }) {
-  const { gathered } = useTree();
+  const { gathered, missingJobs } = useTree();
+  if (missingJobs.includes(jobId)) return <Gone type="Pay" />;
   const pay = payLabel(own(gathered.reviews, jobId));
   if (!own(gathered.jobs, jobId) || !pay) return <Na type="Pay" />;
   return (
@@ -263,7 +339,8 @@ function PayNode({ jobId }: { jobId: string }) {
 }
 
 function PostingLinkNode({ jobId }: { jobId: string }) {
-  const { gathered } = useTree();
+  const { gathered, missingJobs } = useTree();
+  if (missingJobs.includes(jobId)) return <Gone type="PostingLink" />;
   const job = own(gathered.jobs, jobId);
   if (!job) return <Na type="PostingLink" />;
   return (

@@ -29,7 +29,7 @@ import type { ActionIntent } from "@/lib/agent/actions/intents";
 import { getMemo } from "@/lib/workspaces/memo";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
-import { getSurface, listThreadSurfaces, type StoredSurface, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
+import { getSurface, listLegacyChainRows, type StoredSurface, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
 import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import { ReactiveSurfacePayloadSchema, type ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
@@ -338,7 +338,7 @@ export function groupChains(
 
 /** The thread's surface chains, oldest first, each at its latest row. */
 export async function loadThreadSurfaces(userId: string, threadId: string, options: HostOptions): Promise<HostChain[]> {
-  const rows = await listThreadSurfaces(userId, threadId);
+  const rows = await listLegacyChainRows(userId, threadId);
   const chains = groupChains(rows);
   return Promise.all(
     chains.map(async (c) => ({

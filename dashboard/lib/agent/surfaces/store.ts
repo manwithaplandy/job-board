@@ -17,6 +17,7 @@ import { withUserSql } from "@/lib/db";
 import { parseOrNull } from "@/lib/zodParse";
 import type { Variant } from "@/lib/agent/config";
 import type { GatheredData } from "@/lib/agent/gathered";
+import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 
 export type SurfaceOutcome = "valid" | "repaired" | "fallback";
 
@@ -208,6 +209,79 @@ export async function listThreadSurfaces(userId: string, threadId: string): Prom
     if (s) out.push(s);
   }
   return out.reverse();
+}
+
+const LEGACY_CHAIN_DEPTH_MAX = 200;
+
+/**
+ * The same query as listLegacyChainRows inside the caller's transaction (the workspace
+ * writer runs it under its lock and opens no second connection).
+ */
+export async function listLegacyChainRowsTx(
+  tx: TransactionSql,
+  userId: string,
+  threadId: string,
+  maxChains: number = WORKSPACE_LIMITS.tabs,
+): Promise<StoredSurface[]> {
+  if (!UUID_RE.test(threadId) || !UUID_RE.test(userId) || !Number.isFinite(maxChains) || maxChains < 1) return [];
+  const limit = Math.floor(maxChains);
+  // Heads first (newest `limit` legacy chain heads), then each head's supersedes walk, then
+  // the re-renders of every member. user_id and thread_id filter every branch.
+  const rows = await tx`
+    WITH RECURSIVE heads AS (
+      SELECT s.id
+      FROM agent_surfaces s
+      WHERE s.user_id = ${userId}::uuid AND s.thread_id = ${threadId}::uuid
+        AND s.rerender_of IS NULL
+        AND NOT (s.variant = 1 AND s.payload->>'version' IS NOT DISTINCT FROM '3')
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_surfaces n
+          WHERE n.supersedes = s.id AND n.user_id = ${userId}::uuid AND n.thread_id = ${threadId}::uuid
+        )
+      ORDER BY s.created_at DESC, s.id DESC
+      LIMIT ${limit}
+    ),
+    chain (id, supersedes, depth) AS (
+      SELECT s.id, s.supersedes, 1
+      FROM agent_surfaces s
+      JOIN heads h ON h.id = s.id
+      WHERE s.user_id = ${userId}::uuid AND s.thread_id = ${threadId}::uuid
+      UNION ALL
+      SELECT p.id, p.supersedes, c.depth + 1
+      FROM agent_surfaces p
+      JOIN chain c ON p.id = c.supersedes
+      WHERE p.user_id = ${userId}::uuid AND p.thread_id = ${threadId}::uuid
+        AND c.depth < ${LEGACY_CHAIN_DEPTH_MAX}
+    )
+    SELECT a.id, a.thread_id, a.run_id, a.variant, a.payload, a.fallback_payload, a.gathered, a.outcome, a.failure,
+           a.supersedes, a.rerender_of, a.model, a.latency_ms, a.created_at
+    FROM agent_surfaces a
+    WHERE a.user_id = ${userId}::uuid AND a.thread_id = ${threadId}::uuid
+      AND (
+        a.id IN (SELECT id FROM chain)
+        OR a.rerender_of IN (SELECT id FROM chain)
+      )
+    ORDER BY a.created_at, a.id`;
+  const out: StoredSurface[] = [];
+  for (const raw of rows) {
+    const s = toSurface(raw);
+    if (s) out.push(s);
+  }
+  return out;
+}
+
+/**
+ * Every row of the newest `maxChains` legacy chains of a thread, oldest first. Heads are
+ * picked first, then their members. Workspace rows (variant 1 with payload.version 3) and
+ * re-renders are excluded from heads.
+ */
+export async function listLegacyChainRows(
+  userId: string,
+  threadId: string,
+  maxChains: number = WORKSPACE_LIMITS.tabs,
+): Promise<StoredSurface[]> {
+  if (!UUID_RE.test(threadId)) return [];
+  return withUserSql(userId, (tx) => listLegacyChainRowsTx(tx, userId, threadId, maxChains));
 }
 
 /**

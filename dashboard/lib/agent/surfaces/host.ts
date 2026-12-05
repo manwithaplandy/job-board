@@ -50,6 +50,7 @@ import { ReactiveSurfacePayloadSchema, type ReactiveSurfacePayload } from "@/lib
 import { validateSurfaceV2, type SurfacePayloadV2 } from "@/lib/agent/surfaces/v2/tree";
 import { SurfacePayloadV3Schema, type SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { canMountSandbox } from "@/lib/agent/surfaces/v3/mount";
+import { intentJobIds, isApplyOrPrepIntent } from "@/lib/agent/surfaces/v2/intentJobs";
 import type { Variant } from "@/lib/agent/config";
 import type { BlockRows, PackageView } from "@/components/agent/blocks/types";
 import type { MemoProposal } from "@/lib/workspaces/types";
@@ -290,10 +291,21 @@ export async function loadBlockRows(userId: string, payload: SurfacePayloadV1, r
   return rows;
 }
 
-async function resolveHostActions(userId: string, view: SurfaceView): Promise<ResolvedHostAction[] | undefined> {
+/**
+ * Whether a host action is offered against the live data: the tree buttons' rule (Task 2.4).
+ * No action naming a job that is not live now (gone, or failing get_job's gates), and no apply
+ * or prep action for a closed posting.
+ */
+function offeredLive(intent: ActionIntent, live: GatheredData): boolean {
+  const ids = intentJobIds(intent).map(([id]) => id);
+  if (ids.some((id) => !Object.hasOwn(live.jobs, id))) return false;
+  return !(isApplyOrPrepIntent(intent) && ids.some((id) => live.jobs[id].closed));
+}
+
+async function resolveHostActions(userId: string, view: SurfaceView, live: GatheredData): Promise<ResolvedHostAction[] | undefined> {
   if (view.kind !== "sandbox" || !view.document.hostActions || view.document.hostActions.length === 0) return undefined;
   const resolved = await Promise.all(
-    view.document.hostActions.map(async (intent): Promise<ResolvedHostAction | null> => {
+    view.document.hostActions.filter((intent) => offeredLive(intent, live)).map(async (intent): Promise<ResolvedHostAction | null> => {
       try {
         const desc = await describeIntent(userId, intent);
         if (!desc) return null;
@@ -351,7 +363,7 @@ async function toHostSurface(userId: string, s: StoredSurface, options: HostOpti
   const parsed = parseSurfaceAgainst(s, live === null ? null : live.record.gathered, options, live === null ? [] : live.record.badMetricRefs);
   const [blockRows, hostActions] = await Promise.all([
     loadBlockRows(userId, parsed.payload, parsed.view.kind === "reactive" ? parsed.view.reactive : undefined),
-    resolveHostActions(userId, parsed.view),
+    resolveHostActions(userId, parsed.view, live === null ? parsed.gathered : live.gathered),
   ]);
   return {
     id: s.id,

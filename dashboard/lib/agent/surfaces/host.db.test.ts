@@ -336,3 +336,29 @@ for (const [label, gate] of [
     }
   });
 }
+
+test("a code view's footer offers no apply action for a closed job and no action for a job that became unavailable", async () => {
+  const payload = {
+    ...V3_PAYLOAD,
+    hostActions: [
+      { name: "application.set_stage", jobId: J, stage: "applied" },
+      { name: "shortlist.set", jobId: J, state: "shortlisted" },
+      { name: "shortlist.set", jobId: K, state: "shortlisted" },
+      { name: "shortlist.set", jobId: L, state: "shortlisted" },
+    ],
+  };
+  const code = await store({ variant: 3, payload, fallback: V1_FALLBACK, gathered: snapshot });
+  const before = await loadHostSurface(USER_A, THREAD, code, ON);
+  expect(before!.hostActions?.map((a) => a.intent)).toEqual(payload.hostActions);
+
+  // J closes; K's review is removed (K now fails get_job's gates).
+  await db.sql`UPDATE jobs SET closed_at = '2026-01-01T00:00:00Z' WHERE id = ${J}`;
+  await db.sql`DELETE FROM job_reviews WHERE user_id = ${USER_A} AND job_id = ${K}`;
+  const after = await loadHostSurface(USER_A, THREAD, code, ON);
+  expect(after!.gathered.jobs[J]?.closed).toBe(true);
+  expect(after!.rows.missingJobs).toEqual([K]);
+  expect(after!.hostActions?.map((a) => a.intent)).toEqual([
+    { name: "shortlist.set", jobId: J, state: "shortlisted" },
+    { name: "shortlist.set", jobId: L, state: "shortlisted" },
+  ]);
+});

@@ -891,6 +891,31 @@ Decisions made while building, each recorded with its reason in the run ledger. 
   - `useWorkspace.refresh()` is single flight with one trailing load, and resolves `true` only when its answer was applied. The turn-end reload stands down only behind a reload issued after the turn's last tool output.
   - Optimistic state in the native sections lasts only until the next live read.
   - The server refuses an agent intent that names a posting failing the gates, and an apply or prep intent for a closed posting, at execution and when a confirm token is redeemed (`lib/agent/actions/postingGate.ts`).
+- **Stage 3 (task reviews, then Astra's stage review, nine findings fixed).**
+  - A new code view's element carries `PENDING_SURFACE_ID` until storage assigns its row (Task 3.2 said an empty string); `surfaceId` is a uuid in the stored schema. The slug `constructor` is reserved.
+  - The reducer stops at the first failing op and says later ops were not checked.
+  - Old `present` and `present_visual` calls, calls to any unavailable tool and calls with a non-object input are sent to the model as fixed text, not as tool calls (Task 3.6 said a note on the output).
+  - The index is injected for any stored workspace, including an empty one.
+  - The review fingerprint follows `evidenceRows` only (Task 3.2 said highlights too).
+  - Starting a turn takes the conversation's workspace lock, so a replaced run cannot commit an edit.
+  - Byte caps mirrored from `agent_save_surface` are checked in code (`lib/agent/workspace/storedSize.ts`); an edit over them returns `invalid`.
+  - A stored element's heading is its workspace title; a legacy reactive view shares its tab's state.
+  - Confirm tokens carry their source; one with none is refused while code views are off.
+  - With code views off, renaming, moving or removing a stored code view is still allowed.
+  - `e_small_change` is in `SCENARIO_IDS` but not in `GOLDEN_SCENARIO_IDS`, so no paid run changed size.
+  - `loadWorkspaceAction` and the other background-callable actions return a failed read for a signed-out caller instead of redirecting; `useWorkspace` takes an optional loader, which the sandbox harness uses.
+- **Stage 4 (task reviews, then Astra's stage review, five findings fixed).**
+  - `edit_code` carries the old row's gathered data through `CarriedGathered`; a retitled and edited code view's new row takes the new title.
+  - A document may not contain `</code_view`, a NUL character, an unpaired surrogate or the omitted marker.
+  - `read_workspace` returns at most 2 documents a call and 4 a run (`ToolCtx.documentsRead`), and its description mentions documents only with code views on.
+  - Redaction removes the whole value of `html`, `find` and `replace` whatever its type, and a malformed `read_workspace` output whole.
+  - A frame's failure report takes the workspace lock and also fails the direct `edit_code` successor of the failed row.
+- **Final whole-branch review (one fix wave).**
+  - A pane exists only for a tab, a view being built, a result awaiting its reload, or a load error on a workspace the page expects. A reload in flight never opens one.
+  - A watched review that settles reloads the workspace.
+  - The head is the newest version that parses, searched without the five-candidate limit and with each skipped row logged; when rows exist and none parses, an edit is refused and the load fails. Golden stored payloads live in `lib/agent/workspace/__fixtures__/`.
+  - Messages are cleaned of NUL and unpaired surrogates before they are saved. A native element's lists are read in full.
+- **Left for follow-up:** removing the retired view code (`presentVisual.ts`, `loadHostSurface`, `withBlocksView`, the re-render path, the thread-variant setting); shared constants that `lib/` imports from `components/`; the question card clearing a typed draft; legacy blocks that still say "Unavailable"; a projected tab's hand-set state resetting at the first edit; reloading the workspace when the re-review started by a memo approval finishes; gating `startApplicationPrep` itself.
 - **Node 26** is the runtime for every command (the plan's commands are unchanged).
 
 ## Spec coverage

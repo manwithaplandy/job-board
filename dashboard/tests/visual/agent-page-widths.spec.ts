@@ -168,9 +168,14 @@ async function assertLongTabs(page: Page) {
   expect(own.scroll, `the tab list scrolls sideways: ${JSON.stringify(own)}`).toBeGreaterThan(own.client);
   const selected = await tabs.evaluateAll((all) => all.findIndex((t) => t.getAttribute("aria-selected") === "true"));
   const pageScroll = await page.evaluate(() => [window.scrollX, window.scrollY]);
+  // The fixture opens on the tenth tab, so End from there proves nothing: Home first, then End.
   await list.getByRole("tab", { selected: true }).focus();
+  await page.keyboard.press("Home");
+  await expect(tabs.nth(0), "Home focuses the first tab").toBeFocused();
+  await expect(tabs.nth(0), "Home selects the first tab").toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("End");
   await expect(tabs.nth(9), "End focuses the tenth tab").toBeFocused();
+  await expect(tabs.nth(9), "End selects the tenth tab").toHaveAttribute("aria-selected", "true");
   // Put back what the screenshot that follows sees: the selected tab, no focus, the scroll positions.
   if (selected >= 0 && selected !== 9) await tabs.nth(selected).click();
   await expect(tabs.nth(Math.max(selected, 0))).toHaveAttribute("aria-selected", "true");

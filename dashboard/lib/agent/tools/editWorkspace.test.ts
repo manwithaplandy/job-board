@@ -304,6 +304,52 @@ describe("edit_workspace: the code view flag (Task 3.8)", () => {
     ]);
   });
 
+  // Task 3.8 rulings: with the flag off a user can still have a code view renamed, moved or removed (the
+  // title is in the workspace payload, not the document); only the allowlist limits set_element.
+  describe("with the flag off, on a stored CodeView", () => {
+    const run = async (ops: unknown[]) => {
+      m.codeViews = false;
+      m.head = withCodeView();
+      return runEditWorkspace(ctx({ variant3Enabled: false }), { ops }, inStep(2));
+    };
+    const elementsOf = () => (m.stored[0] as { tabs: Array<{ id: string; elements: Array<{ id: string; title?: string; surfaceId?: string }> }> }).tabs;
+
+    test("remove_element succeeds, and the stored row is not touched (only the workspace row is stored)", async () => {
+      const out = await run([{ op: "remove_element", elementId: "cv" }]);
+      expect(out.outcome).toBe("valid");
+      expect(elementsOf()[0].elements.map((e) => e.id)).toEqual(["tip"]);
+      expect(m.stored).toHaveLength(1);
+    });
+
+    test("remove_tab of the tab holding it succeeds", async () => {
+      m.head = null;
+      m.codeViews = false;
+      const out = await run([{ op: "add_tab", tabId: "other", label: "Other", elements: [note("o")] }, { op: "remove_tab", tabId: "mixed" }]);
+      expect(out.outcome).toBe("valid");
+      expect(elementsOf().map((t) => t.id)).toEqual(["other"]);
+    });
+
+    test("move_element succeeds", async () => {
+      const out = await run([{ op: "move_element", elementId: "cv", after: null }]);
+      expect(out.outcome).toBe("valid");
+      expect(elementsOf()[0].elements.map((e) => e.id)).toEqual(["cv", "tip"]);
+    });
+
+    test("a title-only set_element succeeds and keeps the row id", async () => {
+      const out = await run([{ op: "set_element", elementId: "cv", set: { title: "Pay calculator" } }]);
+      expect(out.outcome).toBe("valid");
+      expect(elementsOf()[0].elements[1]).toEqual({ id: "cv", type: "CodeView", title: "Pay calculator", surfaceId: STORED_ROW });
+    });
+
+    test("a set_element of anything but the title is refused by the allowlist", async () => {
+      for (const field of ["surfaceId", "html", "type"]) {
+        const out = await run([{ op: "set_element", elementId: "cv", set: { [field]: "x" } }]);
+        expect(out).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining(`CodeView does not accept ${field}`)] });
+      }
+      expect(m.stored).toHaveLength(0);
+    });
+  });
+
   test("the round trip: edits made with the flag off keep the code view, and with it back on a new code view is accepted beside it", async () => {
     m.head = withCodeView();
     m.codeViews = false;

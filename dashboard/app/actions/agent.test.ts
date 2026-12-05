@@ -289,6 +289,22 @@ test("reportSurfaceFailure refuses an unknown reason, another user's surface or 
   expect(await reportSurfaceFailure(V3, "self_navigation")).toBeNull();
 });
 
+// Task 3.8 ruling: reportSurfaceFailure is a safety record written when a frame fails, not an action the
+// frame asked for, so the code view flag does not gate it. It is still scoped to the caller's own variant 3 row.
+test("reportSurfaceFailure is not gated by the code view flag: it records the caller's own variant 3 row and nothing else", async () => {
+  gates.variant3 = false;
+  surfacesOf(USER, 3);
+  store.markSurfaceFailed.mockResolvedValue(FALLBACK);
+  expect(await reportSurfaceFailure(V3, "frame_error")).toEqual(FALLBACK);
+  expect(store.markSurfaceFailed).toHaveBeenCalledWith(USER, V3, "frame_error");
+  store.markSurfaceFailed.mockClear();
+  surfacesOf("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", 3);
+  expect(await reportSurfaceFailure(V3, "frame_error")).toBeNull();
+  surfacesOf(USER, 1);
+  expect(await reportSurfaceFailure(V3, "frame_error")).toBeNull();
+  expect(store.markSurfaceFailed).not.toHaveBeenCalled();
+});
+
 test("describeFrameIntentAction parses the frame's request on the server and describes it from the database", async () => {
   surfacesOf(USER, 3);
   store.describeIntent.mockResolvedValue({ label: "Shortlist Staff Engineer at Acme" });

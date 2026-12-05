@@ -516,12 +516,9 @@ describe("the code view flag in the pane (Task 3.8)", () => {
     expect(container.querySelector("iframe")).toBeNull();
     expect(frame.isConnected).toBe(false);
     expect(container.querySelector(".rf-workspace__element")!.textContent).toContain(FALLBACK_TEXT);
-    // The frame's chip reads are not left running against it: nothing asks the server about a removed frame.
-    const asked = actions.describeFrameIntentAction.mock.calls.length;
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-    expect(actions.describeFrameIntentAction.mock.calls.length).toBe(asked);
+    // Teardown of the removed frame (port closed, handler cleared, nothing sent to the server after) is
+    // covered by SandboxFrame.test.tsx "unmounting removes the frame and stops listening". A frame never
+    // finishes its handshake in jsdom, so a count taken here would observe nothing.
   });
 
   test("the round trip: switched off then on again, the same stored row shows its frame again, and nothing was rewritten", async () => {

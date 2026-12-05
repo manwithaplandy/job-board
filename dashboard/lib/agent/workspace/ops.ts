@@ -254,6 +254,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  */
 export function applyOps(base: Omit<WorkspacePayload, "rev"> | null, raw: unknown, env: OpsEnv): ApplyResult {
   if (!isRecord(raw)) return { ok: false, errors: ["ops: expected an object with an ops list"] };
+  const protoKeys: string[] = [];
+  findProtoKeys(raw, [], protoKeys, 0);
+  if (protoKeys.length > 0) return { ok: false, errors: protoKeys.slice(0, ERRORS_MAX) };
   const parsed = OpsInputSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -264,10 +267,32 @@ export function applyOps(base: Omit<WorkspacePayload, "rev"> | null, raw: unknow
   return new Reducer(base, env).run(parsed.data.ops);
 }
 
+/**
+ * Zod drops an own `__proto__` key without an issue, so a `set: { "__proto__": ... }` would read as an
+ * empty set. Found here first, so the model is told plainly.
+ */
+function findProtoKeys(value: unknown, path: Array<string | number>, out: string[], depth: number): void {
+  if (depth > 12 || out.length >= ERRORS_MAX) return;
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => findProtoKeys(v, [...path, i], out, depth + 1));
+  } else if (isRecord(value)) {
+    for (const key of Object.keys(value)) {
+      if (key === "__proto__") out.push(line(`${issuePath(path) || "ops"}: __proto__ is not a field name`));
+      else findProtoKeys(value[key], [...path, key], out, depth + 1);
+    }
+  }
+}
+
+/** The line after the errors of the first failing op, when later ops were skipped. */
+export function skippedOpsLine(failed: number): string {
+  return `ops.${failed + 1} and later were not checked. Fix ops.${failed} and send the whole call again.`;
+}
+
 class Reducer {
   private readonly tabs: WorkspaceTab[];
   private readonly errors: string[] = [];
-  private readonly codeViews: PendingCodeView[] = [];
+  /** By element id: the last code view added under an id is the one kept. */
+  private readonly codeViews = new Map<string, SurfacePayloadV3>();
   private readonly added: string[] = [];
   private readonly changed: string[] = [];
   private readonly removed: Array<{ id: string; label: string }> = [];
@@ -281,8 +306,14 @@ class Reducer {
   }
 
   run(ops: Op[]): ApplyResult {
-    ops.forEach((op, i) => this.apply(op, `ops.${i}`));
-    if (this.errors.length > 0) return { ok: false, errors: this.errors.slice(0, ERRORS_MAX) };
+    // Stop at the first failing op: later ops would run against a state without its effect, and
+    // their errors would point away from the real mistake.
+    for (let i = 0; i < ops.length; i += 1) {
+      this.apply(ops[i], `ops.${i}`);
+      if (this.errors.length === 0) continue;
+      if (i === ops.length - 1) return { ok: false, errors: this.errors.slice(0, ERRORS_MAX) };
+      return { ok: false, errors: [...this.errors.slice(0, ERRORS_MAX - 1), skippedOpsLine(i)] };
+    }
 
     const exists = (tabId: string) => this.tabs.some((t) => t.id === tabId);
     const last = (ids: string[]) => [...ids].reverse().find(exists);
@@ -301,7 +332,10 @@ class Reducer {
     return {
       ok: true,
       next,
-      codeViews: this.codeViews.filter((v) => elements.some((e) => e.id === v.elementId && e.type === "CodeView" && e.surfaceId === PENDING_SURFACE_ID)),
+      codeViews: elements.flatMap((e) => {
+        const payload = e.type === "CodeView" && e.surfaceId === PENDING_SURFACE_ID ? this.codeViews.get(e.id) : undefined;
+        return payload ? [{ elementId: e.id, payload }] : [];
+      }),
       changes: {
         addedTabIds: addedIds,
         changedTabIds: unique(this.changed).filter((t) => exists(t) && !addedIds.includes(t)),
@@ -579,7 +613,7 @@ class Reducer {
       for (const e of checked.errors) this.errors.push(line(`${at}.${e}`));
       return null;
     }
-    this.codeViews.push({ elementId: input.id, payload: checked.payload });
+    this.codeViews.set(input.id, checked.payload);
     return this.stored({ id: input.id, type: "CodeView", title, surfaceId: PENDING_SURFACE_ID }, (path) => `${at}.${issuePath(path)}`);
   }
 
@@ -647,6 +681,11 @@ class Reducer {
     });
     if (!bound) return;
     loc.tab.elements[loc.index] = next;
+    // A code view added earlier in this call: its row-to-be keeps the element's title.
+    if (next.type === "CodeView" && next.surfaceId === PENDING_SURFACE_ID) {
+      const pending = this.codeViews.get(next.id);
+      if (pending) this.codeViews.set(next.id, { ...pending, title: next.title });
+    }
     this.changed.push(loc.tab.id);
     this.touched.push(next.id);
   }

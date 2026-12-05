@@ -6,6 +6,7 @@ import {
   REMOVE_FROM_VIEW_MESSAGE,
   SET_ALLOWLIST,
   TABS_FULL_MESSAGE,
+  skippedOpsLine,
   type ApplyResult,
   type OpsEnv,
 } from "@/lib/agent/workspace/ops";
@@ -151,7 +152,7 @@ describe("applyOps: the rules", () => {
       { op: "add_tab", tabId: "funnel", label: "Funnel", elements: [{ id: "f1", type: "FunnelDiagnostic", stageMetricRef: 2 }] },
       { op: "set_element", elementId: "matrix", set: { showWeightSliders: true } },
     ]));
-    expect(bad).toEqual(["ops.0.elements.0.stageMetricRef: no metric 2 was read this turn"]);
+    expect(bad).toEqual(["ops.0.elements.0.stageMetricRef: no metric 2 was read this turn", skippedOpsLine(0)]);
   });
 
   it("checks every binding the call adds or changes against this turn, sets the review fingerprint, and leaves untouched bindings alone", () => {
@@ -386,7 +387,8 @@ describe("applyOps: input safety and shape", () => {
     const junk = "x".repeat(5000);
     const ops = Array.from({ length: 12 }, () => ({ op: "set_element", elementId: "matrix", set: { [junk]: 1, [`k${junk}`]: 2 } }));
     const r = errs(run(ops));
-    expect(r.length).toBeLessThanOrEqual(20);
+    expect(r).toHaveLength(3); // op 0's two errors, then the skipped-ops line
+    expect(r[2]).toBe(skippedOpsLine(0));
     for (const l of r) {
       expect(l.length).toBeLessThanOrEqual(200);
       expect(l).not.toContain("xxxxxxxxxx");
@@ -429,6 +431,83 @@ describe("applyOps: input safety and shape", () => {
     expect(without).toContain('"TradeoffMatrix"');
     const codeOp = { ops: [{ op: "add_element", tabId: "a", element: { id: "v", type: "CodeView", title: "T", html: "<p>x</p>" } }] };
     expect(OpsInputSchema.safeParse(codeOp).success).toBe(true);
+  });
+});
+
+describe("applyOps: follow-up rules", () => {
+  const view = (title: string, html: string) => ({ id: "v", type: "CodeView", title, html });
+
+  it("stops at the first failing op, reports all of that op's errors, and says later ops were not checked", () => {
+    const ten: Base = { ...base(), focusTabId: null, tabs: Array.from({ length: 10 }, (_, i) => tab(`t${i}`, [callout(`e${i}`)])) };
+    const r = errs(run([
+      { op: "remove_tab", tabId: "nope" },
+      { op: "add_tab", tabId: "new", label: "New", elements: [callout("n1")] },
+      { op: "add_element", tabId: "new", element: callout("n2") },
+    ], ten));
+    expect(r).toEqual(["ops.0.tabId: no tab nope", "ops.1 and later were not checked. Fix ops.0 and send the whole call again."]);
+
+    const several = errs(run([
+      { op: "rename_tab", tabId: "prep", label: "Fine" },
+      { op: "add_tab", tabId: "compare", label: " ", elements: [
+        { id: "x1", type: "JobSpotlight", jobId: UNREAD },
+        { id: "x2", type: "FunnelDiagnostic", trendMetricRef: 7 },
+      ] },
+      { op: "remove_tab", tabId: "nope" },
+    ]));
+    expect(several).toEqual([
+      "ops.1.tabId: a tab compare already exists",
+      "ops.1.label: must not be empty",
+      `ops.1.elements.0.jobId: job ${UNREAD} was not read this turn`,
+      "ops.1.elements.1.trendMetricRef: no metric 7 was read this turn",
+      skippedOpsLine(1),
+    ]);
+  });
+
+  it("returns one pending code view per element, the document of the element that is in the final workspace", () => {
+    const r = ok(run([
+      { op: "add_element", tabId: "compare", element: view("First", "<div>First</div>") },
+      { op: "remove_element", elementId: "v" },
+      { op: "add_element", tabId: "prep", element: view("Second", "<div>Second</div>") },
+    ]));
+    expect(r.codeViews).toEqual([{ elementId: "v", payload: { variant: 3, title: "Second", html: "<div>Second</div>" } }]);
+
+    const replaced = ok(run([
+      { op: "add_element", tabId: "compare", element: view("First", "<div>First</div>") },
+      { op: "remove_element", elementId: "v" },
+      { op: "add_element", tabId: "compare", element: { id: "v", type: "Callout", tone: "info", text: "Native now" } },
+    ]));
+    expect(replaced.codeViews).toEqual([]);
+  });
+
+  it("keeps a pending code view's title in step with a later set_element on it", () => {
+    const r = ok(run([
+      { op: "add_element", tabId: "compare", element: view("Draft", "<div>Hi</div>") },
+      { op: "set_element", elementId: "v", set: { title: "Pay calculator" } },
+    ]));
+    expect(element(r.next, "v")).toMatchObject({ title: "Pay calculator" });
+    expect(r.codeViews).toEqual([{ elementId: "v", payload: { variant: 3, title: "Pay calculator", html: "<div>Hi</div>" } }]);
+  });
+
+  it("keeps the existing fingerprint when highlights are replaced and this turn read no review of the job", () => {
+    const rows = [{ requirementIndex: 0, evidence: "Typed everything", gap: false }];
+    const b: Base = { ...base(), tabs: [tab("prep", [{ id: "prep", type: "ApplicationWorkspace", jobId: A, evidenceRows: rows, reviewFingerprint: "pinned" }])] };
+    const r = ok(run([{ op: "set_element", elementId: "prep", set: { highlights: [{ section: "Summary", rationale: "Leads with TypeScript" }] } }], b, env({ turn: turn({ reviews: {} }) })));
+    expect(element(r.next, "prep")).toMatchObject({ reviewFingerprint: "pinned", evidenceRows: rows });
+  });
+
+  it("refuses prototype keys, lookups of prototype names, duplicate ids in one add_tab, and a move after itself, each with a clear line", () => {
+    const protoSet = applyOps(base(), JSON.parse('{"ops":[{"op":"set_element","elementId":"matrix","set":{"__proto__":{"verdict":"x"}}}]}'), env());
+    expect(errs(protoSet)).toEqual(["ops.0.set: __proto__ is not a field name"]);
+    expect(errs(run([{ op: "set_element", elementId: "matrix", unset: ["constructor"] }])))
+      .toEqual(["ops.0.unset.0: TradeoffMatrix does not accept constructor"]);
+    expect(errs(run([{ op: "set_element", elementId: "constructor", set: { verdict: "x" } }])))
+      .toEqual(["ops.0.elementId: no element constructor"]);
+    expect(errs(run([{ op: "rename_tab", tabId: "constructor", label: "X" }])))
+      .toEqual(["ops.0.tabId: no tab constructor"]);
+    expect(errs(run([{ op: "add_tab", tabId: "a", label: "A", elements: [callout("same"), callout("same")] }])))
+      .toEqual(["ops.0.elements.1.id: an element same already exists"]);
+    expect(errs(run([{ op: "move_element", elementId: "note", after: "note" }])))
+      .toEqual(["ops.0.after: no other element note in tab compare"]);
   });
 });
 

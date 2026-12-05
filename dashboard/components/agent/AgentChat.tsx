@@ -49,7 +49,7 @@ import { useIsSplitViewport } from "./workspace/useSplitViewport";
 import { shownJobIds } from "./workspace/shownJobs";
 import { useWorkspace } from "./workspace/useWorkspace";
 import { SHOW_WORKSPACE, WorkspacePane } from "./workspace/WorkspacePane";
-import { RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspace/WorkspaceReceipt";
+import { ReceiptAnnouncer, RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspace/WorkspaceReceipt";
 import { acceptedEditReceipt } from "@/lib/agent/workspace/editOutput";
 
 // The agent chat (plan Tasks 0.14 and 1.20). The server owns history (D7): every request
@@ -742,14 +742,10 @@ export function AgentChat({
   const awaitingReload = messages.some((m) =>
     toolPartsOf(m).some((p) => !historyCallIds.has(p.toolCallId) && !reloadSettled.has(p.toolCallId) && storedForWorkspace(p)),
   );
-  // The receipt of this session's newest accepted edit whose reload has settled, for the pane's
-  // polite live region (spec 10 S11): announced once its change can be seen.
-  const announcement =
-    messages
-      .flatMap((m) => toolPartsOf(m))
-      .filter((p) => !historyCallIds.has(p.toolCallId) && reloadSettled.has(p.toolCallId))
-      .map(editReceipt)
-      .findLast((r) => r !== null)?.text ?? "";
+  // The receipt of this session's newest accepted edit whose reload was applied, for the polite live
+  // region in the dock (spec 10 S11). `seq` changes on every announcement, so the same text twice in
+  // a row is announced twice; a reload that failed announces nothing.
+  const [announcement, setAnnouncement] = useState<{ text: string; seq: number }>({ text: "", seq: 0 });
   // Tool calls whose output this session has seen, for clearing `covering`. The stored history is seen.
   const outputsSeen = useRef<Set<string> | null>(null);
   if (outputsSeen.current === null) {
@@ -775,6 +771,7 @@ export function AgentChat({
     const seen = presentSeen.current as Set<string>;
     let memoChanged = false;
     const presented: string[] = [];
+    let receiptText: string | null = null;
     for (const m of messages) {
       for (const part of toolPartsOf(m)) {
         if (part.state !== "output-available" || seen.has(part.toolCallId)) continue;
@@ -789,14 +786,17 @@ export function AgentChat({
         // An accepted edit is a new stored version, read like a present result's view; a refused
         // one stored nothing.
         if (storedForWorkspace(part)) presented.push(part.toolCallId);
+        receiptText = editReceipt(part)?.text ?? receiptText;
       }
     }
     if (!memoChanged && presented.length === 0) return;
     // refresh never rejects; by the time it resolves its result (or failure) is applied.
     const reload = refreshWorkspace();
     covering.current = reload;
-    void reload.then(() => {
+    void reload.then((applied) => {
       if (presented.length > 0) setReloadSettled((prev) => new Set([...prev, ...presented]));
+      const text = receiptText;
+      if (applied && text !== null) setAnnouncement((prev) => ({ text, seq: prev.seq + 1 }));
     });
   }, [messages, refreshWorkspace]);
 
@@ -1262,7 +1262,6 @@ export function AgentChat({
         <WorkspacePane
           state={ws}
           building={building}
-          announcement={announcement}
           awaitingReload={awaitingReload}
           onIntent={onIntent}
           onPrepSettled={onPrepSettled}
@@ -1279,6 +1278,7 @@ export function AgentChat({
         // The bottom of the conversation (spec 10 S10.2): a sibling of the panes, never inside
         // one, so it serves both and is never made inert with either.
         <div ref={dockRef} className="rf-agent-dock">
+          <ReceiptAnnouncer text={announcement.text} seq={announcement.seq} />
           <ExpandedStatus
             active={paneShown && pane === "workspace"}
             working={working ? { label: currentStepLabel(last?.role === "assistant" ? last.parts : []), elapsedMs } : null}

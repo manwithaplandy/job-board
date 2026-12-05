@@ -39,8 +39,6 @@ export interface WorkspacePaneProps {
   state: WorkspaceState;
   /** A present, present_visual or edit_workspace part still being written in the working turn. */
   building: { toolName: string; input: unknown } | null;
-  /** The newest accepted edit's receipt text, for the polite live region (spec 10 S11). */
-  announcement?: string;
   /** A present result is stored and the reload that brings its tab has not settled: the pane stays. */
   awaitingReload?: boolean;
   onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
@@ -66,7 +64,6 @@ export interface WorkspacePaneProps {
 export function WorkspacePane({
   state,
   building,
-  announcement = "",
   awaitingReload = false,
   onIntent,
   onPrepSettled,
@@ -152,9 +149,6 @@ export function WorkspacePane({
           {HIDE_WORKSPACE}
         </Button>
       </header>
-      <span className="rf-workspace__announcement sr-only" role="status">
-        {announcement}
-      </span>
       {showSkeleton && (
         <div className="rf-workspace__building">
           <StreamingSurfacePreview toolName={previewTool} input={building.input} />

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, test } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { SlugSchema } from "@/lib/agent/workspace/schema";
 import { parsePartialSurfacePreview, pendingTabsOf, StreamingSurfacePreview } from "./StreamingSurfacePreview";
 
 describe("parsePartialSurfacePreview", () => {
@@ -84,9 +85,32 @@ describe("edit_workspace partial input", () => {
         ],
       }),
     ).toEqual([
-      { id: "rf-pending-0", label: "Compare" },
-      { id: "rf-pending-4", label: "No id yet" },
+      { id: "pending_0", label: "Compare" },
+      { id: "pending_4", label: "No id yet" },
     ]);
     for (const junk of [undefined, null, 3, "ops", { ops: "x" }, { ops: [1] }]) expect(pendingTabsOf(junk)).toEqual([]);
+  });
+
+  test("a pending tab's id is never a tab slug, so it cannot equal a real tab's id", () => {
+    const ids = pendingTabsOf({ ops: Array.from({ length: 12 }, (_, i) => ({ op: "add_tab", tabId: `t${i}`, label: `Tab ${i}` })) }).map((t) => t.id);
+    expect(ids).toHaveLength(12);
+    for (const id of ids) {
+      expect(SlugSchema.safeParse(id).success).toBe(false);
+      expect(id).toMatch(/^[A-Za-z][\w-]*$/);
+    }
+  });
+
+  test("streamed labels and titles are cleaned and capped as stored ones: overrides removed, 40 characters at most", () => {
+    const long = `\u202E${"x".repeat(200)}`;
+    const [tab] = pendingTabsOf({ ops: [{ op: "add_tab", label: long }] });
+    expect(Array.from(tab.label).length).toBeLessThanOrEqual(40);
+    expect(tab.label).not.toContain("\u202E");
+    expect(parsePartialSurfacePreview({ ops: [{ op: "add_tab", label: long }] }, "edit_workspace").title).toBe(tab.label);
+    // Only invisible characters: no pending tab, no title.
+    const invisible = "\u200B\u202E\u2066 \uFEFF";
+    expect(pendingTabsOf({ ops: [{ op: "add_tab", label: invisible }] })).toEqual([]);
+    expect(parsePartialSurfacePreview({ ops: [{ op: "add_tab", label: invisible }] }, "edit_workspace").title).toBeNull();
+    // A streamed present title is cleaned too.
+    expect(parsePartialSurfacePreview({ payload: { title: `A\u202Eb\u200Bc` } }, "present").title).toBe("A b c");
   });
 });

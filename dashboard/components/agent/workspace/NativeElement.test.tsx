@@ -265,6 +265,17 @@ describe("streaming (S7.7)", () => {
     expect(container.querySelector(".rf-view--streaming")).toBeNull();
   });
 
+  test("a long streamed label with a bidi override shows cleaned and capped; one of only invisible characters shows no pending tab", () => {
+    const notes = load(stored(1, [{ id: "notes", label: "Notes", elements: [callout("n", "Hi.")] }]));
+    const { unmount } = render(<Harness initial={notes} building={streaming(`\u202E${"y".repeat(200)}`)} />);
+    const pendingTab = screen.getAllByRole("tab")[1];
+    expect(Array.from(pendingTab.textContent ?? "").length).toBeLessThanOrEqual(40);
+    expect(pendingTab.textContent).not.toContain("\u202E");
+    unmount();
+    render(<Harness initial={notes} building={streaming("\u200B\u202E\uFEFF")} />);
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });
+
   test("before its label arrives there is no pending tab", () => {
     render(<Harness initial={load(stored(1, [{ id: "notes", label: "Notes", elements: [callout("n", "Hi.")] }]))} building={streaming()} />);
     expect(screen.queryByRole("tablist")).toBeNull();
@@ -318,41 +329,139 @@ describe("receipts and reloads, in the chat (S9.1, S11)", () => {
     expect(screen.getByRole("tab", { name: "Compare" }).getAttribute("aria-selected")).toBe("true");
   });
 
-  function editReply(output: unknown): Response {
-    const chunks: UIMessageChunk[] = [
-      { type: "start", messageId: "a2" },
+  /**
+   * One turn: an edit_workspace call with `output`, then optionally another completed tool call,
+   * streamed only once `after` resolves (so its output arrives after the edit's reload was issued).
+   */
+  function editReply(output: unknown, turn = 1, after: Promise<unknown> | null = null): Response {
+    const first: UIMessageChunk[] = [
+      { type: "start", messageId: `a-${turn}` },
       { type: "start-step" },
-      { type: "tool-input-available", toolCallId: "e-1", toolName: "edit_workspace", input: { ops: [{ op: "add_tab", tabId: "notes", label: "Notes" }] } },
-      { type: "tool-output-available", toolCallId: "e-1", output },
+      { type: "tool-input-available", toolCallId: `e-${turn}`, toolName: "edit_workspace", input: { ops: [{ op: "add_tab", tabId: "notes", label: "Notes" }] } },
+      { type: "tool-output-available", toolCallId: `e-${turn}`, output },
       { type: "finish-step" },
+    ];
+    const rest: UIMessageChunk[] = [
+      ...(after
+        ? ([
+            { type: "start-step" },
+            { type: "tool-input-available", toolCallId: `r-${turn}`, toolName: "list_shortlist", input: {} },
+            { type: "tool-output-available", toolCallId: `r-${turn}`, output: { rows: [] } },
+            { type: "finish-step" },
+          ] as UIMessageChunk[])
+        : []),
       { type: "finish" },
     ];
     return createUIMessageStreamResponse({
       stream: new ReadableStream<UIMessageChunk>({
-        start(controller) {
-          for (const c of chunks) controller.enqueue(c);
+        async start(controller) {
+          for (const c of first) controller.enqueue(c);
+          if (after) await after;
+          for (const c of rest) controller.enqueue(c);
           controller.close();
         },
       }),
     });
   }
 
-  test("an accepted edit arriving reloads the workspace, which brings its tab; the pane announces the receipt politely", async () => {
+  const ONE = stored(1, [{ id: "compare", label: "Compare", elements: [{ ...MATRIX, showWeightSliders: false }] }]);
+  const sendText = (text: string) => {
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  };
+  /** Waits for the turn to end and every reload it started to settle. */
+  const settle = async () => {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeTruthy());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  };
+  const announcerOf = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-workspace__announcement");
+
+  test("an accepted edit arriving reloads the workspace, which brings its tab; the dock announces the receipt politely", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => editReply(accepted(2, "Added tab Notes", "notes", ["n"]))));
-    const ONE = stored(1, [{ id: "compare", label: "Compare", elements: [{ ...MATRIX, showWeightSliders: false }] }]);
     actions.loadWorkspaceAction.mockResolvedValue(load(TWO_TABS));
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={load(ONE)} fixture={SPLIT} />);
-    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: "Add notes" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    sendText("Add notes");
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
     expect(actions.loadWorkspaceAction).toHaveBeenCalled();
     // An added tab is shown; focus is not moved into the pane.
     expect(screen.getByRole("tab", { name: "Notes" }).getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector("aside.rf-workspace")?.contains(document.activeElement)).toBe(false);
-    const announcer = container.querySelector<HTMLElement>(".rf-workspace__announcement")!;
+    const announcer = announcerOf(container)!;
     expect(announcer.getAttribute("role")).toBe("status");
+    expect(announcer.getAttribute("aria-live")).toBe("polite");
+    // Outside the pane, in the dock.
+    expect(announcer.closest(".rf-agent-dock")).not.toBeNull();
+    expect(announcer.closest("aside")).toBeNull();
     await waitFor(() => expect(announcer.textContent).toBe("Added tab Notes"));
-    expect(container.querySelector(".rf-agent-transcript")?.textContent ?? container.textContent).toContain("Added tab Notes");
+  });
+
+  test("an accepted edit followed by the turn's end loads the workspace once: the edit's reload covers the turn", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => editReply(accepted(2, "Added tab Notes", "notes", ["n"]))));
+    actions.loadWorkspaceAction.mockResolvedValue(load(TWO_TABS));
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={load(ONE)} fixture={SPLIT} />);
+    sendText("Add notes");
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    await settle();
+    expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1);
+  });
+
+  test("an accepted edit followed by another completed tool call loads again at the turn's end", async () => {
+    let reloadIssued!: () => void;
+    const issued = new Promise<void>((resolve) => (reloadIssued = resolve));
+    vi.stubGlobal("fetch", vi.fn(async () => editReply(accepted(2, "Added tab Notes", "notes", ["n"]), 1, issued)));
+    actions.loadWorkspaceAction.mockImplementation(async () => {
+      reloadIssued();
+      return load(TWO_TABS);
+    });
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={load(ONE)} fixture={SPLIT} />);
+    sendText("Add notes");
+    await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2);
+  });
+
+  test("the same receipt text twice in a row is announced twice", async () => {
+    let turn = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => (turn += 1, editReply(accepted(turn + 1, "Updated Compare", "compare", ["matrix"]), turn))));
+    actions.loadWorkspaceAction.mockImplementation(async () => load({ ...TWO_TABS, rev: turn + 1 }));
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={load(ONE)} fixture={SPLIT} />);
+    sendText("Hide the sliders");
+    await waitFor(() => expect(announcerOf(container)?.textContent).toBe("Updated Compare"));
+    await settle();
+    const first = announcerOf(container)!.firstElementChild;
+    sendText("Hide them again");
+    await waitFor(() => expect(announcerOf(container)!.firstElementChild).not.toBe(first));
+    expect(announcerOf(container)!.textContent).toBe("Updated Compare");
+  });
+
+  test("a receipt whose reload failed is not announced", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => editReply(accepted(2, "Added tab Notes", "notes", ["n"]))));
+    actions.loadWorkspaceAction.mockRejectedValue(new Error("offline"));
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={load(ONE)} fixture={SPLIT} />);
+    sendText("Add notes");
+    await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalled());
+    await settle();
+    expect(announcerOf(container)?.textContent ?? "").toBe("");
+  });
+
+  test("below 1100px, an accepted edit while the chat shows keeps the chat pane, marks the switch and is still announced", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => editReply(accepted(2, "Added tab Notes", "notes", ["n"]))));
+    actions.loadWorkspaceAction.mockResolvedValue(load(TWO_TABS));
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={load(ONE)} fixture={{ splitViewport: false }} />);
+    const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
+    const workspaceRadio = () => within(screen.getByRole("radiogroup", { name: "View" })).getByRole("radio", { name: /^Workspace/ });
+    expect(workspaceRadio().querySelector(".rf-tablist__dot")).toBeNull();
+    sendText("Add notes");
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    expect(root.dataset.pane).toBe("chat");
+    expect(workspaceRadio().querySelector(".rf-tablist__dot")).not.toBeNull();
+    // The pane is inert while off screen; the announcer is not inside it.
+    expect(container.querySelector("aside.rf-workspace")?.hasAttribute("inert")).toBe(true);
+    const announcer = announcerOf(container)!;
+    expect(announcer.closest("[inert], [hidden]")).toBeNull();
+    await waitFor(() => expect(announcer.textContent).toBe("Added tab Notes"));
   });
 
   test("a native element's press goes to executeIntentAction with the workspace row's id", async () => {

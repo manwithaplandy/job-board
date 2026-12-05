@@ -19,6 +19,7 @@ import {
   type WorkspaceTab,
 } from "@/lib/agent/workspace/schema";
 import { reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
+import { staleEvidenceElements } from "@/lib/agent/workspace/native";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import type { JobFacts, MetricResult, MetricSpec, ReviewFacts } from "@/lib/workspaces/types";
@@ -173,17 +174,58 @@ describe("applyOps: the rules", () => {
     expect(errs(run([{ op: "add_element", tabId: "prep", element: { id: "prep2", type: "ApplicationWorkspace", jobId: A, evidenceRows: [{ ...rows[0], requirementIndex: 3 }] } }])))
       .toEqual(["ops.0.element.evidenceRows.0.requirementIndex: the review has no requirement 3"]);
 
-    // A set that replaces evidenceRows or highlights sets the fingerprint again, from this turn's review.
+    // A set that replaces evidenceRows sets the fingerprint again, from this turn's review. One that
+    // replaces only highlights leaves it as it was (stage 3 review F2): it describes the evidence rows.
     const newer = env({ turn: turn({ reviews: { [A]: review(A, "Re-run") } }) });
     const prepBase: Base = { ...base(), tabs: [tab("prep", [{ id: "prep", type: "ApplicationWorkspace", jobId: A, evidenceRows: rows, reviewFingerprint: "old" }])] };
     const reset = ok(run([{ op: "set_element", elementId: "prep", set: { evidenceRows: rows } }], prepBase, newer));
     expect(element(reset.next, "prep")).toMatchObject({ reviewFingerprint: reviewFingerprint(newer.turn.reviews[A]) });
     const highlights = ok(run([{ op: "set_element", elementId: "prep", set: { highlights: [{ section: "Summary", rationale: "Leads with Go" }] } }], prepBase, newer));
-    expect(element(highlights.next, "prep")).toMatchObject({ reviewFingerprint: reviewFingerprint(newer.turn.reviews[A]) });
+    expect(element(highlights.next, "prep")).toMatchObject({ reviewFingerprint: "old", evidenceRows: rows });
 
     // Untouched bindings: the matrix names a job not read this turn, and a slider change still applies.
     const stale: Base = { ...base(), tabs: [tab("compare", [{ id: "matrix", type: "TradeoffMatrix", jobIds: [UNREAD, B] }])] };
     ok(run([{ op: "set_element", elementId: "matrix", set: { showWeightSliders: false } }], stale, env({ turn: emptyGathered() })));
+  });
+
+  // Stage 3 review F2: the fingerprint describes the review the evidence rows were written against,
+  // and nothing else.
+  describe("the review fingerprint follows the evidence rows only", () => {
+    const rows = [{ requirementIndex: 0, evidence: "Typed everything", gap: false }];
+    const written = review(A);
+    // A later review that puts another requirement at position 0.
+    const reordered: ReviewFacts = { ...review(A), requirements: [{ text: "Postgres", met: true }, { text: "TypeScript", met: true }, { text: "Go", met: false }] };
+    const prepBase = (): Base => ({
+      ...base(),
+      tabs: [tab("prep", [{ id: "prep", type: "ApplicationWorkspace", jobId: A, evidenceRows: rows, reviewFingerprint: reviewFingerprint(written) }])],
+    });
+
+    it("a highlights-only edit after the review changed keeps the old fingerprint, so the host reports the element stale", () => {
+      const r = ok(run([{ op: "set_element", elementId: "prep", set: { highlights: [{ section: "Summary", rationale: "Leads with Postgres" }] } }], prepBase(), env({ turn: turn({ reviews: { [A]: reordered } }) })));
+      expect(element(r.next, "prep")).toMatchObject({ reviewFingerprint: reviewFingerprint(written), evidenceRows: rows });
+      expect(staleEvidenceElements(r.next, { [A]: reordered })).toEqual(["prep"]);
+    });
+
+    it("a defaultTab-only edit leaves the fingerprint as it was", () => {
+      const r = ok(run([{ op: "set_element", elementId: "prep", set: { defaultTab: "cover" } }], prepBase(), env({ turn: turn({ reviews: { [A]: reordered } }) })));
+      expect(element(r.next, "prep")).toMatchObject({ reviewFingerprint: reviewFingerprint(written) });
+    });
+
+    it("unsetting the evidence rows removes the fingerprint, so the element is never stale (an empty list is refused by the schema)", () => {
+      const unset = ok(run([{ op: "set_element", elementId: "prep", unset: ["evidenceRows"] }], prepBase(), env({ turn: turn({ reviews: {} }) })));
+      expect(element(unset.next, "prep")).not.toHaveProperty("reviewFingerprint");
+      expect(staleEvidenceElements(unset.next, { [A]: reordered })).toEqual([]);
+      expect(errs(run([{ op: "set_element", elementId: "prep", set: { evidenceRows: [] } }], prepBase()))).toEqual([
+        "ops.0.set.evidenceRows: Too small: expected array to have >=1 items",
+      ]);
+    });
+
+    it("a new element with no evidence rows has no fingerprint, even when its review was read this turn", () => {
+      for (const extra of [{}, { highlights: [{ section: "Summary", rationale: "Leads with Go" }] }]) {
+        const r = ok(run([{ op: "add_element", tabId: "prep", element: { id: "prep2", type: "ApplicationWorkspace", jobId: A, ...extra } }]));
+        expect(element(r.next, "prep2")).not.toHaveProperty("reviewFingerprint");
+      }
+    });
   });
 
   it("omits the fingerprint when this turn read no review of the job", () => {

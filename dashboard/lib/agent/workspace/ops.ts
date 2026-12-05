@@ -567,7 +567,8 @@ class Reducer {
       case "ApplicationWorkspace": {
         this.checkJob(input.jobId, `${at}.jobId`);
         this.checkEvidence(input.jobId, input.evidenceRows, `${at}.evidenceRows`);
-        const fingerprint = reviewFingerprint(this.review(input.jobId));
+        // The fingerprint describes the review the evidence rows were written against: none without rows.
+        const fingerprint = input.evidenceRows?.length ? reviewFingerprint(this.review(input.jobId)) : undefined;
         draft = { ...input, ...(fingerprint ? { reviewFingerprint: fingerprint } : {}) };
         break;
       }
@@ -665,11 +666,14 @@ class Reducer {
       }
       if (parsed.type === "ApplicationWorkspace") {
         if (Object.hasOwn(set, "evidenceRows")) this.checkEvidence(parsed.jobId, parsed.evidenceRows, `${at}.set.evidenceRows`);
-        // A replaced text written against the review re-pins the fingerprint to this turn's review.
-        // With no review read this turn (only possible for highlights) the old one stands.
-        const fingerprint = reviewFingerprint(this.review(parsed.jobId));
-        if ((Object.hasOwn(set, "evidenceRows") || Object.hasOwn(set, "highlights")) && fingerprint) {
-          next = { ...parsed, reviewFingerprint: fingerprint };
+        // The fingerprint describes the review the evidence rows were written against, and nothing else
+        // (stage 3 review F2): rows replaced in this call re-pin it to this turn's review; no rows, no
+        // fingerprint; any other change (highlights, defaultTab) leaves it exactly as it was.
+        const { reviewFingerprint: _pinned, ...unpinned } = parsed;
+        if (!parsed.evidenceRows?.length) next = unpinned;
+        else if (Object.hasOwn(set, "evidenceRows")) {
+          const fingerprint = reviewFingerprint(this.review(parsed.jobId));
+          next = fingerprint ? { ...unpinned, reviewFingerprint: fingerprint } : unpinned;
         }
       }
     });

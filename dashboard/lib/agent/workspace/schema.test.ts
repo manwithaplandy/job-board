@@ -4,6 +4,8 @@ import {
   NATIVE_ELEMENT_TYPES,
   SlugSchema,
   WorkspacePayloadSchema,
+  PENDING_SURFACE_ID,
+  hasPendingSurface,
   parseWorkspacePayload,
   type WorkspacePayload,
 } from "@/lib/agent/workspace/schema";
@@ -70,6 +72,26 @@ describe("parseWorkspacePayload", () => {
     const withTab = (el: object) => payload({ tabs: [{ id: "a", label: "A", elements: [el] }], focusTabId: "a" });
     expect(parseWorkspacePayload(withTab(view({})))).toBeNull();
     expect(parseWorkspacePayload(withTab(view({ surfaceId: SURFACE_ID })))).not.toBeNull();
+  });
+
+  it("requires a uuid surfaceId, and accepts the pending placeholder", () => {
+    const view = (surfaceId: string) => ({ id: "cv", type: "CodeView", title: "Calculator", surfaceId });
+    const withTab = (el: object) => payload({ tabs: [{ id: "a", label: "A", elements: [el] }], focusTabId: "a" });
+    expect(parseWorkspacePayload(withTab(view("")))).toBeNull();
+    expect(parseWorkspacePayload(withTab(view("not-a-uuid")))).toBeNull();
+    expect(parseWorkspacePayload(withTab({ ...view(SURFACE_ID), type: "LegacyView", surfaceId: "" }))).toBeNull();
+    expect(parseWorkspacePayload(withTab(view(PENDING_SURFACE_ID)))).not.toBeNull();
+  });
+
+  it("hasPendingSurface sees the placeholder in any view element", () => {
+    const withEl = (el: object) =>
+      parseWorkspacePayload(payload({ tabs: [{ id: "a", label: "A", elements: [callout("c"), el] }], focusTabId: "a" }));
+    const pending = withEl({ id: "cv", type: "CodeView", title: "T", surfaceId: PENDING_SURFACE_ID });
+    const stored = withEl({ id: "cv", type: "CodeView", title: "T", surfaceId: SURFACE_ID });
+    expect(pending && hasPendingSurface(pending)).toBe(true);
+    expect(stored && hasPendingSurface(stored)).toBe(false);
+    const plain = parseWorkspacePayload(payload());
+    expect(plain && hasPendingSurface(plain)).toBe(false);
   });
 
   it("accepts a LegacyView and rejects IntakeForm and MemoProposal elements", () => {
@@ -171,6 +193,7 @@ describe("metric definition limit", () => {
       }
     }
     for (const window of ["7d", "30d", "90d", "all"] as const) out.push({ metric: "applications_over_time", window, groupBy: "week" });
+    if (n > out.length) throw new Error(`distinct() builds at most ${out.length} definitions, asked for ${n}`);
     return out.slice(0, n);
   };
 

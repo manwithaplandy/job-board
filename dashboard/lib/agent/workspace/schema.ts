@@ -13,6 +13,9 @@ import {
   ReactiveSurfaceStateSchema,
   TradeoffMatrixSection,
 } from "@/lib/agent/surfaces/native/schema";
+import { V1_TITLE_MAX } from "@/lib/agent/surfaces/v1/blocks";
+import { V2_TITLE_MAX } from "@/lib/agent/surfaces/v2/tree";
+import { V3_TITLE_MAX } from "@/lib/agent/surfaces/v3/document";
 import { SLUG_RE, WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { MetricSpecSchema } from "@/lib/workspaces/metrics/catalog";
 import { parseOrNull } from "@/lib/zodParse";
@@ -38,8 +41,19 @@ export const LabelSchema = z
   });
 
 const id = { id: SlugSchema };
-const viewTitle = z.string().trim().min(1).max(80);
-const surfaceId = z.string().min(1).max(64);
+// A code view's title is checked against the variant 3 limit. A legacy view's title comes from any
+// variant's `surfaceTitle`, so it takes the largest of the three (all 80 today) and never fails.
+const codeViewTitle = z.string().trim().min(1).max(V3_TITLE_MAX);
+const legacyViewTitle = z.string().trim().min(1).max(Math.max(V1_TITLE_MAX, V2_TITLE_MAX, V3_TITLE_MAX));
+const surfaceId = z.uuid();
+
+/**
+ * The placeholder `surfaceId` of a code view that has no row yet. The op reducer (Task 3.2) puts it
+ * in a new code view so the payload passes this schema; storage (Task 3.4) replaces every
+ * occurrence with the new row's id before saving and must refuse to store a payload that still
+ * holds it (`hasPendingSurface`).
+ */
+export const PENDING_SURFACE_ID = "00000000-0000-4000-8000-000000000000";
 
 // Built from the section schemas the model-facing grammar uses, so the two cannot drift. A stored
 // FunnelDiagnostic holds metric definitions where the section holds indexes into a snapshot.
@@ -61,8 +75,8 @@ export const WorkspaceElementSchema = z.discriminatedUnion("type", [
   JobSpotlightSection.extend(id),
   ProfileSummarySection.extend(id),
   CalloutSection.extend(id),
-  z.object({ ...id, type: z.literal("CodeView"), title: viewTitle, surfaceId }).strict(),
-  z.object({ ...id, type: z.literal("LegacyView"), title: viewTitle, surfaceId }).strict(),
+  z.object({ ...id, type: z.literal("CodeView"), title: codeViewTitle, surfaceId }).strict(),
+  z.object({ ...id, type: z.literal("LegacyView"), title: legacyViewTitle, surfaceId }).strict(),
 ]);
 export type WorkspaceElement = z.infer<typeof WorkspaceElementSchema>;
 
@@ -120,4 +134,11 @@ export type WorkspacePayload = z.infer<typeof WorkspacePayloadSchema>;
 /** A total parser for a stored row: the workspace, or null (a version 2 payload, junk, a broken rule). */
 export function parseWorkspacePayload(raw: unknown): WorkspacePayload | null {
   return parseOrNull(WorkspacePayloadSchema, raw);
+}
+
+/** True when any view element still holds the placeholder id: the payload is not storable yet. */
+export function hasPendingSurface(payload: WorkspacePayload): boolean {
+  return payload.tabs.some((t) =>
+    t.elements.some((e) => (e.type === "CodeView" || e.type === "LegacyView") && e.surfaceId === PENDING_SURFACE_ID),
+  );
 }

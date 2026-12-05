@@ -26,8 +26,19 @@ export const NATIVE_ELEMENT_TYPES = [
   "Callout",
 ] as const;
 
+/**
+ * Slugs that are refused although they match SLUG_RE. Tab and element ids are used as keys of plain
+ * objects (per-tab reactive state on the client is a `Record<string, ...>`), and `constructor` reads
+ * as `Object` there, which is truthy. It is the only `Object.prototype` name a slug can spell.
+ */
+export const RESERVED_SLUGS = ["constructor"] as const;
+const reserved: ReadonlySet<string> = new Set(RESERVED_SLUGS);
+
 /** A tab or element id. */
-export const SlugSchema = z.string().regex(SLUG_RE);
+export const SlugSchema = z
+  .string()
+  .regex(SLUG_RE)
+  .refine((s) => !reserved.has(s), { message: "this id is reserved; pick another" });
 
 /** 1 to 40 characters, counted in code points (as `legacyTabLabel` counts), and not blank. */
 export const LabelSchema = z

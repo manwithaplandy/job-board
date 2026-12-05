@@ -5,11 +5,12 @@ import {
   SlugSchema,
   WorkspacePayloadSchema,
   PENDING_SURFACE_ID,
+  RESERVED_SLUGS,
   hasPendingSurface,
   parseWorkspacePayload,
   type WorkspacePayload,
 } from "@/lib/agent/workspace/schema";
-import { legacyTabLabel } from "@/lib/agent/workspace/legacy";
+import { LEGACY_TAB_PREFIX, legacyTabId, legacyTabLabel } from "@/lib/agent/workspace/legacy";
 import { V1_TITLE_MAX } from "@/lib/agent/surfaces/v1/blocks";
 import { V2_TITLE_MAX } from "@/lib/agent/surfaces/v2/tree";
 import { V3_TITLE_MAX } from "@/lib/agent/surfaces/v3/document";
@@ -244,5 +245,22 @@ describe("SlugSchema and LabelSchema", () => {
 describe("VIEW_TITLE_MAX", () => {
   it("covers every surface variant's title limit", () => {
     for (const max of [V1_TITLE_MAX, V2_TITLE_MAX, V3_TITLE_MAX]) expect(VIEW_TITLE_MAX).toBeGreaterThanOrEqual(max);
+  });
+});
+
+describe("SlugSchema reserved names", () => {
+  it("refuses constructor and accepts constructor-1", () => {
+    expect(RESERVED_SLUGS).toEqual(["constructor"]);
+    expect(SlugSchema.safeParse("constructor").success).toBe(false);
+    expect(SlugSchema.safeParse("constructor-1").success).toBe(true);
+  });
+
+  it("refuses a stored payload with a reserved tab id", () => {
+    expect(parseWorkspacePayload(payload({ tabs: [tab("constructor", ["c1"])], focusTabId: null }))).toBeNull();
+  });
+
+  it("can never be produced by legacyTabId, whose ids all start with the legacy prefix", () => {
+    expect(legacyTabId("11111111-1111-4111-8111-111111111111")).toMatch(/^v-[0-9a-f]+$/);
+    for (const s of RESERVED_SLUGS) expect(s.startsWith(LEGACY_TAB_PREFIX)).toBe(false);
   });
 });

@@ -501,9 +501,13 @@ describe("applyOps: follow-up rules", () => {
     expect(errs(run([{ op: "set_element", elementId: "matrix", unset: ["constructor"] }])))
       .toEqual(["ops.0.unset.0: TradeoffMatrix does not accept constructor"]);
     expect(errs(run([{ op: "set_element", elementId: "constructor", set: { verdict: "x" } }])))
-      .toEqual(["ops.0.elementId: no element constructor"]);
+      .toEqual(["ops.0.elementId: this id is reserved; pick another"]);
     expect(errs(run([{ op: "rename_tab", tabId: "constructor", label: "X" }])))
-      .toEqual(["ops.0.tabId: no tab constructor"]);
+      .toEqual(["ops.0.tabId: this id is reserved; pick another"]);
+    expect(errs(run([{ op: "add_tab", tabId: "constructor", label: "A", elements: [callout("a1")] }])))
+      .toEqual(["ops.0.tabId: this id is reserved; pick another"]);
+    expect(errs(run([{ op: "add_element", tabId: "compare", element: callout("constructor") }])))
+      .toEqual(["ops.0.element.id: this id is reserved; pick another"]);
     expect(errs(run([{ op: "add_tab", tabId: "a", label: "A", elements: [callout("same"), callout("same")] }])))
       .toEqual(["ops.0.elements.1.id: an element same already exists"]);
     expect(errs(run([{ op: "move_element", elementId: "note", after: "note" }])))

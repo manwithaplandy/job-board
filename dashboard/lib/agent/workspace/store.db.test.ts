@@ -55,7 +55,7 @@ import { FALLBACK_EMPTY_TEXT } from "@/lib/agent/surfaces/v1/fallback";
 import { loadThreadWorkspace, legacyTabId } from "@/lib/agent/workspace/host";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { parseWorkspacePayload, PENDING_SURFACE_ID } from "@/lib/agent/workspace/schema";
-import { NUL_CHARACTER_LINE } from "@/lib/agent/workspace/ops";
+import { NOT_WELL_FORMED_INPUT_LINE, NUL_CHARACTER_LINE } from "@/lib/agent/workspace/ops";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { parseOrNull } from "@/lib/zodParse";
@@ -724,12 +724,29 @@ test("a document that is not well-formed text is refused with a line, never a da
   const { code } = await codeViewHead();
   await db.sql`UPDATE agent_surfaces SET payload = jsonb_set(payload, '{html}', to_jsonb(${PAY_HTML.replace(">Pay<", ">Pay \u{1F600}<")}::text)) WHERE id = ${code}`;
   const run = await startRun();
+  // Final review M1: the lone surrogate is in the call itself, so the raw-input scan refuses it first.
   const split = await commitWorkspaceEdit(ctxFor(run), { ops: [editPay("\uD83D", "x")] }, EDIT);
-  expect(split).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.html: is not well-formed text (an unpaired surrogate)"] });
+  expect(split).toMatchObject({ ok: false, reason: "invalid", errors: [NOT_WELL_FORMED_INPUT_LINE] });
   const fresh = { id: "half", type: "CodeView", title: "Half", html: "<div>\uD83D</div>" };
   const added = await commitWorkspaceEdit(ctxFor(run), { ops: [{ op: "add_element", tabId: "calc", element: fresh }] }, EDIT);
-  expect(added).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.element.html: is not well-formed text (an unpaired surrogate)"] });
+  expect(added).toMatchObject({ ok: false, reason: "invalid", errors: [NOT_WELL_FORMED_INPUT_LINE] });
   expect(await rowsOf()).toHaveLength(2);
+});
+
+// Final review M1: a lone surrogate in native element text or a tab state value is refused with the
+// fixed line, never a database error, and stores nothing.
+test("an unpaired surrogate in a callout, a verdict or a tab state value is refused with a line, never a database error", async () => {
+  await insertRow({ payload: workspace(1, [{ id: "notes", elements: [note("n1")] }]) });
+  const run = await startRun();
+  for (const ops of [
+    [{ op: "add_element", tabId: "notes", element: { ...note("n2"), text: "Half \uD83D" } }],
+    [{ op: "set_element", elementId: "n1", set: { text: "End \uDE00" } }],
+    [{ op: "set_tab_state", tabId: "notes", state: { focus: "\uD83D" } }],
+  ]) {
+    const r = await commitWorkspaceEdit(ctxFor(run), { ops }, EDIT);
+    expect(r).toMatchObject({ ok: false, reason: "invalid", errors: [NOT_WELL_FORMED_INPUT_LINE] });
+  }
+  expect(await rowsOf()).toHaveLength(1);
 });
 
 // Stage 4 review F3: an add then an edit_code that puts U+0000 in the document gets the invalid line

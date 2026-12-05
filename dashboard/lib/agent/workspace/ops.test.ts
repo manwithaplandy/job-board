@@ -5,8 +5,7 @@ import {
   CODE_EDIT_OFF_MESSAGE,
   CODE_VIEW_NOT_EDITABLE_MESSAGE,
   CLOSING_TAG_LINE,
-  NOT_WELL_FORMED_LINE,
-  NOT_WELL_FORMED_PAYLOAD_LINE,
+  NOT_WELL_FORMED_INPUT_LINE,
   NUL_CHARACTER_LINE,
   OpsInputSchema,
   opsInputJsonSchema,
@@ -280,12 +279,14 @@ describe("applyOps: the rules", () => {
       .toEqual(["ops.0.addJobIds: a TradeoffMatrix needs 2 to 8 jobs"]);
   });
 
+  // Final review M1: the raw-input scan refuses an unpaired surrogate anywhere in the call first, with
+  // its one line, so the document's own check is not reached from model input.
   it("refuses a new CodeView whose document or host action text is not well-formed (an unpaired surrogate)", () => {
     const view = { id: "calc", type: "CodeView", title: "Calculator", html: "<div>Half \uD83D</div>" };
-    expect(errs(run([{ op: "add_element", tabId: "compare", element: view }]))).toEqual([`ops.0.element.${NOT_WELL_FORMED_LINE}`]);
+    expect(errs(run([{ op: "add_element", tabId: "compare", element: view }]))).toEqual([NOT_WELL_FORMED_INPUT_LINE]);
     const action = { name: "shortlist.set", jobId: A, state: "later", reasonText: "Half \uDE00" };
     expect(errs(run([{ op: "add_element", tabId: "compare", element: { ...view, html: "<div>Fine</div>", hostActions: [action] } }])))
-      .toEqual([`ops.0.element.${NOT_WELL_FORMED_PAYLOAD_LINE}`]);
+      .toEqual([NOT_WELL_FORMED_INPUT_LINE]);
   });
 
   it("refuses a new CodeView whose document holds the untrusted block's closing tag, in any letter case; nothing is stored", () => {
@@ -720,8 +721,9 @@ describe("applyOps: edit_code", () => {
     const b: Base = { ...viewBase() };
     const e = codeEnv({ codeRows: { [ROW]: { payload: { ...stored, html: pair }, gathered: rowRead, mountable: true } } });
     // A find of the lone high surrogate splits the pair: the low half is left alone.
-    expect(errs(run([edit([{ find: "\uD83D", replace: "x" }])], b, e))).toEqual([`ops.0.${NOT_WELL_FORMED_LINE}`]);
-    expect(errs(run([edit([{ find: "Pay \u{1F600}", replace: "Pay \uDE00" }])], b, e))).toEqual([`ops.0.${NOT_WELL_FORMED_LINE}`]);
+    // Final review M1: a lone surrogate in a find or a replace is refused by the raw-input scan first.
+    expect(errs(run([edit([{ find: "\uD83D", replace: "x" }])], b, e))).toEqual([NOT_WELL_FORMED_INPUT_LINE]);
+    expect(errs(run([edit([{ find: "Pay \u{1F600}", replace: "Pay \uDE00" }])], b, e))).toEqual([NOT_WELL_FORMED_INPUT_LINE]);
   });
 
   it("a title-only set_element on a code view edited in the same call gives the new row the element's new title, in either order", () => {
@@ -765,6 +767,31 @@ describe("applyOps: edit_code", () => {
     // The same text without the NUL is accepted.
     ok(runEdit([edit([{ find: ">Pay<", replace: ">Pay ok<" }])]));
     expect(NUL_CHARACTER_LINE).toBe("ops: the call holds a NUL character (U+0000), which cannot be stored. Remove it and send the call again.");
+  });
+
+  // Final review M1: jsonb refuses an unpaired surrogate as it refuses U+0000, so one anywhere in the
+  // call (native element text, a tab state value, a key) is refused with one fixed line that quotes
+  // none of the input, before any op is applied.
+  it("refuses an unpaired surrogate anywhere in the call with one fixed line, before any op is applied", () => {
+    const cases: unknown[][] = [
+      [{ op: "set_element", elementId: "matrix", set: { verdict: "Acme \uD83D leads" } }],
+      [{ op: "add_element", tabId: "calc", element: { ...callout("tip"), text: "Half \uDE00" } }],
+      [{ op: "add_tab", tabId: "notes", label: "Notes", elements: [{ ...callout("n1"), text: "End \uD83D" }] }],
+      [{ op: "set_tab_state", tabId: "calc", state: { focus: "\uDE00" } }],
+      [{ op: "set_element", elementId: "calc-note", set: { [`te\uD83Dxt`]: "x" } }],
+      [{ op: "rename_tab", tabId: "calc", label: "Calc \uD83D" }],
+      [edit([{ find: "\uD83D", replace: "x" }])],
+      // A valid op first: nothing is applied.
+      [{ op: "rename_tab", tabId: "calc", label: "Calculator" }, edit([{ find: ">Pay<", replace: ">\uDE00<" }])],
+    ];
+    for (const ops of cases) {
+      const r = runEdit(ops);
+      expect(r.ok).toBe(false);
+      expect(errs(r)).toEqual([NOT_WELL_FORMED_INPUT_LINE]);
+    }
+    // A whole pair is well-formed and accepted.
+    ok(run([{ op: "set_element", elementId: "matrix", set: { verdict: "Acme \u{1F600} leads" } }]));
+    expect(NOT_WELL_FORMED_INPUT_LINE).not.toMatch(/[\uD800-\uDFFF]/);
   });
 });
 

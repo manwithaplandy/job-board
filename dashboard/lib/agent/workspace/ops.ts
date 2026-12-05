@@ -42,6 +42,12 @@ export const TABS_FULL_MESSAGE = `The workspace has ${WORKSPACE_LIMITS.tabs} tab
 export const CODE_EDIT_OFF_MESSAGE = "code views are turned off; edit_code is not available";
 /** The one line a call holding U+0000 anywhere gets (stage 4 review F3). It quotes none of the input. */
 export const NUL_CHARACTER_LINE = "ops: the call holds a NUL character (U+0000), which cannot be stored. Remove it and send the call again.";
+/**
+ * The one line a call holding an unpaired surrogate anywhere gets (final review M1): jsonb refuses it as
+ * it refuses U+0000. It quotes none of the input.
+ */
+export const NOT_WELL_FORMED_INPUT_LINE =
+  "ops: the call holds text that is not well-formed (an unpaired surrogate), which cannot be stored. Remove it and send the call again.";
 /** An `edit_code` op on a code view whose row cannot be mounted, or is not this conversation's (spec S7.2). */
 export const CODE_VIEW_NOT_EDITABLE_MESSAGE = "This code view failed and cannot be edited. Replace it with a new one.";
 /**
@@ -298,7 +304,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  */
 export function applyOps(base: Omit<WorkspacePayload, "rev"> | null, raw: unknown, env: OpsEnv): ApplyResult {
   if (!isRecord(raw)) return { ok: false, errors: ["ops: expected an object with an ops list"] };
-  if (holdsNul(raw)) return { ok: false, errors: [NUL_CHARACTER_LINE] };
+  const unstorable = unstorableText(raw);
+  if (unstorable !== null) return { ok: false, errors: [unstorable === "nul" ? NUL_CHARACTER_LINE : NOT_WELL_FORMED_INPUT_LINE] };
   const protoKeys: string[] = [];
   findProtoKeys(raw, [], protoKeys, 0);
   if (protoKeys.length > 0) return { ok: false, errors: protoKeys.slice(0, ERRORS_MAX) };
@@ -312,27 +319,34 @@ export function applyOps(base: Omit<WorkspacePayload, "rev"> | null, raw: unknow
   return new Reducer(base, env).run(parsed.data.ops);
 }
 
+/** What jsonb refuses in a string: U+0000 ("nul") or an unpaired surrogate ("surrogate"); null for neither. */
+function unstorableString(s: string): "nul" | "surrogate" | null {
+  if (s.includes("\u0000")) return "nul";
+  return s.isWellFormed() ? null : "surrogate";
+}
+
 /**
- * True when any string value or key in `value`, at any depth, holds U+0000. PostgreSQL refuses it in
- * a jsonb string, so a call holding one would fail its transaction instead of returning the invalid
- * response the model needs (stage 4 review F3, spec S7.4). Iterative, so no depth can overflow the stack.
+ * The first string value or key in `value`, at any depth, that jsonb would refuse: one holding U+0000
+ * or one that is not well-formed UTF-16 (an unpaired surrogate). A call holding one would fail its
+ * transaction instead of returning the invalid response the model needs (stage 4 review F3, final
+ * review M1, spec S7.4). A NUL anywhere is reported before a surrogate. Iterative, so no depth can
+ * overflow the stack.
  */
-function holdsNul(value: unknown): boolean {
+function unstorableText(value: unknown): "nul" | "surrogate" | null {
+  let found: "nul" | "surrogate" | null = null;
   const stack: unknown[] = [value];
   while (stack.length > 0) {
     const v = stack.pop();
-    if (typeof v === "string") {
-      if (v.includes("\u0000")) return true;
-    } else if (Array.isArray(v)) {
-      stack.push(...v);
-    } else if (isRecord(v)) {
-      for (const [key, inner] of Object.entries(v)) {
-        if (key.includes("\u0000")) return true;
-        stack.push(inner);
-      }
+    const strings = typeof v === "string" ? [v] : isRecord(v) ? Object.keys(v) : [];
+    for (const s of strings) {
+      const problem = unstorableString(s);
+      if (problem === "nul") return "nul";
+      found ??= problem;
     }
+    if (Array.isArray(v)) stack.push(...v);
+    else if (isRecord(v)) stack.push(...Object.values(v));
   }
-  return false;
+  return found;
 }
 
 /**

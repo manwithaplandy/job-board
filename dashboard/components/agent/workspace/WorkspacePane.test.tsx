@@ -429,6 +429,88 @@ describe("small-screen panes", () => {
 // Task 3.8 (spec S12, G8): with code views off no frame is mounted, in an old conversation or an open
 // one. The server builds each stored code view through parseStoredSurface with the flag's value
 // (lib/agent/workspace/host.ts); these tests build the element the same way, then draw it.
+// Plan Task 4.3 (spec 10 S7.2, S11): an edit_code edit stores a new row superseding the old and points
+// the element at it. The element (keyed by element id) keeps its node; only the frame inside, keyed
+// by row id, is rebuilt. Every other element keeps its node and its frame.
+describe("a code view edit in the pane (Task 4.3)", () => {
+  const EDITED = "bbbbbbbb-0000-4000-8000-0000000000e1";
+  const OTHER = "bbbbbbbb-0000-4000-8000-0000000000e2";
+  const NEW_ROW = "bbbbbbbb-0000-4000-8000-0000000000e3";
+
+  function codeView(id: string, html: string, supersedes: string | null = null): HostSurface {
+    return {
+      id,
+      threadId: THREAD,
+      supersedes,
+      rerenderOf: null,
+      createdAt: "2026-11-25T00:00:00.000Z",
+      variant: 3,
+      view: { kind: "sandbox", document: { variant: 3, title: "Picks", html } },
+      payload: { variant: 1, title: "Picks", blocks: [{ type: "Callout", tone: "info", text: "Picks fallback" }] },
+      gathered: gatheredFixture(),
+      rows: {},
+      degraded: false,
+      outcome: "valid",
+    };
+  }
+
+  /** A stored workspace with two code views in one tab; at rev 2 the first points at its edited row. */
+  function editLoad(rev: 1 | 2): WorkspaceLoad {
+    const first = rev === 1 ? codeView(EDITED, "<p>Before</p>") : codeView(NEW_ROW, "<p>After</p>", EDITED);
+    const elements: HostWorkspace["tabs"][number]["elements"] = [
+      { id: "cv-1", kind: "stored", type: "CodeView", title: "Picks", surface: first },
+      { id: "cv-2", kind: "stored", type: "CodeView", title: "Other", surface: codeView(OTHER, "<p>Other</p>") },
+    ];
+    return {
+      workspace: {
+        surfaceId: rev === 1 ? "cccccccc-0000-4000-8000-0000000000e1" : "cccccccc-0000-4000-8000-0000000000e2",
+        rev,
+        focusTabId: "picks",
+        tabs: [{ id: "picks", label: "Picks", elements }],
+        gathered: gatheredFixture(),
+        rows: {},
+        codeViewsEnabled: true,
+        tabOfSurface: { [first.id]: "picks", [EDITED]: "picks", [OTHER]: "picks" },
+      },
+      memo: null,
+    };
+  }
+
+  beforeEach(() => {
+    actions.describeFrameIntentAction.mockReset().mockResolvedValue(null);
+    actions.reportSurfaceFailure.mockReset().mockResolvedValue(null);
+  });
+
+  test("after an edit the edited element shows the new row in a new frame, in the same element node, marked updated; the other element keeps its node, row and frame", async () => {
+    actions.loadWorkspaceAction.mockResolvedValue(editLoad(2));
+    const handle: Handle = { refresh: async () => false };
+    const { container } = render(<Harness initial={editLoad(1)} onState={handleOf(handle)} />);
+    const element = (id: string) => container.querySelector<HTMLElement>(`.rf-workspace__element[data-element-id="${id}"]`)!;
+    const rowOf = (id: string) => element(id).querySelector<HTMLElement>("[data-surface-id]")?.dataset.surfaceId;
+    const frameOf = (id: string) => element(id).querySelector("iframe");
+    const [editedNode, otherNode] = [element("cv-1"), element("cv-2")];
+    const [editedFrame, otherFrame] = [frameOf("cv-1"), frameOf("cv-2")];
+    expect(rowOf("cv-1")).toBe(EDITED);
+    expect(rowOf("cv-2")).toBe(OTHER);
+    expect(editedFrame).not.toBeNull();
+    expect(otherFrame).not.toBeNull();
+
+    await act(async () => void (await handle.refresh()));
+
+    expect(rowOf("cv-1")).toBe(NEW_ROW);
+    expect(rowOf("cv-2")).toBe(OTHER);
+    expect(element("cv-1")).toBe(editedNode);
+    expect(element("cv-2")).toBe(otherNode);
+    expect(frameOf("cv-1")).not.toBeNull();
+    expect(frameOf("cv-1")).not.toBe(editedFrame);
+    expect(editedFrame!.isConnected).toBe(false);
+    expect(frameOf("cv-2")).toBe(otherFrame);
+    expect(container.querySelectorAll("iframe")).toHaveLength(2);
+    expect(element("cv-1").dataset.updated).toBe("true");
+    expect(element("cv-2").dataset.updated).toBeUndefined();
+  });
+});
+
 describe("the code view flag in the pane (Task 3.8)", () => {
   const CV_SURFACE = "bbbbbbbb-0000-4000-8000-0000000000b1";
   const FALLBACK_TEXT = "Picks fallback body";

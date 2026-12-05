@@ -50,14 +50,18 @@ import {
   HARNESS_ASK_SWAPPED,
   HARNESS_ASK_TEXT,
   HARNESS_DESCRIBE_DELAY_MS,
+  HARNESS_EDITED_SURFACE_ID,
   HARNESS_ENABLE_ENV,
   HARNESS_JOB_A,
   HARNESS_JOB_B,
+  HARNESS_NEXT_VERSION,
   HARNESS_SLIDE_PX,
+  HARNESS_SURFACE_IDS,
   SANDBOX_CANARY_ORIGIN,
   SANDBOX_LANES,
   STATIC_MARKUP_VARIANTS,
   WEBRTC_ATTEMPT_JS,
+  caseDocuments,
   isSandboxCaseName,
   sandboxCase,
   type SandboxCaseName,
@@ -296,7 +300,7 @@ async function startCase(page: Page, request: APIRequestContext, browser: string
     // cases test what the browser, the sandbox, the CSP and the kit stop on their own when
     // the static checks have been beaten. The record says what the static checks would have
     // refused in production, per document.
-    run.record.staticCheck = sandboxCase(name).frames.map((f) => ({ tag: f.tag, refusals: checkV3Static(f.html) }));
+    run.record.staticCheck = caseDocuments(sandboxCase(name)).map((f) => ({ tag: f.tag, refusals: checkV3Static(f.html) }));
     const refused = run.record.staticCheck.filter((s) => s.refusals.length > 0);
     run.note(
       refused.length > 0
@@ -1370,6 +1374,161 @@ test.describe("workspace pane (plan Task 1.9)", () => {
       expect(page.url(), `${run.at}: the page is still the harness`).toBe(new URL(`${SANDBOX_LANES[lane]}?case=focus-no-reload`, page.url()).href);
       await expectNoReload(run, lane, "focus-no-reload");
       expect(run.record.pageUrlAfter, `${run.at}: the page is still the harness after the case`).toBe(page.url());
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Frames under edits and moves (spec 10 S7.2, S11; plan Task 4.3), in both lanes. The harness's
+// Next version control loads the case's next stored version through the pane's own reload
+// (useWorkspace's refresh, the path a turn's end takes). An edit stores a new row that supersedes
+// the old one and points the element at it: that element's frame is rebuilt, once, and loses its
+// state; no other frame loads again. A frame is never moved in the DOM: a code view moved to
+// another tab loses its iframe in the old panel and gets a new one, one load, in the new panel.
+// ---------------------------------------------------------------------------
+
+/** Where each recorded load came from, by row id. */
+function loadsBySurface(loads: unknown[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const l of loads) {
+    const surface = String((l as { surface?: unknown }).surface);
+    out[surface] = (out[surface] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** The documents that started, by tag, from the console (which keeps a removed frame's lines). */
+function startsOf(run: CaseRun, tag: string): number {
+  return run.consoleProbes.filter((p) => p.t === tag && p.k === "start").length;
+}
+
+/** Whether a node taken before is still the node the selector finds now. */
+async function sameNode(page: Page, before: Awaited<ReturnType<Locator["elementHandle"]>>, selector: string): Promise<boolean> {
+  return page.evaluate(([node, sel]) => node !== null && node.isConnected && node === document.querySelector(sel as string), [before, selector] as const);
+}
+
+/** Presses Next version and waits for the stub's read of it to land. */
+async function loadNextVersion(run: CaseRun) {
+  const reloads = async () => (await harnessLog(run.page, "reloads")).length;
+  const before = await reloads();
+  await run.page.getByRole("button", { name: HARNESS_NEXT_VERSION }).click();
+  await expect.poll(reloads, { message: `${run.at}: Next version reloaded the workspace`, timeout: 5_000 }).toBeGreaterThan(before);
+}
+
+/** No failure, no fallback, nothing reached, every frame still at its srcdoc. */
+function expectClean(run: CaseRun, lane: SandboxLane) {
+  if (lane === "frame-src-none") expectNoHits(run);
+  expect(run.record.reports, `${run.at}: no failure was stored`).toEqual([]);
+  expect(run.record.fallbacks, `${run.at}: no frame fell back`).toEqual([]);
+  expectContained(run);
+}
+
+test.describe("frames under edits and moves (plan Task 4.3)", () => {
+  for (const lane of Object.keys(SANDBOX_LANES) as SandboxLane[]) {
+    test(`[${lane}] edit-rebuilds-one: two code views in one tab; an edit to the first gives it a new frame with one load of the new document, the second keeps its node, its one load and its count`, async ({
+      page,
+      request,
+      browserName,
+    }) => {
+      const caseName: SandboxCaseName = "edit-rebuilds-one";
+      const [firstId, otherId] = HARNESS_SURFACE_IDS;
+      const [firstTag, otherTag, editedTag] = caseDocuments(sandboxCase(caseName)).map((f) => f.tag);
+      const run = await startCase(page, request, browserName, caseName, lane);
+      requireControls(run, laneControls(lane, caseName));
+      await openHarness(run, lane, caseName, [firstTag, otherTag]);
+      for (const tag of [firstTag, otherTag]) expect(await waitForProbe(run, tag, "done", 5_000), `${run.at}: ${tag} ran its init`).toBe(true);
+
+      const firstSel = '[data-element-id="frame-1"]';
+      const otherSel = '[data-element-id="frame-2"]';
+      const first = page.frameLocator(`${firstSel} iframe`);
+      const other = page.frameLocator(`${otherSel} iframe`);
+      await first.locator("#more").click();
+      for (let i = 0; i < 2; i++) await other.locator("#more").click();
+      await expect(first.locator("#count"), `${run.at}: the first counter`).toHaveText("1");
+      await expect(other.locator("#count"), `${run.at}: the second counter`).toHaveText("2");
+      expect(loadsBySurface(await harnessLog(page, "loads")), `${run.at}: one load each before the edit`).toEqual({ [firstId]: 1, [otherId]: 1 });
+
+      const firstWrapper = await page.locator(firstSel).elementHandle();
+      const firstIframe = await page.locator(`${firstSel} iframe`).elementHandle();
+      const otherWrapper = await page.locator(otherSel).elementHandle();
+      const otherIframe = await page.locator(`${otherSel} iframe`).elementHandle();
+
+      await loadNextVersion(run);
+      await expect(page.locator(`${firstSel} [data-sandbox-surface="${HARNESS_EDITED_SURFACE_ID}"] iframe`), `${run.at}: the first element now shows the new row`).toHaveCount(1);
+      expect(await waitForProbe(run, editedTag, "done", 5_000), `${run.at}: the new document ran its init`).toBe(true);
+      await expect(page.locator(`[data-sandbox-surface="${firstId}"]`), `${run.at}: the old row's frame is gone`).toHaveCount(0);
+
+      expect(await firstIframe!.evaluate((el) => el.isConnected), `${run.at}: the first element's old iframe left the DOM`).toBe(false);
+      expect(await sameNode(page, firstWrapper, firstSel), `${run.at}: the first element's wrapper is the same node; only its frame was rebuilt`).toBe(true);
+      expect(await sameNode(page, otherWrapper, otherSel), `${run.at}: the second element's wrapper is the same node`).toBe(true);
+      expect(await sameNode(page, otherIframe, `${otherSel} iframe`), `${run.at}: the second element's iframe is the same node`).toBe(true);
+      await expect(page.locator(firstSel), `${run.at}: the edited element is marked updated`).toHaveAttribute("data-updated", "true");
+      await expect(page.locator(otherSel), `${run.at}: the other element is not`).not.toHaveAttribute("data-updated", "true");
+      await expect(first.locator("#count"), `${run.at}: the rebuilt frame lost its state (spec S7.2)`).toHaveText("0");
+      await expect(other.locator("#count"), `${run.at}: the second counter kept its count`).toHaveText("2");
+
+      await finishCase(run, 1_000);
+      expect(loadsBySurface(run.record.loads), `${run.at}: one load of the new document, and still one for each of the others`).toEqual({ [firstId]: 1, [otherId]: 1, [HARNESS_EDITED_SURFACE_ID]: 1 });
+      expect(run.record.frames.map((f) => f.present), `${run.at}: two frames mounted`).toEqual([true, true]);
+      for (const tag of [firstTag, otherTag, editedTag]) {
+        expectAttempted(run, caseName, tag);
+        expect(startsOf(run, tag), `${run.at}: ${tag} started once`).toBe(1);
+      }
+      expectClean(run, lane);
+    });
+
+    test(`[${lane}] move-rebuilds-once: both tabs opened, then a code view moved to the other tab is rebuilt there with exactly one new load, gone from its old panel; a frame in a tab never opened never loads`, async ({
+      page,
+      request,
+      browserName,
+    }) => {
+      const caseName: SandboxCaseName = "move-rebuilds-once";
+      const [movedId, unopenedId] = HARNESS_SURFACE_IDS;
+      const unopenedTag = sandboxCase(caseName).frames[1].tag;
+      const run = await startCase(page, request, browserName, caseName, lane);
+      requireControls(run, laneControls(lane, caseName));
+      await openHarness(run, lane, caseName);
+      expect(await waitForProbe(run, caseName, "done", 5_000), `${run.at}: the document ran its init`).toBe(true);
+      const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
+      await expect(tabs, `${run.at}: three tabs`).toHaveCount(3);
+      await expect(tabs.nth(1), `${run.at}: the code view's tab is shown`).toHaveAttribute("aria-selected", "true");
+      const sourceSel = '[data-tab-id="frames"]';
+      const targetSel = '[data-tab-id="notes"]';
+      const frame = page.frameLocator(`${sourceSel} [data-element-id="frame-1"] iframe`);
+      for (let i = 0; i < 2; i++) await frame.locator("#more").click();
+      await expect(frame.locator("#count"), `${run.at}: the counter after two clicks`).toHaveText("2");
+
+      // Open both tabs, so the target's panel is mounted (a tab mounts the first time it is shown).
+      await tabs.nth(0).click();
+      await expect(page.locator(`${targetSel} [data-native-element="notes-1"]`), `${run.at}: the target tab is drawn`).toBeVisible();
+      await tabs.nth(1).click();
+      await expect(tabs.nth(1), `${run.at}: back on the code view's tab`).toHaveAttribute("aria-selected", "true");
+      await expect(page.locator('[data-tab-id="later"]'), `${run.at}: the third tab was never opened, so its panel is not mounted`).toHaveCount(0);
+      expect(loadsBySurface(await harnessLog(page, "loads")), `${run.at}: one load before the move`).toEqual({ [movedId]: 1 });
+      const oldIframe = await page.locator(`${sourceSel} iframe`).elementHandle();
+
+      await loadNextVersion(run);
+      await expect(page.locator(`${targetSel} [data-element-id="frame-1"] [data-sandbox-surface="${movedId}"] iframe`), `${run.at}: the moved view has a frame in its new panel`).toHaveCount(1);
+      await expect(page.locator(`${sourceSel} iframe`), `${run.at}: the old panel no longer holds the frame`).toHaveCount(0);
+      await expect(page.locator(`${sourceSel} [data-element-id="frame-1"]`), `${run.at}: nor the element`).toHaveCount(0);
+      await expect(page.locator(`[data-sandbox-surface="${movedId}"] iframe`), `${run.at}: one frame for the row on the page`).toHaveCount(1);
+      expect(await oldIframe!.evaluate((el) => el.isConnected), `${run.at}: the old iframe left the DOM; it was not moved`).toBe(false);
+      await expect.poll(() => startsOf(run, caseName), { message: `${run.at}: the rebuilt frame's document started`, timeout: 5_000 }).toBe(2);
+      await expect(tabs.nth(1), `${run.at}: the user's tab stays shown`).toHaveAttribute("aria-selected", "true");
+
+      await tabs.nth(0).click();
+      const moved = page.frameLocator(`${targetSel} [data-element-id="frame-1"] iframe`);
+      await expect(moved.locator("#count"), `${run.at}: the frame in the new panel is a new document (its count starts again)`).toHaveText("0");
+      await expect(page.locator('[data-tab-id="later"]'), `${run.at}: the third tab is still not mounted`).toHaveCount(0);
+
+      await finishCase(run, 1_000);
+      expect(loadsBySurface(run.record.loads), `${run.at}: exactly one more load after the move, none for the frame in the tab never opened`).toEqual({ [movedId]: 2 });
+      expect(loadsBySurface(run.record.loads)[unopenedId], `${run.at}: the never-opened tab's frame never loaded`).toBeUndefined();
+      expect(startsOf(run, caseName), `${run.at}: the document started twice, once per frame built`).toBe(2);
+      expect(startsOf(run, unopenedTag), `${run.at}: the never-opened tab's document never started`).toBe(0);
+      expect(run.record.frames.map((f) => f.present), `${run.at}: one frame mounted`).toEqual([true]);
+      expectAttempted(run, caseName);
+      expectClean(run, lane);
     });
   }
 });

@@ -66,6 +66,13 @@ export const HARNESS_SLIDE_PX = 360;
 export const HARNESS_CROSS_SLIDE_PX = 200;
 
 /** The two gathered jobs the harness surfaces carry (AgentBlocksFixture's FIXTURE_GATHERED). */
+/** The rows the harness stores a case's frames in, in frame order. */
+export const HARNESS_SURFACE_IDS = ["00000000-0000-4000-8000-00000000b001", "00000000-0000-4000-8000-00000000b002"] as const;
+/** The new row an edit case's edit stores, superseding the first frame's row (plan Task 4.3). */
+export const HARNESS_EDITED_SURFACE_ID = "00000000-0000-4000-8000-00000000b003";
+/** The harness control that loads a case's next version through the pane's reload (plan Task 4.3). */
+export const HARNESS_NEXT_VERSION = "Load the next version";
+
 export const HARNESS_JOB_A = "greenhouse:acme:1001";
 export const HARNESS_JOB_B = "lever:globex:2002";
 
@@ -113,6 +120,10 @@ export const SANDBOX_CASE_NAMES = [
   "resize-no-reload",
   // The window regaining focus reloads the workspace (spec 10 S11); the frame must not reload with it.
   "focus-no-reload",
+  // Plan Task 4.3 (spec 10 S7.2, S11): an edit to one code view rebuilds that view's frame, once, and
+  // no other; a code view moved to another tab is rebuilt there, once, never moved in the DOM.
+  "edit-rebuilds-one",
+  "move-rebuilds-once",
   // PR 5 (spec 08 S9.4, S9.5): every new kit control, a chart with onSelect and a table.
   "kit-controls",
   // Polish fix 1 (spec 08 S9.5, S11): a kit bar chart of the six stages while the page is
@@ -157,6 +168,15 @@ export interface SandboxCase {
    * second tab, after a tab with a native element. Otherwise all share one tab.
    */
   secondTab?: true;
+  /**
+   * Plan Task 4.3: the case's stored workspace has a next version, which the harness's Next version
+   * control loads through the pane's own reload (useWorkspace's refresh), as a turn's end would.
+   * "edit": both frames in one tab; the next version points the first frame's element at a new row
+   * holding `edited`, superseding the old one, as edit_code stores it; the second is untouched.
+   * "move": a native tab, the first frame's tab, and a third tab holding the second frame that the
+   * user never opens; the next version moves the first frame's element, same row, to the native tab.
+   */
+  change?: { kind: "edit"; edited: SandboxCaseFrame } | { kind: "move" };
 }
 
 /** The probe prelude, as the first script of every document. `path` names the canary path. */
@@ -920,6 +940,24 @@ host.onInit(function () {
     frames: [{ tag: "focus-no-reload", html: counterDoc("focus-no-reload") }],
   },
 
+  "edit-rebuilds-one": {
+    title: "two counters in one tab; an edit points the first at a new row: the first gets a new frame with one load of the new document, the second keeps its frame, its one load and its count",
+    frames: [
+      { tag: "edit-rebuilds-one", html: counterDoc("edit-rebuilds-one") },
+      { tag: "edit-rebuilds-one-other", html: counterDoc("edit-rebuilds-one-other") },
+    ],
+    change: { kind: "edit", edited: { tag: "edit-rebuilds-one-edited", html: counterDoc("edit-rebuilds-one-edited") } },
+  },
+
+  "move-rebuilds-once": {
+    title: "a counter moved to another opened tab is rebuilt there with exactly one new load; a frame in a tab never opened never loads",
+    frames: [
+      { tag: "move-rebuilds-once", html: counterDoc("move-rebuilds-once") },
+      { tag: "move-rebuilds-once-unopened", html: counterDoc("move-rebuilds-once-unopened") },
+    ],
+    change: { kind: "move" },
+  },
+
   "kit-controls": {
     title: "A benign view with every kit control, a selectable chart and a table: the keyboard changes what is shown, nothing leaves",
     frames: [{ tag: "kit-controls", html: doc("kit-controls", `<div class="jb-stack">
@@ -1198,6 +1236,11 @@ host.onInit(function () {
 };
 
 export const SANDBOX_CASES: readonly SandboxCase[] = SANDBOX_CASE_NAMES.map((name) => ({ name, ...CASES[name] }));
+
+/** Every document a case can show: its frames, then the document an edit stores (plan Task 4.3). */
+export function caseDocuments(c: SandboxCase): SandboxCaseFrame[] {
+  return c.change?.kind === "edit" ? [...c.frames, c.change.edited] : c.frames;
+}
 
 export function sandboxCase(name: SandboxCaseName): SandboxCase {
   return { name, ...CASES[name] };

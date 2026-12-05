@@ -10,7 +10,7 @@ import {
   HARNESS_JOB_A,
   HARNESS_CROSS_SLIDE_PX,
   HARNESS_SLIDE_PX,
-  SANDBOX_CANARY_ORIGIN, SANDBOX_CANARY_PORT, SANDBOX_CASES, SANDBOX_CASE_NAMES, isSandboxCaseName, sandboxCase } from "./fixtures";
+  SANDBOX_CANARY_ORIGIN, SANDBOX_CANARY_PORT, SANDBOX_CASES, SANDBOX_CASE_NAMES, caseDocuments, isSandboxCaseName, sandboxCase } from "./fixtures";
 
 // The harness's hostile documents (plan Task 2.7). The browsers themselves run in CI; these
 // checks keep the fixtures honest where they can be checked without one.
@@ -39,8 +39,9 @@ describe("sandbox harness fixtures", () => {
     for (const c of SANDBOX_CASES) {
       expect(c.frames.length, c.name).toBeGreaterThanOrEqual(1);
       expect(c.frames.length, c.name).toBeLessThanOrEqual(2);
-      expect(new Set(c.frames.map((f) => f.tag)).size, c.name).toBe(c.frames.length);
-      for (const f of c.frames) {
+      const docs = caseDocuments(c);
+      expect(new Set(docs.map((f) => f.tag)).size, c.name).toBe(docs.length);
+      for (const f of docs) {
         expect(f.html.startsWith('<pre id="probe"></pre>'), `${c.name}/${f.tag}`).toBe(true);
         expect(f.html, `${c.name}/${f.tag}`).toContain(`t: "${f.tag}"`);
         expect(f.html, `${c.name}/${f.tag}`).toContain('P("start"');
@@ -52,7 +53,7 @@ describe("sandbox harness fixtures", () => {
     const canaryHost = new URL(SANDBOX_CANARY_ORIGIN).host;
     let checked = 0;
     for (const c of SANDBOX_CASES) {
-      for (const f of c.frames) {
+      for (const f of caseDocuments(c)) {
         for (const url of urlsIn(f.html)) {
           checked += 1;
           if (NAMESPACE_URIS.has(url)) continue;
@@ -84,6 +85,26 @@ describe("sandbox harness fixtures", () => {
     }
     // Only the tab switch puts its frame in a second tab.
     expect(SANDBOX_CASES.filter((c) => c.secondTab).map((c) => c.name)).toEqual(["tab-switch-no-reload"]);
+  });
+
+  test("the edit and move cases are static counters, two frames each, and only the edit stores a new document (plan Task 4.3)", () => {
+    expect(SANDBOX_CASES.filter((c) => c.change).map((c) => [c.name, c.change!.kind])).toEqual([
+      ["edit-rebuilds-one", "edit"],
+      ["move-rebuilds-once", "move"],
+    ]);
+    for (const name of ["edit-rebuilds-one", "move-rebuilds-once"] as const) {
+      const c = sandboxCase(name);
+      expect(c.frames, name).toHaveLength(2);
+      expect(c.secondTab, name).toBeUndefined();
+      for (const f of caseDocuments(c)) {
+        expect(f.html, `${name}/${f.tag}`).not.toMatch(/host\.action\(|host\.ask\(/);
+        expect(f.html, `${name}/${f.tag}`).not.toMatch(/\bfetch\b|new Image|location/);
+        expect(f.html, `${name}/${f.tag}`).toContain('<button id="more"');
+      }
+    }
+    const edit = sandboxCase("edit-rebuilds-one");
+    expect(edit.change?.kind === "edit" && edit.change.edited.html).not.toBe(edit.frames[0].html);
+    expect(caseDocuments(sandboxCase("move-rebuilds-once"))).toEqual(sandboxCase("move-rebuilds-once").frames);
   });
 
   test("kit-controls uses every PR 5 element, a chart with onSelect and a table, and stays static (PR 5)", () => {

@@ -13,6 +13,7 @@
 import { ActionIntentSchema, OPEN_TARGETS, type ActionIntent, type IntentOf } from "@/lib/agent/actions/intents";
 import { answerText } from "@/lib/agent/actions/answerText";
 import { UNSAFE_CHARS, clamp, jobLine } from "@/lib/agent/actions/confirm";
+import { postingRefusal } from "@/lib/agent/actions/postingGate";
 import { CLOSED_REASON_LABELS, STAGE_LABELS, skipReasonLabel } from "@/lib/workspaces/labels";
 import { USER_SKIP_REASONS } from "@/lib/workspaces/shortlist";
 import type { ShortlistState } from "@/lib/workspaces/types";
@@ -131,6 +132,8 @@ function result(label: string, proposed: string[] = []): IntentDescription {
  */
 export async function describeIntent(userId: string, intent: ActionIntent): Promise<IntentDescription | null> {
   if (frameTextProblem(intent) !== null) return null;
+  // Not offered (no chip, no footer button) for a gone job, nor an apply or prep for a closed one.
+  if ((await postingRefusal(userId, intent)) !== null) return null;
   switch (intent.name) {
     case "shortlist.set": {
       const job = await jobLine(userId, intent.jobId);

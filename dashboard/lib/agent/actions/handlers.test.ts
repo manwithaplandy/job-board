@@ -21,6 +21,10 @@ const m = vi.hoisted(() => ({
   getViewerPlan: vi.fn(),
   monthlyGenerationSpend: vi.fn(),
   startApplicationPrep: vi.fn(),
+  // The live posting gate (readJobFactsByIds): every job is open and visible unless listed here.
+  gone: new Set<string>(),
+  closed: new Set<string>(),
+  readJobFactsByIds: vi.fn(),
 }));
 
 function fakeTx() {
@@ -82,6 +86,7 @@ vi.mock("next/cache", async (orig) => ({ ...(await orig<typeof import("next/cach
 vi.mock("@/lib/subscriptions", () => ({ getViewerPlan: m.getViewerPlan }));
 vi.mock("@/lib/applicationPrep", () => ({ startApplicationPrep: m.startApplicationPrep }));
 vi.mock("@/lib/usage", () => ({ monthlyGenerationSpend: m.monthlyGenerationSpend }));
+vi.mock("@/lib/workspaces/liveFacts", () => ({ readJobFactsByIds: m.readJobFactsByIds }));
 vi.mock("@/lib/tierConfig", async () => {
   const { ENTITLEMENTS, PLAN_PRICE_USD } = await import("@/lib/entitlements");
   return { loadTierConfig: async () => ({ entitlements: ENTITLEMENTS, prices: PLAN_PRICE_USD }) };
@@ -92,6 +97,7 @@ import { INTENT_NAMES } from "@/lib/agent/actions/intents";
 import { CONFIRM_ALREADY_USED, INTENT_HANDLERS, MEMO_TOASTS, confirmIntent, executeIntent, executeMemoIntent } from "@/lib/agent/actions/handlers";
 import { MemoInputError } from "@/lib/workspaces/memo";
 import { ENTITLEMENTS } from "@/lib/entitlements";
+import { POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -115,6 +121,16 @@ beforeEach(() => {
   m.resolveMemoProposal.mockResolvedValue({ version: 4 });
   m.questions = { [JOB]: COVER_Q };
   m.preps = [];
+  m.gone = new Set();
+  m.closed = new Set();
+  m.readJobFactsByIds.mockImplementation(async (_u: string, ids: readonly string[]) =>
+    Object.fromEntries(
+      ids.filter((id) => !m.gone.has(id)).map((id) => [id, {
+        jobId: id, title: "T", company: "C", location: null, remote: false, url: "https://x.example/", firstSeenAt: "2026-11-01T00:00:00.000Z",
+        ageDays: 1, closed: m.closed.has(id),
+      }]),
+    ),
+  );
   vi.stubEnv("AGENT_TOOL_APPROVAL_SECRET", TEST_KEY);
   resetApprovalSecretWarning();
   m.getSurface.mockImplementation(async (userId: string, id: string) =>
@@ -503,4 +519,68 @@ test("a confirm token starts at most one prep: a replay after its prep was creat
   if (again.kind !== "confirm") throw new Error("expected a confirm");
   expect(await confirmIntent(USER, null, again.token)).toMatchObject({ toast: "Preparing your application. It takes a minute or two." });
   expect(m.startApplicationPrep).toHaveBeenCalledTimes(2);
+});
+
+// F10: the server holds the live posting rule for intents from agent views, frames and confirm
+// cards. A posting that is gone (deleted, unreviewed, or excluded by the company filter: absent
+// from readJobFactsByIds) has no actions; a closed one has no apply or prep actions.
+describe("the live posting gate", () => {
+  const OTHER_JOB = "lever:beta:2";
+
+  test("application.prepare for a company-excluded (gone) job is refused with no card, no token and no generation", async () => {
+    m.gone.add(JOB);
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    expect(await run({ name: "application.prepare", jobId: JOB })).toEqual({ kind: "done", toast: POSTING_GONE });
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+    expect(m.readJobFactsByIds).toHaveBeenCalledWith(USER, [JOB]);
+  });
+
+  test("application.prepare and application.set_stage to applied for a closed job are refused; other stages still run", async () => {
+    m.closed.add(JOB);
+    expect(await run({ name: "application.prepare", jobId: JOB })).toEqual({ kind: "done", toast: POSTING_CLOSED });
+    expect(await run({ name: "application.set_stage", jobId: JOB, stage: "applied" })).toEqual({ kind: "done", toast: POSTING_CLOSED });
+    expect(writers()).toEqual([]);
+    // Withdrawing, or shortlisting, a closed posting is not an apply or prep action.
+    expect(await run({ name: "application.set_stage", jobId: JOB, stage: "closed", closedReason: "withdrawn" })).toMatchObject({ actionId: 8 });
+    expect(await run({ name: "shortlist.set", jobId: JOB, state: "skipped", reasonCode: "stale" })).toMatchObject({ actionId: 7 });
+  });
+
+  test("a confirm token issued while the job was open is refused at redemption once it closed or went", async () => {
+    m.startApplicationPrep.mockResolvedValue({ status: "started", generationId: "g1", generation: {} });
+    const out = await run({ name: "application.prepare", jobId: JOB });
+    if (out.kind !== "confirm") throw new Error("expected a confirm");
+    m.closed.add(JOB);
+    expect(await confirmIntent(USER, null, out.token)).toEqual({ kind: "done", toast: POSTING_CLOSED });
+    m.closed.delete(JOB);
+    m.gone.add(JOB);
+    expect(await confirmIntent(USER, null, out.token)).toEqual({ kind: "done", toast: POSTING_GONE });
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+  });
+
+  test("every job-naming intent about a gone (for example unreviewed) job is refused, from a host press or a frame chip", async () => {
+    m.gone.add(OTHER_JOB);
+    for (const raw of [
+      { name: "shortlist.set", jobId: OTHER_JOB, state: "shortlisted" },
+      { name: "shortlist.set", jobId: OTHER_JOB, state: "skipped", reasonCode: "pay" },
+      { name: "application.set_stage", jobId: OTHER_JOB, stage: "closed", closedReason: "withdrawn" },
+      { name: "application.prepare", jobId: OTHER_JOB },
+      { name: "compare", jobIds: [JOB, OTHER_JOB] },
+      { name: "open", target: "posting", jobId: OTHER_JOB },
+    ]) {
+      expect(await run(raw), raw.name).toEqual({ kind: "done", toast: POSTING_GONE });
+    }
+    m.getSurface.mockImplementation(async () => ({ id: SURFACE, threadId: THREAD, variant: 3 }));
+    const fromFrame = await executeIntent(USER, {
+      threadId: THREAD, surfaceId: SURFACE, raw: { name: "shortlist.set", jobId: OTHER_JOB, state: "shortlisted" }, source: "frame", email: null,
+    });
+    expect(fromFrame).toEqual({ kind: "done", toast: POSTING_GONE });
+    expect(writers()).toEqual([]);
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+  });
+
+  test("intents that name no job are not gated", async () => {
+    m.gone.add(JOB);
+    expect(await run({ name: "open", target: "analytics" })).toEqual({ kind: "navigate", href: "/analytics" });
+    expect(m.readJobFactsByIds).not.toHaveBeenCalled();
+  });
 });

@@ -25,6 +25,7 @@ import { TILE_LAYOUT_MAX_ITEMS, TileLayoutError, getTileLayout, saveTileLayout }
 import { MemoInputError, MemoNotFoundError, resolveMemoProposal } from "@/lib/workspaces/memo";
 import { compareMessage } from "@/lib/agent/actions/compareText";
 import { answerMessage, frameTextProblem } from "@/lib/agent/actions/describe";
+import { postingRefusal } from "@/lib/agent/actions/postingGate";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -262,6 +263,9 @@ export async function executeIntent(
     logDropped("frame_not_variant_3", a.surfaceId);
     return { kind: "dropped" };
   }
+  // The live posting rule, before any write, confirm card or token (postingGate.ts).
+  const refusal = await postingRefusal(userId, parsed.data);
+  if (refusal !== null) return { kind: "done", toast: refusal };
   return dispatch(
     { userId, email: a.email ?? null, threadId: a.threadId, surfaceId: a.surfaceId, audit: auditFor(userId, a.threadId) },
     parsed.data,
@@ -321,19 +325,22 @@ export async function confirmIntent(userId: string, email: string | null, token:
     return { kind: "dropped" };
   }
   switch (confirmed.intent.name) {
-    case "application.prepare":
+    case "application.prepare": {
+      // Checked again at redemption: a token issued while the posting was open is refused once
+      // it is gone or closed, before any paid work.
+      const refusal = await postingRefusal(userId, confirmed.intent);
+      if (refusal !== null) return { kind: "done", toast: refusal };
       if (await prepCreatedSince(userId, confirmed.intent.jobId, confirmed.issuedAt)) {
         logDropped("confirm_token_used", confirmed.surfaceId);
         return { kind: "done", toast: CONFIRM_ALREADY_USED };
       }
-      {
-        const prep = await startApplicationPrep(userId, email, confirmed.intent.jobId);
-        const toast = PREP_TOASTS[prep.status];
-        // The tracker toasts this job and tells the prep checklist when it settles.
-        return prep.status === "started" || prep.status === "already_running"
-          ? { kind: "done", toast, generation: prep.generation }
-          : { kind: "done", toast };
-      }
+      const prep = await startApplicationPrep(userId, email, confirmed.intent.jobId);
+      const toast = PREP_TOASTS[prep.status];
+      // The tracker toasts this job and tells the prep checklist when it settles.
+      return prep.status === "started" || prep.status === "already_running"
+        ? { kind: "done", toast, generation: prep.generation }
+        : { kind: "done", toast };
+    }
     default:
       return { kind: "dropped" };
   }

@@ -16,6 +16,12 @@ vi.mock("@/lib/db", () => ({
   ),
 }));
 
+const gate = vi.hoisted(() => ({ gone: new Set<string>(), closed: new Set<string>() }));
+vi.mock("@/lib/workspaces/liveFacts", () => ({
+  readJobFactsByIds: async (_u: string, ids: readonly string[]) =>
+    Object.fromEntries(ids.filter((id) => !gate.gone.has(id)).map((id) => [id, { jobId: id, closed: gate.closed.has(id) }])),
+}));
+
 import { describeIntent, frameIntent, frameTextProblem, isDirectOpen, FRAME_TEXT_MAX } from "@/lib/agent/actions/describe";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 
@@ -123,5 +129,24 @@ describe("isDirectOpen", () => {
     expect(isDirectOpen(intent({ name: "open", target: "shortlist", jobId: A }))).toBe(false);
     expect(isDirectOpen(intent({ name: "open", target: "posting", jobId: A }))).toBe(false);
     expect(isDirectOpen(intent({ name: "compare", jobIds: [A, B] }))).toBe(false);
+  });
+});
+
+describe("describeIntent and the live posting gate (F10)", () => {
+  test("a chip naming a gone job is not offered; a closed job offers no prepare or mark applied", async () => {
+    gate.gone.add(B);
+    gate.closed.add(A);
+    try {
+      expect(await describeIntent(USER, intent({ name: "shortlist.set", jobId: B, state: "shortlisted" }))).toBeNull();
+      expect(await describeIntent(USER, intent({ name: "compare", jobIds: [A, B] }))).toBeNull();
+      expect(await describeIntent(USER, intent({ name: "application.prepare", jobId: A }))).toBeNull();
+      expect(await describeIntent(USER, intent({ name: "application.set_stage", jobId: A, stage: "applied" }))).toBeNull();
+      expect(await describeIntent(USER, intent({ name: "shortlist.set", jobId: A, state: "shortlisted" }))).toEqual({
+        label: "Shortlist Staff Engineer at Acme",
+      });
+    } finally {
+      gate.gone.clear();
+      gate.closed.clear();
+    }
   });
 });

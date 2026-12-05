@@ -3,7 +3,7 @@
 // result. Client-importable: it reaches no database (the native schemas, the metric catalog,
 // `canonicalJson` and `parseOrNull` are all pure).
 import { z } from "zod";
-import { canonicalJson } from "@/lib/agent/cache";
+import { canonicalJson } from "@/lib/agent/canonicalJson";
 import {
   ApplicationWorkspaceSection,
   CalloutSection,
@@ -13,10 +13,7 @@ import {
   ReactiveSurfaceStateSchema,
   TradeoffMatrixSection,
 } from "@/lib/agent/surfaces/native/schema";
-import { V1_TITLE_MAX } from "@/lib/agent/surfaces/v1/blocks";
-import { V2_TITLE_MAX } from "@/lib/agent/surfaces/v2/tree";
-import { V3_TITLE_MAX } from "@/lib/agent/surfaces/v3/document";
-import { SLUG_RE, WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import { SLUG_RE, VIEW_TITLE_MAX, WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { MetricSpecSchema } from "@/lib/workspaces/metrics/catalog";
 import { parseOrNull } from "@/lib/zodParse";
 
@@ -41,10 +38,9 @@ export const LabelSchema = z
   });
 
 const id = { id: SlugSchema };
-// A code view's title is checked against the variant 3 limit. A legacy view's title comes from any
-// variant's `surfaceTitle`, so it takes the largest of the three (all 80 today) and never fails.
-const codeViewTitle = z.string().trim().min(1).max(V3_TITLE_MAX);
-const legacyViewTitle = z.string().trim().min(1).max(Math.max(V1_TITLE_MAX, V2_TITLE_MAX, V3_TITLE_MAX));
+// One title limit for both view kinds (see VIEW_TITLE_MAX): a legacy view's title comes from any
+// variant, so it must never fail.
+const viewTitle = z.string().trim().min(1).max(VIEW_TITLE_MAX);
 const surfaceId = z.uuid();
 
 /**
@@ -75,8 +71,8 @@ export const WorkspaceElementSchema = z.discriminatedUnion("type", [
   JobSpotlightSection.extend(id),
   ProfileSummarySection.extend(id),
   CalloutSection.extend(id),
-  z.object({ ...id, type: z.literal("CodeView"), title: codeViewTitle, surfaceId }).strict(),
-  z.object({ ...id, type: z.literal("LegacyView"), title: legacyViewTitle, surfaceId }).strict(),
+  z.object({ ...id, type: z.literal("CodeView"), title: viewTitle, surfaceId }).strict(),
+  z.object({ ...id, type: z.literal("LegacyView"), title: viewTitle, surfaceId }).strict(),
 ]);
 export type WorkspaceElement = z.infer<typeof WorkspaceElementSchema>;
 

@@ -10,7 +10,10 @@ import {
   type WorkspacePayload,
 } from "@/lib/agent/workspace/schema";
 import { legacyTabLabel } from "@/lib/agent/workspace/legacy";
-import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
+import { V1_TITLE_MAX } from "@/lib/agent/surfaces/v1/blocks";
+import { V2_TITLE_MAX } from "@/lib/agent/surfaces/v2/tree";
+import { V3_TITLE_MAX } from "@/lib/agent/surfaces/v3/document";
+import { VIEW_TITLE_MAX, WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import type { MetricSpec } from "@/lib/workspaces/types";
 
 const SURFACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -235,5 +238,11 @@ describe("SlugSchema and LabelSchema", () => {
 
   it("is used by tabs", () => {
     expect(WorkspacePayloadSchema.safeParse(payload({ tabs: [{ ...tab("a", ["x"]), label: "x".repeat(41) }], focusTabId: "a" })).success).toBe(false);
+  });
+});
+
+describe("VIEW_TITLE_MAX", () => {
+  it("covers every surface variant's title limit", () => {
+    for (const max of [V1_TITLE_MAX, V2_TITLE_MAX, V3_TITLE_MAX]) expect(VIEW_TITLE_MAX).toBeGreaterThanOrEqual(max);
   });
 });

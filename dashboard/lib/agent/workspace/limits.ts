@@ -11,3 +11,10 @@ export const WORKSPACE_LIMITS = {
 
 /** A tab or element id: lowercase letters, digits and hyphens, 1 to 40 characters. */
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+/**
+ * A view element's title, in characters. At least each surface variant's own title limit
+ * (V1, V2 and V3 are 80 today; a test keeps this from falling behind), kept here so the
+ * client-importable workspace schema needs none of those server-reaching modules.
+ */
+export const VIEW_TITLE_MAX = 80;

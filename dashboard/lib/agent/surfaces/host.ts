@@ -20,6 +20,18 @@
 // memo, the catalog clock) are read under RLS, keyed only by ids taken from the parsed
 // payload. Nothing here writes: the page calls it while rendering, and previews read the
 // production database.
+//
+// Live data (Task 2.3, spec S8.1, S8.3): the stored `gathered` is read only as the list of
+// what a row shows (parseStoredBindings, metrics slot by slot). The page's readers collect
+// those bindings for every row they return and make one loadLiveData call, so one page load
+// shares one limiter of two reads; each HostSurface's `gathered` is its own live projection,
+// with `rows.missingJobs`, `rows.metricErrors` and `rows.staleEvidence`. The stored record
+// still decides how a row renders (the tree is validated against it, and a fallback built
+// from gathered lists its jobs), so a job deleted since shows as gone in its place instead of
+// failing the view. A record that does not parse even slot by slot shows the empty fallback,
+// degraded, and adds nothing to the read. A failed live read throws: the page reports a
+// failed workspace read with Retry rather than drawing stored values. parseStoredSurface
+// still reads the stored record, for the replay gallery and the evals.
 import { z } from "zod";
 import { withUserSql } from "@/lib/db";
 import { parseOrNull } from "@/lib/zodParse";
@@ -28,7 +40,9 @@ import { describeIntent } from "@/lib/agent/actions/describe";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import { getMemo, type MemoRead } from "@/lib/workspaces/memo";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
-import { parseGathered } from "@/lib/agent/gatheredSchema";
+import { parseGathered, parseStoredBindings, type StoredBindings } from "@/lib/agent/gatheredSchema";
+import { bindingsOfGathered, reviewFingerprint } from "@/lib/agent/workspace/liveBindings";
+import { loadLiveData } from "@/lib/agent/workspace/liveData";
 import { getSurface, listLegacyChainRows, type StoredSurface, type SurfaceOutcome } from "@/lib/agent/surfaces/store";
 import { SurfacePayloadV1Schema, type SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
@@ -137,11 +151,15 @@ function blocksFallback(s: StoredSurface, gathered: GatheredData): SurfacePayloa
 }
 
 /**
- * What a stored row renders, by the parse rules above. `options` defaults to variant 3
- * off, so a caller that does not say never mounts a frame.
+ * What a stored row renders, by the parse rules above, from its stored gathered data.
+ * `options` defaults to variant 3 off, so a caller that does not say never mounts a frame.
  */
 export function parseStoredSurface(s: StoredSurface, options: HostOptions = { variant3Enabled: false }): ParsedSurface {
-  const gathered = parseGathered(s.gathered);
+  return parseSurfaceAgainst(s, parseGathered(s.gathered), options);
+}
+
+/** The parse rules against `gathered`, the row's record: null when it did not parse. */
+function parseSurfaceAgainst(s: StoredSurface, gathered: GatheredData | null, options: HostOptions): ParsedSurface {
   if (!gathered) return { view: { kind: "blocks" }, payload: fallbackSurface(emptyGathered()), gathered: emptyGathered(), degraded: true };
   if (s.variant === 1) {
     const reactive = parseOrNull(ReactiveSurfacePayloadSchema, s.payload);
@@ -283,9 +301,49 @@ async function resolveHostActions(userId: string, view: SurfaceView): Promise<Re
   return valid.length > 0 ? valid : undefined;
 }
 
-async function toHostSurface(userId: string, s: StoredSurface, options: HostOptions): Promise<HostSurface> {
-  const parsed = parseStoredSurface(s, options);
-  const [rows, hostActions] = await Promise.all([
+/** A row's record and its live projection. */
+export interface LiveSurface {
+  /** The stored record, read for what it names. */
+  record: StoredBindings;
+  /** The values read now for exactly what the record names. */
+  gathered: GatheredData;
+  missingJobs: string[];
+  metricErrors: number[];
+  staleEvidence: string[];
+}
+
+/** Job ids whose live review is not the one the record holds; only jobs the record has a review for. */
+function staleReviews(record: GatheredData, live: GatheredData): string[] {
+  return Object.keys(record.reviews).filter((id) => reviewFingerprint(record.reviews[id]) !== reviewFingerprint(live.reviews[id]));
+}
+
+/**
+ * The live projection of each row, in order, from one loadLiveData call (one limiter of two
+ * reads for the page). A row whose record does not parse is null and adds nothing to the read.
+ */
+async function hydrateSurfaces(userId: string, rows: readonly StoredSurface[]): Promise<Array<LiveSurface | null>> {
+  const records = rows.map((r) => parseStoredBindings(r.gathered));
+  const parsed = records.filter((r): r is StoredBindings => r !== null);
+  const live = parsed.length === 0 ? [] : await loadLiveData(userId, parsed.map(bindingsOfGathered));
+  let next = 0;
+  return records.map((record): LiveSurface | null => {
+    if (record === null) return null;
+    const data = live[next++];
+    const metricErrors = [...new Set([...data.failedMetricRefs, ...record.badMetricRefs])].sort((a, b) => a - b);
+    return {
+      record,
+      gathered: data.gathered,
+      missingJobs: data.missingJobIds,
+      metricErrors,
+      staleEvidence: staleReviews(record.gathered, data.gathered),
+    };
+  });
+}
+
+/** A row ready for its renderer, drawn from `live` (hydrateSurfaces); it reads no gathered data itself. */
+async function toHostSurface(userId: string, s: StoredSurface, options: HostOptions, live: LiveSurface | null): Promise<HostSurface> {
+  const parsed = parseSurfaceAgainst(s, live === null ? null : live.record.gathered, options);
+  const [blockRows, hostActions] = await Promise.all([
     loadBlockRows(userId, parsed.payload, parsed.view.kind === "reactive" ? parsed.view.reactive : undefined),
     resolveHostActions(userId, parsed.view),
   ]);
@@ -298,8 +356,12 @@ async function toHostSurface(userId: string, s: StoredSurface, options: HostOpti
     variant: s.variant,
     outcome: s.outcome,
     ...parsed,
+    // Never the stored values: the live projection, or the empty data of a degraded row.
+    gathered: live === null ? parsed.gathered : live.gathered,
     // The rows of the variant 1 payload: BlockList's, for blocks and for a browser fallback.
-    rows,
+    rows: live === null
+      ? blockRows
+      : { ...blockRows, missingJobs: live.missingJobs, metricErrors: live.metricErrors, staleEvidence: live.staleEvidence },
     ...(hostActions ? { hostActions } : {}),
   };
 }
@@ -346,12 +408,17 @@ export function groupChains(
 export async function loadThreadSurfaces(userId: string, threadId: string, options: HostOptions): Promise<HostChain[]> {
   const rows = await listLegacyChainRows(userId, threadId);
   const chains = groupChains(rows);
+  // One live read for every row shown: each chain's latest row and its re-renders.
+  const shown = chains.flatMap((c) => [c.latest, ...c.rerenders]);
+  const live = await hydrateSurfaces(userId, shown);
+  const liveOf = new Map(shown.map((s, i) => [s, live[i]]));
+  const host = (s: StoredSurface) => toHostSurface(userId, s, options, liveOf.get(s) ?? null);
   return Promise.all(
     chains.map(async (c) => ({
       chainId: c.chainId,
       memberIds: c.memberIds,
-      surface: await toHostSurface(userId, c.latest, options),
-      rerenders: await Promise.all(c.rerenders.map((r) => toHostSurface(userId, r, options))),
+      surface: await host(c.latest),
+      rerenders: await Promise.all(c.rerenders.map(host)),
     })),
   );
 }
@@ -365,5 +432,6 @@ export async function loadHostSurface(
 ): Promise<HostSurface | null> {
   const s = await getSurface(userId, surfaceId);
   if (!s || s.threadId !== threadId) return null;
-  return toHostSurface(userId, s, options);
+  const [live] = await hydrateSurfaces(userId, [s]);
+  return toHostSurface(userId, s, options, live);
 }

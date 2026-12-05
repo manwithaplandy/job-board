@@ -1,0 +1,246 @@
+// Views draw from live data (Task 2.3, spec S8.1, S8.3, S14 "live data tests"): a stored
+// row's `gathered` names what it shows; the values come from the database when the page
+// loads. Every row here stores a snapshot that disagrees with the database, so a value
+// read from the snapshot fails. Runs only under `npm run test:db`.
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+
+// The metric reader, unmodified, with a count of how many calls are in flight.
+const metrics = vi.hoisted(() => ({ inFlight: 0, maxInFlight: 0, calls: 0 }));
+vi.mock("@/lib/workspaces/metrics/queries", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/workspaces/metrics/queries")>();
+  return {
+    ...actual,
+    runMetric: async (...args: Parameters<typeof actual.runMetric>) => {
+      metrics.calls += 1;
+      metrics.inFlight += 1;
+      metrics.maxInFlight = Math.max(metrics.maxInFlight, metrics.inFlight);
+      try {
+        // Long enough that calls a second limiter started would overlap.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return await actual.runMetric(...args);
+      } finally {
+        metrics.inFlight -= 1;
+      }
+    },
+  };
+});
+
+import { openTestDb, seedJob, seedProfile, seedReview, USER_A, type TestDb } from "@/lib/testing/dbHarness";
+import { serviceSql } from "@/lib/db";
+import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
+import { loadHostSurface, loadThreadSurfaces } from "@/lib/agent/surfaces/host";
+import { sandboxSnapshot } from "@/lib/agent/surfaces/v3/document";
+import { loadThreadWorkspace } from "@/lib/agent/workspace/host";
+import { loadLiveData, type LiveBindings } from "@/lib/agent/workspace/liveData";
+import type { MetricSpec } from "@/lib/workspaces/types";
+
+const THREAD = "11111111-1111-4111-8111-111111111111";
+const J = "lever:fixture-co:host-live-j";
+const K = "lever:fixture-co:host-live-k";
+const L = "lever:fixture-co:host-live-l";
+const UNRELATED = [1, 2, 3].map((n) => `lever:fixture-co:host-live-u${n}`);
+const APP_A = "00000000-0000-4000-8000-00000000000a";
+const APP_B = "00000000-0000-4000-8000-00000000000b";
+const M: MetricSpec = { metric: "memo_changes", window: "all" };
+const ON = { variant3Enabled: true };
+
+const V3_HTML = '<div id="list"></div><script>host.onInit(function (data, theme) { void data; void theme; });</script>';
+const V3_PAYLOAD = { variant: 3, title: "Picks", html: V3_HTML };
+const V1_FALLBACK = { variant: 1, blocks: [{ type: "Callout", tone: "info", text: "Picks." }] };
+const NATIVE_PAYLOAD = { variant: 1, version: 2, sections: [{ type: "JobSpotlight", jobId: J }] };
+
+let db: TestDb;
+let tick = 0;
+/** What the turn gathered when the rows were stored: J pays 100,000 at fit 70, A is applied, M counted 3. */
+let snapshot: GatheredData;
+
+beforeAll(async () => {
+  db = await openTestDb([]);
+});
+afterAll(async () => {
+  await db?.close();
+  await serviceSql.end();
+});
+
+beforeEach(async () => {
+  tick = 0;
+  metrics.inFlight = 0;
+  metrics.maxInFlight = 0;
+  metrics.calls = 0;
+  await db.sql`TRUNCATE agent_runs, agent_messages, agent_surfaces, agent_threads`;
+  await db.sql`DELETE FROM application_events`;
+  await db.sql`DELETE FROM applications`;
+  await db.sql`DELETE FROM search_memo_versions`;
+  await db.sql`DELETE FROM job_reviews`;
+  await db.sql`DELETE FROM profiles WHERE user_id = ${USER_A}`;
+  await db.sql`DELETE FROM jobs`;
+  await db.sql`INSERT INTO agent_threads (id, user_id) VALUES (${THREAD}, ${USER_A})`;
+  await seedProfile(db.sql, USER_A);
+  for (const id of [J, K, L, ...UNRELATED]) await seedJob(db.sql, id);
+  await seedReview(db.sql, USER_A, J, {
+    fit_score: 70,
+    pay_min: 100_000,
+    pay_max: 100_000,
+    requirements: db.sql.json([{ text: "SQL", met: false }]),
+  });
+  for (const id of [K, L, ...UNRELATED]) await seedReview(db.sql, USER_A, id, { fit_score: 60 });
+  await db.sql`INSERT INTO applications (id, user_id, job_id, stage) VALUES (${APP_A}, ${USER_A}, ${J}, 'applied'), (${APP_B}, ${USER_A}, ${L}, 'applied')`;
+  for (const v of [1, 2, 3]) {
+    await db.sql`INSERT INTO search_memo_versions (user_id, version, doc, changed_by) VALUES (${USER_A}, ${v}, ${db.sql.json({})}, 'user')`;
+  }
+  // The turn's read: what get_job, get_review, list_applications and run_metric gathered.
+  const turn: LiveBindings = {
+    jobIds: [J, K, L], reviewJobIds: [J, K, L], metricSpecs: [M], shortlistJobIds: [], applicationJobIds: [J, L],
+    profile: false, memo: false, documentIds: [],
+  };
+  [{ gathered: snapshot }] = await loadLiveData(USER_A, [turn]);
+  expect(snapshot.reviews[J]).toMatchObject({ payMin: 100_000, fitScore: 70 });
+  expect(snapshot.applications.find((a) => a.jobId === J)?.stage).toBe("applied");
+  expect(snapshot.metrics[0]).toMatchObject({ kind: "value", value: 3 });
+  metrics.calls = 0;
+  metrics.maxInFlight = 0;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** Stores one row with strictly increasing created_at; returns its id. */
+async function store(a: { variant: 1 | 2 | 3; payload: object; gathered: object; fallback?: object | null }): Promise<string> {
+  tick += 1;
+  const fallback = a.fallback === undefined || a.fallback === null ? null : db.sql.json(a.fallback as never);
+  const rows = await db.sql`
+    INSERT INTO agent_surfaces (user_id, thread_id, variant, payload, fallback_payload, gathered, outcome, created_at)
+    VALUES (${USER_A}, ${THREAD}, ${a.variant}, ${db.sql.json(a.payload as never)}, ${fallback},
+            ${db.sql.json(a.gathered as never)}, 'valid', '2026-11-01T00:00:00Z'::timestamptz + (${tick} * interval '1 second'))
+    RETURNING id`;
+  return String(rows[0]?.id);
+}
+
+/** The snapshot holding only job J (and its review): the record names one job and no lists. */
+function onlyJ(extra: Partial<GatheredData> = {}): GatheredData {
+  return { ...emptyGathered(), jobs: { [J]: snapshot.jobs[J] }, reviews: { [J]: snapshot.reviews[J] }, ...extra };
+}
+
+async function changeTheDatabase() {
+  await db.sql`UPDATE job_reviews SET pay_min = 150000, pay_max = 150000, fit_score = 85 WHERE user_id = ${USER_A} AND job_id = ${J}`;
+  await db.sql`UPDATE applications SET stage = 'interviewing' WHERE id = ${APP_A}`;
+  await db.sql`UPDATE applications SET stage = 'offer' WHERE id = ${APP_B}`;
+  for (const v of [4, 5]) {
+    await db.sql`INSERT INTO search_memo_versions (user_id, version, doc, changed_by) VALUES (${USER_A}, ${v}, ${db.sql.json({})}, 'user')`;
+  }
+}
+
+test("a native row and a code view row show the new pay, score, stage and count, never the snapshot's", async () => {
+  const native = await store({ variant: 1, payload: NATIVE_PAYLOAD, gathered: snapshot });
+  const code = await store({ variant: 3, payload: V3_PAYLOAD, fallback: V1_FALLBACK, gathered: snapshot });
+  await changeTheDatabase();
+
+  for (const id of [native, code]) {
+    const host = await loadHostSurface(USER_A, THREAD, id, ON);
+    expect(host, id).not.toBeNull();
+    const g = host!.gathered;
+    expect(g.reviews[J]).toMatchObject({ payMin: 150_000, payMax: 150_000, fitScore: 85 });
+    expect(g.applications.find((a) => a.jobId === J)?.stage).toBe("interviewing");
+    expect(g.applications.find((a) => a.jobId === L)?.stage).toBe("offer");
+    expect(g.metrics[0]).toMatchObject({ kind: "value", value: 5 });
+    // No value equals the stored snapshot's.
+    expect(g.reviews[J].payMin).not.toBe(snapshot.reviews[J].payMin);
+    expect(g.reviews[J].fitScore).not.toBe(snapshot.reviews[J].fitScore);
+    expect(g.applications.map((a) => a.stage)).not.toEqual(snapshot.applications.map((a) => a.stage));
+    expect(g.metrics[0]).not.toEqual(snapshot.metrics[0]);
+    expect(host!.degraded).toBe(false);
+  }
+  const code3 = await loadHostSurface(USER_A, THREAD, code, ON);
+  expect(code3?.view.kind).toBe("sandbox");
+  // The frame's data is built from surface.gathered (toSandboxSurface), so it is live too.
+  const frame = sandboxSnapshot(code3!.gathered);
+  expect(frame.reviews[J]).toMatchObject({ payMin: 150_000, fitScore: 85 });
+  expect(frame.applications.find((a) => a.jobId === J)?.stage).toBe("interviewing");
+});
+
+test("a deleted job is reported missing and absent from gathered.jobs", async () => {
+  const id = await store({ variant: 1, payload: NATIVE_PAYLOAD, gathered: snapshot });
+  await db.sql`DELETE FROM jobs WHERE id = ${K}`;
+  const host = await loadHostSurface(USER_A, THREAD, id, ON);
+  expect(host!.rows.missingJobs).toEqual([K]);
+  expect(Object.keys(host!.gathered.jobs).sort()).toEqual([J, L].sort());
+  expect(host!.gathered.jobs[K]).toBeUndefined();
+});
+
+test("a changed requirement marks the job's evidence stale; an unchanged review does not", async () => {
+  const id = await store({ variant: 1, payload: NATIVE_PAYLOAD, gathered: snapshot });
+  expect((await loadHostSurface(USER_A, THREAD, id, ON))!.rows.staleEvidence ?? []).toEqual([]);
+  await db.sql`UPDATE job_reviews SET requirements = ${db.sql.json([{ text: "SQL", met: true }])} WHERE user_id = ${USER_A} AND job_id = ${J}`;
+  const host = await loadHostSurface(USER_A, THREAD, id, ON);
+  expect(host!.rows.staleEvidence).toEqual([J]);
+  expect(host!.gathered.reviews[J].requirements).toEqual([{ text: "SQL", met: true }]);
+});
+
+test("a code view's frame is handed only what its record names, never more", async () => {
+  const oneJob = await store({ variant: 3, payload: V3_PAYLOAD, fallback: V1_FALLBACK, gathered: onlyJ() });
+  const twoApps = await store({ variant: 3, payload: V3_PAYLOAD, fallback: V1_FALLBACK, gathered: snapshot });
+  for (const [i, jobId] of UNRELATED.entries()) {
+    await db.sql`INSERT INTO applications (user_id, job_id, stage) VALUES (${USER_A}, ${jobId}, ${i === 0 ? "preparing" : "applied"})`;
+  }
+  await changeTheDatabase();
+
+  const one = await loadHostSurface(USER_A, THREAD, oneJob, ON);
+  expect(one!.view.kind).toBe("sandbox");
+  const frameOne = sandboxSnapshot(one!.gathered);
+  expect(frameOne.shortlist).toEqual([]);
+  expect(frameOne.applications).toEqual([]);
+  expect(Object.keys(frameOne.jobs)).toEqual([J]);
+
+  const two = await loadHostSurface(USER_A, THREAD, twoApps, ON);
+  const frameTwo = sandboxSnapshot(two!.gathered);
+  expect(frameTwo.applications.map((a) => [a.jobId, a.stage]).sort()).toEqual([[J, "interviewing"], [L, "offer"]].sort());
+});
+
+test("a row with one retired metric id and one valid job renders the job and reports the metric", async () => {
+  const retired = { spec: { metric: "retired_metric", window: "all" }, n: 1, kind: "value", value: 1 };
+  const gathered = { ...onlyJ(), metrics: [retired] };
+  const blocks = await store({ variant: 1, payload: { variant: 1, blocks: [{ type: "JobCard", jobId: J }] }, gathered });
+  const tree = await store({
+    variant: 2,
+    payload: { variant: 2, title: "Pick", root: { type: "Stack", gap: "3", children: [{ type: "JobTitle", jobId: J }, { type: "Pay", jobId: J }] } },
+    fallback: V1_FALLBACK,
+    gathered,
+  });
+  await changeTheDatabase();
+
+  const b = await loadHostSurface(USER_A, THREAD, blocks, ON);
+  expect(b).toMatchObject({ degraded: false, view: { kind: "blocks" }, payload: { variant: 1, blocks: [{ type: "JobCard", jobId: J }] } });
+  expect(b!.gathered.jobs[J]).toBeDefined();
+  expect(b!.gathered.reviews[J].payMin).toBe(150_000);
+  expect(b!.rows.metricErrors).toEqual([0]);
+
+  const t = await loadHostSurface(USER_A, THREAD, tree, ON);
+  expect(t).toMatchObject({ degraded: false, view: { kind: "tree" } });
+  expect(t!.gathered.jobs[J]).toBeDefined();
+  expect(t!.gathered.reviews[J].payMin).toBe(150_000);
+  expect(t!.rows.metricErrors).toEqual([0]);
+});
+
+test("five rows on one thread are hydrated with at most two metric reads in flight", async () => {
+  const windows = ["7d", "30d", "90d", "all"] as const;
+  for (let i = 0; i < 5; i++) {
+    // Distinct definitions, so the one shared read cannot fold them into one.
+    const specs: MetricSpec[] = [
+      { metric: "memo_changes", window: windows[i % 4] },
+      { metric: "applications_by_stage", groupBy: "stage", window: windows[(i + 1) % 4] },
+    ];
+    const results = specs.map((spec) => ({ ...snapshot.metrics[0], spec }));
+    await store({ variant: 1, payload: { variant: 1, blocks: [{ type: "JobCard", jobId: J }] }, gathered: onlyJ({ metrics: results }) });
+  }
+  const workspace = await loadThreadWorkspace(USER_A, THREAD, ON);
+  expect(workspace!.tabs).toHaveLength(5);
+  expect(metrics.calls).toBeGreaterThanOrEqual(5);
+  expect(metrics.maxInFlight).toBeLessThanOrEqual(2);
+  // loadThreadSurfaces makes the same single read.
+  metrics.calls = 0;
+  metrics.maxInFlight = 0;
+  expect(await loadThreadSurfaces(USER_A, THREAD, ON)).toHaveLength(5);
+  expect(metrics.calls).toBeGreaterThanOrEqual(5);
+  expect(metrics.maxInFlight).toBeLessThanOrEqual(2);
+});

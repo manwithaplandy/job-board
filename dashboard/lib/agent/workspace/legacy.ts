@@ -3,6 +3,7 @@
 // workspace too; host.ts re-exports it beside the server-side reader.
 import { emptyGathered } from "@/lib/agent/gathered";
 import type { HostChain } from "@/lib/agent/surfaces/host";
+import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import type { HostWorkspace, HostWorkspaceTab } from "./host";
 
@@ -28,7 +29,9 @@ export function projectLegacyWorkspace(chains: HostChain[], opts: { codeViewsEna
   const tabOfSurface: Record<string, string> = {};
   const tabs = chains.map((chain, index): HostWorkspaceTab => {
     const id = legacyTabId(chain.chainId);
-    const title = chain.surface.payload.title ?? null;
+    // The title the view frame shows, read from the parsed view (F3): for a reactive, tree or
+    // sandbox view, `payload` is the blocks fallback and has none.
+    const title = surfaceTitle(chain.surface);
     for (const memberId of chain.memberIds) tabOfSurface[memberId] = id;
     tabOfSurface[chain.surface.id] = id;
     for (const r of chain.rerenders ?? []) tabOfSurface[r.id] = id;

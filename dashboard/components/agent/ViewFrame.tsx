@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode, type Ref } from "react";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { HostSurface } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
+import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
 import { Button } from "@/components/ui/Button";
 import { DEGRADED_CAPTION, showsDegradedCaption, SurfaceHost } from "./SurfaceHost";
 import { ViewHostContext, type ViewHost } from "./ViewHostContext";
@@ -31,17 +32,9 @@ export function focusInPage(el: HTMLElement): void {
   el.focus({ preventScroll: true });
 }
 
-/** The heading of a view: its payload's title when it has one, else "View". */
+/** The heading of a view: its displayed title (the one its tab is labelled with) when it has one, else "View". */
 export function viewTitle(surface: HostSurface): string {
-  const title =
-    surface.view.kind === "reactive"
-      ? surface.view.reactive.title
-      : surface.view.kind === "tree"
-        ? surface.view.tree.title
-        : surface.view.kind === "sandbox"
-          ? surface.view.document.title
-          : surface.payload.title;
-  return typeof title === "string" && title.trim() !== "" ? title : "View";
+  return surfaceTitle(surface) ?? "View";
 }
 
 export interface ViewFrameProps {

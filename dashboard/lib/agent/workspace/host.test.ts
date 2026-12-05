@@ -2,6 +2,9 @@
 import { expect, test } from "vitest";
 import { emptyGathered } from "@/lib/agent/gathered";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
+import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
+import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
+import type { SurfacePayloadV2 } from "@/lib/agent/surfaces/v2/tree";
 import { SLUG_RE } from "@/lib/agent/workspace/limits";
 import { legacyTabId, legacyTabLabel, projectLegacyWorkspace } from "@/lib/agent/workspace/host";
 
@@ -67,4 +70,33 @@ test("a degraded surface still projects", () => {
 
 test("no chains is null", () => {
   expect(projectLegacyWorkspace([], { codeViewsEnabled: true })).toBeNull();
+});
+
+// Stage 1 fix F3 (spec 10 S6.3): a tab is labelled with the title its view frame shows. For a
+// reactive, tree or sandbox view that title is in the parsed view, not in `payload` (which holds
+// the blocks fallback, built without a title).
+test("reactive, tree, sandbox and blocks views project to tabs labelled with their real titles", () => {
+  const fallback = { variant: 1 as const, blocks: [{ type: "Callout" as const, tone: "info" as const, text: "Fallback." }] };
+  const reactive = { variant: 1, version: 2, title: "Compare offers", sections: [] } as unknown as ReactiveSurfacePayload;
+  const tree = { variant: 2, title: "Pipeline tree", root: { type: "Stack", children: [] } } as unknown as SurfacePayloadV2;
+  const ws = projectLegacyWorkspace(
+    [
+      chain(ID(1), [ID(1)], { view: { kind: "reactive", reactive }, payload: fallback }),
+      chain(ID(2), [ID(2)], { variant: 2, view: { kind: "tree", tree }, payload: fallback }),
+      chain(ID(3), [ID(3)], { variant: 3, view: { kind: "sandbox", document: { variant: 3, title: "Career map", html: "<p>Hi</p>" } }, payload: fallback }),
+      chain(ID(4), [ID(4)], { payload: { ...fallback, title: "Top matches" } }),
+    ],
+    { codeViewsEnabled: true },
+  );
+  expect(ws?.tabs.map((t) => t.label)).toEqual(["Compare offers", "Pipeline tree", "Career map", "Top matches"]);
+  expect(ws?.tabs.map((t) => t.elements[0]?.title)).toEqual(["Compare offers", "Pipeline tree", "Career map", "Top matches"]);
+  // The heading the frame draws is the same title.
+  for (const tab of ws?.tabs ?? []) expect(surfaceTitle(tab.elements[0]!.surface)).toBe(tab.label);
+});
+
+test("a view with no title anywhere is still View n", () => {
+  const reactive = { variant: 1, version: 2, sections: [] } as unknown as ReactiveSurfacePayload;
+  const ws = projectLegacyWorkspace([chain(ID(1)), chain(ID(2), [ID(2)], { view: { kind: "reactive", reactive } })], { codeViewsEnabled: true });
+  expect(ws?.tabs.map((t) => t.label)).toEqual(["View 1", "View 2"]);
+  expect(ws?.tabs.map((t) => surfaceTitle(t.elements[0]!.surface))).toEqual([null, null]);
 });

@@ -275,15 +275,19 @@ export async function listLegacyChainRowsTx(
 export interface ReferencedRows {
   /** The referenced rows of this user and thread that parse; an id of any other row is absent. */
   rows: StoredSurface[];
-  /** By referenced row id: the ids of the rows its `supersedes` walk reaches, inside the same thread. */
+  /**
+   * By referenced row id: the ids of the rows its `supersedes` walk reaches and of the re-renders of
+   * it or of any of those rows, all inside the same thread and user.
+   */
   earlierIds: Record<string, string[]>;
 }
 
 /**
  * The workspace's `CodeView` and `LegacyView` rows in one batched read by id (spec S6.2), inside
- * the caller's transaction, and from each the `supersedes` walk back, so a receipt of an earlier
- * row still finds its tab. user_id and thread_id filter every branch: a row of another thread or
- * another user is not returned and stops the walk. Only the referenced rows carry their jsonb.
+ * the caller's transaction, and from each the `supersedes` walk back plus the re-renders of every
+ * walked row, so a receipt of an earlier row or of a re-render still finds its tab. user_id and
+ * thread_id filter every branch: a row of another thread or another user is not returned and stops
+ * the walk. Only the referenced rows carry their jsonb; the others are ids only.
  */
 export async function listReferencedRowsTx(
   tx: TransactionSql,
@@ -313,7 +317,14 @@ export async function listReferencedRowsTx(
     FROM walk w
     JOIN agent_surfaces a ON a.id = w.id
     WHERE a.user_id = ${userId}::uuid AND a.thread_id = ${threadId}::uuid
-    ORDER BY w.root, w.depth`;
+    UNION ALL
+    -- Re-renders of any walked row (Task 2.9), ids only, as the projection maps them.
+    SELECT w.root, 0, r.id, NULL, NULL, NULL, NULL::jsonb, NULL::jsonb, NULL::jsonb,
+           NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    FROM walk w
+    JOIN agent_surfaces r ON r.rerender_of = w.id
+    WHERE r.user_id = ${userId}::uuid AND r.thread_id = ${threadId}::uuid
+    ORDER BY 1, 2`;
   const rows: StoredSurface[] = [];
   const earlierIds: Record<string, string[]> = {};
   const walkRow = z.object({ root: z.string(), depth: z.coerce.number().int(), id: z.string() });

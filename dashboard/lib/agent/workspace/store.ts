@@ -16,7 +16,9 @@ import type { ToolCtx } from "@/lib/agent/tools/index";
 import { groupChains, parseStoredSurface } from "@/lib/agent/surfaces/host";
 import { listLegacyChainRowsTx, parseSurfaceRow, saveSurface, type StoredSurface } from "@/lib/agent/surfaces/store";
 import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
+import { V1_TITLE_MAX } from "@/lib/agent/surfaces/v1/blocks";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
+import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { legacyBasePayload } from "@/lib/agent/workspace/legacy";
 import { applyOps } from "@/lib/agent/workspace/ops";
@@ -33,11 +35,6 @@ export type CommitResult =
   | { ok: true; surfaceId: string; rev: number; payload: WorkspacePayload; receipt: Receipt; index: string; repaired: boolean }
   | { ok: false; reason: "invalid"; errors: string[]; index: string }
   | { ok: false; reason: "run_not_live" };
-
-/** The advisory lock key of one conversation's workspace (S6.2 step 1). */
-export function workspaceLockKey(threadId: string): string {
-  return `agent-workspace:${threadId}`;
-}
 
 /**
  * The thread's stored workspace: the row with the highest numeric `payload.rev` among its
@@ -103,6 +100,11 @@ function baseIndex(base: { payload: Doc; rev: number } | null): string {
   return workspaceIndex(parsed);
 }
 
+/** A code view row's fallback text: its title, cut as `present.ts` `fallbackText` cuts it. */
+function codeViewFallbackText(payload: SurfacePayloadV3): string {
+  return Array.from(payload.title).slice(0, V1_TITLE_MAX).join("");
+}
+
 /** `doc` with each new code view element pointed at its stored row. */
 function withSurfaceIds(doc: Doc, ids: ReadonlyMap<string, string>): Doc {
   return {
@@ -133,7 +135,8 @@ export async function commitWorkspaceEdit(
   }
   return withUserSql(ctx.userId, async (tx): Promise<CommitResult> => {
     // 1. One edit per conversation at a time; the second waits and then reads the first's result.
-    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceLockKey(threadId)}, 0))`;
+    // The key is built from the canonical text of the uuid, so differently cased ids share one lock.
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended('agent-workspace:' || ${threadId}::uuid::text, 0))`;
     // 2. A late call from a run that was aborted as stale writes nothing.
     const liveRun = await tx`
       SELECT 1 FROM agent_runs
@@ -165,7 +168,12 @@ export async function commitWorkspaceEdit(
     // 5. Each new code view as its own variant 3 row.
     const ids = new Map<string, string>();
     for (const view of result.codeViews) {
-      ids.set(view.elementId, await saveSurface(tx, { ...common, variant: 3, payload: view.payload, supersedes: null }));
+      // Its own fallback keeps the view's heading, as present_visual stored it (fallbackText there).
+      const viewFallback = fallbackSurface(ctx.gathered, codeViewFallbackText(view.payload));
+      ids.set(
+        view.elementId,
+        await saveSurface(tx, { ...common, variant: 3, payload: view.payload, fallbackPayload: viewFallback, supersedes: null }),
+      );
     }
     // 6. The workspace row, numbered after the base.
     const rev = (base?.rev ?? 0) + 1;

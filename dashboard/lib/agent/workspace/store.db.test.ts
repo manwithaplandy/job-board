@@ -113,15 +113,16 @@ async function insertRow(a: {
   fallback?: object | null;
   gathered?: object;
   supersedes?: string | null;
+  rerenderOf?: string | null;
   createdAt?: string;
 }): Promise<string> {
   tick += 1;
   const created = a.createdAt ?? new Date(Date.parse("2026-11-01T00:00:00Z") + tick * 1000).toISOString();
   const rows = await db.sql`
-    INSERT INTO agent_surfaces (user_id, thread_id, variant, payload, fallback_payload, gathered, outcome, supersedes, created_at)
+    INSERT INTO agent_surfaces (user_id, thread_id, variant, payload, fallback_payload, gathered, outcome, supersedes, rerender_of, created_at)
     VALUES (${a.user ?? USER_A}, ${a.thread ?? THREAD_A}, ${a.variant ?? 1}, ${db.sql.json(a.payload as never)},
             ${a.fallback ? db.sql.json(a.fallback as never) : null}, ${db.sql.json((a.gathered ?? emptyGathered()) as never)},
-            'valid', ${a.supersedes ?? null}, ${created}::timestamptz)
+            'valid', ${a.supersedes ?? null}, ${a.rerenderOf ?? null}, ${created}::timestamptz)
     RETURNING id`;
   return String(rows[0]?.id);
 }
@@ -223,6 +224,22 @@ test("two edits started together both succeed, one after the other, the second o
   expect(rows.find((r) => r.id === results[1].surfaceId)?.supersedes).toBe(results[0].surfaceId);
 });
 
+test("two edits started together with the thread id cased differently still take one lock", async () => {
+  // An id with hex letters, so upper-casing it changes its text.
+  const thread = "abcdef12-3456-4789-8abc-def123456789";
+  await db.sql`INSERT INTO agent_threads (id, user_id) VALUES (${thread}, ${USER_A})`;
+  const run = await startRun(thread);
+  pause.ms = 100;
+  const [a, b] = await Promise.all([
+    commitWorkspaceEdit(ctxFor(run, emptyGathered(), { threadId: thread }), { ops: [addTab("alpha")] }, EDIT),
+    commitWorkspaceEdit(ctxFor(run, emptyGathered(), { threadId: thread.toUpperCase() }), { ops: [addTab("beta")] }, EDIT),
+  ]);
+  const results = [accepted(a), accepted(b)].sort((x, y) => x.rev - y.rev);
+  expect(results.map((r) => r.rev)).toEqual([1, 2]);
+  expect(results[1].payload.tabs.map((t) => t.id)).toContain(results[0].payload.tabs[0]?.id);
+  expect(results[1].payload.tabs).toHaveLength(2);
+});
+
 test("a call from a run that is no longer live, or of another thread, stores nothing", async () => {
   const aborted = await startRun(THREAD_A, "aborted");
   expect(await commitWorkspaceEdit(ctxFor(aborted), { ops: [addTab("compare")] }, EDIT)).toEqual({ ok: false, reason: "run_not_live" });
@@ -250,7 +267,12 @@ test("a new code view stores a variant 3 row and the workspace row, or neither w
   expect(rows).toHaveLength(2);
   const v3 = rows.find((row) => row.variant === "3");
   expect(v3).toMatchObject({ supersedes: null, run_id: run, payload: { variant: 3, title: "Calculator", html: V3_HTML } });
-  expect(v3?.fallback_payload).toMatchObject({ variant: 1 });
+  // The code view's own fallback keeps its heading; the workspace row's fallback is the turn's.
+  expect(v3?.fallback_payload).toEqual({ variant: 1, blocks: [{ type: "Callout", tone: "info", text: "Calculator" }] });
+  expect(rows.find((row) => row.id === r.surfaceId)?.fallback_payload).toEqual({
+    variant: 1,
+    blocks: [{ type: "Callout", tone: "info", text: FALLBACK_EMPTY_TEXT }],
+  });
   expect(r.payload.tabs[0]?.elements[0]).toEqual({ id: "calc-view", type: "CodeView", title: "Calculator", surfaceId: v3?.id });
   expect(JSON.stringify(r.payload)).not.toContain(PENDING_SURFACE_ID);
   const stored = parseWorkspacePayload(rows.find((row) => row.id === r.surfaceId)?.payload);
@@ -305,6 +327,27 @@ test("on a thread with two legacy chains, the first edit keeps them as LegacyVie
   expect(ws?.tabs[2]?.elements).toEqual([]);
   expect(ws?.tabOfSurface).toEqual({ [oldest]: legacyTabId(oldest), [updated]: legacyTabId(oldest), [other]: legacyTabId(other) });
   expect(live.calls).toBe(1);
+});
+
+test("after the first edit, a re-render of a chain's row maps to the chain's tab; one in another thread does not", async () => {
+  const oldest = await insertRow({ payload: { ...V1_PAYLOAD, title: "Shortlist" } });
+  const updated = await insertRow({ payload: { ...V1_PAYLOAD, title: "Shortlist v2" }, supersedes: oldest });
+  const rerender = await insertRow({ variant: 2, payload: { variant: 2, title: "Tree" }, rerenderOf: oldest });
+  const rerenderOfHead = await insertRow({ variant: 2, payload: { variant: 2, title: "Tree" }, rerenderOf: updated });
+  const foreign = await insertRow({ thread: THREAD_A2, variant: 2, payload: { variant: 2, title: "Tree" }, rerenderOf: updated });
+  const before = await loadThreadWorkspace(USER_A, THREAD_A, ON);
+  expect(before?.tabOfSurface[rerender]).toBe(legacyTabId(oldest));
+
+  accepted(await commitWorkspaceEdit(ctxFor(await startRun()), { ops: [addTab("compare")] }, EDIT));
+  const ws = await loadThreadWorkspace(USER_A, THREAD_A, ON);
+  expect(ws?.surfaceId).not.toBeNull();
+  expect(ws?.tabOfSurface).toEqual({
+    [oldest]: legacyTabId(oldest),
+    [updated]: legacyTabId(oldest),
+    [rerender]: legacyTabId(oldest),
+    [rerenderOfHead]: legacyTabId(oldest),
+  });
+  expect(ws?.tabOfSurface[foreign]).toBeUndefined();
 });
 
 test("isolation: a referenced row of another thread or another user loads as failed and the rest is intact", async () => {

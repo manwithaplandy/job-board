@@ -36,7 +36,7 @@ export interface WorkspaceState {
   hidden: boolean;
   setHidden(v: boolean): void;
   loadError: boolean;
-  /** A reload is in flight or queued. The pane stays mounted meanwhile, so a new thread's first view does not drop it. */
+  /** A reload is in flight or queued. It never opens the pane by itself (final review C1): every focus and turn end reloads. */
   refreshing: boolean;
   /**
    * Reads the workspace again. Single flight with one trailing run: while a load is in flight,

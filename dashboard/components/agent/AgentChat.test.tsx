@@ -1200,6 +1200,118 @@ describe("receipts and the workspace pane", () => {
   });
 });
 
+// Final review C1: a background reload (a window focus, a turn's end) must never open the pane on a
+// conversation that has no workspace. The default mock answers loadWorkspaceAction at once, which
+// hid it: the pane opened only while a read was in flight. `holdLoads` is the seam that keeps every
+// read pending until the test answers it.
+describe("background reloads on a conversation with no workspace (C1)", () => {
+  type Held = { resolve: (v: WorkspaceLoad | null) => void; reject: (e: Error) => void };
+  function holdLoads(): Held[] {
+    const held: Held[] = [];
+    actions.loadWorkspaceAction.mockReset().mockImplementation(() => new Promise<WorkspaceLoad | null>((resolve, reject) => held.push({ resolve, reject })));
+    return held;
+  }
+  const focusWindow = () => act(async () => void window.dispatchEvent(new Event("focus")));
+  const root = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-conversation")!;
+  /** Every value `data-workspace-open` took and every pane node added under the root, even for one commit. */
+  function watchPane(c: HTMLElement) {
+    const opened: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === "attributes" && r.attributeName === "data-workspace-open") opened.push(String(root(c).getAttribute("data-workspace-open")));
+        for (const n of r.addedNodes) {
+          if (n instanceof HTMLElement && (n.matches("aside.rf-workspace, .rf-agent-pane-switch") || n.querySelector("aside.rf-workspace, .rf-agent-pane-switch"))) opened.push("pane node");
+        }
+      }
+    });
+    observer.observe(root(c), { attributes: true, attributeFilter: ["data-workspace-open"], childList: true, subtree: true });
+    return () => {
+      opened.push(...observer.takeRecords().flatMap((r) => (r.type === "attributes" ? ["attribute change"] : [])));
+      observer.disconnect();
+      return opened;
+    };
+  }
+  const expectNoPane = (c: HTMLElement) => {
+    expect(root(c).hasAttribute("data-workspace-open")).toBe(false);
+    expect(c.querySelector("aside.rf-workspace")).toBeNull();
+    expect(c.querySelector(".rf-agent-pane-switch")).toBeNull();
+    expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
+  };
+  const textOnly = [ask("u1", "Hello"), reply("a1", [text("Hi.")])];
+
+  beforeEach(() => {
+    actions.describeApprovalAction.mockReset();
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  });
+
+  for (const splitViewport of [true, false]) {
+    const width = splitViewport ? "from 1100px" : "below 1100px";
+
+    test(`${width}: a focus reload in flight on a text-only thread opens no pane, before or after it answers`, async () => {
+      const held = holdLoads();
+      const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} fixture={{ splitViewport }} />);
+      const stop = watchPane(container);
+      await focusWindow();
+      expect(held).toHaveLength(1);
+      expectNoPane(container);
+      await act(async () => held[0].resolve({ workspace: null, memo: null }));
+      expectNoPane(container);
+      expect(stop()).toEqual([]);
+    });
+
+    test(`${width}: a turn-end reload in flight on a text-only thread opens no pane, before or after it answers`, async () => {
+      const held = holdLoads();
+      const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} fixture={{ splitViewport }} />);
+      const stop = watchPane(container);
+      sendText("Anything else?");
+      await screen.findByText("Here are two roles.");
+      await waitFor(() => expect(held).toHaveLength(1));
+      expectNoPane(container);
+      await act(async () => held[0].resolve({ workspace: null, memo: null }));
+      expectNoPane(container);
+      expect(stop()).toEqual([]);
+    });
+
+    test(`${width}: a failed focus reload on a text-only thread shows no pane and no error line`, async () => {
+      const held = holdLoads();
+      const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} fixture={{ splitViewport }} />);
+      const stop = watchPane(container);
+      await focusWindow();
+      await act(async () => held[0].reject(new Error("offline")));
+      expectNoPane(container);
+      // A signed-out answer (null) is a failed read too.
+      // Past the focus reload's 5 second window.
+      const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+      try {
+        await focusWindow();
+        expect(held).toHaveLength(2);
+        await act(async () => held[1].resolve(null));
+      } finally {
+        later.mockRestore();
+      }
+      expectNoPane(container);
+      expect(stop()).toEqual([]);
+    });
+  }
+
+  test("a thread with a workspace keeps its pane through a focus reload, and a failed one shows the load line with Retry", async () => {
+    const held = holdLoads();
+    const { container } = render(
+      <AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />,
+    );
+    const pane = aside(container);
+    expect(pane).not.toBeNull();
+    await focusWindow();
+    expect(aside(container)).toBe(pane);
+    await act(async () => held[0].reject(new Error("offline")));
+    expect(aside(container)).toBe(pane);
+    expect(root(container).getAttribute("data-workspace-open")).toBe("true");
+    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
+    expect(screen.getByRole("button", { name: WORKSPACE_RETRY })).toBeTruthy();
+    expect(activePanel(container)?.textContent).toContain("View A body");
+  });
+});
+
 // PR 6 Task 6.4 (spec 08 S10.4): a view's pending ask, sent on the user's press of Send, is
 // the user's message with a view- id and the view's source; the composer's draft is left alone.
 describe("a view's ask", () => {

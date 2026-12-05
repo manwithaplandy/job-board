@@ -41,6 +41,11 @@ export interface WorkspacePaneProps {
   building: { toolName: string; input: unknown } | null;
   /** A present result is stored and the reload that brings its tab has not settled: the pane stays. */
   awaitingReload?: boolean;
+  /**
+   * A failed read the pane should report, with Retry. The page passes it only when it expects a
+   * workspace (final review C1); without it, the hook's own `loadError`.
+   */
+  loadFailed?: boolean;
   onIntent: (surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void | Promise<boolean>;
   onPrepSettled: (surfaceId: string, jobId: string) => void;
   onFallback: (surfaceId: string) => void;
@@ -65,6 +70,7 @@ export function WorkspacePane({
   state,
   building,
   awaitingReload = false,
+  loadFailed = state.loadError,
   onIntent,
   onPrepSettled,
   onFallback,
@@ -99,9 +105,10 @@ export function WorkspacePane({
     if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
   }, [shown]);
 
-  // Kept mounted while a reload is due, in flight or has failed, so a thread's first view does not
-  // drop the pane between its preview and its tab, and a failed load can say so with Retry.
-  if (tabs.length === 0 && building === null && !awaitingReload && !state.refreshing && !state.loadError) return null;
+  // Kept mounted while a stored view's reload is due or has failed, so a thread's first view does not
+  // drop the pane between its preview and its tab, and a failed load can say so with Retry. A reload
+  // in flight alone never mounts it (final review C1).
+  if (tabs.length === 0 && building === null && !awaitingReload && !loadFailed) return null;
 
   const editing = building?.toolName === "edit_workspace";
   const pending = editing ? pendingTabsOf(building.input) : [];
@@ -136,10 +143,10 @@ export function WorkspacePane({
         )}
         <div className="rf-workspace__status">
           {/* Only the text is the live region; Retry sits beside it. */}
-          <span className={state.loadError ? "rf-workspace__status-text rf-workspace__status-text--error" : "rf-workspace__status-text"} role="status">
-            {state.loadError ? WORKSPACE_LOAD_FAILED : building !== null ? WORKSPACE_UPDATING : ""}
+          <span className={loadFailed ? "rf-workspace__status-text rf-workspace__status-text--error" : "rf-workspace__status-text"} role="status">
+            {loadFailed ? WORKSPACE_LOAD_FAILED : building !== null ? WORKSPACE_UPDATING : ""}
           </span>
-          {state.loadError && (
+          {loadFailed && (
             <Button variant="outline" size="sm" onClick={() => void state.refresh()}>
               {WORKSPACE_RETRY}
             </Button>

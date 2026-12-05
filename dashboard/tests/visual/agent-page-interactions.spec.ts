@@ -331,5 +331,41 @@ for (const viewport of VIEWPORTS) {
       await expect(page.locator("[inert]")).toHaveCount(viewport.width < 1100 ? 1 : 0);
       if (viewport.width < 1100) await expect(page.locator("aside.rf-workspace")).toHaveAttribute("inert", "");
     });
+
+    // Final review C1 (spec 10 S10.1): a text-only conversation has no pane, and the reload a window
+    // focus runs never opens one, while it is in flight or after it answers. The gallery has no
+    // session, so that reload is a failed read: it must not show the load line either.
+    test(`a window blur and focus on a text-only conversation never opens the workspace pane w${viewport.width}`, async ({ page }) => {
+      await page.goto(routePath("agent-page-conversation"), { waitUntil: "networkidle" });
+      await expect(page.locator(".rf-agent-conversation")).toBeVisible();
+      await expect(page.locator("aside.rf-workspace")).toHaveCount(0);
+      // Every value the open mark takes and every pane node mounted, even for one commit.
+      await page.evaluate(() => {
+        const seen: string[] = [];
+        (window as unknown as { __paneSeen: string[] }).__paneSeen = seen;
+        const root = document.querySelector(".rf-agent-conversation")!;
+        new MutationObserver((records) => {
+          for (const r of records) {
+            if (r.type === "attributes") seen.push(`data-workspace-open=${root.getAttribute("data-workspace-open")}`);
+            for (const n of r.addedNodes) {
+              if (n instanceof HTMLElement && (n.matches("aside.rf-workspace, .rf-agent-pane-switch") || n.querySelector("aside.rf-workspace, .rf-agent-pane-switch"))) seen.push("pane node");
+            }
+          }
+        }).observe(root, { attributes: true, attributeFilter: ["data-workspace-open"], childList: true, subtree: true });
+      });
+      const reload = page.waitForResponse((res) => res.request().method() === "POST" && res.request().headers()["next-action"] !== undefined);
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("blur"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      await reload;
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => (window as unknown as { __paneSeen: string[] }).__paneSeen), "the pane never opened").toEqual([]);
+      await expect(page.locator(".rf-agent-conversation")).not.toHaveAttribute("data-workspace-open");
+      await expect(page.locator("aside.rf-workspace")).toHaveCount(0);
+      await expect(page.locator(".rf-agent-pane-switch")).toHaveCount(0);
+      await expect(page.getByText("The workspace could not be loaded.")).toHaveCount(0);
+    });
   });
 }

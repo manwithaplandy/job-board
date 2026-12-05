@@ -1077,10 +1077,20 @@ export function AgentChat({
   const { setHidden, showElement } = ws;
   // The view being written in the working turn, previewed in the pane.
   const building = working ? buildingPartOf(last) : null;
+  // Whether the page has reason to expect a workspace: one was on screen, one was awaited (a stored
+  // view's reload), or the page's own first read failed. Set once and kept, so a reload that fails
+  // after the awaited one settles still shows its failure. State adjusted during render, in the same
+  // commit as `awaitingReload`.
+  const hasTabs = (ws.workspace?.tabs.length ?? 0) > 0;
+  const [expectsWorkspace, setExpectsWorkspace] = useState(workspace.failed === true);
+  if (!expectsWorkspace && (hasTabs || awaitingReload)) setExpectsWorkspace(true);
+  // A failed read concerns the pane only when a workspace is expected: a background reload (a window
+  // focus, a turn's end) that fails on a conversation that never had one shows nothing (final review C1).
+  const loadFailed = ws.loadError && expectsWorkspace;
   // Also while a stored view's reload is due or in flight, or failed: a new thread's first view
   // would otherwise drop the pane between its preview and its tab, and hide the load failure with
-  // its Retry.
-  const hasPane = (ws.workspace?.tabs.length ?? 0) > 0 || building !== null || awaitingReload || ws.refreshing || ws.loadError;
+  // its Retry. A reload in flight alone never opens it.
+  const hasPane = hasTabs || building !== null || awaitingReload || loadFailed;
   const paneShown = hasPane && !ws.hidden;
 
   // Below 1100px the chat and the workspace are two panes in one scroll-snap track (spec 10
@@ -1263,6 +1273,7 @@ export function AgentChat({
           state={ws}
           building={building}
           awaitingReload={awaitingReload}
+          loadFailed={loadFailed}
           onIntent={onIntent}
           onPrepSettled={onPrepSettled}
           onFallback={onFallback}

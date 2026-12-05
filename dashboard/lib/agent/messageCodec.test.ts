@@ -199,7 +199,6 @@ describe("redactForStorage: edit_workspace inputs", () => {
 
   test.each([
     ["no input", undefined],
-    ["a string", "ops"],
     ["ops not a list", { ops: "x" }],
     ["junk ops", { ops: [null, 3, "a", [], { op: "add_tab", elements: "x" }, { op: "add_element", element: null }] }],
     ["an html that is not a string", { ops: [{ op: "add_element", element: { type: "CodeView", html: 7 } }] }],
@@ -209,8 +208,48 @@ describe("redactForStorage: edit_workspace inputs", () => {
     expect(redactForStorage(m)).toEqual(m);
   });
 
+  test("an input that is not a plain object is replaced whole, unparsed (a call whose JSON did not parse)", () => {
+    const raw = `{"ops":[{"op":"add_tab","tabId":"pay","elements":[{"id":"v","type":"CodeView","html":"${DOC}"}]}`;
+    for (const bad of [raw, [{ op: "add_tab", elements: [view("v")] }], null, 7]) {
+      const out = redactForStorage(message({ state: "output-error", input: bad, errorText: "Invalid JSON" }));
+      expect((out.parts[0] as Record<string, unknown>).input).toBe("[omitted]");
+      expect(JSON.stringify(out)).not.toContain("secret document");
+      expect(parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "failed" })).not.toBeNull();
+    }
+  });
+
   test("another tool's input that looks the same is left alone", () => {
     const m = { id: "a1", role: "assistant", parts: [{ type: "tool-present", toolCallId: "c1", state: "input-available", input }] } as AgentUIMessage;
     expect(redactForStorage(m)).toEqual(m);
+  });
+});
+
+// Follow-up (review minor 2): present_visual is retired, but a model can still call it by name; the
+// SDK then stores its call (an output-error, the tool being unknown) with the whole document.
+describe("redactForStorage: present_visual inputs", () => {
+  const DOC = "<div>secret visual</div>";
+  const input = { payload: { variant: 3, title: "Pay chart", html: DOC } };
+  const states: Array<[string, Record<string, unknown>]> = [
+    ["input-streaming", { state: "input-streaming", input, rawInput: JSON.stringify(input) }],
+    ["input-available", { state: "input-available", input }],
+    ["output-available", { state: "output-available", input, output: { surfaceId: "s", variant: 3, outcome: "valid" } }],
+    ["output-error", { state: "output-error", input, errorText: "Model tried to call unavailable tool 'present_visual'." }],
+  ];
+  const message = (part: Record<string, unknown>): AgentUIMessage =>
+    ({ id: "a1", role: "assistant", parts: [{ type: "tool-present_visual", toolCallId: "c1", ...part }] }) as unknown as AgentUIMessage;
+
+  test.each(states)("%s: the document is gone, rawInput is dropped, the rest is kept", (_state, part) => {
+    const out = redactForStorage(message(part));
+    const stored = out.parts[0] as Record<string, unknown>;
+    expect(JSON.stringify(out)).not.toContain("secret visual");
+    expect(stored.input).toEqual({ payload: { variant: 3, title: "Pay chart", html: "[omitted]" } });
+    expect(stored).not.toHaveProperty("rawInput");
+    expect(stored.state).toBe(part.state);
+    expect(parseStoredMessage({ id: out.id, role: out.role, parts: out.parts, status: "complete" })).not.toBeNull();
+  });
+
+  test("raw text input is replaced whole", () => {
+    const out = redactForStorage(message({ state: "output-error", input: `{"payload":{"html":"${DOC}`, errorText: "x" }));
+    expect((out.parts[0] as Record<string, unknown>).input).toBe("[omitted]");
   });
 });

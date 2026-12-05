@@ -15,6 +15,8 @@ const m = vi.hoisted(() => ({
   /** Holds each commit until released, so two calls can be in flight at once. */
   gate: null as null | Promise<void>,
   codeViews: false,
+  /** The next commit throws, as a failed transaction does. */
+  throwOnce: false,
 }));
 
 vi.mock("@/lib/appSettings", () => ({ loadAppSettings: vi.fn(async () => ({ agentVariant3Enabled: m.codeViews })) }));
@@ -27,6 +29,10 @@ vi.mock("@/lib/agent/workspace/store", async () => {
   return {
     commitWorkspaceEdit: async (ctx: { gathered: never; fromView: boolean }, raw: unknown, env: { codeViewsEnabled: boolean; repaired: boolean }) => {
       if (m.gate) await m.gate;
+      if (m.throwOnce) {
+        m.throwOnce = false;
+        throw new Error("connection lost");
+      }
       if (m.notLive) return { ok: false, reason: "run_not_live" };
       const base = m.head === null ? null : parseWorkspacePayload(m.head);
       const { rev: baseRev = 0, ...doc } = base ?? { rev: 0 };
@@ -83,6 +89,7 @@ beforeEach(() => {
   m.notLive = false;
   m.gate = null;
   m.codeViews = false;
+  m.throwOnce = false;
 });
 
 describe("edit_workspace: the limits", () => {
@@ -121,6 +128,37 @@ describe("edit_workspace: the limits", () => {
     expect(c.edits.reserved).toBe(0);
     m.notLive = true;
     expect(await runEditWorkspace(c, addTab("a"), inStep(4))).toEqual({ outcome: "limit", errors: [EDIT_RUN_ENDED] });
+    expect(c.edits.reserved).toBe(0);
+  });
+});
+
+describe("edit_workspace: a failed store (follow-up, review minor 3)", () => {
+  test("a commit that throws gives its slot back, fails the call, and the next valid call is stored", async () => {
+    const c = ctx();
+    m.throwOnce = true;
+    await expect(runEditWorkspace(c, addTab("a"), inStep(2))).rejects.toThrow("connection lost");
+    expect(c.edits).toEqual({ reserved: 0, invalid: 0, invalidStep: null });
+    expect(await runEditWorkspace(c, addTab("a"), inStep(4))).toMatchObject({ outcome: "valid", rev: 1 });
+    expect(m.stored).toHaveLength(1);
+    expect(c.edits.reserved).toBe(1);
+  });
+
+  test("as the SDK runs it, the throw is the call's tool error", async () => {
+    m.throwOnce = true;
+    const usage = {
+      inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 1, text: 1, reasoning: undefined },
+    };
+    const chunks: LanguageModelV4StreamPart[] = [
+      { type: "stream-start", warnings: [] },
+      { type: "tool-call", toolCallId: "c1", toolName: "edit_workspace", input: JSON.stringify(addTab("a")) },
+      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage },
+    ];
+    const model = new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks }) }) });
+    const c = ctx();
+    const result = streamText({ model, prompt: "edit", tools: { edit_workspace: editWorkspaceTool(c) }, stopWhen: isStepCount(1) });
+    const content = await result.content;
+    expect(content.some((p) => p.type === "tool-error")).toBe(true);
     expect(c.edits.reserved).toBe(0);
   });
 });

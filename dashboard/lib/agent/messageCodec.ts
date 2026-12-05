@@ -204,6 +204,8 @@ function withoutDocument(element: unknown): unknown {
  * not have that structure is returned as it is, and nothing else changes.
  */
 function editInputWithoutDocuments(input: unknown): unknown {
+  // Not a plain object (the raw text of a call whose JSON did not parse, a list): never parsed, replaced whole.
+  if (input !== undefined && !isRecord(input)) return OMITTED_DOCUMENT;
   if (!isRecord(input) || !Array.isArray(input.ops)) return input;
   let changed = false;
   const ops = input.ops.map((op: unknown) => {
@@ -224,12 +226,22 @@ function editInputWithoutDocuments(input: unknown): unknown {
 }
 
 /**
- * An edit_workspace part, in any state, without code view documents in its input; a part still
- * streaming also loses `rawInput`, the call's raw text, which holds the same document.
+ * A present_visual input (a retired tool, but a model can still call it by name) without its
+ * document: `payload.html` replaced; an input that is not a plain object is replaced whole.
  */
-function redactEditWorkspace(part: Part): Part {
+function visualInputWithoutDocument(input: unknown): unknown {
+  if (input !== undefined && !isRecord(input)) return OMITTED_DOCUMENT;
+  if (!isRecord(input) || !isRecord(input.payload) || !("html" in input.payload)) return input;
+  return { ...input, payload: { ...input.payload, html: OMITTED_DOCUMENT } };
+}
+
+/**
+ * A part, in any state, whose input may hold a document (edit_workspace, present_visual), with the
+ * document removed by `strip`; a part that holds `rawInput`, the call's raw text, loses it too.
+ */
+function redactDocumentInput(part: Part, strip: (input: unknown) => unknown): Part {
   if (!("state" in part) || !("input" in part || "rawInput" in part)) return part;
-  const input = "input" in part ? editInputWithoutDocuments(part.input) : undefined;
+  const input = "input" in part ? strip(part.input) : undefined;
   const hasRaw = "rawInput" in part;
   if (!hasRaw && (!("input" in part) || input === part.input)) return part;
   const { rawInput: _raw, ...rest } = part as Part & { rawInput?: unknown };
@@ -237,7 +249,8 @@ function redactEditWorkspace(part: Part): Part {
 }
 
 function redactPart(part: Part): Part {
-  if (part.type === "tool-edit_workspace") return redactEditWorkspace(part);
+  if (part.type === "tool-edit_workspace") return redactDocumentInput(part, editInputWithoutDocuments);
+  if (part.type === "tool-present_visual") return redactDocumentInput(part, visualInputWithoutDocument);
   const rule = REDACTED_FIELDS.get(part.type);
   if (!rule || !("state" in part) || part.state !== "output-available") return part;
   if (!("output" in part) || !isRecord(part.output) || !(rule.field in part.output)) return part;
@@ -245,8 +258,8 @@ function redactPart(part: Part): Part {
 }
 
 /**
- * A copy of `m` safe to store: get_job descriptions, read_document text and edit_workspace code
- * view documents removed.
+ * A copy of `m` safe to store: get_job descriptions, read_document text, and the documents in
+ * edit_workspace and present_visual inputs removed.
  */
 export function redactForStorage(m: AgentUIMessage): AgentUIMessage {
   return { ...m, parts: m.parts.map(redactPart) };

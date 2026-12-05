@@ -4,7 +4,7 @@
 // chargeStep receives. next/server's after() is captured so each test can wait for the
 // persistence it schedules.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { APICallError, simulateReadableStream, type UIMessage } from "ai";
+import { APICallError, convertToModelMessages, simulateReadableStream, type UIMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 
@@ -130,7 +130,9 @@ import {
   APPROVAL_DENIED_REASON,
   markRetiredViewTools,
   markViewMessages,
-  RETIRED_VIEW_NOTE,
+  RETIRED_VIEW_TEXT,
+  RETIRED_VIEW_UNFINISHED_TEXT,
+  UNAVAILABLE_TOOL_TEXT,
   streamAgentTurn,
   TurnInputError,
   VIEW_MESSAGE_MARKER,
@@ -1490,60 +1492,136 @@ describe("markViewMessages", () => {
 });
 
 
-// Task 3.6 (spec S7.3): present and present_visual are retired. Old conversations still replay
-// their calls, each carrying a fixed note that the tool is gone, and a visual's document is not
-// re-sent. Only the model's copy changes.
+// Task 3.6 follow-up (controller ruling): present and present_visual are retired. Old conversations
+// still hold their parts; the model is sent each as fixed text in its place, never as a call or a
+// result of a tool the request does not define. Stored messages and the chat are untouched.
 describe("markRetiredViewTools", () => {
   const DOC = "<div>an old visual</div>";
-  const presentPart = {
+  const TOOLS: ReadonlySet<string> = new Set(["get_job", "edit_workspace", "start_application_prep"]);
+  const part = (p: Record<string, unknown>) => p as unknown as UIMessage["parts"][number];
+  const presentPart = part({
     type: "tool-present",
     toolCallId: "call-p",
     state: "output-available",
-    input: { payload: { variant: 1, title: "Top jobs", sections: [] } },
+    input: { payload: { variant: 1, title: "Top \"jobs\"\nnow", sections: [] } },
     output: { surfaceId: "11111111-1111-4111-8111-111111111111", variant: 1, outcome: "valid" },
-  } as unknown as UIMessage["parts"][number];
-  const visualPart = {
+  });
+  const visualPart = part({
     type: "tool-present_visual",
     toolCallId: "call-v",
     state: "output-available",
     input: { payload: { variant: 3, title: "Pay chart", html: DOC } },
     output: { surfaceId: "22222222-2222-4222-8222-222222222222", variant: 3, outcome: "valid" },
-  } as unknown as UIMessage["parts"][number];
+  });
+  const jobPart = (id: string) => part({ type: "tool-get_job", toolCallId: id, state: "output-available", input: { jobId: "x" }, output: { a: 1 } });
   const assistant = (parts: UIMessage["parts"]): UIMessage => ({ id: "msg-a", role: "assistant", parts });
 
-  test("both tool names are marked and the visual's document is stripped, on a copy", () => {
-    const original = assistant([{ type: "text", text: "Here:" }, presentPart, visualPart]);
-    const [marked] = markRetiredViewTools([original]);
-    const [, p, v] = marked.parts as unknown as Array<{ input: Record<string, unknown>; output: Record<string, unknown> }>;
-    expect(RETIRED_VIEW_NOTE).toBe("This tool is retired. The view is now a tab in the workspace; use edit_workspace.");
-    expect(p.output).toEqual({ surfaceId: "11111111-1111-4111-8111-111111111111", variant: 1, outcome: "valid", note: RETIRED_VIEW_NOTE });
-    expect(p.input).toEqual({ payload: { variant: 1, title: "Top jobs", sections: [] } });
-    expect(v.output).toMatchObject({ note: RETIRED_VIEW_NOTE });
-    expect(v.input).toEqual({ payload: { variant: 3, title: "Pay chart", html: "[omitted]" } });
-    expect(JSON.stringify(marked)).not.toContain(DOC);
-    expect(JSON.stringify(original)).toContain(DOC);
-    expect(JSON.stringify(original)).not.toContain(RETIRED_VIEW_NOTE);
+  test("the strings are fixed; a title is cleaned and quoted", () => {
+    expect(RETIRED_VIEW_TEXT("Pay chart")).toBe(
+      '[Earlier in this conversation you showed the user a view titled "Pay chart". That tool is retired; the view is now a tab in the workspace. Use edit_workspace to change it.]',
+    );
+    expect(RETIRED_VIEW_TEXT(null)).toBe(
+      "[Earlier in this conversation you showed the user a view. That tool is retired; the view is now a tab in the workspace. Use edit_workspace to change it.]",
+    );
+    expect(RETIRED_VIEW_UNFINISHED_TEXT).toBe("[An earlier attempt to show the user a view did not finish. That tool is retired; use edit_workspace instead.]");
+    expect(UNAVAILABLE_TOOL_TEXT).toBe("[An earlier step called a tool that is not available. Nothing came of it.]");
+    const [marked] = markRetiredViewTools([assistant([presentPart])], TOOLS);
+    // The newline and the quotes are cleaned and escaped: one line, its quotes closed.
+    expect(marked.parts[0]).toEqual({ type: "text", text: RETIRED_VIEW_TEXT('Top "jobs" now') });
+    expect((marked.parts[0] as { text: string }).text).toContain('titled "Top \\"jobs\\" now"');
   });
 
-  test("other parts, unfinished calls and user messages are returned as they are; the result is deterministic", () => {
-    const pending = assistant([{ ...presentPart, state: "input-available", output: undefined } as unknown as UIMessage["parts"][number]]);
-    const other = assistant([{ type: "tool-get_job", toolCallId: "c", state: "output-available", input: {}, output: { a: 1 } } as UIMessage["parts"][number]]);
+  test("every state of both tools becomes text in place; nothing of the payload or the document is sent", () => {
+    const states = ["input-streaming", "input-available", "output-error"].map((state, i) =>
+      part({ type: i % 2 ? "tool-present" : "tool-present_visual", toolCallId: `u${i}`, state, input: { payload: { title: "T", html: DOC } }, ...(state === "output-error" ? { errorText: "x" } : {}) }),
+    );
+    const original = assistant([{ type: "text", text: "Here:" }, presentPart, visualPart, ...states]);
+    const [marked] = markRetiredViewTools([original], TOOLS);
+    expect(marked.parts).toEqual([
+      { type: "text", text: "Here:" },
+      { type: "text", text: RETIRED_VIEW_TEXT('Top "jobs" now') },
+      { type: "text", text: RETIRED_VIEW_TEXT("Pay chart") },
+      { type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT },
+      { type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT },
+      { type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT },
+    ]);
+    expect(JSON.stringify(marked)).not.toMatch(/an old visual|surfaceId|sections/);
+    expect(original.parts[1]).toBe(presentPart);
+  });
+
+  test("a part of a tool no turn offers becomes the unavailable line; offered tools, approvals and user messages are returned as they are", () => {
+    const made = part({ type: "tool-delete_everything", toolCallId: "z", state: "output-error", input: { a: 1 }, errorText: "unknown tool" });
+    const dynamic = part({ type: "dynamic-tool", toolName: "mystery", toolCallId: "d", state: "input-available", input: {} });
+    const approval = part({ type: "tool-start_application_prep", toolCallId: "ap", state: "approval-responded", input: {}, approval: { id: "a", approved: true } });
+    const kept = assistant([jobPart("j"), approval]);
     const user: UIMessage = { id: "u-1", role: "user", parts: [{ type: "text", text: "hi" }] };
-    const out = markRetiredViewTools([pending, other, user]);
-    expect(out[0]).toBe(pending);
-    expect(out[1]).toBe(other);
+    const out = markRetiredViewTools([assistant([made, dynamic]), kept, user], TOOLS);
+    expect(out[0].parts).toEqual([
+      { type: "text", text: UNAVAILABLE_TOOL_TEXT },
+      { type: "text", text: UNAVAILABLE_TOOL_TEXT },
+    ]);
+    expect(out[1]).toBe(kept);
     expect(out[2]).toBe(user);
-    const history = [assistant([presentPart, visualPart])];
-    expect(JSON.stringify(markRetiredViewTools(history))).toBe(JSON.stringify(markRetiredViewTools(history)));
+    const history = [assistant([presentPart, visualPart, made])];
+    expect(JSON.stringify(markRetiredViewTools(history, TOOLS))).toBe(JSON.stringify(markRetiredViewTools(history, TOOLS)));
   });
 
-  test("an output that is not an object still gets the note without throwing", () => {
-    const odd = assistant([{ ...presentPart, output: "weird" } as unknown as UIMessage["parts"][number]]);
-    const [marked] = markRetiredViewTools([odd]);
-    expect((marked.parts[0] as unknown as { output: unknown }).output).toEqual({ note: RETIRED_VIEW_NOTE });
+  test("(a) a part replaced between two calls of one step: order kept, every call has its result, nothing orphaned", async () => {
+    const [marked] = markRetiredViewTools([assistant([{ type: "step-start" }, jobPart("j1"), presentPart, jobPart("j2"), { type: "text", text: "Done." }])], TOOLS);
+    const model = await convertToModelMessages([{ id: "u", role: "user", parts: [{ type: "text", text: "go" }] }, marked]);
+    const flat = model.flatMap((m) => (typeof m.content === "string" ? [] : m.content.map((c) => ({ role: m.role, ...c }))));
+    const calls = flat.filter((c) => c.type === "tool-call").map((c) => (c as { toolCallId: string }).toolCallId);
+    const results = flat.filter((c) => c.type === "tool-result").map((c) => (c as { toolCallId: string }).toolCallId);
+    expect(calls).toEqual(["j1", "j2"]);
+    expect(results).toEqual(["j1", "j2"]);
+    expect(JSON.stringify(model)).not.toContain('"toolName":"present"');
+    // The replacement text sits between the two calls, in the assistant content, in its place.
+    const texts = flat.filter((c) => c.role === "assistant").map((c) => (c.type === "text" ? (c as { text: string }).text : c.type));
+    expect(texts).toEqual(["tool-call", RETIRED_VIEW_TEXT('Top "jobs" now'), "tool-call", "Done."]);
   });
 
-  test("a recorded conversation with both old tools converts and reaches the provider with the notes, without the document", async () => {
+  test("(f) a conversation with old present and present_visual parts over two turns: the same prefix, and no request names either tool", async () => {
+    const stored: UIMessage[] = [
+      { id: "u-1", role: "user", parts: [{ type: "text", text: "top jobs?" }], metadata: { status: "complete" } },
+      { ...assistant([{ type: "step-start" }, presentPart, visualPart, { type: "text", text: "Here are two." }]), metadata: { status: "complete" } },
+    ];
+    const one = scripted([toolStep("c1", 0.0005), textStep(["ok"], 0.0005)]);
+    vi.mocked(loadMessages).mockResolvedValue(stored);
+    await turn(one, message("and now?", "u-2"));
+    const replyOne = lastAssistantSave()[2][0];
+    vi.mocked(loadMessages).mockResolvedValue([
+      ...stored,
+      { id: "u-2", role: "user", parts: [{ type: "text", text: "and now?" }], metadata: { status: "complete" } },
+      { ...(JSON.parse(JSON.stringify(replyOne)) as UIMessage), metadata: { status: "complete" } },
+    ]);
+    const two = scripted([textStep(["ok"], 0.0005)]);
+    await turn(two, message("thanks", "u-3"));
+    const strip = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(strip)
+        : v !== null && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "providerOptions").map(([k, x]) => [k, strip(x)]))
+          : v;
+    const promptOf = (model: MockLanguageModelV4, i: number) => strip(JSON.parse(JSON.stringify(model.doStreamCalls[i].prompt))) as unknown[];
+    const firstTurn = promptOf(one, 0);
+    const second = promptOf(two, 0);
+    // Everything before turn one's own user message is sent the same on turn two.
+    expect(second.slice(0, firstTurn.length - 1)).toEqual(firstTurn.slice(0, -1));
+    for (const model of [one, two]) {
+      for (const call of model.doStreamCalls) {
+        for (const m of call.prompt) {
+          if (typeof m.content === "string") continue;
+          for (const c of m.content) {
+            if (c.type === "tool-call" || c.type === "tool-result") expect(["present", "present_visual"]).not.toContain(c.toolName);
+          }
+        }
+      }
+    }
+    expect(JSON.stringify(two.doStreamCalls[0].prompt)).toContain(JSON.stringify(RETIRED_VIEW_TEXT("Pay chart")).slice(1, -1));
+    expect(JSON.stringify(two.doStreamCalls[0].prompt)).not.toContain(DOC);
+  });
+
+  test("a recorded conversation with both old tools reaches the provider as text, with no call to either", async () => {
     vi.mocked(loadMessages).mockResolvedValue([
       { id: "u-1", role: "user", parts: [{ type: "text", text: "top jobs?" }], metadata: { status: "complete" } },
       { ...assistant([{ type: "text", text: "Here are two." }, presentPart, visualPart]), metadata: { status: "complete" } },
@@ -1569,12 +1647,10 @@ describe("markRetiredViewTools", () => {
     await Promise.all(h.afterTasks);
     expect(lastAssistantSave()[3]).toBe("complete");
     const body = JSON.stringify(bodies[0].messages);
-    expect(body.split(JSON.stringify(RETIRED_VIEW_NOTE).slice(1, -1)).length - 1).toBeGreaterThanOrEqual(2);
+    expect(body).toContain(JSON.stringify(RETIRED_VIEW_TEXT("Pay chart")).slice(1, -1));
     expect(body).not.toContain(DOC);
-    // The old calls are sent as calls of tools the request no longer defines.
-    expect(body).toContain('"name":"present"');
-    expect(body).toContain('"name":"present_visual"');
-    expect(bodies[0].tools?.map((t) => t.function.name)).not.toContain("present");
+    expect(body).not.toContain("tool_calls");
+    expect(body).not.toMatch(/"role":"tool"/);
   });
 });
 
@@ -1636,6 +1712,16 @@ describe("withWorkspaceIndex", () => {
     expect(withWorkspaceIndex(messages, head(3, 0))).toBe(messages);
     const onlyAssistant = [editResult(1)];
     expect(withWorkspaceIndex(onlyAssistant, head(2))).toBe(onlyAssistant);
+  });
+
+  test("accepted (review ruling): a first half that injected and then edited leaves the second half with no index", () => {
+    const asked = user("u1", "prepare it");
+    const before = withWorkspaceIndex([user("u0", "hello"), asked], head(1));
+    expect(before[1].parts).toHaveLength(2);
+    // The first half edited (rev 2) before the pause; the head is now rev 2 and its result is in the waiting message.
+    const after = withWorkspaceIndex([user("u0", "hello"), asked, editResult(2)], head(2));
+    expect(after[1]).toBe(asked);
+    expect(after[1].parts).toHaveLength(1);
   });
 
   test("an approval continuation whose first half injected the index sends the same message with the same index", () => {

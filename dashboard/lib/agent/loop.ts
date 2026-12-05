@@ -52,7 +52,6 @@ import { catalogNow } from "@/lib/catalogClock";
 import { flushLangfuseTraces } from "@/lib/observability";
 import { loadAppSettings } from "@/lib/appSettings";
 import { AGENT_LIMITS, AGENT_MODEL_DEFAULT, outputTokensFor, type Variant } from "@/lib/agent/config";
-import { OMITTED_DOCUMENT } from "@/lib/agent/messageCodec";
 import { presentVariant } from "@/lib/agent/variants";
 import { AGENT_DOCUMENTS_MAX, AGENT_TEXT_MAX, isViewMessageId } from "@/lib/agent/request";
 import { stepCostMicros } from "@/lib/agent/budget";
@@ -76,6 +75,8 @@ import { summarizeIfLong } from "@/lib/agent/summary";
 import { markViewMessages } from "@/lib/agent/viewMessages";
 import { EditWorkspaceOutputSchema } from "@/lib/agent/workspace/editOutput";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
+import { VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
+import { safeText } from "@/lib/agent/workspace/text";
 import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
 import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
 import { loadWorkspaceBase } from "@/lib/agent/workspace/store";
@@ -250,44 +251,72 @@ export function patchApproval(
 export { VIEW_MESSAGE_MARKER, markViewMessages } from "@/lib/agent/viewMessages";
 
 /**
- * Plan Task 3.6 (spec 10 S7.3): the note on a replayed call of a retired tool. Old conversations
- * replay their present and present_visual calls; the history must not teach them.
+ * Plan Task 3.6 (spec 10 S7.3, controller ruling on the follow-up): what the model is sent in place
+ * of a stored call of a retired view tool, or of a tool the thread's turns never offer. No tool
+ * call or result naming such a tool is ever sent, so the request never depends on the provider
+ * accepting a call to a tool it was not given. Fixed text, built only from the stored part (the
+ * prompt cache depends on it): no document, payload or gathered data.
  */
-export const RETIRED_VIEW_NOTE = "This tool is retired. The view is now a tab in the workspace; use edit_workspace.";
+const RETIRED_VIEW_TAIL = "That tool is retired; the view is now a tab in the workspace. Use edit_workspace to change it.";
+/** A completed present or present_visual call, by the title its payload carried (null: none). */
+export const RETIRED_VIEW_TEXT = (title: string | null): string =>
+  title === null || title === ""
+    ? `[Earlier in this conversation you showed the user a view. ${RETIRED_VIEW_TAIL}]`
+    : `[Earlier in this conversation you showed the user a view titled ${JSON.stringify(title)}. ${RETIRED_VIEW_TAIL}]`;
+/** A present or present_visual call that did not complete (streaming, waiting, or failed). */
+export const RETIRED_VIEW_UNFINISHED_TEXT =
+  "[An earlier attempt to show the user a view did not finish. That tool is retired; use edit_workspace instead.]";
+/** A stored call of a tool no turn of this thread offers (a call the model made up). */
+export const UNAVAILABLE_TOOL_TEXT = "[An earlier step called a tool that is not available. Nothing came of it.]";
 
-const RETIRED_VIEW_TOOLS: ReadonlySet<string> = new Set(["tool-present", "tool-present_visual"]);
+export const RETIRED_VIEW_TOOLS: ReadonlySet<string> = new Set(["present", "present_visual"]);
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
+// A retired view call's input, read only for its title.
+const RetiredViewInputSchema = z.object({ payload: z.object({ title: z.string() }) });
 
-/** A present_visual input without its document: `payload.html` replaced, everything else as it was. */
-function withoutVisualDocument(input: unknown): unknown {
-  if (!isRecord(input) || !isRecord(input.payload) || !("html" in input.payload)) return input;
-  return { ...input, payload: { ...input.payload, html: OMITTED_DOCUMENT } };
+/** The text that stands for a stored part, or null when the part is sent as it is. */
+function replayText(part: UIMessage["parts"][number], replayable: ReadonlySet<string>): string | null {
+  if (!isToolUIPart(part)) return null;
+  const name = getToolName(part);
+  if (RETIRED_VIEW_TOOLS.has(name)) {
+    if (part.state !== "output-available") return RETIRED_VIEW_UNFINISHED_TEXT;
+    const input = RetiredViewInputSchema.safeParse(part.input);
+    const title = input.success ? safeText(input.data.payload.title, VIEW_TITLE_MAX) : null;
+    return RETIRED_VIEW_TEXT(title);
+  }
+  return replayable.has(name) ? null : UNAVAILABLE_TOOL_TEXT;
 }
 
 /**
- * Copies of the messages in which every completed present and present_visual call carries
- * RETIRED_VIEW_NOTE in its output, and a present_visual call's document is replaced with
- * "[omitted]"; every other message and part is returned as it is. Nothing stored changes: the loop
- * applies this to what it sends the model. It depends only on the history, so two turns over the
- * same history send the same bytes. A stored part of a tool the turn no longer offers still
- * converts (convertToModelMessages is not given the tools, so it sends the call and its result as
- * stored), and the note is in that result.
+ * Copies of the messages in which every stored present and present_visual part, in any state, and
+ * every part of a tool not in `replayable` (the tools a turn of this thread can be given), is a
+ * text part in the same place (RETIRED_VIEW_TEXT, RETIRED_VIEW_UNFINISHED_TEXT,
+ * UNAVAILABLE_TOOL_TEXT). Every other message and part is returned as it is, by identity.
+ * Model-facing only: nothing stored changes, and the chat still draws the stored parts. Depends
+ * only on the history and the set, so two turns over the same history send the same bytes.
  */
-export function markRetiredViewTools<M extends UIMessage>(messages: M[]): M[] {
+export function markRetiredViewTools<M extends UIMessage>(messages: M[], replayable: ReadonlySet<string>): M[] {
   return messages.map((m) => {
     if (m.role !== "assistant") return m;
     let changed = false;
-    const parts = m.parts.map((p) => {
-      if (!RETIRED_VIEW_TOOLS.has(p.type) || !("state" in p) || p.state !== "output-available") return p;
+    const parts = m.parts.map((p): UIMessage["parts"][number] => {
+      const text = replayText(p, replayable);
+      if (text === null) return p;
       changed = true;
-      const output = isRecord(p.output) ? { ...p.output, note: RETIRED_VIEW_NOTE } : { note: RETIRED_VIEW_NOTE };
-      return { ...p, ...(p.type === "tool-present_visual" ? { input: withoutVisualDocument(p.input) } : {}), output };
+      return { type: "text", text };
     });
     return changed ? { ...m, parts } : m;
   });
+}
+
+/**
+ * The tools a turn of this thread can be given, whatever this turn's own set: the full attended set
+ * (not narrowed by a view-started turn or a missing approval secret, so those turns replay the same
+ * history as any other) plus every approval tool. A stored call of any other tool is made up.
+ */
+function replayableTools(ctx: ToolCtx, build: typeof buildTools): ReadonlySet<string> {
+  const full = build({ ...ctx, fromView: false, unattended: false });
+  return new Set([...Object.keys(full), ...Object.keys(TOOL_APPROVAL)]);
 }
 
 /** The workspace rev a stored edit_workspace or read_workspace result carries, or null. Parsed, never guessed. */
@@ -315,6 +344,8 @@ function resultRev(part: UIMessage["parts"][number]): number | null {
  * history every turn. On a new turn the last user message is this turn's own, so nothing sent
  * before changes. On a turn that continues after an approval it is the message the first half
  * carried the index on, so the same rule gives the same text and the prefix is unchanged.
+ * Accepted (review ruling): if that first half also made an accepted edit, the second half finds a
+ * result at the head's rev and adds no index, so the continuation misses the cache from that message.
  */
 export function withWorkspaceIndex<M extends UIMessage>(messages: M[], head: WorkspacePayload | null): M[] {
   if (head === null || head.tabs.length === 0) return messages;
@@ -644,10 +675,11 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
     // (MissingToolResultsError) and the thread could never answer again. Such calls are
     // dropped; the text around them is kept (PR C batch 3 review I1).
     // PR 6: a message sent from a view carries its fixed marker for the model (not stored).
-    // Task 3.6: a replayed present or present_visual call carries the note that it is retired,
-    // and the last user message carries the workspace index when the history holds none at the
-    // head's rev (withWorkspaceIndex). Neither is stored.
-    modelMessages = await convertToModelMessages(markViewMessages(withWorkspaceIndex(markRetiredViewTools(sent), head)), {
+    // Task 3.6: a stored call of a retired view tool or of a tool no turn offers is sent as fixed
+    // text (markRetiredViewTools), and the last user message carries the workspace index when the
+    // history holds none at the head's rev (withWorkspaceIndex). Neither is stored.
+    const replayable = replayableTools(ctx, a.tools ?? buildTools);
+    modelMessages = await convertToModelMessages(markViewMessages(withWorkspaceIndex(markRetiredViewTools(sent, replayable), head)), {
       ignoreIncompleteToolCalls: true,
     });
   } catch (e) {

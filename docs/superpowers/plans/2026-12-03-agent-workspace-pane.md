@@ -915,6 +915,11 @@ Decisions made while building, each recorded with its reason in the run ledger. 
   - A watched review that settles reloads the workspace.
   - The head is the newest version that parses, searched without the five-candidate limit and with each skipped row logged; when rows exist and none parses, an edit is refused and the load fails. Golden stored payloads live in `lib/agent/workspace/__fixtures__/`.
   - Messages are cleaned of NUL and unpaired surrogates before they are saved. A native element's lists are read in full.
+- **Preview check on PR 85 (2026-12-05, live model, production data).**
+  - Two code view rules were added to the prompt (`CODE_VIEW_DATA_RULE`, `OMITTED_TEXT_RULE`). A model that saw `[omitted]` in its own earlier calls told the user the view was saved as placeholder text; and one that charted fit scores after `search_jobs` alone got a frame with no reviews, because `search_jobs` records job rows only (unchanged from before this plan).
+  - The swipe case in `agent-page-interactions.spec.ts` drags with touch start, move and end events. `Input.synthesizeScrollGesture` with a touch source moves nothing in the pinned Linux Chromium.
+  - The shortlist queue's compare button is named "Select to compare: <title>" (axe-core 4.14, label in name).
+  - Seen and not changed: after Undo on a shortlist press, the element shows the old state for 3 to 7 seconds on the preview, until the reload behind the undo returns.
 - **Left for follow-up:** removing the retired view code (`presentVisual.ts`, `loadHostSurface`, `withBlocksView`, the re-render path, the thread-variant setting); shared constants that `lib/` imports from `components/`; the question card clearing a typed draft; legacy blocks that still say "Unavailable"; a projected tab's hand-set state resetting at the first edit; reloading the workspace when the re-review started by a memo approval finishes; gating `startApplicationPrep` itself.
 - **Node 26** is the runtime for every command (the plan's commands are unchanged).
 

@@ -7,6 +7,7 @@ import {
   CLOSING_TAG_LINE,
   NOT_WELL_FORMED_LINE,
   NOT_WELL_FORMED_PAYLOAD_LINE,
+  NUL_CHARACTER_LINE,
   OpsInputSchema,
   opsInputJsonSchema,
   REMOVE_FROM_VIEW_MESSAGE,
@@ -738,6 +739,32 @@ describe("applyOps: edit_code", () => {
 
   it("a request sent from a view may edit a code view", () => {
     ok(runEdit([edit([{ find: ">Pay<", replace: ">Salary<" }])], codeEnv({ fromView: true })));
+  });
+
+  // Stage 4 review F3: PostgreSQL refuses U+0000 in a jsonb string, so a NUL anywhere in the call (a
+  // value or a key, at any depth) is refused with one fixed line before any op is applied, never a
+  // database error that would lose the invalid response the model needs (spec S7.4).
+  it("refuses a NUL character anywhere in the call with one fixed line, before any op is applied", () => {
+    const nul = "\u0000";
+    const cases: unknown[][] = [
+      [{ op: "add_element", tabId: "calc", element: { id: "fresh", type: "CodeView", title: "Fresh", html: `<div>A${nul}B</div>` } }],
+      [edit([{ find: ">Pay<", replace: `>Pay${nul}<` }])],
+      [{ op: "add_element", tabId: "calc", element: { ...callout("tip"), text: `Hello${nul}there` } }],
+      [{ op: "rename_tab", tabId: "calc", label: `Calc${nul}` }],
+      [{ op: "set_element", elementId: "calc-note", set: { [`te${nul}xt`]: "x" } }],
+      // Deeper than any schema allows: still found.
+      [{ op: "rename_tab", tabId: "calc", label: "Calc", extra: Array.from({ length: 40 }).reduce<unknown>((inner) => [inner], nul) }],
+      // A valid op first: nothing is applied.
+      [{ op: "rename_tab", tabId: "calc", label: "Calculator" }, edit([{ find: ">Pay<", replace: `>${nul}<` }])],
+    ];
+    for (const ops of cases) {
+      const r = runEdit(ops);
+      expect(r.ok).toBe(false);
+      expect(errs(r)).toEqual([NUL_CHARACTER_LINE]);
+    }
+    // The same text without the NUL is accepted.
+    ok(runEdit([edit([{ find: ">Pay<", replace: ">Pay ok<" }])]));
+    expect(NUL_CHARACTER_LINE).toBe("ops: the call holds a NUL character (U+0000), which cannot be stored. Remove it and send the call again.");
   });
 });
 

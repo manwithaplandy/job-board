@@ -55,6 +55,7 @@ import { FALLBACK_EMPTY_TEXT } from "@/lib/agent/surfaces/v1/fallback";
 import { loadThreadWorkspace, legacyTabId } from "@/lib/agent/workspace/host";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { parseWorkspacePayload, PENDING_SURFACE_ID } from "@/lib/agent/workspace/schema";
+import { NUL_CHARACTER_LINE } from "@/lib/agent/workspace/ops";
 import { parseGathered } from "@/lib/agent/gatheredSchema";
 import { SurfacePayloadV3Schema } from "@/lib/agent/surfaces/v3/document";
 import { parseOrNull } from "@/lib/zodParse";
@@ -728,6 +729,21 @@ test("a document that is not well-formed text is refused with a line, never a da
   const fresh = { id: "half", type: "CodeView", title: "Half", html: "<div>\uD83D</div>" };
   const added = await commitWorkspaceEdit(ctxFor(run), { ops: [{ op: "add_element", tabId: "calc", element: fresh }] }, EDIT);
   expect(added).toMatchObject({ ok: false, reason: "invalid", errors: ["ops.0.element.html: is not well-formed text (an unpaired surrogate)"] });
+  expect(await rowsOf()).toHaveLength(2);
+});
+
+// Stage 4 review F3: an add then an edit_code that puts U+0000 in the document gets the invalid line
+// back, never a database error, and stores nothing.
+test("a NUL character in an edit is refused with a line, never a database error", async () => {
+  await codeViewHead();
+  const run = await startRun();
+  const fresh = { id: "fresh", type: "CodeView", title: "Fresh", html: "<div>Draft</div>" };
+  const r = await commitWorkspaceEdit(
+    ctxFor(run),
+    { ops: [{ op: "add_element", tabId: "calc", element: fresh }, { op: "edit_code", elementId: "fresh", edits: [{ find: "Draft", replace: "Dr\u0000aft" }] }] },
+    EDIT,
+  );
+  expect(r).toMatchObject({ ok: false, reason: "invalid", errors: [NUL_CHARACTER_LINE] });
   expect(await rowsOf()).toHaveLength(2);
 });
 

@@ -233,6 +233,25 @@ describe("TreeRenderer", () => {
     expect(screen.getByText("Staff Platform Engineer")).toBeTruthy();
   });
 
+  test("a Stat or Table bound below a failed metric slot shows CHART_FAILED, never the placeholder's zero", () => {
+    const g = gathered();
+    g.metrics = [{ spec: { metric: "applications_by_stage", window: "all" }, n: 0, kind: "rows", columns: ["stage", "n"], rows: [] }];
+    render(
+      <TreeRenderer
+        payload={tree({ type: "Stack", gap: "1", children: [
+          { type: "Stat", label: "Counted", bind: "/metrics/0/n" },
+          { type: "Table", columns: [{ header: "Stage", bind: "/0" }], rowsBind: "/metrics/0/rows" },
+        ] })}
+        gathered={g}
+        rows={{ metricErrors: [0] }}
+        onIntent={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByText(CHART_FAILED)).toHaveLength(2);
+    expect(screen.queryByText("0")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
   describe("live job states", () => {
     const btn = (label: string, action: ActionIntent): V2Node => ({ type: "Button", label, variant: "secondary", action });
     const buttons = (): V2Node => ({

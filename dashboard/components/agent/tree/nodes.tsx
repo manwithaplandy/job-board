@@ -16,7 +16,7 @@ import type { LiveListName } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { intentJobIds, isApplyOrPrepIntent } from "@/lib/agent/surfaces/v2/intentJobs";
-import { METRIC_BIND_RE, resolveBind, resolveRowBind, resolveRowsBind } from "@/lib/agent/surfaces/v2/bind";
+import { resolveBind, resolveRowBind, resolveRowsBind } from "@/lib/agent/surfaces/v2/bind";
 import type { MetricResult } from "@/lib/workspaces/types";
 
 // One component per variant 2 node (plan Task 2.2), over the shared primitives. The rules:
@@ -142,9 +142,12 @@ function HeadingNode({ node }: { node: Extract<V2Node, { type: "Heading" }> }) {
   return <h5 {...props}>{node.text}</h5>;
 }
 
-/** The metric slot a bind names, or null when it names something else. */
+/** A bind at or below one metric slot, like /metrics/0 or /metrics/0/n. */
+const AT_OR_BELOW_METRIC_RE = /^\/metrics\/(0|[1-9]\d{0,5})(\/|$)/;
+
+/** The metric slot a bind reads (the slot itself or anything below it), or null when it reads something else. */
 function metricRefOf(bind: string): number | null {
-  const m = METRIC_BIND_RE.exec(bind);
+  const m = AT_OR_BELOW_METRIC_RE.exec(bind);
   return m ? Number(m[1]) : null;
 }
 
@@ -180,7 +183,15 @@ function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
 }
 
 function TableNode({ node }: { node: Extract<V2Node, { type: "Table" }> }) {
-  const { gathered, shrunkLists } = useTree();
+  const { gathered, metricErrors, shrunkLists } = useTree();
+  const ref = metricRefOf(node.rowsBind);
+  if (ref !== null && metricErrors.includes(ref)) {
+    return (
+      <p className="rf-tree-na" data-tree-node="Table">
+        {CHART_FAILED}
+      </p>
+    );
+  }
   const rows = shiftedPosition(node.rowsBind, shrunkLists) ? undefined : resolveRowsBind(gathered, node.rowsBind);
   if (!Array.isArray(rows)) return <Na type="Table" />;
   return (

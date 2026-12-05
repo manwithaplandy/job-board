@@ -110,7 +110,7 @@ export async function loadLiveData(userId: string, bindings: readonly LiveBindin
   const unread = [...new Set([...shortlist, ...applications].map((r) => r.jobId))].filter((id) => !readIds.has(id));
   let listJobs: Record<string, JobFacts> = {};
   if (unread.length > 0) await runLimited([async () => void (listJobs = await readJobFactsByIds(userId, unread))], READ_CONCURRENCY);
-  const visible = (jobId: string): boolean => jobId in jobs || jobId in listJobs;
+  const visible = (jobId: string): boolean => Object.hasOwn(jobs, jobId) || Object.hasOwn(listJobs, jobId);
 
   return bindings.map((b): LiveData => {
     const gathered = emptyGathered();

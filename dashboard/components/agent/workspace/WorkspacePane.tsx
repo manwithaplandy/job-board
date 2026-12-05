@@ -177,8 +177,13 @@ export function WorkspacePane({
                   onFallback={onFallback}
                   onSteer={onSteer}
                   ask={ask}
-                  reactiveState={reactiveStates[tab.id]}
-                  onReactiveStateChange={(next) => onReactiveStateChange(tab.id, next)}
+                  // In a stored workspace a legacy reactive view reads and writes the tab's merged state,
+                  // as the tab's native elements do (S11, stage 3 review F6); a projection keeps the
+                  // page's per-tab map, seeded from the row.
+                  reactiveState={workspaceId === null ? reactiveStates[tab.id] : (state.tabStates[tab.id] ?? {})}
+                  onReactiveStateChange={(next) =>
+                    workspaceId === null ? onReactiveStateChange(tab.id, next) : state.changeTabState(tab.id, next)
+                  }
                   initialRequest={initialRequest}
                   body={renderBody?.(element)}
                   native={{

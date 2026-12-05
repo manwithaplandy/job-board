@@ -24,6 +24,7 @@ import type { WorkspaceLoad } from "@/app/actions/agent";
 import type { BlockRows } from "@/components/agent/blocks/types";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import { jobFacts, JOB_A, JOB_B, reviewFacts } from "@/lib/agent/surfaces/v1/testFixtures";
+import type { HostSurface } from "@/lib/agent/surfaces/host";
 import type { HostWorkspace } from "@/lib/agent/workspace/host";
 import { hostNativeElement, isNativeElement, metricIndexOf, workspaceMetricSpecs } from "@/lib/agent/workspace/native";
 import { WorkspacePayloadSchema, type WorkspacePayload } from "@/lib/agent/workspace/schema";
@@ -78,7 +79,19 @@ type Handle = { state: WorkspaceState | null };
 const keepIn = (handle: Handle) => (state: WorkspaceState) => {
   handle.state = state;
 };
-function Harness({ initial, handle, building = null, onIntent = vi.fn() }: { initial: WorkspaceLoad; handle?: Handle; building?: { toolName: string; input: unknown } | null; onIntent?: (...a: unknown[]) => void }) {
+function Harness({
+  initial,
+  handle,
+  building = null,
+  onIntent = vi.fn(),
+  onReactiveStateChange = vi.fn(),
+}: {
+  initial: WorkspaceLoad;
+  handle?: Handle;
+  building?: { toolName: string; input: unknown } | null;
+  onIntent?: (...a: unknown[]) => void;
+  onReactiveStateChange?: (tabId: string, next: unknown) => void;
+}) {
   const state = useWorkspace({ threadId: THREAD, initial });
   const onState = handle ? keepIn(handle) : null;
   useEffect(() => {
@@ -94,7 +107,7 @@ function Harness({ initial, handle, building = null, onIntent = vi.fn() }: { ini
       onSteer={vi.fn()}
       ask={null}
       reactiveStates={{}}
-      onReactiveStateChange={vi.fn()}
+      onReactiveStateChange={onReactiveStateChange}
     />
   );
 }
@@ -471,5 +484,71 @@ describe("receipts and reloads, in the chat (S9.1, S11)", () => {
     const row = container.querySelector<HTMLElement>(`li[data-job-id="${JOB_B}"]`)!;
     await act(async () => void fireEvent.click(within(row).getByRole("button", { name: "Shortlist" })));
     expect(actions.executeIntentAction).toHaveBeenCalledWith(THREAD, WS_ID, { name: "shortlist.set", jobId: JOB_B, state: "shortlisted" }, "host");
+  });
+});
+
+// Stage 3 review F6 (spec S11: reactive state is per tab). A legacy reactive view in a stored
+// workspace's tab reads and writes the tab's merged state, as the tab's native elements do.
+describe("a legacy reactive view shares its tab's state", () => {
+  const LEGACY_ID = "aaaaaaaa-0000-4000-8000-0000000000a1";
+  const legacySurface: HostSurface = {
+    id: LEGACY_ID,
+    threadId: THREAD,
+    supersedes: null,
+    rerenderOf: null,
+    createdAt: "2026-11-25T00:00:00.000Z",
+    variant: 1,
+    view: {
+      kind: "reactive",
+      reactive: { variant: 1, version: 2, title: "Old compare", state: { remoteOnly: false }, sections: [{ type: "TradeoffMatrix", jobIds: [JOB_A, JOB_B] }] },
+    },
+    payload: { variant: 1, title: "Old compare", blocks: [{ type: "Callout", tone: "info", text: "Old compare" }] },
+    gathered: liveGathered(),
+    rows: {},
+    degraded: false,
+    outcome: "valid",
+  };
+  /** A stored workspace whose one tab holds the legacy matrix and a native matrix. */
+  function mixed(rev: number, state: Tab["state"]): WorkspaceLoad {
+    const native = load(stored(rev, [{ id: "compare", label: "Compare", ...(state ? { state } : {}), elements: [MATRIX] }], "compare"));
+    const ws = native.workspace!;
+    const tab = ws.tabs[0];
+    return {
+      ...native,
+      workspace: {
+        ...ws,
+        tabs: [{ ...tab, elements: [{ id: "old", kind: "stored", type: "LegacyView", title: "Old compare", surface: legacySurface }, ...tab.elements] }],
+        tabOfSurface: { [LEGACY_ID]: "compare" },
+      },
+    };
+  }
+  const remoteToggles = (c: HTMLElement) =>
+    ["old", "matrix"].map((id) => within(elementNode(c, id)!).getByRole("button", { name: "Remote only" }));
+  const pressed = (c: HTMLElement) => remoteToggles(c).map((b) => b.getAttribute("aria-pressed"));
+
+  test("set_tab_state reaches both; a user change in one shows in the other", async () => {
+    const handle: Handle = { state: null };
+    const { container } = render(<Harness initial={mixed(1, { remoteOnly: false })} handle={handle} />);
+    expect(pressed(container)).toEqual(["false", "false"]);
+
+    // An accepted set_tab_state: the stored state changes for that key.
+    await refreshWith(handle, mixed(2, { remoteOnly: true }));
+    expect(pressed(container)).toEqual(["true", "true"]);
+
+    // The user turns it off in the legacy view: the native matrix follows.
+    fireEvent.click(remoteToggles(container)[0]);
+    expect(pressed(container)).toEqual(["false", "false"]);
+    // And on in the native matrix: the legacy view follows.
+    fireEvent.click(remoteToggles(container)[1]);
+    expect(pressed(container)).toEqual(["true", "true"]);
+  });
+
+  test("a projected (never edited) workspace keeps the page's per-tab state for the legacy view", () => {
+    const projected = mixed(1, { remoteOnly: false });
+    const onChange = vi.fn();
+    const ws = { ...projected.workspace!, surfaceId: null, rev: 0, tabs: [{ ...projected.workspace!.tabs[0], elements: [projected.workspace!.tabs[0].elements[0]] }] };
+    const { container } = render(<Harness initial={{ ...projected, workspace: ws }} onReactiveStateChange={onChange} />);
+    fireEvent.click(within(elementNode(container, "old")!).getByRole("button", { name: "Remote only" }));
+    expect(onChange).toHaveBeenCalledWith("compare", { remoteOnly: true });
   });
 });

@@ -21,12 +21,12 @@ const WRITE_TOAST: Readonly<Record<string, string>> = {
 const WRITE_TOAST_DEFAULT = "The agent made a change.";
 
 // The page that shows what each write tool changed, for the toast's View button. A tool
-// with no entry gets no View.
+// with no entry gets no View. set_analytics_tiles has none: no page renders the pinned
+// tiles (/analytics is the operator pipeline dashboard), found on the PR preview.
 const WRITE_VIEW: Readonly<Record<string, string>> = {
   set_shortlist_state: "/shortlist",
   set_application_stage: "/applications",
   add_application_note: "/applications",
-  set_analytics_tiles: "/analytics",
   update_document_draft: "/documents",
   set_resume: "/documents",
 };
@@ -35,7 +35,6 @@ const WRITE_VIEW: Readonly<Record<string, string>> = {
 const INTENT_VIEW: Readonly<Partial<Record<ActionIntent["name"], string>>> = {
   "shortlist.set": "/shortlist",
   "application.set_stage": "/applications",
-  "analytics.pin": "/analytics",
 };
 
 const own = (table: object, key: string) => Object.prototype.hasOwnProperty.call(table, key);

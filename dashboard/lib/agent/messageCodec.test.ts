@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
 import { untrustedBlock } from "@/lib/agent/untrusted";
 import { parseStoredMessage, PRESENT_INPUT_MAX_BYTES, redactForStorage, StoredMessageSchema, type AgentUIMessage } from "@/lib/agent/messageCodec";
+import { OMITTED_RESUME } from "@/lib/agent/omittedMarker";
 
 const row = (parts: unknown, extra: Record<string, unknown> = {}) => ({
   id: "m1",
@@ -113,7 +114,8 @@ describe("redactForStorage", () => {
       ],
     };
     const out = redactForStorage(m);
-    expect(out.parts[3]).toMatchObject({ output: { status: "ok", markdown: null, truncated: false, omitted: true } });
+    // A note, not null, stands in for the résumé: a null read to the model as "no text came back".
+    expect(out.parts[3]).toMatchObject({ output: { status: "ok", markdown: OMITTED_RESUME, truncated: false, omitted: true } });
     expect(out.parts[0]).toMatchObject({
       output: { jobId: "lever:x", title: "Engineer", description: null, descriptionOmitted: true, omitted: true },
     });

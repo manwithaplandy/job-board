@@ -90,6 +90,9 @@ describe("buildInstructions: stable prefix and scenario guidance (Task 1.21)", (
     expect(rules).toContain("get_profile_summary");
     expect(rules).toContain("get_resume");
     expect(rules).toMatch(/uploaded a file or pasted text/);
+    // A replayed get_resume result is redacted (markdown: null, omitted: true); found on the preview
+    // (2026-12-06): a later turn read it as "returned no text" and retracted a correct answer.
+    expect(rules).toMatch(/earlier get_resume call[\s\S]*omitted: true[\s\S]*did return the résumé/);
     expect(rules).toContain("fewer than 5 applications");
   });
 

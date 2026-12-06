@@ -46,7 +46,10 @@ export function scenarioRules(): string[] {
     "Take facts about the user's résumé and background from get_profile_summary, and the résumé " +
       "itself from get_resume, never from memory or guesswork. The résumé is the same whether the " +
       "user uploaded a file or pasted text. Say the user has no résumé only when get_resume returns " +
-      "status \"none\"; list_documents does not show it.",
+      "status \"none\"; list_documents does not show it. An earlier get_resume call in this conversation " +
+      "shows markdown: null with omitted: true because the app removes the résumé from the history once it is " +
+      "saved; that call did return the résumé. Call get_resume again when you need its text, and never tell " +
+      "the user an earlier call returned nothing or take back an answer because of it.",
     // Small samples.
     "Never report a pattern drawn from fewer than 5 applications as a finding. Say how many " +
       "applications it rests on and that it is too few to tell.",

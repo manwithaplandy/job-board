@@ -36,7 +36,7 @@ import { ConfirmCard } from "./ConfirmCard";
 import { EmptyState } from "./EmptyState";
 import { stashFirstMessage, takeFirstMessage } from "./firstMessage";
 import { ReviewProgress } from "./ReviewProgress";
-import { showUndoToast, writeToastText } from "./UndoToast";
+import { intentViewHref, showUndoToast, showViewToast, writeToastText, writeViewHref, type ToastView } from "./UndoToast";
 import { currentStepLabel, summarizeSteps, type StepsState } from "@/lib/agent/steps";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { StepsRow } from "./StepsRow";
@@ -822,6 +822,8 @@ export function AgentChat({
     router.refresh();
     void refreshWorkspace();
   }, [router, refreshWorkspace]);
+  // A toast's View opens the page that shows the change (the shortlist, applications, ...).
+  const viewAt = useCallback((href: string | null): ToastView | null => (href === null ? null : { href, go: (h) => router.push(h) }), [router]);
   const toasted = useRef<Set<string> | null>(null);
   if (toasted.current === null) {
     toasted.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
@@ -834,10 +836,11 @@ export function AgentChat({
         const out = writeOutputSchema.safeParse(part.output);
         if (!out.success) continue;
         seen.add(part.toolCallId);
-        showUndoToast({ text: writeToastText(getToolName(part)), actionId: out.data.actionId, onUndone });
+        const tool = getToolName(part);
+        showUndoToast({ text: writeToastText(tool), actionId: out.data.actionId, onUndone, view: viewAt(writeViewHref(tool)) });
       }
     }
-  }, [messages, onUndone]);
+  }, [messages, onUndone, viewAt]);
 
   // A prep the agent started through its approval tool (start_application_prep or
   // refine_documents, after the user approved the card) tells the generation tracker,
@@ -910,15 +913,18 @@ export function AgentChat({
     else tracker?.refresh();
   };
 
-  const handleOutcome = (outcome: IntentOutcome) => {
+  // `intent` is the workspace control's intent, when known: a write it carried out links its page.
+  const handleOutcome = (outcome: IntentOutcome, intent?: ActionIntent) => {
     switch (outcome.kind) {
-      case "done":
-        if (outcome.actionId !== undefined) showUndoToast({ text: outcome.toast, actionId: outcome.actionId, onUndone });
-        else toast(outcome.toast);
+      case "done": {
+        const view = intent && outcome.refused !== true ? viewAt(intentViewHref(intent)) : null;
+        if (outcome.actionId !== undefined) showUndoToast({ text: outcome.toast, actionId: outcome.actionId, onUndone, view });
+        else showViewToast({ text: outcome.toast, view });
         // The user acted in the workspace (shortlist, skip, stage change): read it again now the
         // write has returned, so every tab that shows the job agrees.
         void refreshWorkspace();
         return;
+      }
       case "confirm":
         setConfirm({ source: "intent", descriptor: outcome.confirm, token: outcome.token });
         return;
@@ -954,7 +960,7 @@ export function AgentChat({
     (surfaceId: string, intent: ActionIntent, source: "host" | "frame" = "host"): Promise<boolean> =>
       executeIntentAction(threadId, surfaceId, intent, source).then(
         (outcome) => {
-          handlers.current.handleOutcome(outcome);
+          handlers.current.handleOutcome(outcome, intent);
           return outcome.kind !== "dropped" && !(outcome.kind === "done" && outcome.refused === true);
         },
         () => {

@@ -48,6 +48,7 @@ const READ = [
   "get_job",
   "get_memo",
   "get_profile_summary",
+  "get_resume",
   "get_review",
   "list_applications",
   "list_documents",

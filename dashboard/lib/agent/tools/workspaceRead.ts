@@ -172,7 +172,10 @@ export function workspaceReadTools(ctx: ToolCtx) {
       execute: (input) => listApplicationsTool(ctx, input),
     }),
     list_documents: tool({
-      description: "The files the user uploaded: name, kind, size and whether text could be read from them. No contents.",
+      description:
+        "The files the user uploaded to their documents library: name, kind, size and whether text could be read " +
+        "from them. No contents. The profile's résumé is not listed here: read it with get_resume, so an empty " +
+        "list does not mean the user has no résumé.",
       inputSchema: emptyInput,
       execute: () => listDocumentsTool(ctx),
     }),

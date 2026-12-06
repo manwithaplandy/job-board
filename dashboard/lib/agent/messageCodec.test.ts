@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
 import { untrustedBlock } from "@/lib/agent/untrusted";
 import { parseStoredMessage, PRESENT_INPUT_MAX_BYTES, redactForStorage, StoredMessageSchema, type AgentUIMessage } from "@/lib/agent/messageCodec";
+import { OMITTED_RESUME } from "@/lib/agent/omittedMarker";
 
 const row = (parts: unknown, extra: Record<string, unknown> = {}) => ({
   id: "m1",
@@ -103,9 +104,18 @@ describe("redactForStorage", () => {
           output: { id: "d1", filename: "cv.pdf", text: "my whole résumé" },
         },
         { type: "text", text: "kept" },
+        {
+          type: "tool-get_resume",
+          toolCallId: "c3",
+          state: "output-available",
+          input: {},
+          output: { status: "ok", markdown: "<resume># my pasted résumé</resume>", truncated: false },
+        },
       ],
     };
     const out = redactForStorage(m);
+    // A note, not null, stands in for the résumé: a null read to the model as "no text came back".
+    expect(out.parts[3]).toMatchObject({ output: { status: "ok", markdown: OMITTED_RESUME, truncated: false, omitted: true } });
     expect(out.parts[0]).toMatchObject({
       output: { jobId: "lever:x", title: "Engineer", description: null, descriptionOmitted: true, omitted: true },
     });
@@ -113,7 +123,7 @@ describe("redactForStorage", () => {
     expect(out.parts[1]).not.toHaveProperty("output.descriptionOmitted");
     expect(out.parts[1]).toMatchObject({ output: { id: "d1", filename: "cv.pdf", text: null, omitted: true } });
     expect(out.parts[2]).toEqual({ type: "text", text: "kept" });
-    expect(JSON.stringify(out)).not.toMatch(/secret|whole résumé/);
+    expect(JSON.stringify(out)).not.toMatch(/secret|whole résumé|pasted résumé/);
     // The input message is not mutated.
     expect(JSON.stringify(m)).toContain("secret");
   });

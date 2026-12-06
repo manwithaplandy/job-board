@@ -297,6 +297,33 @@ describe("reload moments", () => {
     await waitFor(() => expect(loads()).toBe(1));
   });
 
+  test("a shortlist the user pressed in the workspace toasts Undo and a View of the shortlist", async () => {
+    actions.executeIntentAction.mockResolvedValue({ kind: "done", toast: "Shortlist updated.", actionId: 9 });
+    const blocks = [{ type: "JobCard", jobId: JOB_A }];
+    const s = { ...surface(S1, jobsA()), payload: { variant: 1, title: "x", blocks } as never };
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(s)} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Shortlist/ }));
+    await waitFor(() => expect(sonner.toast).toHaveBeenCalledWith("Shortlist updated.", expect.anything()));
+    const options = sonner.toast.mock.calls.find((c) => c[0] === "Shortlist updated.")?.[1] as {
+      action: { label: string };
+      cancel: { label: string; onClick: () => void };
+    };
+    expect(options.action.label).toBe("Undo");
+    expect(options.cancel.label).toBe("View");
+    router.push.mockClear();
+    options.cancel.onClick();
+    expect(router.push).toHaveBeenCalledWith("/shortlist");
+  });
+
+  test("a refused intent toasts without a View", async () => {
+    actions.executeIntentAction.mockResolvedValue({ kind: "done", toast: "That change isn't allowed here.", refused: true });
+    const blocks = [{ type: "JobCard", jobId: JOB_A }];
+    const s = { ...surface(S1, jobsA()), payload: { variant: 1, title: "x", blocks } as never };
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(s)} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Shortlist/ }));
+    await waitFor(() => expect(sonner.toast).toHaveBeenCalledWith("That change isn't allowed here."));
+  });
+
   test("an intent that failed or was dropped reloads, so a view's optimistic state gives way to the database", async () => {
     const blocks = [{ type: "JobCard", jobId: JOB_A }];
     const s = { ...surface(S1, jobsA()), payload: { variant: 1, title: "x", blocks } as never };

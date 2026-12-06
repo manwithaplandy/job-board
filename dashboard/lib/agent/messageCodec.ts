@@ -21,7 +21,7 @@ import { V3_LIMITS } from "@/lib/agent/surfaces/v3/document";
 import { VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
 import { safeText } from "@/lib/agent/workspace/text";
 import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
-import { OMITTED_DOCUMENT } from "@/lib/agent/omittedMarker";
+import { OMITTED_DOCUMENT, OMITTED_RESUME } from "@/lib/agent/omittedMarker";
 
 export type AgentUIMessage = UIMessage;
 
@@ -174,14 +174,16 @@ export function parseStoredMessage(raw: unknown): AgentUIMessage | null {
   return { id: row.id, role: row.role, parts, metadata: { status: row.status } };
 }
 
-// Tool outputs whose bulk text must never be stored: the field is replaced with null
-// and the output is marked omitted (and, for get_job, descriptionOmitted is set, so a
-// redacted output never reads as "this posting has no text"). The model sees the
-// redacted output on the next turn and can call the tool again if it needs the text.
-type Redaction = { field: string; flags: Record<string, true> };
+// Tool outputs whose bulk text must never be stored: the field is replaced with null (or,
+// where a null misleads the model, with a note saying what was there) and the output is
+// marked omitted (and, for get_job, descriptionOmitted is set, so a redacted output never
+// reads as "this posting has no text"). The model sees the redacted output on the next turn
+// and can call the tool again if it needs the text.
+type Redaction = { field: string; flags: Record<string, true>; replacement?: string };
 const REDACTED_FIELDS: ReadonlyMap<string, Redaction> = new Map<string, Redaction>([
   ["tool-get_job", { field: "description", flags: { descriptionOmitted: true, omitted: true } }],
   ["tool-read_document", { field: "text", flags: { omitted: true } }],
+  ["tool-get_resume", { field: "markdown", flags: { omitted: true }, replacement: OMITTED_RESUME }],
 ]);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -311,7 +313,7 @@ function redactPart(part: Part): Part {
   const rule = REDACTED_FIELDS.get(key);
   if (!rule || !("state" in part) || part.state !== "output-available") return part;
   if (!("output" in part) || !isRecord(part.output) || !(rule.field in part.output)) return part;
-  return { ...part, output: { ...part.output, [rule.field]: null, ...rule.flags } };
+  return { ...part, output: { ...part.output, [rule.field]: rule.replacement ?? null, ...rule.flags } };
 }
 
 /** True when jsonb would refuse `s`: it holds U+0000 or is not well-formed UTF-16 (an unpaired surrogate). */

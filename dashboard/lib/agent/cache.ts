@@ -47,7 +47,7 @@
 // exactly what a later turn reads back: the content is unchanged, only the order of keys
 // in the turn that ran the tool. What still changes the prefix, by design: the history
 // window sliding past its oldest message, a new thread summary, outputs that storage
-// redacts (get_job descriptions, read_document text; messageCodec.ts), and a new profile
+// redacts (get_job descriptions, read_document text, get_resume markdown; messageCodec.ts), and a new profile
 // or memo in the instructions.
 import { wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from "ai";
 import { canonicalJson, jsonbKeyOrder } from "@/lib/agent/canonicalJson";

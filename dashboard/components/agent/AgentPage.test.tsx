@@ -351,6 +351,22 @@ describe("undo and uploads", () => {
     await waitFor(() => expect(router.refresh).toHaveBeenCalled());
   });
 
+  test("a write tool's toast has a View beside Undo that opens the page showing the change", async () => {
+    agentReply = () => stream(toolReply("set_shortlist_state", { jobId: JOB_A, state: "shortlisted" }, { status: "done", state: "shortlisted", actionId: 42 }));
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
+    fireEvent.change(composer(), { target: { value: "Shortlist it" } });
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(sonner.toast).toHaveBeenCalledWith("The agent updated your shortlist.", expect.anything()));
+    const options = sonner.toast.mock.calls.find((c) => c[0] === "The agent updated your shortlist.")?.[1] as {
+      cancel: { label: string; onClick: () => void };
+    };
+    expect(options.cancel.label).toBe("View");
+    router.push.mockClear();
+    options.cancel.onClick();
+    expect(router.push).toHaveBeenCalledWith("/shortlist");
+    expect(actions.undoAgentAction).not.toHaveBeenCalled();
+  });
+
   test("a stored write result raises no toast on load", () => {
     const messages: UIMessage[] = [
       {

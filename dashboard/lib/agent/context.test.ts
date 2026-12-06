@@ -88,6 +88,8 @@ describe("buildInstructions: stable prefix and scenario guidance (Task 1.21)", (
     expect(rules).toContain("propose_memo_change");
     expect(rules).toContain("Never re-rank");
     expect(rules).toContain("get_profile_summary");
+    expect(rules).toContain("get_resume");
+    expect(rules).toMatch(/uploaded a file or pasted text/);
     expect(rules).toContain("fewer than 5 applications");
   });
 

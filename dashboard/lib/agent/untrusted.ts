@@ -1,4 +1,4 @@
-// Every posting, document and company-blurb text enters agent model context inside an
+// Every posting, document, résumé and company-blurb text enters agent model context inside an
 // untrusted block (plan Global Constraints). The text is data: it must not be able to
 // close its own block and speak outside it, so anything that could read as a closing
 // tag of the block's own name is neutralized first (neutralizeClosingTag below).
@@ -6,17 +6,19 @@
 // is left unchanged (it does not neutralize, promptPolicy.ts) so its callers are too.
 import { untrustedJobDescriptionBlock } from "@/lib/rolefit/promptPolicy";
 
-export type UntrustedKind = "job_description" | "document" | "company_blurb" | "code_view";
+export type UntrustedKind = "job_description" | "document" | "resume" | "company_blurb" | "code_view";
 
 const TAG: Record<UntrustedKind, string> = {
   job_description: "job_description",
   document: "uploaded_document",
+  resume: "resume",
   company_blurb: "company_blurb",
   code_view: "code_view",
 };
 
 const NOUN: Record<Exclude<UntrustedKind, "job_description">, string> = {
   document: "uploaded document",
+  resume: "résumé",
   company_blurb: "company description",
   code_view: "code view document",
 };

@@ -30,6 +30,7 @@ const LABELS: Record<string, ToolLabels> = {
     failed: "Could not read what you're looking for",
   },
   get_profile_summary: { done: "Read your profile", doing: "Reading your profile", failed: "Could not read your profile" },
+  get_resume: { done: "Read your résumé", doing: "Reading your résumé", failed: "Could not read your résumé" },
   get_review: { done: "Read a job review", doing: "Reading a job review", failed: "Could not read a job review" },
   list_applications: {
     done: "Checked your applications",

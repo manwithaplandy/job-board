@@ -172,7 +172,7 @@ function buildLines(items: PdfItem[]): Line[] {
 }
 
 /** A short line whose every significant word is a section keyword. */
-function isHeadingLine(text: string): boolean {
+export function isHeadingLine(text: string): boolean {
   const toks = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
   if (toks.length === 0 || toks.length > 5) return false;
   const sig = toks.filter((t) => t.length > 1);

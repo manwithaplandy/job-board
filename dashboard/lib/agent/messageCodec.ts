@@ -182,6 +182,7 @@ type Redaction = { field: string; flags: Record<string, true> };
 const REDACTED_FIELDS: ReadonlyMap<string, Redaction> = new Map<string, Redaction>([
   ["tool-get_job", { field: "description", flags: { descriptionOmitted: true, omitted: true } }],
   ["tool-read_document", { field: "text", flags: { omitted: true } }],
+  ["tool-get_resume", { field: "markdown", flags: { omitted: true } }],
 ]);
 
 function isRecord(v: unknown): v is Record<string, unknown> {

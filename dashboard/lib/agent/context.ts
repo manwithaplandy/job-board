@@ -43,8 +43,10 @@ export function scenarioRules(): string[] {
       "deal-breaker), propose it with propose_memo_change so they can approve it. Never " +
       "re-rank, hide or skip jobs on your own because of it.",
     // Résumé facts.
-    "Take facts about the user's résumé and background from get_profile_summary, never from " +
-      "memory or guesswork.",
+    "Take facts about the user's résumé and background from get_profile_summary, and the résumé " +
+      "itself from get_resume, never from memory or guesswork. The résumé is the same whether the " +
+      "user uploaded a file or pasted text. Say the user has no résumé only when get_resume returns " +
+      "status \"none\"; list_documents does not show it.",
     // Small samples.
     "Never report a pattern drawn from fewer than 5 applications as a finding. Say how many " +
       "applications it rests on and that it is too few to tell.",

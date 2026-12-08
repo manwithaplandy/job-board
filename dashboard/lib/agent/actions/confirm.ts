@@ -9,9 +9,9 @@
 // cannot write the card's title, lines, costs or button.
 //
 // The values being approved (propose_profile_details' fields and screening answers,
-// refine_documents' target and instructions) are the subject of the approval, so the
-// card shows them: in `proposed`, under fixed labels, flattened to one line, trimmed and
-// capped, for the client to render as plain text labelled as proposed.
+// refine_documents' target and instructions, generate_documents' target) are the subject
+// of the approval, so the card shows them: in `proposed`, under fixed labels, flattened to
+// one line, trimmed and capped, for the client to render as plain text labelled as proposed.
 //
 // A confirm token carries the intent that was confirmed, the thread and surface it came
 // from, its issue time and a 10 minute expiry, signed with HMAC-SHA256 under
@@ -38,7 +38,7 @@ import { clamp } from "@/lib/agent/workspace/text";
 // Moved to a pure module (the workspace receipt and index use them); kept here for existing importers.
 export { UNSAFE_CHARS, clamp } from "@/lib/agent/workspace/text";
 
-export type ConfirmKind = "application.prepare" | "set_resume" | "propose_profile_details" | "refine_documents";
+export type ConfirmKind = "application.prepare" | "set_resume" | "propose_profile_details" | "refine_documents" | "generate_documents";
 export const CONFIRM_TTL_MS = 10 * 60 * 1000;
 /** The intents that only ever run through a confirm card. */
 export const CONFIRM_INTENTS: ReadonlySet<ActionIntent["name"]> = new Set(["application.prepare"]);
@@ -51,6 +51,7 @@ const refineInput = z.object({
   target: z.enum(["resume", "cover", "both"]),
   instructions: z.string(),
 });
+const generateInput = z.object({ jobId: z.string().regex(JOB_ID_RE), target: z.enum(["resume", "cover", "both"]) });
 const documentInput = z.object({ documentId: z.string().regex(UUID_RE) });
 
 /** Caps on the proposed values a card shows (each value, after flattening and trimming). */
@@ -188,6 +189,20 @@ export async function describeConfirmation(
           `Instructions: ${clamp(p.data.instructions, PROPOSED_INSTRUCTIONS_MAX)}`,
         ],
         confirmLabel: "Regenerate",
+        danger: false,
+      };
+    }
+    case "generate_documents": {
+      const p = generateInput.safeParse(input);
+      if (!p.success) return null;
+      const job = await jobLine(userId, p.data.jobId);
+      if (!job) return null;
+      const kinds: GenerationKind[] = p.data.target === "both" ? ["resume", "cover"] : [p.data.target];
+      return {
+        title: "Generate these documents?",
+        lines: [job, ...(await allowanceLines(userId, email, kinds))],
+        proposed: [`Generate: ${REFINE_TARGET_LABELS[p.data.target]}`],
+        confirmLabel: "Generate",
         danger: false,
       };
     }

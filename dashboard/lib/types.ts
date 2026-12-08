@@ -171,7 +171,6 @@ export interface ProfileRow {
   company_instructions: string | null;
   company_profile_version: string | null;
   model_company: string | null;
-  board_filters: import("@/lib/rolefit/filter").BoardFilterState | null;
   // Structured per-user company-exclusion facets. jsonb column; total-parsed at the read
   // boundary (getProfile) so this is always a valid value, never a raw/string scalar.
   company_exclusions: import("@/lib/rolefit/companyExclusions").CompanyExclusions;
@@ -254,14 +253,6 @@ export interface ReviewStats {
   /** Reviewed side of the same pool — 0 until the viewer's first review lands. */
   reviewed: number;
   errors: number;
-}
-
-/** Compact telemetry surfaced in the header only when the viewer is authenticated. */
-export interface OperatorSignals {
-  health: "ok" | "warn" | "stale";
-  unreviewed: number;
-  /** Reviews the viewer has landed in their pool; the header hides "N unreviewed" while 0. */
-  reviewed: number;
 }
 
 // One row of the /companies browse surface (global-classification model). The facts

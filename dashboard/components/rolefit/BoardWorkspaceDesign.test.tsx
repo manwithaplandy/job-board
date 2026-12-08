@@ -33,15 +33,9 @@ describe("board workspace design contract", () => {
     expect(source).not.toContain("cardShadow");
   });
 
-  test("detail and generation surfaces expose overflow-safe structural classes", () => {
+  test("detail and review surfaces expose overflow-safe structural classes", () => {
     expect(read("./JobDetail.tsx")).toContain('className="rf-job-detail"');
-    expect(read("./ApplicationPanel.tsx")).toContain("rf-generation-panel");
-    expect(read("./ResumePanel.tsx")).toContain("rf-generation-panel");
     expect(read("./ReviewPanel.tsx")).toContain("rf-review-panel");
-    expect(read("./ResumePanel.tsx")).toContain('className="rf-generation-actions"');
-    expect(read("./ResumeScorePanel.tsx")).toContain('className="rf-resume-score-row"');
-    expect(read("./ResumeScorePanel.tsx")).toContain('className="rf-generation-actions"');
-    expect(read("./CoverLetterEditor.tsx").match(/className="rf-generation-actions"/g)).toHaveLength(2);
   });
 
   test("board CSS defines narrow full-width modes with no minimum-content overflow", () => {
@@ -51,25 +45,7 @@ describe("board workspace design contract", () => {
     expect(css).toMatch(/\.rf-board-detail-pane[^}]*min-width:\s*0/s);
     expect(css).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.rf-board-workspace[^}]*display:\s*block/s);
     expect(css).toMatch(/\.rf-job-detail[^}]*overflow-wrap:\s*anywhere/s);
-    expect(css).toMatch(/\.rf-generation-actions\s*\{[^}]*flex-wrap:\s*wrap[^}]*min-width:\s*0/s);
-    expect(css).toMatch(/\.rf-resume-score-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*150px\)\s*repeat\(5,\s*44px\)/s);
-    expect(css).toMatch(/@media\s*\(max-width:\s*520px\)[\s\S]*\.rf-resume-score-row[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(44px,\s*1fr\)\)/s);
-  });
-
-  test("stacks production generation headers and artifact actions at phone widths", () => {
-    const css = read("./board.css");
-    const instructions = read("./GenerationInstructions.tsx");
-    const resume = read("./ResumePanel.tsx");
-    const application = read("./ApplicationPanel.tsx");
-
-    expect(instructions).toContain('className="rf-generation-instructions"');
-    expect(resume).toContain('className="rf-generation-panel__row"');
-    expect(application).toContain('className="rf-generation-panel__row"');
-    expect(application.match(/className="rf-generation-actions"/g)?.length).toBeGreaterThanOrEqual(1);
-    expect(css).toMatch(/@media\s*\(max-width:\s*520px\)[\s\S]*\.rf-generation-panel__row\s*\{[^}]*flex-direction:\s*column[^}]*align-items:\s*stretch/s);
-    expect(css).toMatch(/@media\s*\(max-width:\s*520px\)[\s\S]*\.rf-generation-actions\s*\{[^}]*flex-direction:\s*column[^}]*align-items:\s*stretch/s);
-    expect(css).toMatch(/\.rf-generation-actions\s*>\s*\.rf-button[^}]*width:\s*100%/s);
-    expect(css).toMatch(/\.rf-generation-instructions\s*>\s*\.rf-button[^}]*width:\s*100%/s);
+    expect(css).toMatch(/\.rf-review-panel[^}]*overflow-wrap:\s*anywhere/s);
   });
 
   test("mobile popups use explicit containment anchors and 44px options", () => {

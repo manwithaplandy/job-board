@@ -78,24 +78,3 @@ export function parseGenerationJobList(body: unknown): GenerationJobView[] {
     .map(parseGenerationJob)
     .filter((j): j is GenerationJobView => j !== null);
 }
-
-/**
- * Kinds currently pending for one board job — drives the per-job "generating…"
- * indicator from the provider's server-backed state (correct across navigation
- * and reloads, unlike the old per-component boolean). A pending 'prepare' implies
- * both panels are busy; the caller expands it.
- */
-export function pendingKindsForJob(
-  jobs: GenerationJobView[],
-  jobId: string,
-): Set<GenerationJobKind> {
-  const kinds = new Set<GenerationJobKind>();
-  for (const j of jobs) if (j.status === "pending" && j.jobId === jobId) kinds.add(j.kind);
-  return kinds;
-}
-
-// Custom event the toast's "View" action dispatches so an already-mounted board
-// selects the job in place (the listener calls preventDefault to claim it); when
-// nothing claims it, the provider falls back to a router push to /?job=<id>, which
-// the board's mount-time deep-link seed resolves.
-export const OPEN_JOB_EVENT = "rolefit:open-job";

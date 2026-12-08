@@ -35,7 +35,8 @@ describe("visual regression route inventory", () => {
       "admin", "agent", "analytics", "billing", "board", "companies", "entry", "feedback", "legal", "onboarding", "profile", "system-states", "workspaces",
     ]);
     const statesFor = (family: string) => new Set(VISUAL_ROUTES.filter((route) => route.family === family).map((route) => route.state));
-    for (const state of ["default", "selected", "filter-empty", "rejected", "applied", "loading", "error-retry", "generation", "application-package"]) expect(statesFor("board").has(state)).toBe(true);
+    // The public board (plan Tasks 3.8 and 3.10): its page and the four states it can reach.
+    expect([...statesFor("board")].sort()).toEqual(["default", "error-retry", "filter-empty", "loading", "selected"]);
     for (const state of ["default", "error", "disabled", "destructive"]) expect(statesFor("profile").has(state)).toBe(true);
     expect(statesFor("admin").has("empty")).toBe(true);
     expect(statesFor("companies").has("empty")).toBe(true);
@@ -59,7 +60,9 @@ describe("visual regression route inventory", () => {
     const fixture = readFileSync("components/rolefit/VisualBoardState.tsx", "utf8");
     expect(fixture).toContain('import { JobDetail');
     expect(fixture).toContain('import { JobList');
-    for (const state of ["selected", "filter-empty", "rejected", "applied", "loading", "error-retry", "generation", "application-package"]) expect(fixture).toContain(`\"${state}\"`);
+    for (const state of ["selected", "filter-empty", "loading", "error-retry"]) expect(fixture).toContain(`\"${state}\"`);
+    // The signed-in board's stories went with it (plan Task 3.8).
+    for (const state of ["rejected", "applied", "generation", "application-package"]) expect(fixture).not.toContain(`\"${state}\"`);
     const gallery = readFileSync("components/ui/VisualStateFixture.tsx", "utf8");
     expect(gallery).toContain("<VisualBoardState");
     expect(gallery).toContain("<HBarCard");
@@ -69,13 +72,10 @@ describe("visual regression route inventory", () => {
     expect(readFileSync("components/agent/blocks/AgentBlocksFixture.tsx", "utf8")).toContain("<BlockList");
     expect(gallery).toContain("<AgentTreeFixture");
     expect(readFileSync("components/agent/tree/AgentTreeFixture.tsx", "utf8")).toContain("<TreeRenderer");
-    expect(fixture).toContain('state === "selected" || state === "rejected"');
+    expect(fixture).toContain('state === "selected"');
     expect(fixture).toContain("jobs={[JOB]}");
     expect(fixture).toContain("selectedId={JOB.id}");
-    expect(fixture).toContain('view={state === "rejected" ? "rejected" : "all"}');
     expect(readFileSync("components/rolefit/JobList.tsx", "utf8")).toContain("<JobCard");
-    expect(fixture).toContain('generating ? { [JOB.id]: "busy" }');
-    expect(fixture).not.toContain('generating ? { [JOB.id]: "loading" }');
   });
 
   test("requires distinct disposable established-user and onboarding-user browser states", () => {
@@ -128,7 +128,7 @@ describe("visual regression route inventory", () => {
 
   test("declares live-data regions explicitly for routes rendered from the production database", () => {
     const live = VISUAL_ROUTES.filter((route) => route.live);
-    expect(live.map((route) => route.id).sort()).toEqual(["analytics-default", "applications-default", "board-default", "companies-default", "documents-default", "looking-for-default", "shortlist-default"]);
+    expect(live.map((route) => route.id).sort()).toEqual(["analytics-default", "applications-default", "companies-default", "documents-default", "looking-for-default", "shortlist-default"]);
     for (const route of live) {
       expect(route.access).toBe("authenticated");
       expect(route.live!.hide.length + route.live!.mask.length).toBeGreaterThan(0);
@@ -206,6 +206,16 @@ describe("visual regression route inventory", () => {
     expect(spec).not.toContain("page.route(");
     expect(readFileSync("tests/visual/ui-cohesion.spec.ts", "utf8")).toContain('from "./runtime-contracts"');
     expect(readFileSync("playwright.config.ts", "utf8")).toContain("testMatch: /\\.spec\\.ts/");
+  });
+
+  test("the home page is the agent page for a signed-in user and the public board is /board", () => {
+    const home = VISUAL_ROUTES.filter((route) => route.path === "/");
+    expect(home.map((route) => [route.id, route.access, route.family, route.shell, route.source])).toEqual([
+      ["agent-default", "authenticated", "agent", "app", "app/page.tsx"],
+    ]);
+    const board = VISUAL_ROUTES.filter((route) => route.family === "board" && !route.fixtureFor);
+    expect(board.map((route) => [route.id, route.path, route.access])).toEqual([["board-public-isr", "/board", "public"]]);
+    expect(VISUAL_ROUTES.some((route) => route.path === "/agent")).toBe(false);
   });
 
   test("has stable unique snapshot ids and explicit access policy", () => {

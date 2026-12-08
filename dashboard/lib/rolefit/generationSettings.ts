@@ -1,8 +1,8 @@
 // dashboard/lib/rolefit/generationSettings.ts
 //
-// Per-request reasoning-effort resolution shared by the three generation routes
-// (/api/resume, /api/cover-letter, /api/application/prepare) so the plan clamp
-// and the model-capability check can never drift between them.
+// Per-request reasoning-effort resolution for every generation leg (the résumé and
+// cover letter legs of lib/applicationPrep.ts) so the plan clamp and the
+// model-capability check can never drift between them.
 //
 // Returns the effort to send, or null to OMIT the `reasoning` field entirely.
 // Omission is REQUIRED for models without reasoning support: OpenRouter

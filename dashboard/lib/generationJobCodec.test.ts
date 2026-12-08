@@ -1,10 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-  parseGenerationJob,
-  parseGenerationJobList,
-  pendingKindsForJob,
-  type GenerationJobView,
-} from "@/lib/generationJobCodec";
+import { parseGenerationJob, parseGenerationJobList } from "@/lib/generationJobCodec";
 
 // Total-parser coverage for the generation_jobs boundary (dashboard/CLAUDE.md):
 // DB rows arrive snake_case with Date timestamps, wire views camelCase with ISO
@@ -83,19 +78,4 @@ describe("parseGenerationJobList", () => {
       expect(parseGenerationJobList(bad)).toEqual([]);
     });
   }
-});
-
-describe("pendingKindsForJob", () => {
-  const j = (over: Partial<GenerationJobView>): GenerationJobView => ({ ...wire, ...over } as GenerationJobView);
-
-  test("collects only pending kinds for the given job", () => {
-    const jobs = [
-      j({ id: "a", kind: "resume", status: "pending" }),
-      j({ id: "b", kind: "cover", status: "ready" }),
-      j({ id: "c", kind: "prepare", status: "pending", jobId: "other-job" }),
-    ];
-    expect(pendingKindsForJob(jobs, wire.jobId)).toEqual(new Set(["resume"]));
-    expect(pendingKindsForJob(jobs, "other-job")).toEqual(new Set(["prepare"]));
-    expect(pendingKindsForJob(jobs, "unknown")).toEqual(new Set());
-  });
 });

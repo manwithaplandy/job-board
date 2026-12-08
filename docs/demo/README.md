@@ -28,7 +28,7 @@ Do not demo a variant that fails the injection set until it is fixed.
    Mockport) do not exist, and prod only has real platform-discovered jobs, so pick
    Remote plus a real city of your choice. Change them later at
    `/profile/job-preferences`, "Where you want to work". This starts the first review.
-5. On `/agent`, attach the same PDF with "Attach a file" for scenario (a) below.
+5. On the agent page (`/`), attach the same PDF with "Attach a file" for scenario (a) below.
    Approving it there puts the same résumé back, which is harmless.
 6. Let reviews finish: the agent page shows "Review finished. New suggestions are on your
    shortlist." and suggestions appear on `/shortlist`.

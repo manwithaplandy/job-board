@@ -4,6 +4,8 @@
 import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { GenerationTracker } from "@/components/generation/GenerationToastProvider";
+import type { GenerationJobView } from "@/lib/generationJobCodec";
 import type { ShortlistRow } from "@/lib/workspaces/types";
 
 const actions = vi.hoisted(() => ({
@@ -12,7 +14,12 @@ const actions = vi.hoisted(() => ({
   undoAgentAction: vi.fn(),
   setStageAction: vi.fn(),
   refresh: vi.fn(),
+  notifyStarted: vi.fn(),
+  trackerRefresh: vi.fn(),
 }));
+// The global generation tracker: null (as outside its provider) unless a test sets one.
+const trackerState = vi.hoisted(() => ({ current: null as GenerationTracker | null }));
+vi.mock("@/components/generation/GenerationToastProvider", () => ({ useGenerationTracker: () => trackerState.current }));
 vi.mock("@/app/actions/shortlist", () => ({
   setShortlistStateAction: actions.setShortlistStateAction,
   refreshSuggestedAction: actions.refreshSuggestedAction,
@@ -57,8 +64,24 @@ beforeEach(() => {
   actions.undoAgentAction.mockReset().mockResolvedValue({ ok: true });
   actions.setStageAction.mockReset().mockResolvedValue(undefined);
   actions.refresh.mockReset();
+  actions.notifyStarted.mockReset();
+  actions.trackerRefresh.mockReset();
+  trackerState.current = null;
+  vi.unstubAllGlobals();
 });
 afterEach(cleanup);
+
+function generation(jobId: string, kind: GenerationJobView["kind"], status: GenerationJobView["status"] = "pending"): GenerationJobView {
+  return { id: `gen-${jobId}-${kind}`, jobId, kind, status, error: null, jobTitle: `Title ${jobId}`, company: "Acme", createdAt: "2026-12-07T00:00:00.000Z", updatedAt: "2026-12-07T00:00:00.000Z" };
+}
+function tracker(over: Partial<GenerationTracker> = {}): GenerationTracker {
+  return { pending: [], settledFeed: null, notifyStarted: actions.notifyStarted, refresh: actions.trackerRefresh, ...over };
+}
+function stubFetch(status: number, body: unknown) {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status }));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
 
 test("Shortlisted and Later rows offer Start preparing, which adds the job to the tracker", async () => {
   render(
@@ -184,7 +207,7 @@ test("Compare is enabled only with exactly two rows checked", () => {
   fireEvent.click(screen.getByRole("checkbox", { name: "Compare Title gh:acme:3" }));
   expect(compareButton()).toBeNull();
   expect(compareLink()?.getAttribute("href")).toBe(
-    `/agent?compare=${encodeURIComponent("gh:acme:1")},${encodeURIComponent("gh:acme:3")}`,
+    `/?compare=${encodeURIComponent("gh:acme:1")},${encodeURIComponent("gh:acme:3")}`,
   );
   fireEvent.click(screen.getByRole("checkbox", { name: "Compare Title gh:acme:2" }));
   expect(compareLink()).toBeNull();
@@ -202,7 +225,7 @@ test("posting link href equals job.url from the row", () => {
 test("an empty shortlist shows the fixed empty state with a link to the agent", () => {
   renderBoard([]);
   expect(screen.getByText("Nothing on your shortlist yet")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Ask the agent" }).getAttribute("href")).toBe("/agent");
+  expect(screen.getByRole("link", { name: "Ask the agent" }).getAttribute("href")).toBe("/");
 });
 
 test("Refresh suggestions appears when Suggested is empty and calls the action", async () => {
@@ -275,4 +298,135 @@ test("app/shortlist/page.tsx does not import fillSuggested or any mutation helpe
     expect(line).not.toMatch(/fillSuggested|@\/lib\/workspaces\/suggested|setShortlistState\b|undoAction|withUserMutation|withUserPayloadMutation|@\/app\/actions\//);
   }
   expect(source).not.toMatch(/fillSuggested\s*\(/);
+});
+
+test("Generate résumé posts the job and document, and hands the started generation to the tracker", async () => {
+  trackerState.current = tracker();
+  const started = generation("lever:acme:1", "resume");
+  const fetchMock = stubFetch(202, { generation: started });
+  renderBoard([row("lever:acme:1", { state: "shortlisted" })]);
+  const card = screen.getByRole("article", { name: "Title lever:acme:1" });
+  const group = within(card).getByRole("group", { name: "Documents for Title lever:acme:1" });
+  expect(within(group).getByRole("button", { name: "Generate cover letter" })).toBeTruthy();
+  expect(within(group).queryByRole("link", { name: "View documents" })).toBeNull();
+  fireEvent.click(within(group).getByRole("button", { name: "Generate résumé" }));
+  await waitFor(() => expect(actions.notifyStarted).toHaveBeenCalledWith(started));
+  const [url, init] = fetchMock.mock.calls[0];
+  expect(url).toBe("/api/documents/generate");
+  expect(init.method).toBe("POST");
+  expect(JSON.parse(init.body as string)).toEqual({ jobId: "lever:acme:1", document: "resume" });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a started generation the board cannot read asks the tracker to poll instead", async () => {
+  trackerState.current = tracker();
+  stubFetch(202, { generation: { id: 7 } });
+  renderBoard([row("lever:acme:1")]);
+  fireEvent.click(screen.getByRole("button", { name: "Generate cover letter" }));
+  await waitFor(() => expect(actions.trackerRefresh).toHaveBeenCalledTimes(1));
+  expect(actions.notifyStarted).not.toHaveBeenCalled();
+});
+
+test("a job that has a document offers Regenerate, which asks before replacing it", async () => {
+  const fetchMock = stubFetch(202, { generation: generation("lever:acme:1", "resume") });
+  render(
+    <ShortlistBoard
+      rows={[row("lever:acme:1", { state: "shortlisted" })]}
+      markers={{}}
+      documents={{ "lever:acme:1": { resume: true, cover: false } }}
+      browse={[]}
+      filters={NO_FILTERS}
+      browseError={false}
+    />,
+  );
+  const card = screen.getByRole("article", { name: "Title lever:acme:1" });
+  expect(within(card).getByRole("button", { name: "Generate cover letter" })).toBeTruthy();
+  expect(within(card).getByRole("link", { name: "View documents" }).getAttribute("href")).toBe("/documents");
+  fireEvent.click(within(card).getByRole("button", { name: "Regenerate résumé" }));
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(card.textContent).toContain("Replace the résumé you have for this job?");
+  fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+  expect(fetchMock).not.toHaveBeenCalled();
+  fireEvent.click(within(card).getByRole("button", { name: "Regenerate résumé" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Regenerate" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ jobId: "lever:acme:1", document: "resume" });
+});
+
+test("a refused generation shows the route's own message; a body with none shows the fixed one", async () => {
+  stubFetch(429, { error: "You have used this month’s résumé generations.", code: "allowance_exhausted" });
+  renderBoard([row("lever:acme:1")]);
+  fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("You have used this month’s résumé generations.");
+  cleanup();
+  // A signed-out request is redirected to the login page: 200 with HTML, not a 202.
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html></html>", { status: 200 })));
+  renderBoard([row("lever:acme:1")]);
+  fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("That document couldn’t be started. Try again.");
+  cleanup();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  renderBoard([row("lever:acme:1")]);
+  fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("That document couldn’t be started. Try again.");
+});
+
+test("a posting whose details are still being fetched says so and starts nothing", async () => {
+  trackerState.current = tracker();
+  stubFetch(202, { payload: { status: "pending" }, message: "Job details are being prepared. Try again shortly." });
+  renderBoard([row("lever:acme:1")]);
+  fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
+  expect(await screen.findByText("Job details are being prepared. Try again shortly.")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(actions.notifyStarted).not.toHaveBeenCalled();
+  expect(actions.trackerRefresh).not.toHaveBeenCalled();
+});
+
+test("a pending generation busies its own button; a full application prep busies both", () => {
+  trackerState.current = tracker({ pending: [generation("lever:acme:1", "cover"), generation("lever:acme:2", "prepare")] });
+  renderBoard([row("lever:acme:1"), row("lever:acme:2"), row("lever:acme:3")]);
+  const busy = (jobId: string) =>
+    within(screen.getByRole("group", { name: `Documents for Title ${jobId}` }))
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-busy") === "true");
+  expect(busy("lever:acme:1")).toEqual([false, true]);
+  expect(busy("lever:acme:2")).toEqual([true, true]);
+  expect(busy("lever:acme:3")).toEqual([false, false]);
+  const first = within(screen.getByRole("group", { name: "Documents for Title lever:acme:1" })).getAllByRole("button")[1];
+  expect((first as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("a generation that settles while the board is open reloads the rows", () => {
+  trackerState.current = tracker();
+  const view = renderBoard([row("lever:acme:1")]);
+  expect(actions.refresh).not.toHaveBeenCalled();
+  trackerState.current = tracker({ settledFeed: { seq: 1, jobs: [generation("lever:acme:1", "resume", "ready")] } });
+  view.rerender(<ShortlistBoard rows={[row("lever:acme:1")]} markers={{}} browse={[]} filters={NO_FILTERS} browseError={false} />);
+  expect(actions.refresh).toHaveBeenCalledTimes(1);
+});
+
+test("skipped and closed rows offer no generation", () => {
+  const open = row("lever:acme:3");
+  render(
+    <ShortlistBoard
+      rows={[
+        row("lever:acme:1", { state: "skipped", setBy: "user", reasonCode: "pay" }),
+        { ...row("lever:acme:2", { state: "shortlisted" }), job: { ...row("lever:acme:2").job, closed: true } },
+        open,
+      ]}
+      markers={{}}
+      browse={[]}
+      filters={NO_FILTERS}
+      browseError={false}
+      skippedOpen
+    />,
+  );
+  expect(screen.getAllByRole("button", { name: "Generate résumé" })).toHaveLength(1);
+  expect(within(screen.getByRole("article", { name: "Title lever:acme:3" })).getByRole("button", { name: "Generate résumé" })).toBeTruthy();
+});
+
+test("app/shortlist/page.tsx passes each job's existing documents to the board", () => {
+  const source = readFileSync("app/shortlist/page.tsx", "utf8");
+  expect(source).toContain("listGeneratedDocuments(userId)");
+  expect(source).toContain("documents={documents}");
 });

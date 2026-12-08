@@ -4,15 +4,11 @@ import { isValidElement, type ReactNode } from "react";
 const state = vi.hoisted(() => ({
   signInWithPassword: vi.fn(),
   getProfile: vi.fn(),
-  saveBoardFilters: vi.fn(),
-  getCookie: vi.fn(),
-  deleteCookie: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { signInWithPassword: state.signInWithPassword } }),
 }));
-vi.mock("@/lib/queries", () => ({ getProfile: state.getProfile, saveBoardFilters: state.saveBoardFilters }));
-vi.mock("next/headers", () => ({ cookies: async () => ({ get: state.getCookie, delete: state.deleteCookie }) }));
+vi.mock("@/lib/queries", () => ({ getProfile: state.getProfile }));
 // Keep Next's real redirect exception: the action's chosen destination is the
 // observable result, without rendering or invoking any external auth service.
 import LoginPage from "./page";

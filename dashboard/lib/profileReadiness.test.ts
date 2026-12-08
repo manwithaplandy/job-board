@@ -16,7 +16,6 @@ function profile(overrides: Partial<ProfileRow> = {}): ProfileRow {
     company_instructions: null,
     company_profile_version: null,
     model_company: null,
-    board_filters: null,
     company_exclusions: EMPTY_EXCLUSIONS,
     full_name: null,
     email: null,

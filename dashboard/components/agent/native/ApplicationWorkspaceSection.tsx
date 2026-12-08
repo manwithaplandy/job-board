@@ -12,15 +12,12 @@ import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { PrepTab, ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { safeHttpUrl } from "@/lib/rolefit/applyUrl";
-import { downloadPdf } from "@/lib/rolefit/downloadPdf";
-import { renderResumePdf } from "@/lib/rolefit/resumePdf";
+import { downloadResumePdf } from "@/lib/rolefit/documentDownload";
 import { composeResumeText } from "@/lib/rolefit/resumeText";
 import { parsePrefilledAnswers } from "@/lib/rolefit/packageCodec";
 import { EVIDENCE_STALE, POSTING_CLOSED, POSTING_GONE } from "./liveStates";
 
 type ApplicationWorkspace = Extract<ReactiveSection, { type: "ApplicationWorkspace" }>;
-
-const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]/g, " ");
 
 export function ApplicationWorkspaceSection({
   section,
@@ -91,9 +88,7 @@ export function ApplicationWorkspaceSection({
   };
 
   const downloadResume = async () => {
-    if (!fields.resume || !resumeText) return;
-    const resume = fields.resume;
-    await downloadPdf(fileSafe(`Resume - ${job.company} - ${job.title}.pdf`), (doc) => renderResumePdf(doc, resume), resumeText);
+    if (fields.resume) await downloadResumePdf(job, fields.resume);
   };
 
   return (

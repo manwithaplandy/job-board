@@ -30,9 +30,9 @@ outside the narrow scope.
 
 Playwright's canonical inventory is `tests/visual/routes.ts`; the spec runs every entry
 at 1440x1000 and 390x844 in light and dark. Auth-independent fixture routes provide
-deterministic coverage for selected, filtered-empty, rejected, applied, loading,
-error/retry, generation, application-package, empty, data-visualization, disabled, focus,
-and destructive states. Board stories render the production `JobDetail`/`JobList`
+deterministic coverage for selected, filtered-empty, loading, error/retry, empty,
+data-visualization, disabled, focus, and destructive states. Board stories (the public
+board's four states) render the production `JobDetail`/`JobList`
 components with representative typed data, and analytics uses the production chart
 component, so production-surface changes affect their baselines. These stories complement
 rather than replace real authenticated route screenshots. A filesystem contract requires
@@ -74,7 +74,7 @@ npm run test:visual:update       # Linux only; use scripts/visual-baselines-dock
 ```
 
 The four identity credential variables belong to dedicated synthetic test identities and
-must never be committed. The established identity must render the board and profile routes; the
+must never be committed. The established identity must render the agent page and profile routes; the
 profile-less identity must render `/onboarding` without redirecting. The full local command
 creates isolated, disposable Playwright storage states beneath
 `test-results/visual-auth/`, fails explicitly when any credential or expected redirect is

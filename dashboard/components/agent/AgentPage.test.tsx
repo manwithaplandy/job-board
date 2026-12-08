@@ -444,7 +444,7 @@ describe("empty state, compare and the test-data badge", () => {
     fireEvent.submit(composer().closest("form")!);
     expect(actions.newThread).toHaveBeenCalledTimes(1);
     await act(async () => finish({ id: NEW }));
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith(`/agent?t=${NEW}`));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith(`/?t=${NEW}`));
     expect(String(router.push.mock.calls[0][0])).not.toContain("r%C3%A9sum");
     expect(agentCalls()).toHaveLength(0);
     cleanup();
@@ -467,7 +467,7 @@ describe("empty state, compare and the test-data badge", () => {
     fireEvent.click(sendButton());
     expect(await screen.findByText("A new conversation could not be started. Try again.")).toBeTruthy();
     fireEvent.click(sendButton());
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/agent?t=44444444-4444-4444-8444-444444444444"));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/?t=44444444-4444-4444-8444-444444444444"));
     expect(actions.newThread).toHaveBeenCalledTimes(2);
   });
 
@@ -475,7 +475,7 @@ describe("empty state, compare and the test-data badge", () => {
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} compare={[JOB_A, JOB_B]} />);
     await waitFor(() => expect(agentCalls()).toHaveLength(1));
     expect(agentBody(0)).toMatchObject({ threadId: THREAD, kind: "message", text: compareMessage(JOB_A, JOB_B) });
-    expect(router.replace).toHaveBeenCalledWith(`/agent?t=${THREAD}`);
+    expect(router.replace).toHaveBeenCalledWith(`/?t=${THREAD}`);
     await screen.findByText("Done.");
     expect(agentCalls()).toHaveLength(1);
   });

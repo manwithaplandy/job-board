@@ -22,6 +22,7 @@ vi.mock("@/app/actions/documents", () => ({
   deleteDocumentAction: vi.fn(),
   useAsResumeAction: vi.fn(),
   restoreResumeVersionAction: vi.fn(),
+  readGeneratedDocumentAction: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => <div /> }));

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// The /agent route with no conversation open (PR I3b review I4, spec 5(a) step 1): a new
-// user lands on the fixed empty state with the composer and an upload target, and the
-// render creates nothing.
+// The home page (plan Task 3.6). Signed in, it is the agent page: with no conversation open
+// (PR I3b review I4, spec 5(a) step 1) a new user lands on the fixed empty state with the
+// composer and an upload target, and the render creates nothing. With no session it is the
+// public board, and none of the agent page's reads run.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
@@ -13,14 +14,15 @@ const knobs = vi.hoisted(() => ({
   thread: null as { id: string; title: string } | null,
   surfacesFail: false,
   loadWorkspaceAction: vi.fn(),
+  claims: { id: "11111111-1111-4111-8111-111111111111", email: "user@example.com" } as { id: string; email: string } | null,
+  listThreads: vi.fn(async () => []),
+  getViewerPlan: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({
-  requireUserId: async () => "11111111-1111-4111-8111-111111111111",
-  getUserClaims: async () => ({ email: "user@example.com" }),
-}));
+vi.mock("@/lib/auth", () => ({ getUserClaims: async () => knobs.claims }));
+vi.mock("@/app/board/page", () => ({ default: () => <div data-testid="public-board" /> }));
 vi.mock("@/lib/admin", () => ({ isAdmin: () => false }));
-vi.mock("@/lib/subscriptions", () => ({ getViewerPlan: async () => knobs.plan }));
+vi.mock("@/lib/subscriptions", () => ({ getViewerPlan: knobs.getViewerPlan }));
 vi.mock("@/lib/queries", () => ({ getProfile: async () => knobs.profile }));
 vi.mock("@/lib/catalogClock", () => ({ catalogNow: async () => ({ now: new Date("2026-11-25T00:00:00Z"), frozen: false }) }));
 vi.mock("@/lib/agent/budget", () => ({ checkBudget: async () => knobs.budget }));
@@ -40,7 +42,7 @@ vi.mock("@/lib/db", async (importOriginal) => ({
 }));
 vi.mock("@/lib/agent/workspace/store", () => ({ readWorkspaceHead: async () => null }));
 vi.mock("@/lib/workspaces/memo", () => ({ getMemo: async () => null }));
-vi.mock("@/lib/agent/threads", () => ({ listThreads: async () => [], getThread: async () => knobs.thread, loadMessages: async () => [] }));
+vi.mock("@/lib/agent/threads", () => ({ listThreads: knobs.listThreads, getThread: async () => knobs.thread, loadMessages: async () => [] }));
 vi.mock("@/lib/workspaces/activity", () => ({ readActivity: async () => [] }));
 vi.mock("@/app/actions/agent", () => ({
   newThread: knobs.newThread,
@@ -60,7 +62,7 @@ vi.mock("@/lib/agent/settings", () => ({ getDefaultVariant: async () => 1 }));
 vi.mock("@/app/actions/shortlist", () => ({ refreshSuggestedAction: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => "/agent",
+  usePathname: () => "/",
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/components/generation/GenerationToastProvider", () => ({ useGenerationTracker: () => null }));
@@ -69,7 +71,7 @@ vi.mock("@/components/shell/AppShell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-const { default: AgentRoute } = await import("./page");
+const { default: HomePage, maxDuration } = await import("./page");
 const { EMPTY_SENTENCE } = await import("@/components/agent/EmptyState");
 const { WORKSPACE_LOAD_FAILED, WORKSPACE_RETRY } = await import("@/components/agent/workspace/WorkspacePane");
 
@@ -82,11 +84,31 @@ beforeEach(() => {
   knobs.thread = null;
   knobs.surfacesFail = false;
   knobs.loadWorkspaceAction.mockReset().mockResolvedValue(null);
+  knobs.claims = { id: "11111111-1111-4111-8111-111111111111", email: "user@example.com" };
+  knobs.listThreads.mockClear();
+  knobs.getViewerPlan.mockReset().mockImplementation(async () => knobs.plan);
 });
 
-const route = async (sp: Record<string, string> = {}) => render(await AgentRoute({ searchParams: Promise.resolve(sp) }));
+const route = async (sp: Record<string, string> = {}) => render(await HomePage({ searchParams: Promise.resolve(sp) }));
 
-test("a user with no threads sees the empty state's sentence, the composer and an upload target", async () => {
+test("a visitor with no session gets the public board, and nothing of the agent page is read", async () => {
+  knobs.claims = null;
+  const { container } = await route({ t: "33333333-3333-4333-8333-333333333333" });
+  expect(screen.getByTestId("public-board")).toBeTruthy();
+  expect(container.querySelector(".rf-agent-shell")).toBeNull();
+  expect(knobs.listThreads).not.toHaveBeenCalled();
+  expect(knobs.getViewerPlan).not.toHaveBeenCalled();
+});
+
+test("a signed-in user gets the agent page, read as that user", async () => {
+  const { container } = await route();
+  expect(container.querySelector(".rf-agent-shell")).toBeTruthy();
+  expect(screen.queryByTestId("public-board")).toBeNull();
+  expect(knobs.listThreads).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
+  expect(knobs.getViewerPlan).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", "user@example.com");
+});
+
+test("a user with no profile and no threads sees the empty state (no redirect): its sentence, the composer and an upload target", async () => {
   const { container } = await route();
   const empty = container.querySelector(".rf-agent-empty") as HTMLElement;
   expect(empty).toBeTruthy();
@@ -134,4 +156,8 @@ test("a thread whose read succeeded with no views has no pane and no retry", asy
   const { container } = await route({ t: knobs.thread.id });
   expect(container.querySelector("aside.rf-workspace")).toBeNull();
   expect(knobs.loadWorkspaceAction).not.toHaveBeenCalled();
+});
+
+test("the page's function runs for 300 seconds, which an approved application prep needs", () => {
+  expect(maxDuration).toBe(300);
 });

@@ -19,7 +19,6 @@ function fullProfile(): ProfileRow {
     company_instructions: "ci",
     company_profile_version: "cpv",
     model_company: "mc",
-    board_filters: null,
     company_exclusions: EMPTY_EXCLUSIONS,
     full_name: "Ada Lovelace",
     email: "ada@example.com",

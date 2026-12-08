@@ -1,5 +1,4 @@
 export const NEW_WINDOW_HOURS = Number(process.env.NEW_WINDOW_HOURS ?? 48);
-export const STALE_HEALTH_HOURS = 12;
 
 // The anon/public board's editorial curation. The public board has no per-user
 // reviewer curation, so it deliberately restricts to engineering roles by title.

@@ -1,10 +1,14 @@
 // The generated résumés and cover letters, one row per job with a prepared package
 // (plan Task 1.11's third documents section). Read-only, under RLS. Outdated is the
 // board's own test (isResumeStale): the package was generated from an older profile.
+// readGeneratedDocument opens one job's documents for the page's View, Download and Copy.
 import { z } from "zod";
 import { withUserSql } from "@/lib/db";
 import { catalogNow } from "@/lib/catalogClock";
 import { isResumeStale } from "@/lib/resumeStale";
+import { composeCoverLetterText } from "@/lib/rolefit/coverLetterText";
+import { parseTailoredCoverLetter, parseTailoredResume } from "@/lib/rolefit/packageCodec";
+import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { parseOrNull } from "@/lib/zodParse";
 import { jobFactsRowSchema, toJobFacts } from "@/lib/workspaces/jobFacts";
 import type { JobFacts } from "@/lib/workspaces/types";
@@ -65,4 +69,39 @@ export async function listGeneratedDocuments(userId: string): Promise<GeneratedD
     });
   }
   return out;
+}
+
+/** One job's generated documents, ready to show: the parsed résumé and the letter's text. */
+export interface GeneratedDocument {
+  resume: TailoredResume | null;
+  /** The letter as the user will send it: their current edit, else the generated letter. */
+  coverText: string | null;
+}
+
+const documentRowSchema = z.object({
+  resume_json: z.unknown(),
+  cover_letter_json: z.unknown(),
+  edited_text: z.string().nullable(),
+});
+
+/**
+ * The caller's résumé and cover letter for one job, or null when they have no package for
+ * it. Each jsonb column goes through the package codec, so a malformed document reads as
+ * absent (the same rule as the agent's blocks, components/agent/blocks/packageFields.ts).
+ */
+export async function readGeneratedDocument(userId: string, jobId: string): Promise<GeneratedDocument | null> {
+  const rows = await withUserSql(userId, (tx) => tx`
+    SELECT p.resume_json, p.cover_letter_json, e.edited_text
+    FROM application_packages p
+    LEFT JOIN cover_letter_edits e ON e.user_id = p.user_id AND e.job_id = p.job_id AND e.superseded_at IS NULL
+    WHERE p.user_id = ${userId}::uuid AND p.job_id = ${jobId}
+    LIMIT 1`);
+  const r = parseOrNull(documentRowSchema, rows[0]);
+  if (!r) return null;
+  const cover = parseTailoredCoverLetter(r.cover_letter_json);
+  const edited = r.edited_text !== null && r.edited_text.trim() !== "" ? r.edited_text : null;
+  return {
+    resume: parseTailoredResume(r.resume_json),
+    coverText: edited ?? (cover ? composeCoverLetterText(cover) : null),
+  };
 }

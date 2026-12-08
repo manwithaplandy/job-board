@@ -1,8 +1,6 @@
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
-import { getProfile, saveBoardFilters } from "@/lib/queries";
-import { parseBoardFilters } from "@/lib/rolefit/boardFilters";
+import { getProfile } from "@/lib/queries";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { TextField } from "@/components/ui/FormControls";
 import { Alert, EntryShell } from "@/components/ui/SystemStates";
@@ -19,20 +17,8 @@ async function signIn(formData: FormData) {
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error || !data.user) redirect(`/login?error=${encodeURIComponent(safeAuthMessage("login", error))}`);
 
-  // Adopt anonymous cookie filters into the account (best-effort, UPDATE-only).
-  const store = await cookies();
-  const raw = store.get("board_filters")?.value;
-  if (raw && data.user) {
-    try {
-      await saveBoardFilters(data.user.id, parseBoardFilters(raw));
-    } catch (e) {
-      console.error("filter adoption failed", e);
-    }
-    store.delete("board_filters");
-  }
-
   // Choose the final destination here. Sending a profile-less account through
-  // the board first waits for its six queries before the onboarding redirect,
+  // the home page first waits for its reads before the onboarding redirect,
   // delaying the client URL transition while Next streams the next route.
   const profile = await getProfile(data.user.id);
   if (!profile) redirect("/onboarding");

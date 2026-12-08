@@ -261,7 +261,7 @@ function toolPartsOf(m: UIMessage): ToolPart[] {
 const presentOutputSchema = z.object({ surfaceId: z.uuid().optional(), outcome: z.string().optional() });
 const writeOutputSchema = z.object({ status: z.literal("done"), actionId: z.number().int().positive() });
 // The approval tools that start a generation, and the outputs that mean one is running.
-const PREP_TOOLS: ReadonlySet<string> = new Set(["start_application_prep", "refine_documents"]);
+const PREP_TOOLS: ReadonlySet<string> = new Set(["start_application_prep", "refine_documents", "generate_documents"]);
 const prepOutputSchema = z.object({ status: z.enum(["started", "already_running"]), generation: z.unknown().optional() });
 // propose_memo_change's result: the proposal's id, which is all the card reads (the diff it draws
 // comes from the workspace's memo rows, not from the tool's output).
@@ -728,7 +728,7 @@ export function AgentChat({
       void renameThreadAction(threadId, compareTitle).then(() => setShownTitle(compareTitle), () => {});
       void sendMessage({ text });
     }
-    router.replace(`/agent?t=${encodeURIComponent(threadId)}`);
+    router.replace(`/?t=${encodeURIComponent(threadId)}`);
     // Runs once per mounted chat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -847,10 +847,10 @@ export function AgentChat({
     }
   }, [messages, onUndone, viewAt]);
 
-  // A prep the agent started through its approval tool (start_application_prep or
-  // refine_documents, after the user approved the card) tells the generation tracker,
-  // once per call and not for the stored history, so the checklist and the completion
-  // toast follow it (PR I3b review I3). The tool's output carries only the generation
+  // A prep the agent started through its approval tool (start_application_prep,
+  // refine_documents or generate_documents, after the user approved the card) tells the
+  // generation tracker, once per call and not for the stored history, so the checklist
+  // and the completion toast follow it (PR I3b review I3). The tool's output carries only the generation
   // id, so the tracker refreshes; a parseable generation view is handed over directly.
   const prepSeen = useRef<Set<string> | null>(null);
   if (prepSeen.current === null) {
@@ -1342,7 +1342,7 @@ export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
     void newThread().then(
       ({ id }) => {
         stashFirstMessage(id, { text, documentIds });
-        router.push(`/agent?t=${encodeURIComponent(id)}`);
+        router.push(`/?t=${encodeURIComponent(id)}`);
       },
       () => {
         starting.current = false;
@@ -1390,7 +1390,7 @@ export function CompareStarter({ compare }: { compare: readonly [string, string]
     started.current = true;
     void newThread().then(
       ({ id }) =>
-        router.replace(`/agent?t=${encodeURIComponent(id)}&compare=${compare.map((j) => encodeURIComponent(j)).join(",")}`),
+        router.replace(`/?t=${encodeURIComponent(id)}&compare=${compare.map((j) => encodeURIComponent(j)).join(",")}`),
       () => setFailed(true),
     );
   }, [compare, router]);

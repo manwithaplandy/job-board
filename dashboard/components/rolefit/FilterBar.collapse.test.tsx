@@ -7,7 +7,7 @@ import { FilterBar, type FilterBarProps } from "./FilterBar";
 // disclosure toggle + the active-facet count) is viewport-independent, so it's fully
 // exercisable in jsdom. These tests pin: collapsed-by-default, the toggle's ARIA wiring
 // (aria-expanded / aria-controls → strip id), and the active-facet count derivation
-// (facets count; sort + the Active/Applied view never do).
+// (facets count; sort never does).
 
 const noop = () => {};
 
@@ -29,10 +29,6 @@ function baseProps(overrides: Partial<FilterBarProps> = {}): FilterBarProps {
     sort: "match",
     openMenu: null,
     visibleCount: 4,
-    view: "all",
-    appliedCount: 0,
-    rejectedCount: 0,
-    onToggleView: noop,
     onToggleMenu: noop,
     onToggleCat: noop,
     onToggleLoc: noop,
@@ -125,13 +121,9 @@ describe("FilterBar — active-facet count badge", () => {
     expect(toggle().textContent).toContain("Filters · 9");
   });
 
-  test("changing sort or the Active/Applied view does NOT change the count", () => {
-    render(
-      <FilterBar
-        {...baseProps({ cats: ["engineering"], sort: "pay", view: "applied", appliedCount: 3 })}
-      />,
-    );
-    // Only the one active facet is counted; sort=pay and view=applied are ignored.
+  test("changing sort does NOT change the count", () => {
+    render(<FilterBar {...baseProps({ cats: ["engineering"], sort: "pay" })} />);
+    // Only the one active facet is counted; sort=pay is ignored.
     expect(toggle().textContent).toContain("Filters · 1");
   });
 });

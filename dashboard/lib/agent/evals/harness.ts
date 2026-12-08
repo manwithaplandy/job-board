@@ -120,6 +120,16 @@ function evalTools(ctx: HarnessCtx, persona: Persona): typeof buildTools {
         },
       };
     }
+    const generate = tools.generate_documents;
+    if (generate) {
+      tools.generate_documents = {
+        ...generate,
+        execute: async (input: { jobId: string }) => {
+          await writeStandInPackage(ctx.sql, persona, input.jobId);
+          return { status: "started" as const };
+        },
+      };
+    }
     return tools;
   };
 }

@@ -10,6 +10,7 @@
 // the secret. No input schema takes a user id; the user is ctx.userId.
 //
 //   start_application_prep  prepares a Greenhouse application (spends allowance)
+//   generate_documents      writes a résumé, a cover letter or both for a job on any ATS (spends allowance)
 //   set_resume              makes an uploaded document the résumé (undoable)
 //   refine_documents        saves new instructions and regenerates (spends allowance)
 //   propose_profile_details fills reusable application answers; never EEO answers
@@ -18,7 +19,7 @@ import { z } from "zod";
 import type { ToolCtx } from "@/lib/agent/tools";
 import { approvalSecret } from "@/lib/agent/approvalSecret";
 import { ProfileDetailsInputSchema, type ProfileDetailsInput } from "@/lib/agent/actions/profileDetails";
-import { startApplicationPrep, type PrepOutcome } from "@/lib/applicationPrep";
+import { startApplicationPrep, startDocumentGeneration, type PrepOutcome } from "@/lib/applicationPrep";
 import { ResumeInputError, setResumeFromDocument } from "@/lib/workspaces/resumeVersions";
 import { withUserSql } from "@/lib/db";
 import { isAccountDeleted } from "@/lib/tombstone";
@@ -29,6 +30,7 @@ import { POSTING_GONE } from "@/components/agent/native/liveStates";
 
 export const TOOL_APPROVAL = {
   start_application_prep: "user-approval",
+  generate_documents: "user-approval",
   set_resume: "user-approval",
   refine_documents: "user-approval",
   propose_profile_details: "user-approval",
@@ -40,6 +42,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const jobId = z.string().regex(JOB_ID_RE).max(300);
 
 export const startPrepInput = z.object({ jobId }).strict();
+export const generateDocumentsInput = z.object({ jobId, target: z.enum(["resume", "cover", "both"]) }).strict();
 export const setResumeInput = z.object({ documentId: z.string().regex(UUID_RE) }).strict();
 export const refineInput = z
   .object({
@@ -54,7 +57,7 @@ export type ApprovalRefusal = {
   reason: "unusable_document" | "no_profile" | "account_deleted" | "posting_gone" | "posting_closed";
 };
 
-/** Both prep tools: the posting gate, before anything is reserved or started (F11). */
+/** Every prep tool: the posting gate, before anything is reserved or started (F11). */
 async function prepRefusal(ctx: ToolCtx, jobId: string): Promise<ApprovalRefusal | null> {
   const refusal = await postingRefusalForJob(ctx.userId, jobId, { applyOrPrep: true });
   if (refusal === null) return null;
@@ -86,6 +89,30 @@ export async function startApplicationPrepTool(
   const refused = await prepRefusal(ctx, input.jobId);
   if (refused) return refused;
   return prepResult(await startApplicationPrep(ctx.userId, ctx.email, input.jobId));
+}
+
+/**
+ * What the model reads back from generate_documents: each asked-for document's own outcome,
+ * and one overall status, "started" when at least one generation is running (the page
+ * reads it to follow the generation), else the first document's reason.
+ */
+export type GenerateDocumentsResult = { status: PrepToolResult["status"]; resume?: PrepToolResult; cover?: PrepToolResult };
+
+const RUNNING: ReadonlySet<PrepToolResult["status"]> = new Set(["started", "already_running"]);
+
+/** A tailored résumé, a cover letter or both for a job on any ATS, with no prefilled answers. */
+export async function generateDocumentsTool(
+  ctx: ToolCtx,
+  input: z.infer<typeof generateDocumentsInput>,
+): Promise<GenerateDocumentsResult | ApprovalRefusal> {
+  const refused = await prepRefusal(ctx, input.jobId);
+  if (refused) return refused;
+  const out = await startDocumentGeneration(ctx.userId, ctx.email, input.jobId, input.target);
+  const resume = out.resume ? prepResult(out.resume) : undefined;
+  const cover = out.cover ? prepResult(out.cover) : undefined;
+  const legs = [resume, cover].filter((leg) => leg !== undefined);
+  const status = legs.some((leg) => RUNNING.has(leg.status)) ? "started" : (legs[0]?.status ?? "tracking_failed");
+  return { status, ...(resume ? { resume } : {}), ...(cover ? { cover } : {}) };
 }
 
 export async function setResumeTool(ctx: ToolCtx, input: z.infer<typeof setResumeInput>) {
@@ -191,6 +218,14 @@ function attendedApprovalTools(ctx: ToolCtx) {
         "posting asks, a cover letter. Uses the user's monthly allowance. The user approves it on a card first.",
       inputSchema: startPrepInput,
       execute: (input) => startApplicationPrepTool(ctx, input),
+    }),
+    generate_documents: tool({
+      description:
+        "Generate a tailored résumé, a cover letter or both for one reviewed job, on any applicant-tracking system. " +
+        "It writes the documents only, with no prefilled answers: for a Greenhouse posting's whole package use " +
+        "start_application_prep. Uses one monthly allowance per document. The user approves it on a card first.",
+      inputSchema: generateDocumentsInput,
+      execute: (input) => generateDocumentsTool(ctx, input),
     }),
     set_resume: tool({
       description:

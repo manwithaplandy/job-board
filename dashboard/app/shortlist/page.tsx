@@ -6,6 +6,7 @@ import { searchJobs } from "@/lib/agent/tools/read";
 import type { ToolCtx } from "@/lib/agent/tools";
 import { listAgentMarkers } from "@/lib/workspaces/agentMarkers";
 import { listTrackedStages } from "@/lib/workspaces/applications";
+import { listGeneratedDocuments } from "@/lib/workspaces/generatedDocuments";
 import { listShortlist } from "@/lib/workspaces/shortlist";
 import { fmtPay } from "@/lib/rolefit/fit";
 import { AppShell } from "@/components/shell/AppShell";
@@ -21,7 +22,8 @@ export const metadata: Metadata = { title: "Shortlist · Rolefit" };
 // The shortlist workspace (plan Task 1.5). Every read is the signed-in user's, under
 // RLS. The render writes nothing: preview deployments read the production database, so
 // suggestions are filled only by refreshSuggestedAction (the "Refresh suggestions"
-// button) and, later, by a finished review.
+// button) and, later, by a finished review. A row's Generate buttons post to
+// /api/documents/generate.
 
 const BROWSE_LIMIT = 25;
 
@@ -88,13 +90,16 @@ export default async function ShortlistPage({
   const filters = parseFilters(await searchParams);
   const email = claims?.email ?? null;
 
-  const [rows, markers, browse, stages, activity] = await Promise.all([
+  const [rows, markers, browse, stages, generated, activity] = await Promise.all([
     listShortlist(userId),
     listAgentMarkers(userId, "shortlist.set"),
     readBrowse(userId, email, filters),
     listTrackedStages(userId),
+    listGeneratedDocuments(userId),
     readActivity(userId),
   ]);
+  // Which tailored documents each job already has, for the rows' Generate / Regenerate.
+  const documents = Object.fromEntries(generated.map((g) => [g.job.jobId, { resume: g.resume, cover: g.cover }]));
 
   return (
     <AppShell header={<AppHeader current="shortlist" email={email} isAdmin={isAdmin(claims)} />}>
@@ -109,6 +114,7 @@ export default async function ShortlistPage({
               rows={rows}
               markers={markers}
               stages={stages}
+              documents={documents}
               browse={browse ?? []}
               filters={filters}
               browseError={browse === null}

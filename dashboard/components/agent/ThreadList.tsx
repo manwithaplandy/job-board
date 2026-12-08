@@ -34,7 +34,7 @@ export function ThreadList({
       setFailed(false);
       try {
         const { id } = await newThread();
-        router.push(`/agent?t=${encodeURIComponent(id)}`);
+        router.push(`/?t=${encodeURIComponent(id)}`);
       } catch {
         setFailed(true);
       }
@@ -77,7 +77,7 @@ export function ThreadList({
           {threads.map((t) => (
             <li key={t.id}>
               <ButtonLink
-                href={`/agent?t=${encodeURIComponent(t.id)}`}
+                href={`/?t=${encodeURIComponent(t.id)}`}
                 variant="ghost"
                 className="rf-agent-threads__item"
                 aria-current={t.id === currentId ? "page" : undefined}

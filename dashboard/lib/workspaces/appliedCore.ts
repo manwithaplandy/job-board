@@ -1,8 +1,6 @@
-// Marking a job applied and unmarking it (plan Task 1.6). The bodies of the board's
-// markApplicationApplied and unmarkApplicationApplied (app/actions/applications.ts),
-// extracted unchanged so the tracker's move to and from "applied" reuses them, the same
-// move as denyJobTx in Task 1.3. `also` runs inside the same transaction, after the
-// package write, so a tracker stage, its event, the package status and an audit row
+// Marking a job's application package applied and unmarking it (plan Task 1.6), for the
+// tracker's move to and from "applied". `also` runs inside the same transaction, after
+// the package write, so a tracker stage, its event, the package status and an audit row
 // commit together or not at all.
 //
 // The caller has already checked the session (requireUserId, assertNotDeleted).
@@ -13,17 +11,16 @@ import { bareMarkerPredicate } from "@/lib/queries";
 
 export type AlsoTx = (tx: TransactionSql) => Promise<void>;
 
-// Mark a job applied. Upsert so a one-click "Mark as applied" works even when the
-// user never prepared a package (a content-less marker row); the Prepare-panel
-// button hits the same path (its row already exists, so ON CONFLICT updates it).
+// Mark a job applied. Upsert so it works even when the user never prepared a package (a
+// content-less marker row); a prepared package only changes status.
 // Idempotent: applied_at is stamped once (COALESCE keeps the first transition).
-export async function markAppliedCore(userId: string, jobId: string, also?: AlsoTx): Promise<void> {
+export async function markAppliedCore(userId: string, jobId: string, also: AlsoTx): Promise<void> {
   const existing = await withUserSql(userId, tx => tx`SELECT 1 FROM application_packages WHERE user_id=${userId}::uuid AND job_id=${jobId}`);
   const payload = existing.length ? null : await requestJobPayload(userId, jobId, "description");
   if (payload?.status === "pending" || payload?.status === "deferred") throw new Error("Job details are being prepared. Try again shortly.");
   await withUserPayloadMutation(userId, jobId, "application_packages", async (tx) => {
     await markPackageTx(tx, userId, jobId, payload);
-    if (also) await also(tx);
+    await also(tx);
   });
 }
 
@@ -50,7 +47,7 @@ async function markPackageTx(
   if (payload.status === "ready") await consumeJobVersion(tx,jobId,payload.versionId,payload.kind,payload.id,payload);
 }
 
-// Undo "mark applied". A content-less marker row (created by the one-click path) is
+// Undo "mark applied". A content-less marker row (created with no package) is
 // deleted so no phantom "prepared" package lingers; a real prepared package is
 // reverted to status='prepared' (applied_at cleared) with its content preserved.
 // The apply_url IS NULL guard is future-proof: if a write path for apply_url-only
@@ -73,7 +70,7 @@ export async function unmarkAppliedTx(tx: TransactionSql, userId: string, jobId:
  * tracker row forward to applied-or-later (it cannot open markAppliedCore's payload
  * transaction). A package that still exists (a prepared package unmarked earlier) only
  * changes status and applied_at, the status-only update the lifecycle trigger exempts. A
- * deleted bare marker is re-created content-less, as the board's one-click mark does,
+ * deleted bare marker is re-created content-less, as markPackageTx creates one,
  * pinned to the job's current description version when it has one (the lifecycle
  * trigger's protection check asks for a version-ready job once enforced). If the trigger
  * still refuses, the error rolls the whole undo back rather than half-applying it.
@@ -91,15 +88,11 @@ export async function remarkAppliedTx(tx: TransactionSql, userId: string, jobId:
 }
 
 /**
- * Unmarks the job, in one transaction (RLS scopes both statements to the caller). With
- * `also` the transaction takes the lifecycle gate, because the tracker tables carry the
- * lifecycle trigger; without it the transaction is exactly the board's as before.
+ * Unmarks the job, in one transaction (RLS scopes both statements to the caller). The
+ * transaction takes the lifecycle gate, because the tracker tables `also` writes carry
+ * the lifecycle trigger.
  */
-export async function unmarkAppliedCore(userId: string, jobId: string, also?: AlsoTx): Promise<void> {
-  if (!also) {
-    await withUserSql(userId, (tx) => unmarkAppliedTx(tx, userId, jobId));
-    return;
-  }
+export async function unmarkAppliedCore(userId: string, jobId: string, also: AlsoTx): Promise<void> {
   await withUserMutation(userId, async (tx) => {
     await unmarkAppliedTx(tx, userId, jobId);
     await also(tx);

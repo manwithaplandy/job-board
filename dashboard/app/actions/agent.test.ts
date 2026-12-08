@@ -104,7 +104,7 @@ beforeEach(() => {
 test("renaming one of the caller's threads is ok and revalidates the page", async () => {
   m.rows = [{ id: THREAD }];
   expect(await renameThreadAction(THREAD, "Remote ML roles")).toEqual({ ok: true });
-  expect(m.revalidatePath).toHaveBeenCalledWith("/agent");
+  expect(m.revalidatePath).toHaveBeenCalledWith("/");
 });
 
 test("an unknown thread is refused, not reported ok, and nothing is revalidated", async () => {
@@ -126,17 +126,17 @@ test("undoAgentAction undoes as the session user and revalidates the workspaces 
   expect(m.assertNotDeleted).toHaveBeenCalledWith(USER);
   expect(undo.undoAction).toHaveBeenCalledWith(USER, 42);
   expect(m.revalidatePath).toHaveBeenCalledWith("/shortlist");
-  expect(m.revalidatePath).toHaveBeenCalledWith("/agent");
+  expect(m.revalidatePath).toHaveBeenCalledWith("/");
 });
 
 test("a successful undo revalidates every page an undoable kind changes", async () => {
-  // shortlist.set -> /shortlist; application.* -> /applications, /shortlist (stage) and the
-  // board (package status); profile.set_resume -> /documents, /profile, /profile/resume,
-  // /looking-for; analytics.set_tiles -> /analytics; every kind -> /agent.
+  // shortlist.set -> /shortlist; application.* -> /applications and /shortlist (stage);
+  // profile.set_resume -> /documents, /profile, /profile/resume, /looking-for;
+  // analytics.set_tiles -> /analytics; every kind -> / (the agent page).
   undo.undoAction.mockResolvedValue({ ok: true });
   await undoAgentAction(42);
   expect(m.revalidatePath.mock.calls.map((c) => c[0]).sort()).toEqual(
-    ["/", "/agent", "/analytics", "/applications", "/board", "/documents", "/looking-for", "/profile", "/profile/resume", "/shortlist"].sort(),
+    ["/", "/analytics", "/applications", "/documents", "/looking-for", "/profile", "/profile/resume", "/shortlist"].sort(),
   );
 });
 
@@ -200,7 +200,7 @@ describe("the variant switcher's actions", () => {
       expect(await setDefaultVariantAction(v)).toEqual({ ok: true });
       expect(variants.setDefaultVariant).toHaveBeenLastCalledWith(USER, v);
     }
-    expect(m.revalidatePath).toHaveBeenCalledWith("/agent");
+    expect(m.revalidatePath).toHaveBeenCalledWith("/");
   });
 
   test("without a plan, or for a variant outside 1 to 3, nothing is written", async () => {

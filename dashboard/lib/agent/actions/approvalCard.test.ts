@@ -71,8 +71,11 @@ test("without the approval secret no card is built", async () => {
 
 test("F11: no card is offered for a prep of a gone or closed posting; the line says which", async () => {
   const JOB = "greenhouse:acme:101";
-  for (const tool of ["start_application_prep", "refine_documents"]) {
-    const input = tool === "refine_documents" ? { jobId: JOB, target: "both", instructions: "Shorter." } : { jobId: JOB };
+  for (const tool of ["start_application_prep", "refine_documents", "generate_documents"]) {
+    const input =
+      tool === "refine_documents" ? { jobId: JOB, target: "both", instructions: "Shorter." }
+      : tool === "generate_documents" ? { jobId: JOB, target: "both" }
+      : { jobId: JOB };
     m.messages = [pending(tool, "ap1", input)];
     m.gone = new Set([JOB]);
     m.closed = new Set();

@@ -883,12 +883,21 @@
     min-height: var(--size-element-md);
   }
 
+  .astryx-collapsible-trigger {
+    min-height: var(--size-element-md);
+  }
+
   .astryx-token {
     border-radius: var(--radius-full);
     height: var(--size-element-md);
   }
 
   .astryx-token:where(*) > [data-astryx-token-remove] {
+    min-width: var(--size-element-md);
+    min-height: var(--size-element-md);
+  }
+
+  .astryx-token:where(*) > button {
     min-width: var(--size-element-md);
     min-height: var(--size-element-md);
   }

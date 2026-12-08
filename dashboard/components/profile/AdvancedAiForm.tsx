@@ -3,6 +3,7 @@
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { saveAdvancedAiSettings } from "@/app/actions/profileSettings";
+import type { SectionAction } from "./SectionFormShell";
 import { ModelPicker } from "@/components/ModelPicker";
 import { ReasoningEffortSelect } from "@/components/ReasoningEffortSelect";
 import { CURATED_MODELS, DEFAULT_MODEL_ID, type ORModel } from "@/lib/openrouter";
@@ -21,14 +22,12 @@ function ModelField(props: React.ComponentProps<typeof ModelPicker>) {
 export function AdvancedAiForm({
   profile,
   models,
-  isPro,
-}: {
+  isPro, action = saveAdvancedAiSettings }: {
   profile: ProfileRow;
   models: ORModel[];
-  isPro: boolean;
-}) {
+  isPro: boolean; action?: SectionAction }) {
   return (
-    <SectionFormShell action={saveAdvancedAiSettings} submitLabel="Save AI settings">
+    <SectionFormShell action={action} submitLabel="Save AI settings">
       <FormSection id="review-models-heading" title="Job review">
         <VStack gap={1}>
           <Text as="p" weight="bold">Stage 1 — title and company check</Text>

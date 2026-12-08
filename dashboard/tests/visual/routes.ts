@@ -53,6 +53,9 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // The Astryx theme proof page (Astryx plan Task 1): one of every control, read for computed
   // styles in both modes by tests/theme/theme-contract.spec.ts. Task 14 gives it baselines.
   { id: "theme-proof", path: "/ui-gallery/theme-proof", access: "public", family: "system-states", state: "theme-proof", shell: "none", source: "app/ui-gallery/theme-proof/page.tsx", harness: "tests/theme/theme-contract.spec.ts" },
+  // The production profile settings forms with fixed data and a stubbed save action (Astryx plan Task 5),
+  // driven by tests/theme/profile-forms.spec.ts: the first edit to each kind of field is kept, saved and reset.
+  { id: "profile-forms-harness", path: "/ui-gallery/profile-forms", access: "public", family: "profile", state: "forms-harness", shell: "none", source: "app/ui-gallery/profile-forms/page.tsx", harness: "tests/theme/profile-forms.spec.ts" },
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.
   { id: "agent-surface-replay", path: "/ui-gallery/surface-replay", access: "public", family: "agent", state: "surface-replay", shell: "none", source: "app/ui-gallery/surface-replay/page.tsx", harness: "tests/sandbox/render-smoke.spec.ts" },

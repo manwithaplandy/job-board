@@ -13,6 +13,7 @@ import {
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Link } from "@astryxdesign/core/Link";
+import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import {
@@ -22,8 +23,11 @@ import {
 import { FormActions } from "@/components/ui/Navigation";
 import { Alert } from "@/components/ui/SystemStates";
 
+const SAVING = "Saving…";
+export type SectionAction = (state: SectionSaveState, formData: FormData) => Promise<SectionSaveState>;
+
 export interface SectionFormShellProps {
-  action: (state: SectionSaveState, formData: FormData) => Promise<SectionSaveState>;
+  action: SectionAction;
   submitLabel: string;
   children: ReactNode;
   onReset?: (values: FormData) => void;
@@ -242,12 +246,14 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
       if (snapshot !== null) setDirty(serializeForm(form) !== snapshot);
     };
     updateDirtyRef.current = updateDirty;
-    form.addEventListener("input", updateDirty);
+    // "input" is handled through React (the form's onInput below), never a native listener:
+    // a trusted input event gets a microtask checkpoint between its listeners, so a native
+    // listener that sets state re-renders before React's own onChange has read the typed
+    // character, and the controlled field puts its old value back (the first edit was lost).
+    // "change" fires after the value is settled, so a native listener is safe for it, and
+    // it also catches controls React gives no change event for (a hidden input).
     form.addEventListener("change", updateDirty);
-    return () => {
-      form.removeEventListener("input", updateDirty);
-      form.removeEventListener("change", updateDirty);
-    };
+    return () => form.removeEventListener("change", updateDirty);
   }, []);
 
   useEffect(() => {
@@ -297,6 +303,7 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
         noValidate
         // The save button is announced as unavailable rather than natively disabled (so focus
         // stays on it), so Enter in a field must not save an unchanged or saving form.
+        onInput={() => updateDirtyRef.current()}
         onSubmit={(event) => { if (!dirty || pending) event.preventDefault(); }}
       >
         <VStack gap={5}>
@@ -318,11 +325,16 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
           <Card padding={3} className="profile-action-bar">
             <FormActions className="profile-actions">
               <Button type="button" variant="secondary" label="Cancel" onClick={cancel} isDisabled={!dirty || pending} />
-              <Button type="submit" variant="primary" label={pending ? "Saving…" : submitLabel} isLoading={pending} isDisabled={!dirty} />
-              {/* Always present, so the message is announced when it appears. */}
-              <Text as="span" role="status" aria-live="polite" color="accent" weight="bold">
-                {state.status === "success" && !dirty ? "Changes saved" : ""}
-              </Text>
+              {/* The width is set from the longer label, so Save does not grow or shrink (and slide
+                  Cancel under a double click) when it turns into "Saving…". */}
+              <Button type="submit" variant="primary" width={`${Math.max(submitLabel.length, SAVING.length) + 8}ch`} label={pending ? SAVING : submitLabel} isLoading={pending} isDisabled={!dirty} />
+              {/* Always present, so the message is announced when it appears; its room is
+                  reserved, so the buttons do not move when it does. */}
+              <HStack className="profile-save-status">
+                <Text as="span" role="status" aria-live="polite" color="accent" weight="bold">
+                  {state.status === "success" && !dirty ? "Changes saved" : ""}
+                </Text>
+              </HStack>
             </FormActions>
           </Card>
         </VStack>

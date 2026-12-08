@@ -38,12 +38,15 @@ describe("ApplicationDetailsForm", () => {
       "Links",
       "Work eligibility",
       "Common screening answers",
+      "Voluntary demographic information",
     ]) {
       expect(screen.getByRole("heading", { name })).not.toBeNull();
     }
 
     // The demographic section is a disclosure, closed until opened, whose fields stay in the form.
+    // Its title is an h2 in the heading outline, and the button that opens it sits inside that h2.
     const disclosure = screen.getByRole("button", { name: "Voluntary demographic information" });
+    expect(screen.getByRole("heading", { level: 2, name: "Voluntary demographic information" }).contains(disclosure)).toBe(true);
     expect(disclosure.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(disclosure);
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");

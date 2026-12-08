@@ -1,18 +1,65 @@
 "use client";
 
-import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { saveApplicationDetails } from "@/app/actions/profileSettings";
+import type { SectionAction } from "./SectionFormShell";
 import type { ProfileRow } from "@/lib/types";
 import { Field, TriStateField } from "./Field";
 import { FormSection } from "./FormSection";
 import { SectionFormShell } from "./SectionFormShell";
 
-export function ApplicationDetailsForm({ profile }: { profile: ProfileRow }) {
+/**
+ * The voluntary demographic questions: a card whose h2 holds the button that opens it, so the
+ * title stays in the page's heading outline and the whole header row toggles the section (a
+ * button inside a heading is valid; a heading inside Astryx's Collapsible trigger, itself a
+ * button, is not). Closed, the fields are hidden, not removed, so a save still posts all four
+ * and never clears an answer the user cannot see.
+ */
+function DemographicsSection({ profile }: { profile: ProfileRow }) {
+  const [open, setOpen] = useState(false);
   return (
-    <SectionFormShell action={saveApplicationDetails} submitLabel="Save details">
+    <Card>
+      <VStack gap={4}>
+        <Heading level={2}>
+          <Button
+            variant="ghost"
+            width="100%"
+            label="Voluntary demographic information"
+            aria-expanded={open}
+            aria-controls="demographic-fields"
+            onClick={() => setOpen((value) => !value)}
+          >
+            <HStack justify="between" align="center" width="100%" gap={3}>
+              <Text as="span" type="large" weight="semibold">Voluntary demographic information</Text>
+              <Icon icon={open ? ChevronUp : ChevronDown} size="sm" />
+            </HStack>
+          </Button>
+        </Heading>
+        <VStack gap={4} id="demographic-fields" hidden={!open}>
+          <Text as="p" color="secondary">These answers are optional and are not used to rank jobs.</Text>
+          <div className="profile-grid">
+            <Field id="eeo_gender" name="eeo_gender" label="Gender" defaultValue={profile.eeo_gender ?? ""} />
+            <Field id="eeo_race" name="eeo_race" label="Race or ethnicity" defaultValue={profile.eeo_race ?? ""} />
+            <Field id="eeo_veteran" name="eeo_veteran" label="Veteran status" defaultValue={profile.eeo_veteran ?? ""} />
+            <Field id="eeo_disability" name="eeo_disability" label="Disability status" defaultValue={profile.eeo_disability ?? ""} />
+          </div>
+        </VStack>
+      </VStack>
+    </Card>
+  );
+}
+
+export function ApplicationDetailsForm({ profile, action = saveApplicationDetails }: { profile: ProfileRow; action?: SectionAction }) {
+  return (
+    <SectionFormShell action={action} submitLabel="Save details">
       <FormSection id="contact-heading" title="Contact information">
         <div className="profile-grid">
           <Field id="full_name" name="full_name" label="Full name" required defaultValue={profile.full_name ?? ""} autoComplete="name" />
@@ -45,21 +92,7 @@ export function ApplicationDetailsForm({ profile }: { profile: ProfileRow }) {
         </div>
       </FormSection>
 
-      {/* Collapsed, the fields stay in the form (the content is hidden, not removed), so a
-          save still posts all four and never clears an answer the user cannot see. */}
-      <Card>
-        <Collapsible defaultIsOpen={false} trigger={<Text as="span" type="large" weight="semibold">Voluntary demographic information</Text>}>
-          <VStack gap={4} paddingBlockStart={4}>
-            <Text as="p" color="secondary">These answers are optional and are not used to rank jobs.</Text>
-            <div className="profile-grid">
-              <Field id="eeo_gender" name="eeo_gender" label="Gender" defaultValue={profile.eeo_gender ?? ""} />
-              <Field id="eeo_race" name="eeo_race" label="Race or ethnicity" defaultValue={profile.eeo_race ?? ""} />
-              <Field id="eeo_veteran" name="eeo_veteran" label="Veteran status" defaultValue={profile.eeo_veteran ?? ""} />
-              <Field id="eeo_disability" name="eeo_disability" label="Disability status" defaultValue={profile.eeo_disability ?? ""} />
-            </div>
-          </VStack>
-        </Collapsible>
-      </Card>
+      <DemographicsSection profile={profile} />
     </SectionFormShell>
   );
 }

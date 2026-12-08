@@ -2,14 +2,15 @@
 
 import { Text } from "@astryxdesign/core/Text";
 import { saveApplicationPersonalization } from "@/app/actions/profileSettings";
+import type { SectionAction } from "./SectionFormShell";
 import type { ProfileRow } from "@/lib/types";
 import { Field } from "./Field";
 import { FormSection } from "./FormSection";
 import { SectionFormShell } from "./SectionFormShell";
 
-export function ApplicationPersonalizationForm({ profile }: { profile: ProfileRow }) {
+export function ApplicationPersonalizationForm({ profile, action = saveApplicationPersonalization }: { profile: ProfileRow; action?: SectionAction }) {
   return (
-    <SectionFormShell action={saveApplicationPersonalization} submitLabel="Save writing preferences">
+    <SectionFormShell action={action} submitLabel="Save writing preferences">
       <FormSection id="writing-defaults-heading" title="Writing defaults">
         <Text as="p" color="secondary">
           These defaults apply to every generated document. Per-job instructions layer on top.

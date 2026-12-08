@@ -49,6 +49,10 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   ["text-area", ".astryx-text-area"],
   ["selector", ".astryx-selector"],
   ["typeahead", ".astryx-typeahead"],
+  // The chosen value: a token whose label is a button (ModelPicker's clear control is an IconButton, measured as one).
+  ["typeahead-selected", ".astryx-typeahead >> button"],
+  // The disclosure's trigger is the whole header row.
+  ["collapsible", "button"],
   // A checkbox or switch toggles from its 24px box and its label: the label is the target.
   ["checkbox", ".astryx-checkbox-input >> .astryx-checkbox-label"],
   ["switch", ".astryx-switch-label"],

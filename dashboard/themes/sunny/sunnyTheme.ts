@@ -320,6 +320,8 @@ export const sunnyTheme = defineTheme({
     // A radio row (24px) toggles from its whole row, and the slider's control (20px) takes
     // presses along its height: both raised to a 44px band, the track and thumb centred.
     "slider-control": { base: { minHeight: "var(--size-element-md)" } },
+    // The disclosure row (17px) is a 44px target, the whole row.
+    "collapsible-trigger": { base: { minHeight: "var(--size-element-md)" } },
     token: {
       base: {
         borderRadius: "var(--radius-full)",
@@ -329,6 +331,10 @@ export const sunnyTheme = defineTheme({
         // documented use: tests/theme/theme-contract.spec.ts measures the button, so a
         // future Astryx that stops compiling it fails that spec rather than shrinking it.
         ":where(*) > [data-astryx-token-remove]": { minWidth: "var(--size-element-md)", minHeight: "var(--size-element-md)" },
+        // A token that is itself a control (the chosen value in a Typeahead, a button 20px tall
+        // inside the 44px token) fills the token's height. Same descendant key; the remove
+        // button above is a button too, so this covers it as well.
+        ":where(*) > button": { minWidth: "var(--size-element-md)", minHeight: "var(--size-element-md)" },
       },
       "size:lg": { height: "var(--size-element-lg)" },
     },

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Text } from "@astryxdesign/core/Text";
 import { saveJobPreferences } from "@/app/actions/profileSettings";
+import type { SectionAction } from "./SectionFormShell";
 import { LocationPicker } from "@/components/LocationPicker";
 import type { ProfileRow } from "@/lib/types";
 import { Field } from "./Field";
@@ -38,11 +39,9 @@ function PreferredLocationsField({
 
 export function JobPreferencesForm({
   profile,
-  locations,
-}: {
+  locations, action = saveJobPreferences }: {
   profile: ProfileRow;
-  locations: LocationOption[];
-}) {
+  locations: LocationOption[]; action?: SectionAction }) {
   const [preview, setPreview] = useState({
     locations: profile.preferred_locations,
     companyInstructions: profile.company_instructions ?? "",
@@ -54,7 +53,7 @@ export function JobPreferencesForm({
   });
   return (
     <SectionFormShell
-      action={saveJobPreferences}
+      action={action}
       submitLabel="Save preferences"
       onSaved={(values) => setPreview(previewFrom(values))}
       onReset={(values) => { setPreview(previewFrom(values)); setPickerKey((value) => value + 1); }}

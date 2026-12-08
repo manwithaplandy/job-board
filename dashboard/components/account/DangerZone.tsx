@@ -2,6 +2,7 @@
 
 import { useActionState, useState, type ComponentPropsWithoutRef } from "react";
 import { useFormStatus } from "react-dom";
+import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Divider } from "@astryxdesign/core/Divider";
@@ -24,13 +25,16 @@ function DeleteAccountButton() {
   return <Button type="submit" variant="destructive" label={pending ? "Deleting…" : "Delete account"} isLoading={pending} />;
 }
 
+// A plain card: the red variant tinted the surface the confirmation field sits on and its
+// boundary fell to 2.3:1 (a field's boundary needs 3:1). The danger is said in the error
+// badge, as the old label said it in the danger colour, and by the destructive button.
 export function DangerZone() {
   const [state, action] = useActionState<DeleteAccountState, FormData>(deleteMyAccount, null);
   const [confirm, setConfirm] = useState("");
   return (
-    <Card variant="red">
+    <Card>
       <VStack gap={4}>
-        <Text as="div" type="label" weight="bold">Danger zone</Text>
+        <div><Badge variant="error" label="Danger zone" /></div>
 
         <VStack gap={2} align="start">
           <Text as="div" weight="bold">Export my data</Text>

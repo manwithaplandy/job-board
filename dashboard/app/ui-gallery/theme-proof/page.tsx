@@ -23,6 +23,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { SelectableCard } from "@astryxdesign/core/SelectableCard";
 import { Selector } from "@astryxdesign/core/Selector";
 import { ResumeUploadField } from "@/components/rolefit/ResumeUploadField";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Typeahead, type SearchableItem } from "@astryxdesign/core/Typeahead";
 import { Slider } from "@astryxdesign/core/Slider";
 import { Spinner } from "@astryxdesign/core/Spinner";
@@ -136,6 +137,10 @@ export default function ThemeProofPage() {
             <Selector data-proof="selector" label="Seniority" options={LEVELS} value={choice} onChange={(v) => setChoice(v ?? undefined)} />
             <div data-proof="file-upload"><ResumeUploadField onExtracted={() => {}} /></div>
             <Typeahead<SearchableItem> data-proof="typeahead" label="Location" placeholder="Type to filter" searchSource={LOCATION_SOURCE} value={null} onChange={() => {}} hasEntriesOnFocus debounceMs={0} />
+            {/* A chosen value: the Typeahead shows it as a token whose label is a button. The app never turns on the
+                Typeahead's own clear button (ModelPicker draws its own 44px IconButton), so none is drawn here. */}
+            <Typeahead<SearchableItem> data-proof="typeahead-selected" label="Chosen value" searchSource={LOCATION_SOURCE} value={{ id: "london", label: "London" }} onChange={() => {}} hasClear={false} debounceMs={0} />
+            <div data-proof="collapsible"><Collapsible defaultIsOpen={false} trigger="More options"><Text as="p">Hidden until opened.</Text></Collapsible></div>
             <RadioList data-proof="radio-list" label="Arrangement" value={arrangement} onChange={setArrangement}>
               <RadioListItem value="remote" label="Remote" />
               <RadioListItem value="hybrid" label="Hybrid" />

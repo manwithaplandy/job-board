@@ -577,3 +577,34 @@ add entries here as they move layout rules beside components.
   in `components/secondary-surfaces.css` (billing no longer uses them; admin and others do). The
   `.rf-picker-*` and `.resume-upload-*` rules in `app/globals.css` are deleted.
 
+### Task 5, fix round 1
+
+- **A native listener that sets state loses the first edit to a controlled field.** `SectionFormShell`
+  tracked dirtiness with a native `input` listener on the form. A trusted (real keyboard) event gets a
+  microtask checkpoint between its listeners, so the shell re-rendered (dirty = true) after the form's
+  listener and before React's own `onChange` read the typed character; the controlled field wrote its
+  old value back and `onChange` then saw no change. Playwright's `fill` is untrusted and does not show
+  it: the spec types with the keyboard. Dirty is now set from the form's React `onInput`; a native
+  `change` listener stays (it fires after the value settles and covers hidden inputs). **Any state set
+  in a native listener on an ancestor of an Astryx field has this hazard: use React handlers.**
+- **A browser guard for the profile forms:** `/ui-gallery/profile-forms?form=hub|details|personalization|job|filters|advanced`
+  (`components/profile/ProfileFormsHarness.tsx`; `&slow=1` holds each save 700ms) renders the production
+  forms with fixed data and a stub action that writes its FormData into the page. The forms take an optional
+  `action` prop for this. `tests/theme/profile-forms.spec.ts` (run by `npm run test:theme`, against the
+  production build): for each kind of field the first edit after load, after a save and after Cancel is
+  kept and posted; the save bar does not move while saving; the overview's readiness line stacks at 720px.
+- **The demographics disclosure is an h2 holding a button** (own state, `aria-expanded`, `aria-controls`),
+  not Astryx `Collapsible`: Collapsible's trigger is itself a button, and a heading inside a button is
+  invalid. The fields are hidden, not removed. The theme still raises `collapsible-trigger` to 44px
+  (it was 17px) for the next user; on the proof page as `collapsible`, measured by the spec.
+- **A chosen Typeahead value is a token whose label is a button, 20px tall inside the 44px token.**
+  `token` gained `":where(*) > button"` (min 44x44), measured on the proof page as `typeahead-selected`.
+  Typeahead's own clear button (`hasClear`, 20px) is not used anywhere in the app (`ModelPicker` and
+  `LocationPicker` pass `hasClear={false}`; ModelPicker draws a 44px `IconButton`); do not turn it on.
+- **Danger zone:** a plain card with an error `Badge` as its label (the old label was a div in the danger
+  colour). The red Card variant put the confirmation field's border at 2.3:1.
+- **Save button:** its width is set from the longer of its two labels (`ch`), and the save message's room is
+  reserved, so the bar does not move while saving.
+- **`aria-current="page"` on the current profile tab is not possible**: Astryx's `Tab` writes
+  `aria-current="true"` after spreading caller props, by design (see the Task 3 note). Left as is.
+

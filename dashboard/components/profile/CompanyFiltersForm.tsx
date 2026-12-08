@@ -5,6 +5,7 @@ import { Grid } from "@astryxdesign/core/Grid";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { saveCompanyFilters } from "@/app/actions/profileSettings";
+import type { SectionAction } from "./SectionFormShell";
 import { COMPANY_SIZES, INDUSTRY_LABELS } from "@/lib/companyMeta";
 // Canonical red-flag labels — the same map the companies surfaces render (extended via the
 // schemas.py + llm.py + redFlags.ts enum checklist). Importing it here keeps the settings
@@ -81,10 +82,10 @@ function CheckboxGroup({
   );
 }
 
-export function CompanyFiltersForm({ profile }: { profile: ProfileRow }) {
+export function CompanyFiltersForm({ profile, action = saveCompanyFilters }: { profile: ProfileRow; action?: SectionAction }) {
   const exclusions = profile.company_exclusions ?? EMPTY_EXCLUSIONS;
   return (
-    <SectionFormShell action={saveCompanyFilters} submitLabel="Save company filters">
+    <SectionFormShell action={action} submitLabel="Save company filters">
       <FormSection id="company-filters-heading" title="Company filters">
         <Text as="p" color="secondary">
           Excluded companies are removed from your board and never spend your review budget.

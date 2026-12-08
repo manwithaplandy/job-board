@@ -19,7 +19,7 @@ export function ProfileHub({ readiness }: ProfileHubProps) {
         description="Your profile controls job matching and prepares reusable application information."
       />
       <Card variant="muted">
-        <HStack role="status" aria-label="Profile readiness" justify="between" align="center" gap={4} wrap="wrap">
+        <HStack className="profile-readiness" role="status" aria-label="Profile readiness" justify="between" align="center" gap={4} wrap="wrap">
           <Text as="p" weight="bold">{readiness.overall}</Text>
           <Text as="p" color="secondary">{readiness.readyCount} of {readiness.totalCore} core sections ready</Text>
         </HStack>

@@ -840,11 +840,20 @@ export const sunnyTheme = {
         "minHeight": "var(--size-element-md)"
       }
     },
+    "collapsible-trigger": {
+      "base": {
+        "minHeight": "var(--size-element-md)"
+      }
+    },
     "token": {
       "base": {
         "borderRadius": "var(--radius-full)",
         "height": "var(--size-element-md)",
         ":where(*) > [data-astryx-token-remove]": {
+          "minWidth": "var(--size-element-md)",
+          "minHeight": "var(--size-element-md)"
+        },
+        ":where(*) > button": {
           "minWidth": "var(--size-element-md)",
           "minHeight": "var(--size-element-md)"
         }

@@ -182,6 +182,14 @@ export const sunnyTheme = defineTheme({
       base: { borderRadius: "var(--radius-full)" },
       // Every control takes the theme's focus ring; Astryx gives the destructive one its red.
       "variant:destructive": { ":focus-visible": { outlineColor: "var(--focus-outline-color)" } },
+      // The avatar (the account menu's trigger, as in the reference): a circle in the muted
+      // fill, the initial in the secondary text colour, no border.
+      "variant:avatar": {
+        backgroundColor: "var(--color-background-muted)",
+        color: "var(--color-text-secondary)",
+        borderWidth: "0",
+        borderStyle: "none",
+      },
       "variant:secondary": {
         backgroundColor: "transparent",
         borderWidth: "1px",
@@ -264,8 +272,10 @@ export const sunnyTheme = defineTheme({
         },
       },
     },
-    // A DropdownMenu's rows (the account menu) are 36px: padding around one label line.
+    // A DropdownMenu's rows (the account menu): Astryx draws them at 36px (padding around
+    // one label line); raised to 44px.
     "dropdown-menu-item": { base: { minHeight: "var(--size-element-md)" } },
+    // The menu's height cap is a prop, not a key: components/ui/menuSize.ts says why.
     // The options in a Selector's popover are 30px rows.
     "selector-option-row": { base: { minHeight: "var(--size-element-md)" } },
     "segmented-control-item": { base: { borderRadius: "var(--radius-full)", minHeight: "var(--size-element-md)" } },

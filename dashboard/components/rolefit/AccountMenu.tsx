@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { DropdownMenu, DropdownMenuDivider, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Text } from "@astryxdesign/core/Text";
+import { MENU_MAX_HEIGHT } from "@/components/ui/menuSize";
 import { InviteModal } from "./InviteModal";
 
 export interface AccountMenuProps {
@@ -20,7 +21,7 @@ export interface AccountMenuProps {
 
 const pageIf = (isCurrent: boolean) => (isCurrent ? ("page" as const) : undefined);
 
-// The account menu-button, on Astryx's DropdownMenu: an initials avatar (IconButton) opens
+// The account menu-button, on Astryx's DropdownMenu: an initials avatar (IconButton, the theme's `avatar` variant: a muted circle) opens
 // a role=menu popover, by pointer or keyboard (Enter, Space, the arrow keys); arrow keys
 // move through the rows; Escape, an outside click or choosing a row closes it and returns
 // focus to the trigger. The email names the account rows (a group heading, not a row; a
@@ -42,13 +43,14 @@ export function AccountMenu({ email, current, isAdmin = false }: AccountMenuProp
           <IconButton
             {...trigger}
             label={email ? `Account: ${email}` : "Account"}
-            variant="secondary"
+            variant="avatar"
             icon={<Text weight="bold" color="inherit">{initial}</Text>}
           />
         )}
         presentation="popover"
         alignment="end"
         menuWidth={210}
+        menuMaxHeight={MENU_MAX_HEIGHT}
       >
         <DropdownMenuGroup title={email ?? undefined}>
           <DropdownMenuItem label="Profile" href="/profile" aria-current={pageIf(current === "profile")} />

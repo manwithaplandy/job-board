@@ -216,7 +216,7 @@ for (const { scheme, m } of MODES) {
       await expect(page.getByRole("menuitem", { name: "Profile" })).toBeVisible();
       // offsetHeight: the menu scales in, and a transform is not the row's size.
       const heights = (await page.locator(".astryx-dropdown-menu-item").evaluateAll((els) => els.map((e) => (e as HTMLElement).offsetHeight))).filter((h) => h > 0);
-      expect(heights, "the open menu's three rows").toHaveLength(3);
+      expect(heights, "the open menu's six rows").toHaveLength(6);
       for (const height of heights) expect(height, "dropdown menu row height").toBeGreaterThanOrEqual(44);
       // Escape closes it and gives focus back to the trigger.
       await page.keyboard.press("Escape");
@@ -232,6 +232,66 @@ for (const { scheme, m } of MODES) {
       await expect(trigger).toHaveAttribute("aria-expanded", "true");
       await page.getByRole("heading", { name: "Navigation and selection" }).click();
       await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
+
+    /** The open menu's box against its rows, after its entrance settles. */
+    const menuFit = (page: Page) => page.getByRole("menu").evaluate(async (menu) => {
+      await Promise.all(menu.closest("[popover]")!.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
+      const box = menu.getBoundingClientRect();
+      const layer = menu.closest("[popover]")!.getBoundingClientRect();
+      const rows = [...menu.querySelectorAll('[role="menuitem"]')].map((row) => row.getBoundingClientRect());
+      return {
+        scrolls: menu.scrollHeight > menu.clientHeight,
+        overflowY: getComputedStyle(menu).overflowY,
+        box: { top: box.top, bottom: box.bottom },
+        layer: { top: layer.top, bottom: layer.bottom },
+        viewport: innerHeight,
+        rowCount: rows.length,
+        lastBottom: rows.at(-1)!.bottom,
+      };
+    });
+
+    test("a six-row menu shows whole; a long menu scrolls inside its own box", { tag: "@size" }, async ({ page }) => {
+      await page.goto(PROOF);
+      await page.locator('[data-proof="dropdown-trigger"]').click();
+      await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+      const six = await menuFit(page);
+      expect(six.rowCount).toBe(6);
+      expect(six.scrolls, "the six-row menu does not scroll").toBe(false);
+      expect(six.lastBottom, "Sign out ends inside the menu").toBeLessThanOrEqual(six.box.bottom + 0.5);
+      await page.keyboard.press("Escape");
+
+      // Opened near the top of the screen, as the header's account menu is: Astryx bounds a
+      // menu by the viewport, but does not shrink it to the room below its trigger.
+      const longTrigger = page.getByRole("button", { name: "Long menu" });
+      await longTrigger.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await longTrigger.click();
+      await expect(page.getByRole("menuitem", { name: "Option 1", exact: true })).toBeVisible();
+      const long = await menuFit(page);
+      expect(long.rowCount).toBe(14);
+      expect(long.scrolls, "the fourteen-row menu scrolls").toBe(true);
+      expect(["auto", "scroll"], "it scrolls inside its own box").toContain(long.overflowY);
+      expect(long.box.top, "the menu stays on screen").toBeGreaterThanOrEqual(0);
+      expect(long.box.bottom, "the menu stays on screen").toBeLessThanOrEqual(long.viewport);
+      // The menu is no taller than its layer, so no row is drawn past the popup's edge.
+      expect(long.box.bottom, "the menu inside its popup").toBeLessThanOrEqual(long.layer.bottom + 0.5);
+      // Scrolled to the end, the last row ends inside the menu.
+      const end = await page.getByRole("menu").evaluate((menu) => {
+        menu.scrollTop = menu.scrollHeight;
+        const rows = menu.querySelectorAll('[role="menuitem"]');
+        return { last: rows[rows.length - 1].getBoundingClientRect().bottom, box: menu.getBoundingClientRect().bottom };
+      });
+      expect(end.last, "Option 14 ends inside the menu when scrolled to it").toBeLessThanOrEqual(end.box + 0.5);
+    });
+
+    test("the account trigger is a filled circle: the muted colour, no border", async ({ page }) => {
+      await page.goto(PROOF);
+      const trigger = '[data-proof="dropdown-trigger"]';
+      expect(await css(page, trigger, "background-color")).toBe(rgb(palette.muted[m]));
+      expect(await css(page, trigger, "color"), "the initial in the secondary text colour").toBe(rgb(palette.textSecondary[m]));
+      const border = await page.locator(trigger).evaluate((el) => { const s = getComputedStyle(el); return { width: s.borderTopWidth, color: s.borderTopColor, style: s.borderTopStyle }; });
+      expect(border.style === "none" || border.width === "0px" || border.color === "rgba(0, 0, 0, 0)", `no border (${JSON.stringify(border)})`).toBe(true);
+      expect(await css(page, trigger, "border-radius")).not.toBe("0px");
     });
 
     test("a checkbox and a switch toggle from anywhere in their 44px label", { tag: "@size" }, async ({ page }) => {

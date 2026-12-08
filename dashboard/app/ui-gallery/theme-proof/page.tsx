@@ -35,6 +35,7 @@ import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useTheme } from "@astryxdesign/core/theme";
 import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
+import { MENU_MAX_HEIGHT } from "@/components/ui/menuSize";
 
 const MARKDOWN = `## Why this role fits
 
@@ -58,6 +59,9 @@ function ResolvedMode() {
   const { mode } = useTheme();
   return <Text data-proof="resolved-mode">Resolved mode: {mode}</Text>;
 }
+
+/** Fourteen rows: more than the menu's cap, so it scrolls. */
+const LONG_MENU = Array.from({ length: 14 }, (_, i) => `Option ${i + 1}`);
 
 export default function ThemeProofPage() {
   const showToast = useToast();
@@ -147,19 +151,23 @@ export default function ThemeProofPage() {
               <TopNavItem data-proof="top-nav-selected" href="/ui-gallery/theme-proof" label="Agent" isSelected />
               <TopNavItem href="/ui-gallery" label="Shortlist" />
             </TopNav>
-            {/* An account-style menu (the header's AccountMenu): an avatar trigger, a titled group, a divider. */}
+            {/* The header's AccountMenu as built: an avatar trigger, a titled group of five rows,
+                a divider and Sign out. Then a long menu, which scrolls inside its own box. */}
             <HStack gap={2} vAlign="center">
               <DropdownMenu
+                menuMaxHeight={MENU_MAX_HEIGHT}
                 renderTrigger={(trigger) => (
-                  <IconButton {...trigger} data-proof="dropdown-trigger" label="Account menu" variant="secondary" icon={<Text weight="bold" color="inherit">S</Text>} />
+                  <IconButton {...trigger} data-proof="dropdown-trigger" label="Account menu" variant="avatar" icon={<Text weight="bold" color="inherit">S</Text>} />
                 )}
               >
                 <DropdownMenuGroup title="sam@example.com">
-                  <DropdownMenuItem label="Profile" onClick={() => {}} />
-                  <DropdownMenuItem label="Invite" onClick={() => {}} />
+                  {["Profile", "Billing", "Feedback", "Invite", "Admin"].map((label) => <DropdownMenuItem key={label} label={label} onClick={() => {}} />)}
                 </DropdownMenuGroup>
                 <DropdownMenuDivider />
                 <DropdownMenuItem label="Sign out" onClick={() => {}} />
+              </DropdownMenu>
+              <DropdownMenu menuMaxHeight={MENU_MAX_HEIGHT} button={{ label: "Long menu", variant: "secondary" }}>
+                {LONG_MENU.map((label) => <DropdownMenuItem key={label} label={label} onClick={() => {}} />)}
               </DropdownMenu>
             </HStack>
             <SelectableCard data-proof="selectable-card" label="Senior engineer at Acme" isSelected={selected} onChange={setSelected}>

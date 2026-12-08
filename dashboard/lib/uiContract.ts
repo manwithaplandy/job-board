@@ -16,7 +16,7 @@ export const MIGRATED_ROOTS: string[] = [
   // Task 3: the shell, toasts and shared composites. components/ui/Navigation.tsx is not
   // listed: its old Tabs, SegmentedControl and TabList stay until Task 13.
   "components/shell", "components/generation", "components/ui/SystemStates.tsx", "components/ui/SubmitButton.tsx",
-  "components/ui/useAppToast.ts", "components/SupportLink.tsx",
+  "components/ui/useAppToast.ts", "components/ui/menuSize.ts", "components/SupportLink.tsx",
   // Pulled forward from Task 6 (fix round 1): the account menu is part of every header.
   "components/rolefit/AccountMenu.tsx",
 ];

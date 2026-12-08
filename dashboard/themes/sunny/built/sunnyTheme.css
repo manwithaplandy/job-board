@@ -503,6 +503,13 @@
     --_button-radius: var(--radius-full);
   }
 
+  .astryx-button[data-variant="avatar"] {
+    background-color: var(--color-background-muted);
+    color: var(--color-text-secondary);
+    border-width: 0;
+    border-style: none;
+  }
+
   .astryx-button[data-variant="secondary"] {
     background-color: transparent;
     border-width: 1px;

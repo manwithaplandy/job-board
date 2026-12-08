@@ -455,6 +455,12 @@ export const sunnyTheme = {
       "base": {
         "borderRadius": "var(--radius-full)"
       },
+      "variant:avatar": {
+        "backgroundColor": "var(--color-background-muted)",
+        "color": "var(--color-text-secondary)",
+        "borderWidth": "0",
+        "borderStyle": "none"
+      },
       "variant:secondary": {
         "backgroundColor": "transparent",
         "borderWidth": "1px",

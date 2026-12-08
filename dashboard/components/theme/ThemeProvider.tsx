@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import {
   parseThemeChoice, resolveTheme, THEME_STORAGE_KEY,
   type ResolvedTheme, type ThemeChoice,
@@ -13,15 +13,9 @@ function prefersDark(): boolean {
     && window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
-function applyResolved(t: ResolvedTheme) {
-  document.documentElement.setAttribute("data-theme", t);
-  document.querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", t === "dark" ? "#12161e" : "#f4f6fa");
-}
-
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // Start from "system" for a stable SSR/first-render; the <head> script already
-  // painted the right theme, and the mount effect syncs React state to storage.
+  // Start from "system" for a stable SSR/first-render; the mount effect syncs React
+  // state to storage.
   const [choice, setChoiceState] = useState<ThemeChoice>("system");
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("light");
 
@@ -48,15 +42,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => mql.removeEventListener("change", onChange);
   }, [choice]);
 
-  const firstApply = useRef(true);
-  useEffect(() => {
-    // The head-script already set the correct data-theme before first paint, and
-    // our initial resolvedTheme matches the server "light" default — applying on the
-    // first commit would clobber it (flash for dark users) / fight hydration. Apply
-    // only on genuine post-mount changes (mount sync, user toggle, OS flip).
-    if (firstApply.current) { firstApply.current = false; return; }
-    applyResolved(resolvedTheme);
-  }, [resolvedTheme]);
+  // <html data-theme> now belongs to Astryx's root Theme (app/providers.tsx), driven by
+  // the rolefit-theme cookie the root layout reads. This provider no longer writes it, so
+  // the two never fight; Task 2 of the Astryx plan replaces this provider and the toggle.
 
   const setChoice = (c: ThemeChoice) => {
     safeSet(c);

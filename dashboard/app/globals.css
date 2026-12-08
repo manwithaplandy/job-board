@@ -1,3 +1,8 @@
+/* Astryx (reset, components) and the built Sunny side theme. These declare cascade layers
+   (reset, astryx-base, astryx-theme); the app's own unlayered rules below still win. */
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "../themes/sunny/built/sunnyTheme.css";
 @import "../components/ui/ui.css";
 @import "../components/shell/shell.css";
 @import "../components/rolefit/board.css";
@@ -294,7 +299,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
-  font-family: 'Hanken Grotesk', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-family-body);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   background: var(--bg-page);
@@ -303,21 +308,26 @@ body {
      @tailwind base); explicit per-element line-heights still override it. */
   line-height: 1.5;
 }
-input, button, textarea, select { font-family: inherit; }
-/* Themed default for text form controls: "naked" inputs that set no explicit
-   background previously fell through to the user-agent white, which matched the
-   light theme by luck but did NOT flip in dark (login/signup fields rendered
-   white-on-charcoal). Default them to the surface + primary-text tokens — matches
-   the app's inputStyle convention, is a no-op in light (surface is white), and is
-   overridden by any input that sets its own background inline (e.g. the transparent
-   board search). No native checkbox/radio inputs exist in the app to worry about. */
-input, textarea, select { background: var(--bg-surface); color: var(--text-primary); }
-/* Restores Tailwind preflight's placeholder normalization (dropped with @tailwind base):
-   app-wide light-gray placeholder + opacity:1 for Firefox parity. */
-input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
+/* Element defaults for the app's own form controls. They sit in Astryx's lowest layer
+   (reset), so they still style a bare <input>, while an Astryx field's own styles, in
+   the layers above, win over them. Unlayered, they would beat every Astryx field. */
+@layer reset {
+  input, button, textarea, select { font-family: inherit; }
+  /* Themed default for text form controls: "naked" inputs that set no explicit
+     background previously fell through to the user-agent white, which matched the
+     light theme by luck but did NOT flip in dark (login/signup fields rendered
+     white-on-charcoal). Default them to the surface + primary-text tokens — matches
+     the app's inputStyle convention, is a no-op in light (surface is white), and is
+     overridden by any input that sets its own background inline (e.g. the transparent
+     board search). No native checkbox/radio inputs exist in the app to worry about. */
+  input, textarea, select { background: var(--bg-surface); color: var(--text-primary); }
+  /* Restores Tailwind preflight's placeholder normalization (dropped with @tailwind base):
+     app-wide light-gray placeholder + opacity:1 for Firefox parity. */
+  input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
+}
 
-html { color-scheme: light; }
-html[data-theme="dark"] { color-scheme: dark; }
+/* color-scheme comes from Astryx: reset.css gives <html> "light dark" (System follows the
+   OS) and the theme maps html[data-theme="light|dark"] to one scheme. */
 
 @keyframes rf-spin { to { transform: rotate(360deg); } }
 

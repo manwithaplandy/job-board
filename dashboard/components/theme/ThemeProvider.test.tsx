@@ -43,14 +43,16 @@ describe("ThemeProvider / useTheme", () => {
     expect(screen.getByTestId("resolved").textContent).toBe("dark");
   });
 
-  test("setChoice persists, updates state and data-theme", () => {
+  test("setChoice persists and updates state", () => {
     mockMatchMedia(false);
     renderProbe();
     fireEvent.click(screen.getByText("go-dark"));
     expect(screen.getByTestId("choice").textContent).toBe("dark");
     expect(screen.getByTestId("resolved").textContent).toBe("dark");
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
-    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    // Task 1 of the Astryx plan moved <html data-theme> to Astryx's root Theme, driven by
+    // the rolefit-theme cookie; the old provider no longer writes it. Task 2 rebuilds the
+    // toggle on the cookie and restores a data-theme assertion.
   });
 
   test("in system mode, an OS change flips resolvedTheme live", () => {

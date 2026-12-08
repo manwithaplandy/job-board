@@ -1,0 +1,156 @@
+"use client";
+
+// One of every Astryx control the app uses, each tagged with a data-proof name, so
+// tests/theme/theme-contract.spec.ts can read their computed styles in light and dark.
+// Task 1 of docs/superpowers/plans/2026-12-07-astryx-sunny-side.md; its findings are in
+// docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md.
+import { useState, type FormEvent } from "react";
+import { Pencil } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { Link } from "@astryxdesign/core/Link";
+import { Markdown } from "@astryxdesign/core/Markdown";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { SelectableCard } from "@astryxdesign/core/SelectableCard";
+import { Selector } from "@astryxdesign/core/Selector";
+import { Switch } from "@astryxdesign/core/Switch";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { useToast } from "@astryxdesign/core/Toast";
+import { Token } from "@astryxdesign/core/Token";
+import { VStack } from "@astryxdesign/core/VStack";
+
+const MARKDOWN = `## Why this role fits
+
+- Remote-first team
+- Strong **TypeScript** match
+
+| Skill | Match |
+| --- | --- |
+| React | Strong |
+| Postgres | Partial |
+
+Run \`npm test\` before you apply, and read [the posting](https://example.com/job).`;
+
+const LEVELS = [
+  { value: "junior", label: "Junior" },
+  { value: "senior", label: "Senior" },
+];
+
+export default function ThemeProofPage() {
+  const showToast = useToast();
+  const [text, setText] = useState("");
+  const [notes, setNotes] = useState("");
+  const [choice, setChoice] = useState<string | undefined>("junior");
+  const [checked, setChecked] = useState(true);
+  const [on, setOn] = useState(true);
+  const [view, setView] = useState("list");
+  const [tab, setTab] = useState("roles");
+  const [selected, setSelected] = useState(true);
+  const [tokenShown, setTokenShown] = useState(true);
+  const [title, setTitle] = useState("");
+  const [level, setLevel] = useState<string | undefined>(undefined);
+  const [formOutput, setFormOutput] = useState("");
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFormOutput(JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))));
+  };
+
+  const toastWithUndo = () => {
+    const dismiss = showToast({
+      body: "Role archived",
+      isAutoHide: false,
+      endContent: <Button data-proof="toast-undo" label="Undo" variant="ghost" onClick={() => dismiss()} />,
+    });
+  };
+
+  return (
+    <main data-proof="page">
+      <VStack gap={6} padding={6} maxWidth={880}>
+        <Heading level={1}>Theme proof</Heading>
+
+        <Card>
+          <VStack gap={4}>
+            <Heading level={2}>Actions</Heading>
+            <HStack gap={2} wrap="wrap" vAlign="center">
+              <Button data-proof="button-primary" variant="primary" label="Save role" />
+              <Button data-proof="button-secondary" variant="secondary" label="Secondary" />
+              <Button data-proof="button-ghost" variant="ghost" label="Ghost" />
+              <Button data-proof="button-destructive" variant="destructive" label="Delete" />
+              <IconButton data-proof="icon-button" label="Edit role" icon={<Icon icon={Pencil} />} />
+              <Link data-proof="link" href="/ui-gallery">Back to the gallery</Link>
+            </HStack>
+          </VStack>
+        </Card>
+
+        <Card>
+          <VStack gap={4}>
+            <Heading level={2}>Fields</Heading>
+            <TextInput data-proof="text-input" label="Company" value={text} onChange={setText} />
+            <TextArea data-proof="text-area" label="Notes" value={notes} onChange={setNotes} />
+            <Selector data-proof="selector" label="Seniority" options={LEVELS} value={choice} onChange={(v) => setChoice(v ?? undefined)} />
+            <CheckboxInput data-proof="checkbox" label="Remote only" value={checked} onChange={setChecked} />
+            <Switch data-proof="switch" label="Email me new roles" value={on} onChange={setOn} />
+          </VStack>
+        </Card>
+
+        <Card>
+          <VStack gap={4}>
+            <Heading level={2}>Navigation and selection</Heading>
+            <SegmentedControl data-proof="segmented-control" label="View" value={view} onChange={setView}>
+              <SegmentedControlItem value="list" label="List" />
+              <SegmentedControlItem value="board" label="Board" />
+            </SegmentedControl>
+            <TabList data-proof="tab-list" value={tab} onChange={setTab}>
+              <Tab data-proof="tab-selected" value="roles" label="Roles" />
+              <Tab value="companies" label="Companies" />
+            </TabList>
+            <SelectableCard data-proof="selectable-card" label="Senior engineer at Acme" isSelected={selected} onChange={setSelected}>
+              Senior engineer at Acme
+            </SelectableCard>
+            <HStack gap={2} wrap="wrap" vAlign="center">
+              <Badge data-proof="badge" label="New" />
+              {tokenShown ? <Token data-proof="token" label="TypeScript" onRemove={() => setTokenShown(false)} /> : null}
+            </HStack>
+            <ProgressBar data-proof="progress-bar" label="Profile complete" value={60} />
+          </VStack>
+        </Card>
+
+        <Card>
+          <VStack gap={4}>
+            <Heading level={2}>Feedback</Heading>
+            <HStack gap={2}>
+              <Button data-proof="toast-trigger" label="Archive with undo" onClick={toastWithUndo} />
+            </HStack>
+            <div data-proof="markdown">
+              <Markdown>{MARKDOWN}</Markdown>
+            </div>
+          </VStack>
+        </Card>
+
+        <Card>
+          <form data-proof="form" onSubmit={onSubmit}>
+            <VStack gap={4}>
+              <Heading level={2}>Form</Heading>
+              <TextInput label="Title" htmlName="title" value={title} onChange={setTitle} />
+              <Selector label="Level" htmlName="level" options={LEVELS} value={level} onChange={(v) => setLevel(v ?? undefined)} />
+              <HStack gap={2}>
+                <Button data-proof="form-submit" type="submit" label="Submit" />
+              </HStack>
+              <output data-proof="form-output">{formOutput}</output>
+            </VStack>
+          </form>
+        </Card>
+      </VStack>
+    </main>
+  );
+}

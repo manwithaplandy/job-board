@@ -1,0 +1,189 @@
+# Astryx and the Sunny side identity: proof (Task 1)
+
+What Task 1 established by running it, for the tasks after it. Where this file and the plan
+disagree, this file wins. Every claim below is covered by `npm run test:theme`
+(`tests/theme/theme-contract.spec.ts`, 16 tests, against a production build) unless it says
+it was checked by hand.
+
+Installed, pinned exactly: `@astryxdesign/core@0.7.20`, `@astryxdesign/theme-neutral@0.7.20`,
+`@astryxdesign/cli@0.7.20` (dev), `@stylexjs/stylex@0.19.2` (newest in the peer range
+`^0.19.0`), `lucide-react@1.88.0`.
+
+## Theme build
+
+- `--out` names the **stylesheet file**, not a folder. As scripted in the plan
+  (`--out themes/sunny/built`) it wrote a CSS file called `built` (with a warning) and put
+  `built.d.ts`, `sunny.js` and `sunny.d.ts` beside it in `themes/sunny/`. The scripts now pass
+  `--out themes/sunny/built/sunnyTheme.css`.
+- The JavaScript module is named after the **theme's `name`**, not the source file, whatever
+  `--out` says. With `name: "sunny"` the outputs are:
+  - `themes/sunny/built/sunnyTheme.css` (+ `sunnyTheme.css.d.ts`): import it from
+    `app/globals.css`.
+  - `themes/sunny/built/sunny.js` (+ `sunny.d.ts`, `sunny.variants.d.ts`), exporting
+    `sunnyTheme`: import it as `@/themes/sunny/built/sunny` (not `built/sunnyTheme`, as the
+    plan's interface says).
+- `npm run theme:check` (`--check`) works as scripted: exit 0 when the five outputs match the
+  source, exit 1 naming the stale file after a one-byte edit to the CSS. It is not in CI yet
+  (a workflow edit is a `pipeline-change`; left for Andrew).
+- The built theme imports `@astryxdesign/theme-neutral` at runtime (for its icons), so that
+  package stays a dependency, not a dev dependency.
+- The theme source lives in `themes/sunny/`, not `src/themes/`; nothing needed it there.
+  `astryx doctor` reports no errors (11 pass, 13 info, 1 warn: no Astryx section in
+  CLAUDE.md, which we do not want).
+- `next.config.mjs` has `experimental.optimizePackageImports: ["@astryxdesign/core"]`.
+  `next build` (Turbopack) builds cleanly with it.
+- `app/globals.css` imports, first: `@astryxdesign/core/reset.css`,
+  `@astryxdesign/core/astryx.css`, `../themes/sunny/built/sunnyTheme.css`. These declare the
+  layers `reset, astryx-base, astryx-theme`. **Any unlayered app rule beats every Astryx
+  rule**, whatever its specificity. The old `input, textarea, select { background; color }`
+  defaults did exactly that to Astryx fields (text came out in the old token colour), so
+  they now sit inside `@layer reset { … }`. Keep any surviving element-level rule in that
+  layer.
+- Astryx's reset applies to the whole page, including screens not yet migrated (for
+  example `ul`/`ol` lose list bullets, every border width is 0 unless set). The legacy
+  screens looked right in a spot check (login, privacy, gallery, board and agent fixtures,
+  no console errors), but expect small drifts in the visual baselines.
+
+## Toggle
+
+Mechanism, proven: the root layout reads the `rolefit-theme` cookie with `cookies()` and
+`parseThemeChoice`. It renders `<html data-astryx-theme="sunny">`, plus `data-theme` and
+`data-astryx-scheme` set to `light` or `dark` when the cookie says so, and passes the choice
+to `Providers` as `initialChoice`, which gives it to the root `Theme` as `mode`. With no
+cookie (or any other value) the mode is `system`: `<html>` has no `data-theme`, Astryx's
+reset gives it `color-scheme: light dark`, and the theme's `light-dark()` values follow the
+OS in CSS alone.
+
+The facts the design only read from the source are true: the root `Theme` writes
+`data-theme="light|dark"` (and `data-astryx-theme`, `data-astryx-scheme`) on `<html>` for a
+forced mode and removes `data-theme` in `mode="system"`. Because the server renders the same
+attributes, the client's writes never change a value.
+
+Checked, all six cases (cookie light / dark / absent × OS light / dark):
+
+- The server HTML alone, with JavaScript off, paints the same mode the hydrated page shows
+  (primary button marigold or lilac as expected; `data-theme` as expected). Automated in
+  the spec ("the rolefit-theme cookie picks the mode on the server").
+- No console error or warning, in the production build (spec) and under `next dev` (by
+  hand, same six cases): no hydration warning. `<html>` no longer needs
+  `suppressHydrationWarning`, and it was removed.
+- By hand, sampling the page on every task tick from document start: `data-theme`,
+  `data-astryx-scheme` and the primary button's colour never take a wrong-mode value
+  before or after hydration. Nothing flashes.
+
+Cost, accepted by the spec: every page is now dynamic (the root layout reads a cookie).
+
+What Task 2 still has to do: the old `THEME_INIT_SCRIPT` is gone from the layout and
+`ThemeProvider` no longer writes `data-theme`, so the appearance toggle still stores its
+choice in localStorage but changes nothing. Task 2 must write the cookie (and refresh the
+server render, or set `Theme`'s mode in state) and keep `theme-color` in step
+(`<meta name="theme-color">` is still the old static `#f4f6fa`). Until then, legacy
+`--bg-*` tokens follow `data-theme` only, so with no cookie on a dark OS the legacy screens
+show their light tokens while Astryx parts are dark (the proof page's page background is
+the legacy one). Two old tests lost their `data-theme` assertion for this; see
+`components/theme/*.test.tsx`.
+
+## Override keys
+
+Confirmed: selected cards, focused fields, the selected tab, checked checkboxes, the switch
+and the progress bar all paint with `--color-accent` (the main fill), so in light they came
+out marigold. The theme re-points each at a theme-local token,
+`--color-interaction` (= `palette.focus`: plum / lilac), with `--color-on-interaction`
+(= `palette.onFocus`: white / `#22123a`) for the check mark on it. Keys, all in
+`themes/sunny/sunnyTheme.ts`:
+
+| Key | Style key | Sets |
+|---|---|---|
+| `selectable-card` | `selected:true` | `borderColor`, `boxShadow: inset 0 0 0 2px` (the selection ring; `--_card-ring` is private) |
+| `checkbox-indicator` | `checked` | `backgroundColor`, `borderColor`, `color` (`--color-on-interaction`) |
+| `switch` | `checked` | `backgroundColor` (the track) |
+| `tab-indicator` | `selected` | `backgroundColor` (the underline) |
+| `progress-bar-fill` | `variant:accent` | `backgroundColor` |
+| `selector-check` | `base` | `color` (the check on the chosen option) |
+| `text-input`, `text-area`, `selector` | `base` → `':focus-within'` | `borderColor`, `boxShadow: inset 0 0 0 1px` (Astryx draws a field's focus as its border in the accent plus an inner ring in `--color-accent-muted`, too faint on white) |
+
+Also confirmed:
+
+- A token value may be a `[light, dark]` tuple; it compiles to `light-dark(light, dark)`.
+- `--focus-outline-color` is the focus ring of buttons, links, tabs, segmented items, the
+  token's remove button, the selectable card, and (painted on the visible indicator or track
+  beside the hidden native input) checkboxes and switches. Offset is 3px everywhere, so the
+  ring stands clear of a same-coloured fill. The destructive button keeps Astryx's red ring.
+- Component overrides compile to plain single-class rules in the `astryx-theme` layer, so
+  any standard CSS property works on a key, and a theme override beats Astryx's own hover
+  tints for the same property (the checked checkbox and the switch no longer darken on
+  hover).
+- `typography` in a child theme replaces the base's whole config, so the theme restates
+  neutral's scale (`base: 14, ratio: 1.2`). `family: "var(--font-outfit)"` works:
+  `--font-family-body` becomes `var(--font-outfit), …fallbacks`, and the body's computed
+  font is `Outfit, "Outfit Fallback", …`.
+- Not done in Task 1: the `field` colour (`#ffffff` / `#251839`) has no Astryx token, so
+  fields still use `--color-background-surface`. Toasts keep neutral's inverse colours
+  (near-black in light, white in dark).
+
+## Forms
+
+`TextInput`, `TextArea` and `Selector` have **no `name` prop**: they post under **`htmlName`**.
+`<TextInput htmlName="title" …>` renders `<input name="title">`, and `<Selector
+htmlName="level" …>` submits its value as `level`. The proof form's
+`Object.fromEntries(new FormData(form))` is exactly `{ title: "x", level: "senior" }`, with
+no stray fields (spec). `CheckboxInput` and `Switch` also take `htmlName` (and post `on`).
+`TextInput` and `TextArea` are controlled only (`value` is required). Mapping for the surface
+tasks: old `name="…"` → `htmlName="…"`.
+
+Data attributes: `data-proof` (any `data-*`) lands on the root for `Button`, `IconButton`,
+`Link`, `Badge`, `Token`, `TabList`, `SegmentedControl`, `ProgressBar`, `Switch` (the field),
+`SelectableCard` (the card); but on the **native control** for `TextInput` (the `<input>`),
+`TextArea` (the `<textarea>`), `Selector` (the trigger button) and `CheckboxInput` (the
+hidden `<input>`). Tests that use `data-testid` should expect the same.
+
+## Toast
+
+**`astryx`.** `useToast()` returns the show function; `showToast({ body, isAutoHide: false,
+endContent: <Button label="Undo" variant="ghost" onClick={() => dismiss()} /> })` shows a
+toast with a working Undo (44px tall) that dismisses it, inside a `role="region"` live
+viewport. With `LayerProvider` mounted in `app/providers.tsx` there is no fallback-viewport
+warning. Types are `info` and `error` only. Checked by hand in both modes; no console
+output. `sonner` can go once `GenerationToastProvider` moves (Task 2 onwards).
+
+## Markdown
+
+**`astryx`.** `<Markdown>{string}</Markdown>` parsed and rendered the heading (`h2`), the
+bulleted list (bullets drawn by Astryx; the reset's `list-style: none` does not hide them),
+**bold**, a GFM table (header row and two body rows), inline code (monospace) and the link
+(`href` kept, in the link colour). No plugin needed for tables. Checked by hand.
+`react-markdown` and `remark-gfm` can go once their callers move. Note `contentWidth`
+defaults to 680px for prose.
+
+## Short controls
+
+Astryx draws several controls below `--size-element-*` (which the theme sets to 44 / 44 / 48).
+Raised in the theme, measured in the spec in both modes (height and width at least 44):
+
+| Control | Was | Fix |
+|---|---|---|
+| `SegmentedControl` item | 36px | `segmented-control-item` `base.minHeight: var(--size-element-md)` (the control's track grows around it) |
+| `Token` | 36px | `token` `base.height: var(--size-element-md)`, `size:lg` → `--size-element-lg` |
+| `Token` remove button | 16px (24px hit area) | see below |
+| `CheckboxInput`, `Switch` | 24px row | `checkbox-label`, `switch-label` `base: { minHeight: var(--size-element-md), display: flex, alignItems: center }`: the label toggles the control, so the target is the 44px label; the spec clicks three corners of each label and checks it toggles. A checkbox or switch with `isLabelHidden` keeps a 24px target: do not hide their labels. |
+
+Already 44px or more with the size tokens: `Button` (every variant), `IconButton` (44×44),
+`TextInput`, `Selector`, `TextArea`, `Tab`, `SelectableCard`, the toast's Undo button.
+Not raised: inline `Link` (a text link in a sentence, 20px) and `Badge` (not interactive).
+
+**The token's remove button has no theme key.** Astryx's own docs say a theme key cannot
+carry a descendant scope. It is raised anyway with a nested block whose key starts with a
+pseudo-class: `token.base[":where(*) > [data-astryx-token-remove]"] = { minWidth, minHeight }`.
+The pipeline appends that key to `.astryx-token` as written, giving
+`.astryx-token:where(*) > [data-astryx-token-remove]`. This works in 0.7.20 but is not a
+documented use; if a later Astryx stops compiling it, the spec's remove-button measurement
+fails. The fallback is to not use `Token`'s `onRemove` and put an `IconButton` beside the
+token instead.
+
+## Surviving CSS
+
+None yet. Task 1 keeps every legacy stylesheet. The only change to `app/globals.css` beyond
+the three imports: the element defaults for `input`, `textarea`, `select` and placeholders
+moved into `@layer reset` (see "Theme build"), the body font is `var(--font-family-body)`,
+and the old `html { color-scheme }` rules are gone (Astryx sets `color-scheme`). Later tasks
+add entries here as they move layout rules beside components.

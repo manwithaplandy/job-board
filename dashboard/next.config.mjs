@@ -52,6 +52,9 @@ const nextConfig = {
   // repo keeps its own agent guidance in CLAUDE.md.
   agentRules: false,
   poweredByHeader: false,
+  // Astryx's setup docs ask for this (`npx astryx docs styling/tokens-and-setup`), so an
+  // import from @astryxdesign/core pulls in only the components it names.
+  experimental: { optimizePackageImports: ["@astryxdesign/core"] },
   // Prevent webpack from trying to bundle Node.js-only OTel/gRPC packages.
   // ensureTracingStarted() in lib/observability.ts dynamically imports these
   // server-side only; keeping them external loads them at runtime via require().

@@ -26,13 +26,15 @@ describe("AppearanceToggle", () => {
     expect(screen.getByRole("radio", { name: /system/i }).getAttribute("aria-checked")).toBe("true");
   });
 
-  test("choosing Dark checks it, persists, and sets data-theme", () => {
+  test("choosing Dark checks it and persists", () => {
     mockMatchMedia(false);
     renderToggle();
     fireEvent.click(screen.getByRole("radio", { name: /dark/i }));
     expect(screen.getByRole("radio", { name: /dark/i }).getAttribute("aria-checked")).toBe("true");
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
-    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    // Task 1 of the Astryx plan moved <html data-theme> to Astryx's root Theme, driven by
+    // the rolefit-theme cookie; the old provider no longer writes it. Task 2 rebuilds the
+    // toggle on the cookie and restores a data-theme assertion.
   });
 
   test("arrow keys move roving focus to the newly-selected radio", () => {

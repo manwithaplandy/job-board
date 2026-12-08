@@ -50,6 +50,9 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // requests to a local canary, driven only by tests/sandbox/sandbox.spec.ts.
   { id: "agent-sandbox-harness", path: "/ui-gallery/sandbox-harness", access: "public", family: "agent", state: "sandbox-harness", shell: "none", source: "app/ui-gallery/sandbox-harness/page.tsx", harness: "tests/sandbox/sandbox.spec.ts" },
   { id: "agent-sandbox-harness-baseline-csp", path: "/ui-gallery/sandbox-harness/baseline-csp", access: "public", family: "agent", state: "sandbox-harness-baseline-csp", shell: "none", source: "app/ui-gallery/sandbox-harness/baseline-csp/page.tsx", harness: "tests/sandbox/sandbox.spec.ts" },
+  // The Astryx theme proof page (Astryx plan Task 1): one of every control, read for computed
+  // styles in both modes by tests/theme/theme-contract.spec.ts. Task 14 gives it baselines.
+  { id: "theme-proof", path: "/ui-gallery/theme-proof", access: "public", family: "system-states", state: "theme-proof", shell: "none", source: "app/ui-gallery/theme-proof/page.tsx", harness: "tests/theme/theme-contract.spec.ts" },
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.
   { id: "agent-surface-replay", path: "/ui-gallery/surface-replay", access: "public", family: "agent", state: "surface-replay", shell: "none", source: "app/ui-gallery/surface-replay/page.tsx", harness: "tests/sandbox/render-smoke.spec.ts" },

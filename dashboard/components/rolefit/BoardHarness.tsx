@@ -4,12 +4,15 @@ import { useState } from "react";
 import type { JobRow } from "@/lib/types";
 import { DEFAULT_FILTERS } from "@/lib/rolefit/filter";
 import { RolefitBoard } from "./RolefitBoard";
+import { InviteActionsContext, type InviteActions } from "./InviteModal";
 
 // The production board with fixed rows and stubbed server actions, for tests/theme/board.spec.ts
 // (a browser spec: card selection, the filter menus, the pay slider, the virtualized list's
 // measured rows and real typing in the search are browser behaviour jsdom does not reproduce).
-// Signed in, so the card Reject affordance, the Résumé dialog and the account menu render. The
-// detail fetch (/api/jobs/[id]) answers 401 here, so the detail pane shows its retry state.
+// Signed in, so the card Reject affordance, the Résumé dialog and the account menu render, and
+// the account menu's Invite dialog talks to stub actions for a user with a plan (3 of 5 invites
+// left). The detail fetch (/api/jobs/[id]) has no server here, so the detail pane shows its
+// retry state.
 
 const COMPANIES = ["Acme Systems", "Globex", "Initech", "Umbrella Health", "Hooli", "Stark Industries", "Wayne Labs", "Soylent"];
 const CATEGORIES = ["engineering", "design", "product", "data"];
@@ -69,16 +72,25 @@ export const HARNESS_JOBS: JobRow[] = Array.from({ length: 40 }, (_, i) => job(i
 
 const noop = async () => {};
 
-/** Records what the Résumé dialog's form posted, so a spec can read it from the page. */
+/** Records what the Résumé dialog's form and the Invite dialog posted, so a spec can read it from the page. */
 export function BoardHarness() {
   const [posted, setPosted] = useState<Array<Record<string, string>>>([]);
+  const [invites] = useState<InviteActions>(() => ({
+    getInviteStatusAction: async () => ({ ok: true, remaining: 3, granted: 5, emailConfigured: true }),
+    sendInvitesAction: async (emails: string) => {
+      setPosted((all) => [...all, { invite_emails: emails }]);
+      const list = emails.split(/[\s,;]+/).filter(Boolean);
+      return { ok: true, remaining: 3 - list.length, results: list.map((email) => ({ email, status: "sent" as const, detail: "invite sent" })) };
+    },
+    generateInviteCodeAction: async () => ({ ok: true, code: "RF-TEST-0001", link: "https://rolefit.app/signup?code=RF-TEST-0001", remaining: 2 }),
+  }));
   const saveResume = async (data: FormData) => {
     const entry: Record<string, string> = {};
     for (const [key, value] of data.entries()) entry[key] = typeof value === "string" ? value : value.name;
     setPosted((all) => [...all, entry]);
   };
   return (
-    <>
+    <InviteActionsContext value={invites}>
       <RolefitBoard
         jobs={HARNESS_JOBS}
         nowIso="2026-07-30T00:00:00.000Z"
@@ -97,6 +109,6 @@ export function BoardHarness() {
         initialRejected={[]}
       />
       <output data-testid="posted" hidden>{JSON.stringify(posted)}</output>
-    </>
+    </InviteActionsContext>
   );
 }

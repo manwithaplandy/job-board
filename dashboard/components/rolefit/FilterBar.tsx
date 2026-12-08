@@ -79,6 +79,7 @@ function triggerButton(label: string, active: boolean, props: object) {
 function FacetMenu({
   control,
   label,
+  menuLabel,
   count,
   width,
   alignment = "start",
@@ -87,6 +88,8 @@ function FacetMenu({
 }: {
   control: MenuControl;
   label: string;
+  /** The popup's own name (the old listbox's, "Filter by category"); the trigger keeps "Category". */
+  menuLabel: string;
   count: number;
   width: number;
   alignment?: "start" | "end";
@@ -98,6 +101,7 @@ function FacetMenu({
     <div className="board-filters__item">
       <DropdownMenu
         renderTrigger={(trigger) => triggerButton(`${label}${count ? ` · ${count}` : ""}`, count > 0, trigger)}
+        aria-label={menuLabel}
         presentation="popover"
         isMenuOpen={isOpen}
         onOpenChange={onOpenChange}
@@ -146,6 +150,7 @@ function ChoiceMenu<V extends string | number>({
     <div className="board-filters__item">
       <DropdownMenu
         renderTrigger={(trigger) => triggerButton(label, active, trigger)}
+        aria-label={groupLabel}
         presentation="popover"
         isMenuOpen={isOpen}
         onOpenChange={onOpenChange}
@@ -347,7 +352,7 @@ export function FilterBar({
         {roleCount("board-filters__summary-count")}
       </div>
       <div className="board-filters__strip" id={stripId}>
-        <FacetMenu control={control("category")} label="Category" count={cats.length} width={248} items={catItems} onToggle={onToggleCat} />
+        <FacetMenu control={control("category")} label="Category" menuLabel="Filter by category" count={cats.length} width={248} items={catItems} onToggle={onToggleCat} />
 
         <div className="board-filters__item">
           <Popover
@@ -380,11 +385,11 @@ export function FilterBar({
           options={MATCH_DEFS}
           onChoose={onSetMinFit}
         />
-        <FacetMenu control={control("location")} label="Location" count={locs.length} width={230} items={locItems} onToggle={onToggleLoc} />
-        <FacetMenu control={control("source")} label="Source" count={sources.length} width={230} items={sourceItems} onToggle={onToggleSource} />
-        <FacetMenu control={control("industry")} label="Industry" count={industries.length} width={248} items={industryItems} onToggle={onToggleIndustry} />
-        <FacetMenu control={control("size")} label="Size" count={sizes.length} width={200} items={sizeItems} onToggle={onToggleSize} />
-        <FacetMenu control={control("country")} label="Country" count={countries.length} width={248} items={countryItems} onToggle={onToggleCountry} />
+        <FacetMenu control={control("location")} label="Location" menuLabel="Filter by location" count={locs.length} width={230} items={locItems} onToggle={onToggleLoc} />
+        <FacetMenu control={control("source")} label="Source" menuLabel="Filter by source" count={sources.length} width={230} items={sourceItems} onToggle={onToggleSource} />
+        <FacetMenu control={control("industry")} label="Industry" menuLabel="Filter by industry" count={industries.length} width={248} items={industryItems} onToggle={onToggleIndustry} />
+        <FacetMenu control={control("size")} label="Size" menuLabel="Filter by company size" count={sizes.length} width={200} items={sizeItems} onToggle={onToggleSize} />
+        <FacetMenu control={control("country")} label="Country" menuLabel="Filter by HQ country" count={countries.length} width={248} items={countryItems} onToggle={onToggleCountry} />
 
         <div className="board-filters__group">
           <Text type="supporting" weight="bold" color="secondary">Remote</Text>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { JobRow } from "@/lib/types";
@@ -66,12 +66,29 @@ function VirtualJobList({
   const [, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
+  // The rows not yet rendered are sized by an estimate, so a wrong one makes the list's
+  // scroll height (and the scrollbar's thumb) change as rows are measured. The estimate is
+  // taken from the rows themselves: the mean height of the rows measured so far, which follows
+  // the card kind on screen (a signed-in card has a Reject row) and the theme's type and
+  // spacing, instead of a number that drifts from them.
+  const rowEstimate = useRef(116);
+
   const virtualizer = useVirtualizer({
     count: jobs.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 116,
+    estimateSize: () => rowEstimate.current,
     overscan: 6,
     getItemKey: (index) => jobs[index].id,
+  });
+
+  // Rows still on the estimate report it as their size; the others have been measured.
+  const measured = virtualizer.getVirtualItems().filter((vi) => vi.size !== rowEstimate.current);
+  useLayoutEffect(() => {
+    if (measured.length === 0) return;
+    const mean = measured.reduce((sum, vi) => sum + vi.size, 0) / measured.length;
+    if (Math.abs(mean - rowEstimate.current) < 1) return;
+    rowEstimate.current = mean;
+    virtualizer.measure();
   });
 
   // Keyboard nav / deep-link seed sets scrollToId; bring that card into view. Only scroll

@@ -86,8 +86,9 @@ describe("Header — narrow collapse", () => {
 });
 
 describe("Header — search and operator link", () => {
-  // Both are 44px through the theme (TextInput, standalone Link); tests/theme/board.spec.ts
-  // measures them in a browser.
+  // Both are 44px through the theme (TextInput, standalone Link). tests/theme/board.spec.ts
+  // measures the search box at 390px; the harness shows no operator status, so the link's
+  // 44px is the theme spec's standalone-link measurement.
   test("the search is a labelled search box that reports what is typed", () => {
     const onSearch = vi.fn();
     renderHeader({ isNarrow: true, onSearch });

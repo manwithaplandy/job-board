@@ -410,3 +410,265 @@ test.describe("at 390px", () => {
     expect(reject.height).toBeGreaterThanOrEqual(44);
   });
 });
+
+// ---- Fix round 1 (Task 6 review) ----
+
+/** The Undo toast for "Rejected" (Astryx marks each toast row with data-toast-id). */
+const rejectedToast = (page: Page) => page.locator("[data-toast-id]").filter({ hasText: "Rejected" });
+const focusIsOnBody = (page: Page) => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
+
+async function rejectByKeyboard(page: Page, title: string) {
+  await cardControl(page, title).focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: `Reject ${title}`, exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(card(page, title)).toHaveCount(0);
+  await expect(rejectedToast(page)).toBeVisible();
+}
+
+test.describe("focus after the Undo toast", () => {
+  test("Undo by keyboard brings the card back and leaves focus on it, never on <body>", async ({ page }) => {
+    await open(page);
+    await rejectByKeyboard(page, "Build Tools Lead 2");
+    await rejectedToast(page).getByRole("button", { name: "Undo" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rejectedToast(page)).toHaveCount(0);
+    await expect(card(page, "Build Tools Lead 2")).toBeVisible();
+    await expect.poll(() => focusIsOnBody(page)).toBe(false);
+    // The restored card (its own control or its Reject) holds focus.
+    expect(await card(page, "Build Tools Lead 2").evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  });
+
+  test("dismissing the toast with its close control leaves focus on the board, never on <body>", async ({ page }) => {
+    await open(page);
+    await rejectByKeyboard(page, "Build Tools Lead 2");
+    const close = rejectedToast(page).getByRole("button").filter({ hasNotText: "Undo" });
+    await close.focus();
+    await page.keyboard.press("Enter");
+    await expect(rejectedToast(page)).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(await focusIsOnBody(page)).toBe(false);
+  });
+
+  test("a toast holding focus does not time out under it (Astryx pauses it); once it goes, focus is not on <body>", async ({ page }) => {
+    await open(page);
+    await rejectByKeyboard(page, "Build Tools Lead 2");
+    const undo = rejectedToast(page).getByRole("button", { name: "Undo" });
+    await undo.focus();
+    await page.waitForTimeout(6_500);
+    await expect(rejectedToast(page)).toBeVisible();
+    await expect(undo).toBeFocused();
+    // Its close control takes it down while focus is in it.
+    await rejectedToast(page).getByRole("button").filter({ hasNotText: "Undo" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rejectedToast(page)).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(await focusIsOnBody(page)).toBe(false);
+  });
+
+  test("the Undo toast stays about five seconds", async ({ page }) => {
+    await open(page);
+    await card(page, "Build Tools Lead 2").hover();
+    await page.getByRole("button", { name: "Reject Build Tools Lead 2", exact: true }).click();
+    await page.mouse.move(1, 1);
+    await expect(rejectedToast(page)).toBeVisible();
+    await page.waitForTimeout(4_000);
+    await expect(rejectedToast(page)).toBeVisible();
+    await expect(rejectedToast(page)).toHaveCount(0, { timeout: 2_500 });
+  });
+});
+
+test("the invite dialog: opened from the account menu, focus held inside, real typing posted, Escape and Close return focus to the account button", async ({ page }) => {
+  await open(page);
+  const account = page.getByRole("button", { name: /^Account/ });
+  const openInvite = async () => {
+    await account.click();
+    await page.getByRole("menuitem", { name: "Invite" }).click();
+    const dialog = page.getByRole("dialog", { name: "Invite someone to Rolefit" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("3 of 5 invites left")).toBeVisible();
+    await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    return dialog;
+  };
+  let dialog = await openInvite();
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  }
+  const emails = dialog.getByRole("textbox", { name: "Email addresses" });
+  await emails.click();
+  await page.keyboard.type("ada@example.com, grace@example.com");
+  await expect(emails).toHaveValue("ada@example.com, grace@example.com");
+  await dialog.getByRole("button", { name: "Send invites" }).click();
+  await expect(dialog.getByText("grace@example.com")).toBeVisible();
+  const posted = JSON.parse((await page.getByTestId("posted").textContent()) ?? "[]");
+  expect(posted).toEqual([{ invite_emails: "ada@example.com, grace@example.com" }]);
+  await expect(dialog.getByText("1 of 5 invites left")).toBeVisible();
+  // Generate a code: the copy buttons are there, 44px.
+  await dialog.getByRole("button", { name: "Generate code" }).click();
+  const copy = dialog.getByRole("button", { name: "Copy RF-TEST-0001" });
+  await expect(copy).toBeVisible();
+  expect((await box(copy)).height).toBeGreaterThanOrEqual(44);
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(account).toBeFocused();
+
+  dialog = await openInvite();
+  await dialog.getByRole("button", { name: /close/i }).click();
+  await expect(dialog).toBeHidden();
+  await expect(account).toBeFocused();
+});
+
+test("the filter menus keep their names: triggers as before, popups as the old listboxes were", async ({ page }) => {
+  await open(page);
+  for (const [trigger, popup] of [
+    ["Category", "Filter by category"], ["Match", "Filter by minimum match"], ["Location", "Filter by location"],
+    ["Source", "Filter by source"], ["Industry", "Filter by industry"], ["Size", "Filter by company size"],
+    ["Country", "Filter by HQ country"], ["Sort: Best match", "Sort roles"],
+  ] as const) {
+    const button = page.getByRole("button", { name: trigger, exact: true });
+    await expect(button).toHaveCount(1);
+    await button.click();
+    await expect(page.getByRole("menu", { name: popup })).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Filter by pay range" })).toBeVisible();
+});
+
+test("short filter controls are 44px both ways: the Remote filter's All, the pay popover's Close", async ({ page }) => {
+  await open(page);
+  const all = await box(page.getByRole("radio", { name: "All", exact: true }));
+  expect(all.width).toBeGreaterThanOrEqual(44);
+  expect(all.height).toBeGreaterThanOrEqual(44);
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Filter by pay range" });
+  await expect(dialog).toBeVisible();
+  // Tab past the last control reaches the popover's own Close button.
+  await dialog.getByRole("checkbox", { name: "Include jobs without listed pay" }).focus();
+  await page.keyboard.press("Tab");
+  const close = page.locator("[data-astryx-popover-fallback-close] button");
+  await expect(close).toBeFocused();
+  // offsetWidth/Height: the popover scales in from 95%, which a bounding box would include.
+  const b = await close.evaluate((el) => ({ width: (el as HTMLElement).offsetWidth, height: (el as HTMLElement).offsetHeight }));
+  expect(b.width).toBeGreaterThanOrEqual(44);
+  expect(b.height).toBeGreaterThanOrEqual(44);
+});
+
+test("each pay thumb is a 44px target, and close thumbs never take each other's press", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Filter by pay range" });
+  const thumbs = dialog.getByRole("slider");
+  await page.waitForTimeout(300);
+  /** The extent of the points that hit a thumb, along its centre row and its centre column. */
+  const target = (index: number) => thumbs.nth(index).evaluate((thumb) => {
+    const b = thumb.getBoundingClientRect();
+    const cx = b.x + b.width / 2;
+    const cy = b.y + b.height / 2;
+    const hits = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('[role="slider"]') === thumb;
+    let w = 0;
+    let h = 0;
+    for (let x = cx - 40; x <= cx + 40; x++) if (hits(x, cy)) w++;
+    for (let y = cy - 40; y <= cy + 40; y++) if (hits(cx, y)) h++;
+    return { w, h };
+  });
+  for (const i of [0, 1]) {
+    const t = await target(i);
+    expect(t.w, `thumb ${i} width`).toBeGreaterThanOrEqual(44);
+    expect(t.h, `thumb ${i} height`).toBeGreaterThanOrEqual(44);
+  }
+  // Bring the thumbs as close as they go before their targets meet (8px between them): a press
+  // anywhere on each thumb is that thumb's.
+  await thumbs.nth(0).focus();
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+  await thumbs.nth(1).focus();
+  await page.keyboard.press("Home");
+  await expect(thumbs.nth(1)).toHaveAttribute("aria-valuenow", "200");
+  const gap = () => thumbs.evaluateAll((t) => t[1].getBoundingClientRect().x - t[0].getBoundingClientRect().x);
+  while ((await gap()) < 28) await page.keyboard.press("ArrowRight");
+  const upper = await thumbs.nth(1).getAttribute("aria-valuenow");
+  for (const i of [0, 1]) {
+    const own = await thumbs.nth(i).evaluate((thumb) => {
+      const b = thumb.getBoundingClientRect();
+      const y = b.y + b.height / 2;
+      return [b.x + 1, b.x + b.width / 2, b.x + b.width - 1].every((x) => document.elementFromPoint(x, y)?.closest('[role="slider"]') === thumb);
+    });
+    expect(own, `thumb ${i} takes a press anywhere on itself`).toBe(true);
+  }
+  // A drag from the lower thumb's centre moves the lower thumb.
+  const low = await box(thumbs.nth(0));
+  await page.mouse.move(low.x + low.width / 2, low.y + low.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(low.x - 60, low.y + low.height / 2, { steps: 6 });
+  await page.mouse.up();
+  expect(Number(await thumbs.nth(0).getAttribute("aria-valuenow"))).toBeLessThan(200);
+  await expect(thumbs.nth(1)).toHaveAttribute("aria-valuenow", upper!);
+});
+
+test("the header keeps the old one's rows: one row from 1360px, and nothing overlaps from 1281px", async ({ page }) => {
+  await open(page);
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  // The old header (cd489066, same harness) wrapped to two rows below 1359px and was one row from there.
+  for (const width of [1281, 1300, 1350, 1360, 1400, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(100);
+    const height = (await box(nav)).height;
+    if (width >= 1360) expect(height, `one row at ${width}`).toBeLessThanOrEqual(64);
+    else expect(height, `at most two rows at ${width}`).toBeLessThanOrEqual(110);
+    const overlaps = await nav.evaluate((el) => {
+      const parts = [...el.querySelectorAll("a, button, input, .astryx-badge")].filter((p) => (p as HTMLElement).offsetParent !== null);
+      const rects = parts.map((p) => p.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+      let n = 0;
+      for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i]; const b = rects[j];
+        const contained = (a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom) || (b.left >= a.left && b.right <= a.right && b.top >= a.top && b.bottom <= a.bottom);
+        if (!contained && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) n++;
+      }
+      return n;
+    });
+    expect(overlaps, `overlapping header parts at ${width}`).toBe(0);
+  }
+});
+
+test("the role count stays right-aligned, also with the Rejected view showing", async ({ page }) => {
+  await open(page);
+  const check = async (label: string) => {
+    for (const width of [1281, 1440, 1600, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(100);
+      const strip = await box(page.locator(".board-filters__strip"));
+      const count = await box(roleCount(page));
+      const sort = await box(page.getByRole("button", { name: /^Sort:/ }));
+      // The count ends at the strip's end, or, with Sort after it on its row, at Sort's start.
+      const sameRow = Math.abs(sort.y + sort.height / 2 - (count.y + count.height / 2)) < 10;
+      const end = sameRow ? sort.x : strip.x + strip.width;
+      expect(end - (count.x + count.width), `${label} at ${width}`).toBeLessThanOrEqual(12);
+      if (sameRow) expect(sort.x + sort.width, `${label}: Sort at the end at ${width}`).toBeGreaterThanOrEqual(strip.x + strip.width - 1);
+    }
+  };
+  await check("Active and Applied");
+  await card(page, "Build Tools Lead 2").hover();
+  await page.getByRole("button", { name: "Reject Build Tools Lead 2", exact: true }).click();
+  await expect(page.getByRole("radio", { name: /^Rejected · 1/ })).toBeVisible();
+  await check("with Rejected · 1");
+});
+
+test("the list's scroll height holds steady while scrolling (the row estimate matches the cards)", async ({ page }) => {
+  await open(page);
+  const pane = page.locator(".board-list-pane");
+  const top = await pane.evaluate((el) => el.scrollHeight);
+  let max = top;
+  let min = top;
+  for (;;) {
+    const before = await pane.evaluate((el) => el.scrollTop);
+    await pane.evaluate((el) => el.scrollBy(0, 400));
+    await page.waitForTimeout(80);
+    const h = await pane.evaluate((el) => el.scrollHeight);
+    max = Math.max(max, h);
+    min = Math.min(min, h);
+    if ((await pane.evaluate((el) => el.scrollTop)) === before) break;
+  }
+  expect((max - min) / min, `scrollHeight ${min}–${max}`).toBeLessThanOrEqual(0.01);
+});

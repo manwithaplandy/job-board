@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, use, useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
@@ -18,6 +18,15 @@ import {
   sendInvitesAction,
   type SendResult,
 } from "@/app/actions/userInvites";
+
+/** The invite dialog's three server actions. The board harness (/ui-gallery/board) provides
+ * stubs, so a browser spec can drive the dialog without a signed-in user with a plan. */
+export interface InviteActions {
+  getInviteStatusAction: typeof getInviteStatusAction;
+  sendInvitesAction: typeof sendInvitesAction;
+  generateInviteCodeAction: typeof generateInviteCodeAction;
+}
+export const InviteActionsContext = createContext<InviteActions>({ getInviteStatusAction, sendInvitesAction, generateInviteCodeAction });
 
 export interface InviteModalProps {
   open: boolean;
@@ -43,6 +52,7 @@ export function InviteModal({ open, onClose }: InviteModalProps) {
 const RESULT_COLOR = { sent: "var(--color-text-success)", failed: "var(--color-text-error)", skipped: "var(--color-text-secondary)" } as const;
 
 function InviteModalContent({ onClose }: { onClose: () => void }) {
+  const { getInviteStatusAction, sendInvitesAction, generateInviteCodeAction } = use(InviteActionsContext);
   const [status, setStatus] = useState<Status>({ state: "loading" });
   const [emails, setEmails] = useState("");
   const [busy, setBusy] = useState<"send" | "generate" | null>(null);
@@ -60,7 +70,7 @@ function InviteModalContent({ onClose }: { onClose: () => void }) {
         : { state: "error", error: r.error });
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [getInviteStatusAction]);
 
   const ready = status.state === "ready" ? status : null;
   const remaining = ready?.remaining ?? 0;

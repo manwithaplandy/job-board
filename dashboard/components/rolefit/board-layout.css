@@ -104,6 +104,8 @@
 .board-filters__spacer { flex: 1 1 var(--spacing-4); }
 /* A fixed, right-aligned slot, so the count's digits never move the wrap point (and Sort). */
 .board-filters__count {
+  /* Pushed to the end of whichever row it lands on, with Sort after it. */
+  margin-inline-start: auto;
   min-width: 128px;
   text-align: end;
   white-space: nowrap;

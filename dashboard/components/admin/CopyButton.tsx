@@ -1,19 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { Check, Copy } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { Icon } from "@astryxdesign/core/Icon";
 
-// Tiny client leaf so server-rendered admin tables can offer per-row copy.
-// Best-effort: clipboard can be unavailable (http, permissions) — failure is silent
-// and the label simply doesn't flip.
+// Tiny client leaf so server-rendered admin tables (and the board's invite dialog) can offer a
+// copy action. Best-effort: clipboard can be unavailable (http, permissions) — failure is
+// silent and the label simply doesn't flip. An Astryx secondary Button: its name stays
+// "Copy <text>"; what it shows flips from "Copy" to "Copied" for 1.5s, as before.
 export function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <Button
-      variant="outline"
-      size="compact"
-      aria-label={`Copy ${text}`}
+      variant="secondary"
+      size="sm"
+      label={`Copy ${text}`}
+      icon={<Icon icon={copied ? Check : Copy} />}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);
@@ -24,7 +27,6 @@ export function CopyButton({ text }: { text: string }) {
         }
       }}
     >
-      <Icon name={copied ? "check" : "copy"} size={16} />
       {copied ? "Copied" : "Copy"}
     </Button>
   );

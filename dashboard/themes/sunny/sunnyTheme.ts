@@ -299,7 +299,8 @@ export const sunnyTheme = defineTheme({
     "selector-option-row": { base: { minHeight: "var(--size-element-md)" } },
     // A Typeahead's results (the location picker) are 32px rows.
     "typeahead-option": { base: { minHeight: "var(--size-element-md)" } },
-    "segmented-control-item": { base: { borderRadius: "var(--radius-full)", minHeight: "var(--size-element-md)" } },
+    // A one-word segment ("All" in the board's Remote filter) was 31px wide (Task 6 fix round).
+    "segmented-control-item": { base: { borderRadius: "var(--radius-full)", minHeight: "var(--size-element-md)", minWidth: "var(--size-element-md)" } },
     // A checkbox or switch toggles from its 24px box and from its label, so the label is
     // the part raised to a 44px row.
     "checkbox-label": { base: { minHeight: "var(--size-element-md)", display: "flex", alignItems: "center" } },
@@ -325,6 +326,36 @@ export const sunnyTheme = defineTheme({
     // A radio row (24px) toggles from its whole row, and the slider's control (20px) takes
     // presses along its height: both raised to a 44px band, the track and thumb centred.
     "slider-control": { base: { minHeight: "var(--size-element-md)" } },
+    // A thumb (20px) is a 44px target at every pointer (Task 6 fix round: the pay filter's two
+    // thumbs). Under a finger Astryx already draws each thumb's ::before as its target, from
+    // the --_slider-hit-* insets it sets inline (48pt, stopping half way to the other thumb);
+    // under a mouse those are unset and the fallbacks here apply: 12px all round on a single
+    // thumb. A range's two thumbs grow 16px away from each other and 8px towards each other:
+    // still 44px, and a thumb's target reaches the other thumb only once fewer than 8px
+    // separate them (closer still, the 20px thumbs themselves overlap, Astryx's own case).
+    // 16px outward stays inside a 16px-padded popover (the board's pay filter).
+    "slider-thumb": {
+      base: {
+        "::before": {
+          content: '""',
+          position: "absolute",
+          top: "var(--_slider-hit-top, -12px)",
+          bottom: "var(--_slider-hit-bottom, -12px)",
+          insetInlineStart: "var(--_slider-hit-start, -12px)",
+          insetInlineEnd: "var(--_slider-hit-end, -12px)",
+        },
+        // The lower thumb of a range (a thumb followed by another).
+        ":has(~ .astryx-slider-thumb)::before": {
+          insetInlineStart: "var(--_slider-hit-start, -16px)",
+          insetInlineEnd: "var(--_slider-hit-end, -8px)",
+        },
+        // The upper thumb of a range (a thumb after another).
+        ":is(.astryx-slider-thumb ~ *)::before": {
+          insetInlineStart: "var(--_slider-hit-start, -8px)",
+          insetInlineEnd: "var(--_slider-hit-end, -16px)",
+        },
+      },
+    },
     // The disclosure row (17px) is a 44px target, the whole row.
     "collapsible-trigger": { base: { minHeight: "var(--size-element-md)" } },
     token: {
@@ -342,6 +373,14 @@ export const sunnyTheme = defineTheme({
         ":where(*) > button": { minWidth: "var(--size-element-md)", minHeight: "var(--size-element-md)" },
       },
       "size:lg": { height: "var(--size-element-lg)" },
+    },
+    // A popover's fallback Close button (shown when keyboard focus reaches it) was 26px wide:
+    // its wrapper shrinks to fit. Same undocumented descendant key as the token's remove button;
+    // the theme spec measures it.
+    popover: {
+      base: {
+        ":where(*) [data-astryx-popover-fallback-close] button": { minWidth: "max-content" },
+      },
     },
   },
 });

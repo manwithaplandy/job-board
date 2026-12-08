@@ -59,6 +59,8 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   ["radio-list", ".astryx-radio-list-item"],
   ["slider", ".astryx-slider-control"],
   ["segmented-control", ".astryx-segmented-control-item"],
+  // A one-word segment, as short as the board's "All" (Task 6 fix round: it was 31px wide).
+  ["segmented-short", ".astryx-segmented-control-item"],
   ["tab-list", ".astryx-tab"],
   // The header's destinations (Task 3): Astryx draws TopNavItem from its padding, 32px.
   ["top-nav", ".astryx-top-nav-item"],
@@ -513,6 +515,57 @@ for (const { scheme, m } of MODES) {
         await drag(x, y, toward * 60);
         await expect.poll(async () => Math.sign(Number(await thumb.getAttribute("aria-valuenow")) - before), `slider drag from corner ${corner}`).toBe(toward);
       }
+    });
+
+    test("each thumb of a range slider is a 44px target, and close thumbs keep their own presses", { tag: "@size" }, async ({ page }) => {
+      await page.goto(PROOF);
+      const thumbs = page.locator('[data-proof="slider-range"] [role="slider"]');
+      await thumbs.first().scrollIntoViewIfNeeded();
+      /** How far along its centre row and its centre column a press still lands on the thumb. */
+      const target = (index: number) => thumbs.nth(index).evaluate((thumb) => {
+        const b = thumb.getBoundingClientRect();
+        const cx = b.x + b.width / 2;
+        const cy = b.y + b.height / 2;
+        const hits = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('[role="slider"]') === thumb;
+        let w = 0;
+        let h = 0;
+        for (let x = cx - 40; x <= cx + 40; x++) if (hits(x, cy)) w++;
+        for (let y = cy - 40; y <= cy + 40; y++) if (hits(cx, y)) h++;
+        return { w, h };
+      });
+      for (const i of [0, 1]) {
+        const t = await target(i);
+        expect(t.w, `range thumb ${i} width`).toBeGreaterThanOrEqual(44);
+        expect(t.h, `range thumb ${i} height`).toBeGreaterThanOrEqual(44);
+      }
+      // Thumbs as close as they can be before the targets meet (centres 28px apart, 8px
+      // between the thumbs): a press on each thumb's centre and edges is that thumb's.
+      await thumbs.nth(1).focus();
+      await page.keyboard.press("Home");
+      const gap = () => thumbs.evaluateAll((t) => t[1].getBoundingClientRect().x - t[0].getBoundingClientRect().x);
+      while ((await gap()) < 28) await page.keyboard.press("ArrowRight");
+      for (const i of [0, 1]) {
+        const own = await thumbs.nth(i).evaluate((thumb) => {
+          const b = thumb.getBoundingClientRect();
+          const y = b.y + b.height / 2;
+          return [b.x + 1, b.x + b.width / 2, b.x + b.width - 1].every((x) => document.elementFromPoint(x, y)?.closest('[role="slider"]') === thumb);
+        });
+        expect(own, `range thumb ${i} keeps a press anywhere on itself`).toBe(true);
+      }
+    });
+
+    test("a popover's fallback Close button, reached by keyboard, is 44px", { tag: "@size" }, async ({ page }) => {
+      await page.goto(PROOF);
+      await page.locator('[data-proof="popover-trigger"]').click();
+      await expect(page.getByRole("dialog", { name: "Popover proof" })).toBeVisible();
+      await page.getByRole("button", { name: "Inside the popover" }).focus();
+      await page.keyboard.press("Tab");
+      const close = page.locator("[data-astryx-popover-fallback-close] button");
+      await expect(close).toBeFocused();
+      // offsetWidth/Height: the popover scales in from 95%, which a bounding box would include.
+      const b = await close.evaluate((el) => ({ width: (el as HTMLElement).offsetWidth, height: (el as HTMLElement).offsetHeight }));
+      expect(b.width).toBeGreaterThanOrEqual(44);
+      expect(b.height).toBeGreaterThanOrEqual(44);
     });
 
     test("keyboard focus shows the focus colour, clear of the control", async ({ page }) => {

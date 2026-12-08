@@ -114,8 +114,10 @@ describe("InviteModal", () => {
   });
 
   test("is a modal dialog named by its title, with a Close button that closes it", async () => {
-    // Focus moving in, the trap, Escape and the scroll lock are the browser's (showModal):
-    // tests/theme/board.spec.ts checks them. Here: it opens modally, is named, and Close closes.
+    // Focus moving in, the trap, Escape and focus returning to the account button are the
+    // browser's (showModal): the invite-dialog test in tests/theme/board.spec.ts opens it from
+    // the account menu on /ui-gallery/board and checks them, with real typing and what Send
+    // posts. (It does not check the scroll lock.) Here: it opens modally, is named, Close closes.
     const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
     const onClose = vi.fn();
     render(<InviteModal open onClose={onClose} />);

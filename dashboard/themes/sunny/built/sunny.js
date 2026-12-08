@@ -533,7 +533,8 @@ export const sunnyTheme = {
       "base": {
         "--color-text-secondary": "light-dark(#474747, #c6c6c6)",
         "borderRadius": "var(--radius-full)",
-        "minHeight": "var(--size-element-md)"
+        "minHeight": "var(--size-element-md)",
+        "minWidth": "var(--size-element-md)"
       },
       "size:sm": {
         "height": "max(calc(var(--size-element-sm) - 8px), 1lh)"
@@ -850,6 +851,26 @@ export const sunnyTheme = {
         "minHeight": "var(--size-element-md)"
       }
     },
+    "slider-thumb": {
+      "base": {
+        "::before": {
+          "content": "\"\"",
+          "position": "absolute",
+          "top": "var(--_slider-hit-top, -12px)",
+          "bottom": "var(--_slider-hit-bottom, -12px)",
+          "insetInlineStart": "var(--_slider-hit-start, -12px)",
+          "insetInlineEnd": "var(--_slider-hit-end, -12px)"
+        },
+        ":has(~ .astryx-slider-thumb)::before": {
+          "insetInlineStart": "var(--_slider-hit-start, -16px)",
+          "insetInlineEnd": "var(--_slider-hit-end, -8px)"
+        },
+        ":is(.astryx-slider-thumb ~ *)::before": {
+          "insetInlineStart": "var(--_slider-hit-start, -8px)",
+          "insetInlineEnd": "var(--_slider-hit-end, -16px)"
+        }
+      }
+    },
     "collapsible-trigger": {
       "base": {
         "minHeight": "var(--size-element-md)"
@@ -870,6 +891,13 @@ export const sunnyTheme = {
       },
       "size:lg": {
         "height": "var(--size-element-lg)"
+      }
+    },
+    "popover": {
+      "base": {
+        ":where(*) [data-astryx-popover-fallback-close] button": {
+          "minWidth": "max-content"
+        }
       }
     }
   },

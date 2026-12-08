@@ -389,11 +389,31 @@ export function RolefitBoard({
     if (upsellTimerRef.current) clearTimeout(upsellTimerRef.current);
   }, []);
 
+  // When an Undo toast goes, by its Undo, its close control or its timer, the control that
+  // held focus in it unmounts and the browser drops focus to <body>; neither Astryx's toast nor
+  // the focus-return effect above sees that (the effect runs while focus is still in the
+  // toast). So wait until the toast is gone, and if focus fell to <body>, put it on the job's
+  // card (back in the list after an Undo) or, failing that, the detail pane.
+  const returnFocusAfterToast = useCallback((jobId: string) => {
+    let tries = 0;
+    const check = () => {
+      const active = document.activeElement;
+      if (active?.closest("[data-toast-id]") && tries++ < 60) {
+        setTimeout(check, 50);
+        return;
+      }
+      if (active != null && active !== document.body && !active.closest("[data-toast-id]")) return;
+      const cardControl = document.querySelector<HTMLElement>(`[data-job-card][data-job-id="${CSS.escape(jobId)}"] input`);
+      (cardControl ?? detailRef.current)?.focus({ preventScroll: true });
+    };
+    check();
+  }, []);
+
   // Failed actions (mark-applied rollback, non-destructive re-prepare/regenerate failures)
   // are an error toast: announced assertively, up until dismissed.
   const showActionError = useCallback((msg: string) => {
-    appToast.error(msg);
-  }, [appToast]);
+    appToast.error(msg, undefined, { onHide: () => returnFocusAfterToast("") });
+  }, [appToast, returnFocusAfterToast]);
 
   // Save the instruction draft independently of generating (the GenerationInstructions
   // Save button). Declared after showActionError so the deps array can reference it
@@ -850,8 +870,8 @@ export function RolefitBoard({
   //   • packages    — un-apply from the detail action row / Applied chip (handleUnapply), and
   //     the apply toast's Undo (undoApply mutates only packages).
   //   • upsell      — the tier-gate pill's Dismiss (or its 12s timeout) unmounting that button.
-  // (The Undo and error toasts are Astryx's, which puts focus back itself when one closes.)
-  // Watch all three; the helper's activeElement===body guard makes running on every such change
+  // (The Undo toast's own unmount is handled by returnFocusAfterToast, below: this effect runs
+  // while focus is still on the toast's button, before it unmounts.) Watch all three; the helper's activeElement===body guard makes running on every such change
   // safe. Skip the initial mount so a fresh load isn't disturbed.
   const firstFocusReturnRun = useRef(true);
   useEffect(() => {
@@ -862,7 +882,7 @@ export function RolefitBoard({
     returnFocusIfStranded();
   }, [rejectedIds, packages, upsell, returnFocusIfStranded]);
 
-  // Show the one Undo toast, taking down the previous one.
+  // Show the one Undo toast (five seconds, as before), taking down the previous one.
   const showUndoToast = useCallback((jobId: string, body: string, undo: () => void) => {
     undoToastRef.current?.dismiss();
     const dismiss = appToast.info(body, {
@@ -870,10 +890,16 @@ export function RolefitBoard({
       onAction: () => {
         if (undoToastRef.current?.jobId === jobId) undoToastRef.current = null;
         undo();
+        // The card is back in the list: take focus to it now, while the toast (and the Undo
+        // button that had focus) animates out, so it never falls to <body>.
+        setTimeout(() => {
+          if (!document.activeElement?.closest("[data-toast-id]") && document.activeElement !== document.body) return;
+          document.querySelector<HTMLElement>(`[data-job-card][data-job-id="${CSS.escape(jobId)}"] input`)?.focus({ preventScroll: true });
+        }, 0);
       },
-    });
+    }, { durationMs: 5_000, onHide: () => returnFocusAfterToast(jobId) });
     undoToastRef.current = { jobId, dismiss };
-  }, [appToast]);
+  }, [appToast, returnFocusAfterToast]);
   const dismissUndoToastFor = useCallback((jobId: string) => {
     if (undoToastRef.current?.jobId !== jobId) return;
     undoToastRef.current.dismiss();

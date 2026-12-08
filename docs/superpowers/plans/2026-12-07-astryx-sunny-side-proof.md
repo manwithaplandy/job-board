@@ -676,13 +676,51 @@ add entries here as they move layout rules beside components.
   closes the dialog. The résumé form posts `resume_text` (a controlled `TextArea`, `htmlName`)
   and `resume_pdf` (a native, visually hidden file input labelled by the drop area), as before.
 - **Toasts.** The Rejected / Applied Undo toast and the action errors are `useAppToast()` now
-  (the board's own pills are gone). `useAppToast().info/error` return a dismiss function (a small
-  change to `components/ui/useAppToast.ts`), so a newer Undo takes the previous one down and a
-  failed mark-applied takes down its own Undo. Timing is Astryx's: an Undo toast stays 10s (was
-  5s), an error stays until dismissed (was 5s). The upsell notice stays the board's own floating
+  (the board's own pills are gone). `useAppToast().info/error` return a dismiss function and take
+  options `{ durationMs, onHide }` (small changes to `components/ui/useAppToast.ts`): the Undo
+  toast stays 5s as before (an action toast is 10s by default); a newer Undo takes the previous
+  one down; a failed mark-applied takes down its own Undo. Errors stay until dismissed. **Focus:**
+  Astryx's toast does not put focus anywhere when it closes, so when the focused Undo or close
+  button unmounts, focus falls to `<body>` (and the board's focus-return effect has already run
+  while focus was still in the toast). Undo now takes focus to the restored card at once; any
+  other close (the close control, an error toast) waits for the toast to go and, if focus fell
+  to `<body>`, puts it on the job's card or the detail pane. A toast holding focus never times
+  out (Astryx pauses it on hover and focus). The upsell notice stays the board's own floating
   card, with an always-mounted status region.
 - **The browser guard:** `/ui-gallery/board` (`components/rolefit/BoardHarness.tsx`) renders the
   production board with forty fixed rows (one very long title), signed in, with stubbed actions;
-  the résumé form's posts land in `[data-testid=posted]`. `tests/theme/board.spec.ts` (run by
-  `npm run test:theme`) answers `/api/jobs/*` with 404 itself.
+  the résumé form's posts and the invite dialog's sends land in `[data-testid=posted]`. The invite
+  dialog's three server actions come from `InviteActionsContext` (exported by `InviteModal`,
+  defaulting to the real actions), which the harness fills with stubs for a user with a plan.
+  `tests/theme/board.spec.ts` (run by `npm run test:theme`) answers `/api/jobs/*` with 404 itself.
+
+### Task 6, fix round 1
+
+- **Theme keys added** (each on the proof page and measured by the theme spec in both projects):
+  `segmented-control-item` `minWidth: 44px` (a one-word "All" segment was 31px wide; proof
+  `segmented-short`); `slider-thumb` `::before` as each thumb's target under a mouse (12px all
+  round on a single thumb; on a range, 16px away from the other thumb and 8px towards it, so both
+  are 44px and a thumb's target reaches the other thumb only once fewer than 8px separate them).
+  Under a finger Astryx draws the same `::before` from `--_slider-hit-*` insets it sets inline;
+  the theme's values are those variables' fallbacks, so the touch geometry is Astryx's (proof
+  `slider-range`, a two-thumb slider). `popover` `":where(*) [data-astryx-popover-fallback-close]
+  button": { minWidth: max-content }` (the hidden Close a Popover shows on keyboard focus was
+  26px wide; the wrapper shrinks to fit; an undocumented descendant key, like the token's remove
+  button; proof `popover-trigger`).
+- **The header between 1281 and 1440px matches the old one.** Measured with the same harness on
+  `cd489066`: the old header was two rows (106px) from 1281 to 1358px and one row (62px) from 1359px;
+  the new one is two rows (104px) to 1352px and one row (60px) from 1353px. The spec holds one row
+  from 1360px and no overlapping parts from 1281px.
+- **The role count** keeps the end of whichever strip row it lands on (`margin-inline-start: auto`),
+  with Sort after it. Measured on `cd489066`, the old count sat at the start of the second row at
+  1281px and 1440px with "Rejected · 1" showing; the reviewer asked for it right-aligned in every
+  status view, so this is a deliberate change from that.
+- **The virtual list's row estimate** is the mean of the rows measured so far (re-measuring once
+  when it moves by a pixel or more), not 116px: the scroll height holds within 1% top to bottom.
+- **Menu names:** the triggers are named "Category", "Pay", … as before; each popup is named as the
+  old listbox was ("Filter by category", "Filter by minimum match", "Sort roles", …) through the
+  DropdownMenu's `aria-label`.
+- **`components/admin/CopyButton.tsx`** is on Astryx (in `MIGRATED_ROOTS`): a small secondary
+  `Button` named "Copy <text>", showing "Copy" or "Copied" (1.5s) with the Copy / Check icon. Used
+  by the board's invite dialog, `components/admin/InviteGenerator.tsx` and `/admin/invites`.
 

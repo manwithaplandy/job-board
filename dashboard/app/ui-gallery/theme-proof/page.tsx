@@ -17,6 +17,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import { Markdown } from "@astryxdesign/core/Markdown";
+import { Popover } from "@astryxdesign/core/Popover";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -88,6 +89,8 @@ export default function ThemeProofPage() {
   const [formOutput, setFormOutput] = useState("");
   const [arrangement, setArrangement] = useState("hybrid");
   const [salary, setSalary] = useState(60);
+  const [band, setBand] = useState<[number, number]>([20, 80]);
+  const [where, setWhere] = useState("all");
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -146,6 +149,8 @@ export default function ThemeProofPage() {
               <RadioListItem value="hybrid" label="Hybrid" />
             </RadioList>
             <Slider data-proof="slider" label="Minimum salary" value={salary} onChange={setSalary} />
+            {/* A two-thumb range (the board's pay filter, Task 6): each thumb is a 44px target. */}
+            <div data-proof="slider-range"><Slider label="Salary band" value={band} onChange={setBand} /></div>
             <CheckboxInput data-proof="checkbox" label="Remote only" value={checked} onChange={setChecked} />
             <Switch data-proof="switch" label="Email me new roles" value={on} onChange={setOn} />
           </VStack>
@@ -158,6 +163,15 @@ export default function ThemeProofPage() {
               <SegmentedControlItem value="list" label="List" />
               <SegmentedControlItem value="board" label="Board" />
             </SegmentedControl>
+            {/* A one-word segment as short as the board's "All" (Task 6): 44px wide too. */}
+            <SegmentedControl data-proof="segmented-short" label="Where" value={where} onChange={setWhere}>
+              <SegmentedControlItem value="all" label="All" />
+              <SegmentedControlItem value="remote" label="Remote" />
+            </SegmentedControl>
+            {/* A popover (the board's pay filter): its fallback Close button, shown on keyboard focus, is 44px. */}
+            <Popover label="Popover proof" content={<Button label="Inside the popover" variant="secondary" />}>
+              <Button data-proof="popover-trigger" label="Open popover" variant="secondary" />
+            </Popover>
             <TabList data-proof="tab-list" value={tab} onChange={setTab}>
               <Tab data-proof="tab-selected" value="roles" label="Roles" />
               <Tab value="companies" label="Companies" />

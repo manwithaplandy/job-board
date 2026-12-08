@@ -72,6 +72,7 @@ export const JobCard = React.memo(function JobCard({ job, selected, onSelect, on
       padding={3}
       className="job-card"
       data-job-card=""
+      data-job-id={job.id}
       data-arrival={isNew ? "" : undefined}
     >
       <HStack gap={3} vAlign="start">

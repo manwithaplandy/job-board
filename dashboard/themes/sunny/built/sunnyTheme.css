@@ -593,6 +593,7 @@
     --color-text-secondary: light-dark(#474747, #c6c6c6);
     border-radius: var(--radius-full);
     min-height: var(--size-element-md);
+    min-width: var(--size-element-md);
   }
 
   .astryx-segmented-control-item[data-size="sm"] {
@@ -891,6 +892,25 @@
     min-height: var(--size-element-md);
   }
 
+  .astryx-slider-thumb::before {
+    content: "";
+    position: absolute;
+    top: var(--_slider-hit-top, -12px);
+    bottom: var(--_slider-hit-bottom, -12px);
+    inset-inline-start: var(--_slider-hit-start, -12px);
+    inset-inline-end: var(--_slider-hit-end, -12px);
+  }
+
+  .astryx-slider-thumb:has(~ .astryx-slider-thumb)::before {
+    inset-inline-start: var(--_slider-hit-start, -16px);
+    inset-inline-end: var(--_slider-hit-end, -8px);
+  }
+
+  .astryx-slider-thumb:is(.astryx-slider-thumb ~ *)::before {
+    inset-inline-start: var(--_slider-hit-start, -8px);
+    inset-inline-end: var(--_slider-hit-end, -16px);
+  }
+
   .astryx-collapsible-trigger {
     min-height: var(--size-element-md);
   }
@@ -912,6 +932,10 @@
 
   .astryx-token[data-size="lg"] {
     height: var(--size-element-lg);
+  }
+
+  .astryx-popover:where(*) [data-astryx-popover-fallback-close] button {
+    min-width: max-content;
   }
 
   .astryx-text[data-color="primary"] { color: var(--color-text-primary); }

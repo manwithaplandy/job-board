@@ -11,7 +11,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import { DetailActionsContext } from "./DetailActions";
-import { StableLabel, useFocusReplacement } from "./detailControls";
+import { Announce, StableLabel, useFocusReplacement } from "./detailControls";
 
 export interface CoverLetterEditorProps {
   job: JobRow;
@@ -141,6 +141,7 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
           </>
         )}
         <StatusLine status={status} />
+        <Announce>{busy ? SAVING : ""}</Announce>
       </HStack>
     </VStack>
   );

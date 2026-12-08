@@ -1194,12 +1194,13 @@ test.describe("the saved descriptions and current questions are disclosures", ()
       await page.mouse.click(t.x + 4, t.y + t.height / 2);
       await expect(trigger).toHaveAttribute("aria-expanded", "false");
       await expect(content).toHaveCount(0);
-      // Its focus ring is the theme's, around a rounded (pill) shape.
+      // Its focus ring is the theme's, around a rounded (pill) shape: drawn on the trigger's
+      // ::after (fix round 3), so the row itself stays a rectangle that takes every press.
       await trigger.focus();
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
       await expect(trigger).toBeFocused();
-      const ring = await trigger.evaluate((el) => { const s = getComputedStyle(el); return { style: s.outlineStyle, radius: parseFloat(s.borderTopLeftRadius) }; });
+      const ring = await trigger.evaluate((el) => { const s = getComputedStyle(el, "::after"); return { style: s.outlineStyle, radius: parseFloat(s.borderTopLeftRadius) }; });
       expect(ring.style).toBe("solid");
       expect(ring.radius).toBeGreaterThanOrEqual(20);
     });
@@ -1659,4 +1660,140 @@ test("on the board the main fill is only the detail pane's application action", 
   await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
   expect(await fills()).toEqual(["Apply on Lever"]);
+});
+
+// ---- Task 7, fix round 3 ----
+
+test.describe("the list with rows of two heights", () => {
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    test(`at ${viewport.width}px, no card overlaps another or leaves a gap, down and back up twice, and the scroll height holds`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
+      await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
+      await page.goto(`${BOARD}?mixed=1`, { waitUntil: "networkidle" });
+      await expect(card(page, "Senior Product Engineer 1")).toBeVisible();
+      // The list pane scrolls above 760px; at 760px and below the document does.
+      const listScrolls = await page.locator(".board-list-pane").evaluate((el) => el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible");
+      const scroller = listScrolls ? ".board-list-pane" : null;
+      const read = () => page.evaluate((sel) => {
+        const el = sel ? document.querySelector<HTMLElement>(sel)! : document.scrollingElement as HTMLElement;
+        const rows = [...document.querySelectorAll<HTMLElement>('[role="listitem"]')]
+          .map((row) => row.getBoundingClientRect())
+          .sort((a, b) => a.top - b.top);
+        const seams = rows.slice(1).map((r, i) => r.top - rows[i].bottom);
+        return { top: el.scrollTop, height: el.scrollHeight, max: el.scrollHeight - el.clientHeight, seams };
+      }, scroller);
+      const scrollBy = (dy: number) => page.evaluate(([sel, d]) => {
+        const el = sel ? document.querySelector<HTMLElement>(sel as string)! : document.scrollingElement as HTMLElement;
+        el.scrollBy(0, d as number);
+      }, [scroller, dy] as const);
+      // Two kinds of card are on screen.
+      const heights = new Set(await page.locator("[data-job-card]").evaluateAll((cards) => cards.map((c) => Math.round(c.getBoundingClientRect().height))));
+      expect(heights.size).toBeGreaterThan(1);
+      const first = await read();
+      let min = first.height;
+      let max = first.height;
+      const check = async (where: string) => {
+        await page.waitForTimeout(120);
+        const now = await read();
+        min = Math.min(min, now.height);
+        max = Math.max(max, now.height);
+        for (const seam of now.seams) {
+          // Rows abut: no overlap (negative) and no gap (positive).
+          expect(Math.abs(seam), `${where} at ${now.top}px: seam ${seam}`).toBeLessThanOrEqual(0.5);
+        }
+        return now;
+      };
+      for (let pass = 0; pass < 2; pass++) {
+        for (let tries = 0; tries < 80; tries++) {
+          const now = await check(`down ${pass}`);
+          if (now.top >= now.max - 1) break;
+          await scrollBy(350);
+        }
+        for (let tries = 0; tries < 80; tries++) {
+          const now = await check(`up ${pass}`);
+          if (now.top <= 0) break;
+          await scrollBy(-350);
+        }
+      }
+      expect((max - min) / min, `scrollHeight ${min}–${max}`).toBeLessThanOrEqual(0.01);
+    });
+  }
+});
+
+test.describe("every disclosure toggles from anywhere in its header row, once per click", () => {
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    test(`at ${viewport.width}px: four corners and the centre`, async ({ page }) => {
+      await openDetail(page, "done", viewport, "&saved=1");
+      await page.getByRole("button", { name: /Show full job description/ }).click();
+      // Every disclosure trigger in the pane, but the full description's (an ordinary toggle button).
+      const triggers = pane(page).locator("button[aria-expanded]").filter({ hasNotText: /full job description/i });
+      const count = await triggers.count();
+      expect(count).toBeGreaterThanOrEqual(6);
+      for (let i = 0; i < count; i++) {
+        const trigger = triggers.nth(i);
+        const name = (await trigger.innerText()).trim().split("\n")[0];
+        await trigger.scrollIntoViewIfNeeded();
+        // The header row: the trigger's own box (a rectangle, whatever its focus ring's shape).
+        const r = await box(trigger);
+        const points = [[4, 4], [r.width - 4, 4], [4, r.height - 4], [r.width - 4, r.height - 4], [r.width / 2, r.height / 2]];
+        for (const [x, y] of points) {
+          const before = await trigger.getAttribute("aria-expanded");
+          await page.mouse.click(r.x + x, r.y + y);
+          await expect(trigger, `${name} at ${Math.round(x)},${Math.round(y)}`).toHaveAttribute("aria-expanded", before === "true" ? "false" : "true");
+        }
+      }
+    });
+  }
+});
+
+test("a pressed toggle still reads as pressed while the pointer is over it", async ({ page }) => {
+  await openDetail(page, "done");
+  await page.getByRole("button", { name: /Score résumé/ }).click();
+  const four = page.getByRole("group", { name: "Grounding (truthful)" }).getByRole("button", { name: "4" });
+  await four.click();
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(250);
+  const rest = await four.evaluate((el) => `${getComputedStyle(el).backgroundColor} ${getComputedStyle(el).boxShadow}`);
+  await four.hover();
+  await page.waitForTimeout(250);
+  expect(await four.evaluate((el) => `${getComputedStyle(el).backgroundColor} ${getComputedStyle(el).boxShadow}`)).toBe(rest);
+  // A filter that is on keeps its highlight under the pointer too.
+  await open(page);
+  await page.getByRole("button", { name: /^Category/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: /design/ }).click();
+  await page.keyboard.press("Escape");
+  const trigger = page.getByRole("button", { name: /^Category/ });
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(250);
+  const on = await trigger.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await trigger.hover();
+  await page.waitForTimeout(250);
+  expect(await trigger.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(on);
+});
+
+test.describe("signed out, the board's one main fill is Sign up", () => {
+  const fillsOnPage = (page: Page) => page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.background = "var(--color-accent)";
+    document.querySelector("[data-board-shell]")!.appendChild(probe);
+    const accent = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return [...document.querySelectorAll<HTMLElement>("button, a[href]")]
+      .filter((el) => getComputedStyle(el).backgroundColor === accent && el.getBoundingClientRect().width > 0)
+      .map((el) => el.innerText.trim());
+  });
+  test("with no role open and with one open", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
+    await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
+    await page.goto(`${BOARD}?anon=1`, { waitUntil: "networkidle" });
+    await expect(page.getByRole("link", { name: "Sign up" })).toBeVisible();
+    expect(await fillsOnPage(page)).toEqual(["Sign up"]);
+    await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
+    // The pane still offers the posting ("Apply on Lever"), as an outline action.
+    await expect(page.getByRole("link", { name: /^Apply on/ })).toBeVisible();
+    expect(await fillsOnPage(page)).toEqual(["Sign up"]);
+  });
 });

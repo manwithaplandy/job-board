@@ -155,6 +155,16 @@ describe("ReviewPanel — the corrections form", () => {
     expect((actions.saveReviewCorrection.mock.calls[0] as [string, Record<string, unknown>])[1].skillsScore).toBe(80);
   });
 
+  test("a refused score's message stays beside the save's result when Save is pressed straight away", async () => {
+    render(<ReviewPanel job={JOB} isAuthed />);
+    open();
+    setScore(/^Skills/, "a7");
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    await waitFor(() => expect(actions.saveReviewCorrection).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getAllByRole("status").some((el) => el.textContent === "Saved.")).toBe(true));
+    expect(screen.getAllByRole("status").some((el) => el.textContent === "Skills must be a number from 0 to 100.")).toBe(true);
+  });
+
   test("Cancel closes the form without saving", () => {
     render(<ReviewPanel job={JOB} isAuthed />);
     open();

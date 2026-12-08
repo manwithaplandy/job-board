@@ -27,7 +27,7 @@ import { CoverLetterEditor } from "./CoverLetterEditor";
 import { GenerationInstructions } from "./GenerationInstructions";
 import { downloadPdf } from "@/lib/rolefit/downloadPdf";
 import type { PrepareLegStatus } from "./RolefitBoard";
-import { StableLabel, useFocusReplacement, useRefocusWhenSettled } from "./detailControls";
+import { Announce, StableLabel, useFocusReplacement, useRefocusWhenSettled } from "./detailControls";
 
 const PREFILLING = "Prefilling… ~60s";
 
@@ -270,9 +270,12 @@ export function ApplicationPanel({
               <StableLabel shown={prefillLabel} all={[PREFILLING, prepared ? "Re-prefill" : "Prefill application"]} />
             </Button>
           )}
+          {allowGeneration && isAuthed && job.ats === "greenhouse" && <Announce>{preparing ? PREFILLING : ""}</Announce>}
           {applyHref && (
             <Button
-              variant="primary"
+              // The detail pane's one main fill, for a signed-in user. Signed out, "Sign up" in the
+              // header is the board's main action, so this is an outline action.
+              variant={isAuthed ? "primary" : "secondary"}
               href={applyHref}
               target="_blank"
               rel="noopener noreferrer"

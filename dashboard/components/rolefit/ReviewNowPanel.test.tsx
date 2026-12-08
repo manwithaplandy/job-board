@@ -120,6 +120,8 @@ describe("ReviewNowPanel (T6)", () => {
     // Secondary: on the board the main fill is the detail pane's application action only.
     expect(button.getAttribute("data-variant")).toBe("secondary");
     expect(button.getAttribute("aria-busy")).toBe("true");
+    // The busy state is announced from a live region outside the button.
+    expect(screen.getAllByRole("status").some((el) => el.textContent === "Starting…" && !button.contains(el))).toBe(true);
     await act(async () => { resolvePost(); });
   });
 

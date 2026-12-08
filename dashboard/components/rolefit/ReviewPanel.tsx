@@ -18,7 +18,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import type { CorrectionForm } from "@/lib/rolefit/correction";
 import { DetailActionsContext } from "./DetailActions";
-import { StableLabel, useFocusReplacement } from "./detailControls";
+import { Announce, StableLabel, useFocusReplacement } from "./detailControls";
 import {
   VERDICTS, EXPERIENCE_MATCH, INDUSTRIES, SUBCATEGORIES_BY_INDUSTRY,
   ROLE_CATEGORIES, SENIORITY, WORK_ARRANGEMENT, CONFIDENCE, taxonomyLabel,
@@ -74,6 +74,7 @@ export function ReviewPanel({
   const [toast, setToast] = useState<string | null>(null);
   // A score field that refused its text is redrawn from the form's value (see `num`): a new key
   // per redraw, and whether it should keep focus (Enter) or not (it was left).
+  const [scoreNotice, setScoreNotice] = useState<string | null>(null);
   const [scoreRedraw, setScoreRedraw] = useState<Record<string, { n: number; focus: boolean }>>({});
   // The score field that should keep focus when it is redrawn (Enter in it, or focus moving to its
   // own clear button).
@@ -151,14 +152,14 @@ export function ReviewPanel({
           label={label}
           description="0–100"
           value={form[k]}
-          onChange={(v) => set(k, v)}
+          onChange={(v) => { setScoreNotice(null); set(k, v); }}
           entryErrorBehavior="blur-or-enter"
           onEntryErrorChange={(error) => {
             if (!error) return;
             const keepFocus = keepFocusIn.current === k;
             keepFocusIn.current = null;
             setScoreRedraw((all) => ({ ...all, [k]: { n: (all[k]?.n ?? 0) + 1, focus: keepFocus } }));
-            announce(`${label} must be a number from 0 to 100.`);
+            setScoreNotice(`${label} must be a number from 0 to 100.`);
           }}
           hasAutoFocus={redraw?.focus ?? false}
           min={0}
@@ -198,7 +199,7 @@ export function ReviewPanel({
           <VStack gap={2}>
             {!editing ? (
               <HStack>
-                <Button ref={takeFocus} variant="secondary" label={job.corrected ? "Edit correction" : "Correct job details"} onClick={() => { setForm(initialForm(job)); setScoreRedraw({}); armFocus(); setEditing(true); }} />
+                <Button ref={takeFocus} variant="secondary" label={job.corrected ? "Edit correction" : "Correct job details"} onClick={() => { setForm(initialForm(job)); setScoreRedraw({}); setScoreNotice(null); armFocus(); setEditing(true); }} />
               </HStack>
             ) : (
               <Card padding={4}>
@@ -225,6 +226,7 @@ export function ReviewPanel({
                     <Button variant="secondary" label={saving ? SAVING : "Save correction"} onClick={onSave} isLoading={saving}>
                       <StableLabel shown={saving ? SAVING : "Save correction"} all={[SAVING, "Save correction"]} />
                     </Button>
+                    <Announce>{saving ? SAVING : ""}</Announce>
                     <Button variant="secondary" label="Cancel" onClick={() => { armFocus(); setEditing(false); }} isDisabled={saving} />
                   </HStack>
                 </VStack>
@@ -235,6 +237,13 @@ export function ReviewPanel({
                 is not reliably announced (mirrors the board toasts). Only the text toggles. */}
             <div role="status" aria-live="polite">
               {toast && <Text type="supporting" color="secondary">{toast}</Text>}
+            </div>
+            {/* A refused score's message has a region of its own, outside the form, so a Save
+                pressed straight from that field neither replaces it ("Saved.") nor takes it away
+                with the closing form before it is read. It clears on the next valid score or
+                when the form is opened again. */}
+            <div role="status" aria-live="polite" className="job-detail__tone" data-tone="warning">
+              {scoreNotice && <Text type="supporting" weight="semibold" color="inherit">{scoreNotice}</Text>}
             </div>
           </VStack>
         )}

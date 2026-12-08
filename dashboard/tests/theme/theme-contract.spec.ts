@@ -651,42 +651,98 @@ for (const { scheme, m } of MODES) {
       expect(errors).toEqual([]);
     });
 
-    // Task 7 fix round 2: a hovered or pressed button shows it, by fill or border, for every
-    // variant (the secondary pill showed nothing). Never marigold, except a primary's own fill.
-    test("buttons show hover and press: the fill or border differs from rest", async ({ page }) => {
+    // Task 7 fix rounds 2 and 3: every button variant shows hover, and a press distinct from the
+    // hover, by fill, border or ring; the label keeps 4.5:1 in both; never marigold in light mode
+    // except a primary's own fills; a loading button shows no hover; the Upload PDF pill too.
+    test("buttons show hover and a distinct press, keeping their contrast", async ({ page }) => {
       test.skip(isTouch(), "hover is a fine-pointer state");
       await page.goto(PROOF);
       const marigold = rgb(palette.main[0]);
-      for (const proof of ["button-secondary", "button-ghost", "button-destructive", "dropdown-trigger"]) {
-        const button = page.locator(`[data-proof="${proof}"]`);
+      const targets: [string, string][] = [
+        ["button-primary", '[data-proof="button-primary"]'],
+        ["button-secondary", '[data-proof="button-secondary"]'],
+        ["button-ghost", '[data-proof="button-ghost"]'],
+        ["button-destructive", '[data-proof="button-destructive"]'],
+        ["avatar", '[data-proof="dropdown-trigger"]'],
+        ["upload pill", '[data-proof="file-upload"] label'],
+      ];
+      for (const [name, selector] of targets) {
+        const control = page.locator(selector).first();
+        const look = () => control.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return { key: `${s.backgroundColor} | ${s.borderTopColor} | ${s.boxShadow}`, fg: s.color, bg: s.backgroundColor };
+        });
+        const readable = (state: { fg: string; bg: string }, label: string) => {
+          if (state.bg.startsWith("rgba(0, 0, 0, 0)")) return;
+          expect(contrast(hex(state.fg), hex(state.bg)), `${name} ${label} contrast`).toBeGreaterThanOrEqual(4.5);
+        };
         await page.mouse.move(1, 1);
         await page.waitForTimeout(250);
-        const look = () => button.evaluate((el) => {
-          const s = getComputedStyle(el);
-          return `${s.backgroundColor} | ${s.borderTopColor} | ${s.boxShadow}`;
-        });
         const rest = await look();
-        await button.hover();
+        await control.hover();
         await page.waitForTimeout(250);
         const hovered = await look();
-        expect(hovered, `${proof} hover`).not.toBe(rest);
-        // The label stays readable on the hovered fill (4.5:1).
-        const ink = await button.evaluate((el) => {
-          const s = getComputedStyle(el);
-          return { fg: s.color, bg: s.backgroundColor };
-        });
-        if (!ink.bg.startsWith("rgba(0, 0, 0, 0)")) expect(contrast(hex(ink.fg), hex(ink.bg)), `${proof} hover contrast`).toBeGreaterThanOrEqual(4.5);
-        if (scheme === "light" && proof !== "button-primary") expect(hovered, `${proof} hover is not marigold`).not.toContain(marigold);
-        const b = (await button.boundingBox())!;
+        expect(hovered.key, `${name} hover`).not.toBe(rest.key);
+        readable(hovered, "hover");
+        const b = (await control.boundingBox())!;
         await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
         await page.mouse.down();
         await page.waitForTimeout(150);
         const pressed = await look();
+        await page.mouse.move(1, 1);
         await page.mouse.up();
-        expect(pressed, `${proof} press`).not.toBe(rest);
-        if (scheme === "light") expect(pressed, `${proof} press is not marigold`).not.toContain(marigold);
+        expect(pressed.key, `${name} press differs from hover`).not.toBe(hovered.key);
+        expect(pressed.key, `${name} press differs from rest`).not.toBe(rest.key);
+        readable(pressed, "press");
+        if (scheme === "light" && name !== "button-primary") {
+          expect(hovered.key, `${name} hover is not marigold`).not.toContain(marigold);
+          expect(pressed.key, `${name} press is not marigold`).not.toContain(marigold);
+        }
         await page.keyboard.press("Escape");
       }
+      // A loading (busy) button does not react to the pointer.
+      const loading = page.locator('[data-proof="button-loading"]');
+      await page.mouse.move(1, 1);
+      await page.waitForTimeout(250);
+      const still = await loading.evaluate((el) => getComputedStyle(el).backgroundColor + getComputedStyle(el).borderTopColor);
+      await loading.hover();
+      await page.waitForTimeout(250);
+      expect(await loading.evaluate((el) => getComputedStyle(el).backgroundColor + getComputedStyle(el).borderTopColor)).toBe(still);
+    });
+
+    // Task 7 fix round 3: a badge wraps only when its text cannot fit, breaks a word only when the
+    // word alone cannot fit, keeps its one-line height, and a wrapped one has room above and below.
+    test("badges: one line where they fit, whole words, 20px on one line, padded and rounded when wrapped", async ({ page }) => {
+      await page.goto(PROOF);
+      const measure = (proof: string) => page.locator(`[data-proof="${proof}"] .astryx-badge`).evaluate((badge) => {
+        const label = badge.lastElementChild as HTMLElement;
+        const b = badge.getBoundingClientRect();
+        const l = label.getBoundingClientRect();
+        const lineHeight = parseFloat(getComputedStyle(label).lineHeight);
+        return {
+          height: b.height, width: b.width, lines: Math.round(l.height / lineHeight), radius: parseFloat(getComputedStyle(badge).borderTopLeftRadius),
+          insetTop: l.top - b.top, insetBottom: b.bottom - l.bottom, container: badge.parentElement!.getBoundingClientRect().width,
+          overflow: label.scrollWidth > label.clientWidth + 1 || badge.scrollWidth > badge.clientWidth + 1,
+        };
+      });
+      const wide = await measure("badge-wide");
+      expect(wide.height).toBe(20);
+      expect(wide.lines).toBe(1);
+      expect(wide.radius).toBeGreaterThanOrEqual(wide.height / 2);
+      const room = await measure("badge-word-room");
+      expect(room.lines, "a long word with room stays whole, on one line").toBe(1);
+      expect(room.height).toBe(20);
+      const tight = await measure("badge-word-tight");
+      expect(tight.width, "a word wider than its box breaks rather than overflow").toBeLessThanOrEqual(tight.container + 0.5);
+      expect(tight.overflow).toBe(false);
+      const wrapped = await measure("badge-wrapped");
+      expect(wrapped.lines).toBeGreaterThan(1);
+      expect(wrapped.overflow).toBe(false);
+      expect(wrapped.insetTop, "text clears the top edge").toBeGreaterThanOrEqual(2);
+      expect(wrapped.insetBottom, "text clears the bottom edge").toBeGreaterThanOrEqual(2);
+      expect(wrapped.radius, "a rounded rectangle on several lines").toBeLessThan(wrapped.height / 2);
+      const row = await page.locator('[data-proof="badge-row"] .astryx-badge').evaluate((badge) => badge.getBoundingClientRect().height);
+      expect(row, "in a row with room, one line").toBe(20);
     });
 
     // Task 7 fix round: the disclosure trigger was square (radius 0), so its focus ring was a box
@@ -698,10 +754,15 @@ for (const { scheme, m } of MODES) {
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
       await expect(trigger).toBeFocused();
+      // Fix round 3: the ring is the trigger's ::after (a pill); the trigger itself stays a
+      // rectangle with no outline of its own, so a press in any corner of its row is its own.
       const ring = await trigger.evaluate((el) => {
-        const s = getComputedStyle(el);
-        return { outline: s.outlineStyle, width: parseFloat(s.outlineWidth), radius: parseFloat(s.borderTopLeftRadius), height: el.getBoundingClientRect().height };
+        const own = getComputedStyle(el);
+        const s = getComputedStyle(el, "::after");
+        return { own: own.outlineStyle, ownRadius: parseFloat(own.borderTopLeftRadius), outline: s.outlineStyle, width: parseFloat(s.outlineWidth), radius: parseFloat(s.borderTopLeftRadius), height: el.getBoundingClientRect().height };
       });
+      expect(ring.own).toBe("none");
+      expect(ring.ownRadius).toBe(0);
       expect(ring.outline).toBe("solid");
       expect(ring.width).toBeGreaterThan(0);
       expect(ring.radius).toBeGreaterThanOrEqual(ring.height / 2);

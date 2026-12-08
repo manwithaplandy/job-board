@@ -125,6 +125,7 @@ export default function ThemeProofPage() {
               <Button data-proof="button-secondary" variant="secondary" label="Secondary" />
               <Button data-proof="button-ghost" variant="ghost" label="Ghost" />
               <Button data-proof="button-destructive" variant="destructive" label="Delete" />
+              <Button data-proof="button-loading" variant="secondary" label="Saving…" isLoading />
               <IconButton data-proof="icon-button" label="Edit role" icon={<Icon icon={Pencil} />} />
               <Link data-proof="link" href="/ui-gallery" isStandalone>Back to the gallery</Link>
               <Link data-proof="link-short" href="/terms" isStandalone>Terms</Link>
@@ -223,6 +224,16 @@ export default function ThemeProofPage() {
               <Badge data-proof="badge" label="New" />
               {tokenShown ? <Token data-proof="token" label="TypeScript" onRemove={() => setTokenShown(false)} /> : null}
             </HStack>
+            {/* Badges and their text (Task 7 fix round 3): one line in a wide container; one long
+                word with room, and without; several words wrapping in a narrow box; a badge in a
+                non-wrapping row beside text. */}
+            <div data-proof="badge-wide" data-ui-contract-geometry="a fixed container width for the badge test" style={{ width: 600 }}><Badge label="Kubernetes operators" /></div>
+            <div data-proof="badge-word-room" data-ui-contract-geometry="a fixed container width for the badge test" style={{ width: 400 }}><Badge label="Supercalifragilisticexpialidocious" /></div>
+            <div data-proof="badge-word-tight" data-ui-contract-geometry="a fixed container width for the badge test" style={{ width: 120 }}><Badge label="Supercalifragilisticexpialidocious" /></div>
+            <div data-proof="badge-wrapped" data-ui-contract-geometry="a fixed container width for the badge test" style={{ width: 180 }}><Badge label="Production experience operating multi-region clusters" /></div>
+            <div data-proof="badge-row" data-ui-contract-geometry="a fixed container width for the badge test" style={{ width: 600 }}>
+              <HStack gap={2} vAlign="center"><Text>Skill gaps</Text><Badge label="Bazel remote execution" /><Text>and a long sentence beside it</Text></HStack>
+            </div>
             <ProgressBar data-proof="progress-bar" label="Profile complete" value={60} />
             <HStack gap={2} vAlign="center">
               <Spinner data-proof="spinner" />

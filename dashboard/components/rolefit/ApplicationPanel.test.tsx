@@ -114,6 +114,11 @@ describe("ApplicationPanel CTA hierarchy", () => {
     expect(variantOf(prepare)).toBe("secondary");
   });
 
+  test("signed out, Apply is an outline action: the header's Sign up is the board's main fill", () => {
+    renderPanel({ isAuthed: false });
+    expect(variantOf(screen.getByRole("link", { name: /Apply on/ }))).toBe("secondary");
+  });
+
   test("Prepare leads only when the job has no apply url", () => {
     renderPanel({ job: makeJob({ url: null }), status: null });
 

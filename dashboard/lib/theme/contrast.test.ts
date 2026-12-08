@@ -20,6 +20,11 @@ describe.each([
 
   test("text on the main fill, and a field's boundary", () => {
     expect(contrast(palette.onMain[m], palette.main[m])).toBeGreaterThanOrEqual(4.5);
+    // The main fill hovered and pressed (Task 7 fix round 3) keeps its label readable, and each
+    // state is a different colour.
+    expect(contrast(palette.onMain[m], palette.mainHover[m])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(palette.onMain[m], palette.mainPress[m])).toBeGreaterThanOrEqual(4.5);
+    expect(new Set([palette.main[m], palette.mainHover[m], palette.mainPress[m]]).size).toBe(3);
     expect(contrast(palette.fieldBorder[m], palette.field[m])).toBeGreaterThanOrEqual(3);
     expect(contrast(palette.fieldBorder[m], palette.page[m])).toBeGreaterThanOrEqual(3);
     // The switch's off track and the slider's unfilled track sit on cards.

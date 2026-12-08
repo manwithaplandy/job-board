@@ -52,6 +52,18 @@ describe("ResumePanel — Cancel during a generation", () => {
     onSaveInstructions: async () => {}, instructionsDirty: false, instructionsApplied: "none", generating: true,
   };
 
+  test("a Generate that never goes busy (a plan gate) leaves nothing armed: a later Retry does not take focus", async () => {
+    const idle = { ...props, state: undefined, generating: false };
+    const { rerender } = render(<ResumePanel {...idle} onGenerate={() => {}} />);
+    const generate = screen.getByRole("button", { name: "Generate résumé" });
+    generate.focus();
+    fireEvent.click(generate);
+    // Later, unrelated: the panel shows a failure with its Retry.
+    await new Promise((r) => setTimeout(r, 20));
+    rerender(<ResumePanel {...idle} state="error" error="Upstream failed" onGenerate={() => {}} />);
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Retry" }));
+  });
+
   test("puts focus on the Generate button that replaces it, never on <body>", () => {
     const { rerender } = render(<ResumePanel {...props} onCancelGeneration={() => rerender(<ResumePanel {...props} state={undefined} generating={false} />)} />);
     const cancel = screen.getByRole("button", { name: "Cancel" });

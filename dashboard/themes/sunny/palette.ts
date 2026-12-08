@@ -16,6 +16,9 @@ export const palette = {
   // Disabled text and icons: dimmer than secondary text (no contrast floor applies).
   disabled: ["#a89a7c", "#7a6c93"],
   main: ["#f5b83d", "#c8a9ff"], onMain: ["#2a2100", "#22123a"], soft: ["#fdebc6", "#43305f"],
+  // The main fill under the pointer and pressed (Task 7 fix round 3): a step and two steps
+  // deeper, the label (onMain) above 4.5:1 on each (lib/theme/contrast.test.ts).
+  mainHover: ["#e9a92b", "#b896f7"], mainPress: ["#d99a1a", "#a682ec"],
   link: ["#6b3f86", "#dcc8ff"], focus: ["#6b3f86", "#c8a9ff"], onFocus: ["#ffffff", "#22123a"],
   logoDisc: ["#f5b83d", "#f5b83d"], logoCentre: ["#2a2100", "#2a2100"],
 

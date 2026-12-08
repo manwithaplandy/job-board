@@ -242,6 +242,8 @@ export const sunnyTheme = {
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)",
     "--color-interaction": "light-dark(#6b3f86, #c8a9ff)",
+    "--color-main-hover": "light-dark(#e9a92b, #b896f7)",
+    "--color-main-press": "light-dark(#d99a1a, #a682ec)",
     "--color-on-interaction": "light-dark(#ffffff, #22123a)",
     "--color-field": "light-dark(#ffffff, #251839)",
     "--logo-disc": "light-dark(#f5b83d, #f5b83d)",
@@ -287,6 +289,8 @@ export const sunnyTheme = {
   __localTokenOwners: {
     "--astryx-theme-neutral-color-status-fill-accent": "neutral",
     "--color-interaction": "sunny",
+    "--color-main-hover": "sunny",
+    "--color-main-press": "sunny",
     "--color-on-interaction": "sunny",
     "--color-field": "sunny",
     "--logo-disc": "sunny",
@@ -453,10 +457,10 @@ export const sunnyTheme = {
         ":focus-visible": {
           "outlineColor": "var(--focus-outline-color)"
         },
-        ":hover:not([aria-disabled=\"true\"])": {
+        ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "boxShadow": "inset 0 0 0 1px var(--color-border-error)"
         },
-        ":active:not([aria-disabled=\"true\"])": {
+        ":hover:active:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "boxShadow": "inset 0 0 0 2px var(--color-border-error)"
         }
       },
@@ -468,11 +472,25 @@ export const sunnyTheme = {
         "color": "var(--color-text-secondary)",
         "borderWidth": "0",
         "borderStyle": "none",
-        ":hover:not([aria-disabled=\"true\"])": {
+        ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "boxShadow": "inset 0 0 0 1px var(--color-text-secondary)"
         },
-        ":active:not([aria-disabled=\"true\"])": {
+        ":hover:active:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "boxShadow": "inset 0 0 0 2px var(--color-text-secondary)"
+        },
+        ":is([aria-expanded=\"true\"])": {
+          "boxShadow": "inset 0 0 0 2px var(--color-text-secondary)"
+        },
+        ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])[aria-expanded=\"true\"]": {
+          "boxShadow": "inset 0 0 0 2px var(--color-text-secondary)"
+        }
+      },
+      "variant:primary": {
+        ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
+          "backgroundColor": "var(--color-main-hover)"
+        },
+        ":hover:active:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
+          "backgroundColor": "var(--color-main-press)"
         }
       },
       "variant:secondary": {
@@ -480,21 +498,21 @@ export const sunnyTheme = {
         "borderWidth": "1px",
         "borderStyle": "solid",
         "borderColor": "var(--color-border-emphasized)",
-        ":hover:not([aria-disabled=\"true\"])": {
+        ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "backgroundColor": "var(--color-background-muted)",
           "borderColor": "var(--color-text-secondary)"
         },
-        ":active:not([aria-disabled=\"true\"])": {
-          "backgroundColor": "var(--color-border)",
+        ":hover:active:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
+          "backgroundColor": "var(--color-border-emphasized)",
           "borderColor": "var(--color-text-secondary)"
         }
       },
       "variant:ghost": {
-        ":hover:not([aria-disabled=\"true\"])": {
+        ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "backgroundColor": "var(--color-background-muted)"
         },
-        ":active:not([aria-disabled=\"true\"])": {
-          "backgroundColor": "var(--color-border)"
+        ":hover:active:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
+          "backgroundColor": "var(--color-border-emphasized)"
         }
       }
     },
@@ -544,11 +562,15 @@ export const sunnyTheme = {
         "color": "var(--color-text-gray)"
       },
       "base": {
-        "borderRadius": "var(--radius-full)",
+        "borderRadius": "calc(var(--spacing-5) / 2)",
         "whiteSpace": "normal",
-        "overflowWrap": "anywhere",
+        "overflowWrap": "break-word",
         "textAlign": "start",
-        "height": "auto"
+        "height": "auto",
+        "minHeight": "var(--spacing-5)",
+        "minWidth": "min(100%, min-content)",
+        "paddingBlock": "2px",
+        "lineHeight": "calc(var(--spacing-5) - 4px)"
       },
       "variant:highlight": {
         "backgroundColor": "var(--color-accent-muted)",
@@ -906,7 +928,22 @@ export const sunnyTheme = {
     "collapsible-trigger": {
       "base": {
         "minHeight": "var(--size-element-md)",
-        "borderRadius": "var(--radius-full)"
+        "position": "relative",
+        "borderRadius": "0",
+        ":focus-visible": {
+          "outlineStyle": "none"
+        },
+        ":focus-visible::after": {
+          "content": "\"\"",
+          "position": "absolute",
+          "inset": "0",
+          "borderRadius": "var(--radius-full)",
+          "outlineStyle": "solid",
+          "outlineWidth": "var(--focus-outline-width)",
+          "outlineColor": "var(--focus-outline-color)",
+          "outlineOffset": "var(--focus-outline-offset)",
+          "pointerEvents": "none"
+        }
       }
     },
     "input-clear-button": {

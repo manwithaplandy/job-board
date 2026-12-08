@@ -43,8 +43,11 @@ const fieldBox = {
  * (1px on hover, 2px pressed). No marigold: in light mode marigold stays the main fill's. Not on
  * a button announced as unavailable.
  */
-const HOVER = ':hover:not([aria-disabled="true"])';
-const PRESS = ':active:not([aria-disabled="true"])';
+// Not on a button announced as unavailable (disabled or loading), nor on a toggle that is on
+// (its own "on" look must hold under the pointer). The press selector is the more specific, so
+// it wins over the hover while the pointer is down.
+const HOVER = ':hover:not([aria-disabled="true"]):not([aria-pressed="true"])';
+const PRESS = ':hover:active:not([aria-disabled="true"]):not([aria-pressed="true"])';
 const pointerStates = (hover: string, press: string, border?: string) => ({
   [HOVER]: { backgroundColor: hover, ...(border ? { borderColor: border } : {}) },
   [PRESS]: { backgroundColor: press, ...(border ? { borderColor: border } : {}) },
@@ -108,6 +111,8 @@ export const sunnyTheme = defineTheme({
   // families Astryx has no slot for, under the names the app already reads.
   localTokens: {
     "--color-interaction": pair("focus"),
+    "--color-main-hover": pair("mainHover"),
+    "--color-main-press": pair("mainPress"),
     "--color-on-interaction": pair("onFocus"),
     "--color-field": pair("field"),
     "--logo-disc": pair("logoDisc"),
@@ -214,15 +219,24 @@ export const sunnyTheme = defineTheme({
         borderWidth: "0",
         borderStyle: "none",
         ...pointerRing("var(--color-text-secondary)"),
+        // The avatar opens the account menu on pointer down (which keeps :active from ever
+        // showing): its press is the open menu, the 2px ring, hovered or not.
+        ':is([aria-expanded="true"])': { boxShadow: "inset 0 0 0 2px var(--color-text-secondary)" },
+        [`${HOVER}[aria-expanded="true"]`]: { boxShadow: "inset 0 0 0 2px var(--color-text-secondary)" },
       },
+      // The main fill: a step deeper under the pointer, two when pressed (palette mainHover and
+      // mainPress; the label keeps 4.5:1 on both).
+      "variant:primary": pointerStates("var(--color-main-hover)", "var(--color-main-press)"),
       "variant:secondary": {
         backgroundColor: "transparent",
         borderWidth: "1px",
         borderStyle: "solid",
         borderColor: "var(--color-border-emphasized)",
-        ...pointerStates("var(--color-background-muted)", "var(--color-border)", "var(--color-text-secondary)"),
+        ...pointerStates("var(--color-background-muted)", "var(--color-border-emphasized)", "var(--color-text-secondary)"),
       },
-      "variant:ghost": pointerStates("var(--color-background-muted)", "var(--color-border)"),
+      // Pressed takes the strong border tint, a step past the hover's muted fill in both modes
+      // (the plain border tint equals the muted fill in dark).
+      "variant:ghost": pointerStates("var(--color-background-muted)", "var(--color-border-emphasized)"),
     },
     selector: { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
     "text-input": { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
@@ -237,7 +251,22 @@ export const sunnyTheme = defineTheme({
       // the rest with an ellipsis (its full text only in a hover tooltip, out of reach on touch).
       // It wraps instead, breaking a long word if it must.
       // Its height follows the lines (Astryx fixes it at one line's height).
-      base: { borderRadius: "var(--radius-full)", whiteSpace: "normal", overflowWrap: "anywhere", textAlign: "start", height: "auto" },
+      // Fix round 3: it breaks a word only when the word alone cannot fit (break-word, and a
+      // minimum width of its longest word, or its box when that is narrower), so it stays on one
+      // line wherever it fits; a one-line badge is 20px as before (2px padding around a 16px
+      // line); several lines have 2px clear above and below; a 10px radius is a pill on one line
+      // and a rounded rectangle on several.
+      base: {
+        borderRadius: "calc(var(--spacing-5) / 2)",
+        whiteSpace: "normal",
+        overflowWrap: "break-word",
+        textAlign: "start",
+        height: "auto",
+        minHeight: "var(--spacing-5)",
+        minWidth: "min(100%, min-content)",
+        paddingBlock: "2px",
+        lineHeight: "calc(var(--spacing-5) - 4px)",
+      },
       "variant:highlight": { backgroundColor: "var(--color-accent-muted)", color: "var(--color-text-primary)" },
     },
     // Flat: borders and tints separate surfaces; only floating layers keep a shadow.
@@ -387,9 +416,27 @@ export const sunnyTheme = defineTheme({
       },
     },
     // The disclosure row (17px) is a 44px target, the whole row.
-    // A pill like the theme's other controls (Task 7 fix round), so its focus ring and press
-    // overlay are not a square box among pills.
-    "collapsible-trigger": { base: { minHeight: "var(--size-element-md)", borderRadius: "var(--radius-full)" } },
+    // Fix round 3: the row stays a rectangle, so a press anywhere in it (its corners too) lands
+    // on the trigger; the focus ring is drawn as a pill on its ::after instead of its own outline.
+    "collapsible-trigger": {
+      base: {
+        minHeight: "var(--size-element-md)",
+        position: "relative",
+        borderRadius: "0",
+        ":focus-visible": { outlineStyle: "none" },
+        ":focus-visible::after": {
+          content: '""',
+          position: "absolute",
+          inset: "0",
+          borderRadius: "var(--radius-full)",
+          outlineStyle: "solid",
+          outlineWidth: "var(--focus-outline-width)",
+          outlineColor: "var(--focus-outline-color)",
+          outlineOffset: "var(--focus-outline-offset)",
+          pointerEvents: "none",
+        },
+      },
+    },
     // A field's clear (×) button (NumberInput's hasClear: the board's correction scores, Task 7)
     // is a 20px glyph button. A 44px square, pulled back into the field's padding so the field
     // stays 44px tall; the theme spec measures it (proof "number-input").

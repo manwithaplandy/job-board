@@ -76,14 +76,27 @@ export function DetailDisclosure({ title, children }: { title: string; children:
 }
 
 /**
- * Focus for a control that replaces the one just pressed. `arm()` before the action; give each
- * control that can replace it `ref={takeFocus}`: the first to mount afterwards takes focus, so it
- * never falls to <body> when the pressed control unmounts (Cancel during a generation → Generate,
- * Regenerate or Retry).
+ * Focus for a control that replaces the one just pressed. `arm()` before the action (or, after an
+ * awaited save, right before the state change that closes the form); give each control that can
+ * replace it `ref={takeFocus}`: the first to mount in that commit takes focus, so it never falls
+ * to <body> when the pressed control unmounts (Cancel during a generation → Generate, Regenerate
+ * or Retry).
  */
 export function useFocusReplacement() {
   const pending = useRef(false);
-  const arm = useCallback(() => { pending.current = true; }, []);
+  // Armed for the one commit the press causes, and no longer. `arm()` also schedules a render of
+  // this component, batched with the action's own state change, so that commit always comes;
+  // the replacement mounts in it (its ref runs before this component's layout effect), and the
+  // layout effect then disarms. So if no replacement mounts (a plan gate left the panel as it
+  // was, a Cancel that changed nothing), a later, unrelated mount does not take focus.
+  const [, setArmed] = useState(0);
+  const arm = useCallback(() => {
+    pending.current = true;
+    setArmed((n) => n + 1);
+  }, []);
+  useLayoutEffect(() => {
+    pending.current = false;
+  });
   const takeFocus = useCallback((el: HTMLElement | null) => {
     if (el && pending.current) {
       pending.current = false;

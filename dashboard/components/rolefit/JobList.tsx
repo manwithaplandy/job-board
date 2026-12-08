@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { measureElement as measureRow, useVirtualizer } from "@tanstack/react-virtual";
 import type { JobRow } from "@/lib/types";
 import { JobCard } from "./JobCard";
 import { Button } from "@astryxdesign/core/Button";
@@ -69,23 +69,41 @@ function VirtualJobList({
   // The rows not yet rendered are sized by an estimate, so a wrong one makes the list's
   // scroll height (and the scrollbar's thumb) change as rows are measured. The estimate is
   // taken from the rows themselves: the mean height of the rows measured so far, which follows
-  // the card kind on screen (a signed-in card has a Reject row) and the theme's type and
-  // spacing, instead of a number that drifts from them.
+  // the card kind on screen (a signed-in card has a Reject row; a card whose chips wrap is
+  // taller) and the theme's type and spacing.
+  //
+  // Every row's measured height is also kept here, by job id (`sizes`), and the estimate for a
+  // row already measured is its own height. Updating the mean needs `virtualizer.measure()`,
+  // which empties TanStack's own size cache; without `sizes`, every row measured before (off
+  // screen now) would drop back to the mean, shifting the rows on screen and the list's height
+  // until each was measured again: cards overlapped by a few pixels after a scroll down and back
+  // when rows were of two heights (Task 7 fix round 3).
   const rowEstimate = useRef(116);
+  const sizes = useRef(new Map<string, number>());
+  const idsRef = useRef(jobs.map((j) => j.id));
+  idsRef.current = jobs.map((j) => j.id);
 
   const virtualizer = useVirtualizer({
     count: jobs.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => rowEstimate.current,
+    estimateSize: (index) => sizes.current.get(idsRef.current[index]) ?? rowEstimate.current,
+    measureElement: (element, entry, instance) => {
+      const size = measureRow(element, entry, instance);
+      const id = idsRef.current[instance.indexFromElement(element)];
+      if (id) sizes.current.set(id, size);
+      return size;
+    },
     overscan: 6,
     getItemKey: (index) => jobs[index].id,
   });
 
-  // Rows still on the estimate report it as their size; the others have been measured.
-  const measured = virtualizer.getVirtualItems().filter((vi) => vi.size !== rowEstimate.current);
+  // The mean of every row measured so far; when it moves by a pixel or more, the rows not yet
+  // measured take it (the measured ones keep their own heights, above).
   useLayoutEffect(() => {
-    if (measured.length === 0) return;
-    const mean = measured.reduce((sum, vi) => sum + vi.size, 0) / measured.length;
+    if (sizes.current.size === 0) return;
+    let sum = 0;
+    for (const size of sizes.current.values()) sum += size;
+    const mean = sum / sizes.current.size;
     if (Math.abs(mean - rowEstimate.current) < 1) return;
     rowEstimate.current = mean;
     virtualizer.measure();

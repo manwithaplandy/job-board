@@ -14,8 +14,7 @@ import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { resumeChecks } from "@/lib/rolefit/resumeChecks";
 import { resumeOverall } from "@/lib/rolefit/resumeScore";
 import { DetailActionsContext } from "./DetailActions";
-import { useFocusReplacement } from "./detailControls";
-import { StableLabel } from "./detailControls";
+import { Announce, StableLabel, useFocusReplacement } from "./detailControls";
 
 export interface ResumeScorePanelProps {
   job: JobRow;
@@ -108,6 +107,7 @@ export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProp
             >
               <StableLabel shown={saving ? SAVING : "Save score"} all={[SAVING, "Save score"]} />
             </Button>
+            <Announce>{saving ? SAVING : ""}</Announce>
             <Button variant="secondary" label="Cancel" onClick={() => { armFocus(); setOpen(false); setStatus(null); }} />
             <span role="status" aria-live="polite" className="job-detail__tone" data-tone={status ? (status.ok ? "success" : "error") : undefined}>
               {status && <Text type="supporting" weight="semibold" color="inherit">{status.text}</Text>}

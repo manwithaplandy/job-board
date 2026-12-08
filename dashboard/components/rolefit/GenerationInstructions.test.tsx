@@ -67,6 +67,9 @@ describe("GenerationInstructions", () => {
     fireEvent.click(screen.getByRole("button", { name: /generation instructions/i }));
     fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
     expect(onSave).toHaveBeenCalledOnce();
+    // "Saving…" is announced from a live region outside the button.
+    const saving = screen.getByRole("button", { name: "Saving…" });
+    expect(screen.getAllByRole("status").some((el) => el.textContent === "Saving…" && !saving.contains(el))).toBe(true);
     // User types while the save is in flight; the parent keeps dirty=true (box differs from
     // what's being saved). Mirror that with a rerender holding dirty=true.
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Focus more" } });

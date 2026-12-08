@@ -882,3 +882,53 @@ add entries here as they move layout rules beside components.
 - **Switching the status view keeps the selected job.** Checked against `cd489066`: the old board
   did the same (it selects by id across every pool, and changing the view never changed the
   selection), so this is unchanged.
+
+### Task 7, fix round 3
+
+These supersede the round-1 and round-2 notes above where they differ.
+
+- **Virtual list with rows of two heights** (`JobList`). `virtualizer.measure()` (needed to apply
+  a new mean estimate) empties TanStack's size cache, so rows measured earlier fell back to the
+  mean and shifted the rows on screen: cards overlapped by 1–3px after a scroll down and back,
+  and the scroll height moved by 1.3%. The list now keeps every measured height by job id (its own
+  `measureElement` wraps TanStack's) and `estimateSize` returns a row's own height when it has
+  one, the mean of all measured rows otherwise. The board spec scrolls a mixed list
+  (`/ui-gallery/board?mixed=1`) down and back twice, checking that rows abut at every step and
+  the scroll height holds within 1%.
+- **Badges (theme `badge`)**, replacing round 2's: `overflowWrap: break-word` with `minWidth:
+  min(100%, min-content)` (a badge breaks a word only when the word alone cannot fit its box, and
+  stays on one line wherever it fits); `paddingBlock: 2px` around a 16px line, with `minHeight` 20px
+  (one line is 20px as before; several lines clear the edges by 2px); radius `calc(--spacing-5 / 2)`
+  (a pill on one line, a rounded rectangle on several). On the proof page as `badge-wide`,
+  `badge-word-room`, `badge-word-tight`, `badge-wrapped` and `badge-row`, measured by the theme spec
+  in both modes.
+- **Disclosure trigger (theme `collapsible-trigger`)**, replacing round 1's pill: the trigger
+  stays a rectangle (radius 0), so a press anywhere in its row, corners included, is its own, and
+  it toggles exactly once. Its keyboard focus ring is a pill drawn on `:focus-visible::after`; its
+  own outline is none. The board spec presses four corners and the centre of every disclosure in
+  the pane; the theme spec checks the ring.
+- **Buttons' hover and press (theme `button`)**, replacing round 2's:
+  - primary: new palette roles `mainHover` / `mainPress` (local tokens `--color-main-hover` /
+    `--color-main-press`; label contrast 7.7 / 6.5 in light and 7.2 / 5.8 in dark, held at 4.5
+    by `lib/theme/contrast.test.ts`);
+  - secondary and ghost: the muted fill on hover and the strong border tint on press (the plain
+    border tint equalled the muted fill in dark);
+  - destructive: a 1px ring on hover and 2px pressed;
+  - avatar: a 1px ring on hover; its press is the open menu (`aria-expanded`), a 2px ring, because
+    the menu opens on pointer down and `:active` never shows;
+  - the press selector (`:hover:active…`) outranks the hover; none of these apply to an
+    aria-disabled (or loading) button or to a toggle that is on (`aria-pressed="true"`).
+  - The Upload PDF pill (`resume-upload.css`) has the secondary button's hover and press.
+  - The theme spec checks rest, hover and press for every variant and the pill in both modes:
+    each different, label contrast at least 4.5:1, no marigold in light mode except a primary's
+    own fills, and no hover change on a loading button.
+- **Busy states are announced outside their buttons** ("Starting…", "Saving…", "Prefilling…
+  ~60s"), from `Announce` regions mounted beside each button.
+- **`useFocusReplacement` is armed for one commit only:** `arm()` schedules a render of its owner,
+  batched with the action's own update, and the owner's layout effect disarms after that commit.
+  A press that never leads to a replacement (a plan gate) no longer leaves it armed.
+- **Signed out:** the detail pane's "Apply on …" (and the unreviewed fallback "Apply") are
+  secondary, so the header's "Sign up" is the board's one main fill (`?anon=1` on the board
+  harness; spec with and without a role open).
+- **The score refusal** ("Skills must be a number from 0 to 100.") has its own status region,
+  outside the form, so a Save pressed straight away neither replaces it nor closes it away.

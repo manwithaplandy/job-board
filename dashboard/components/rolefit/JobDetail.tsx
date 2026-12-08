@@ -29,13 +29,14 @@ import { ArmedButton, DetailDisclosure } from "./detailControls";
 // Generic "Apply" link → the job's ATS posting. Opens a new tab; rel guards the
 // opener. Now only the fallback for not-yet-reviewed roles (which have no
 // Application panel); reviewed roles apply via "Apply on {provider}" in the panel.
-function ApplyButton({ url }: { url: string }) {
+function ApplyButton({ url, isAuthed }: { url: string; isAuthed: boolean }) {
   return (
     <Button
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      variant="primary"
+      // Signed out, the header's "Sign up" is the board's one main fill.
+      variant={isAuthed ? "primary" : "secondary"}
       label="Apply"
       endContent={<Icon icon={ArrowRight} />}
     />
@@ -440,7 +441,7 @@ export function JobDetail({
               <Text as="p" className="job-detail__prose">{job.description}</Text>
             </DetailDisclosure>
           )}
-          {!hasApplication && applyUrl && <ApplyButton url={applyUrl} />}
+          {!hasApplication && applyUrl && <ApplyButton url={applyUrl} isAuthed={isAuthed} />}
         </VStack>
       )}
     </VStack>

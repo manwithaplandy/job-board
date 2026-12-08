@@ -72,6 +72,11 @@ function job(i: number): JobRow {
 
 export const HARNESS_JOBS: JobRow[] = Array.from({ length: 40 }, (_, i) => job(i));
 
+// ?mixed=1: every third card carries a long category chip that wraps onto a second line, so the
+// virtualized list holds rows of two heights (the list spec scrolls it down and back).
+const MIXED_JOBS: JobRow[] = HARNESS_JOBS.map((row, i) =>
+  i % 3 === 1 ? { ...row, role_category: "Developer platform, build systems and internal tooling engineering" } : row);
+
 const noop = async () => {};
 // ?fail=1: every board action (reject, un-reject, mark applied, un-apply) fails, as a server error would.
 const failing = async () => {
@@ -80,7 +85,7 @@ const failing = async () => {
 };
 
 /** Records what the Résumé dialog's form and the Invite dialog posted, so a spec can read it from the page. */
-export function BoardHarness({ fail = false, review = false }: { fail?: boolean; review?: boolean } = {}) {
+export function BoardHarness({ fail = false, review = false, mixed = false, anon = false }: { fail?: boolean; review?: boolean; mixed?: boolean; anon?: boolean } = {}) {
   const action = fail ? failing : noop;
   const [posted, setPosted] = useState<Array<Record<string, string>>>([]);
   const [invites] = useState<InviteActions>(() => ({
@@ -100,9 +105,10 @@ export function BoardHarness({ fail = false, review = false }: { fail?: boolean;
   return (
     <InviteActionsContext value={invites}>
       <RolefitBoard
-        jobs={HARNESS_JOBS}
+        jobs={mixed ? MIXED_JOBS : HARNESS_JOBS}
         nowIso="2026-07-30T00:00:00.000Z"
-        isAuthed
+        // ?anon=1: a signed-out visitor (Sign in / Sign up in the header, no account menu).
+        isAuthed={!anon}
         initialFilters={{ ...DEFAULT_FILTERS, cats: [], locs: [], sources: [], industries: [], sizes: [], countries: [] }}
         saveResume={saveResume}
         rejectJob={action}
@@ -110,7 +116,7 @@ export function BoardHarness({ fail = false, review = false }: { fail?: boolean;
         markApplied={action}
         unmarkApplied={action}
         hasProfile
-        viewerEmail="ada@example.com"
+        viewerEmail={anon ? null : "ada@example.com"}
         resumeText="Ada Lovelace"
         currentProfileVersion={null}
         // ?review=1: unreviewed roles are waiting, so the Review-now card mounts (the spec

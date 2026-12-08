@@ -319,6 +319,8 @@
     --duration-exit: var(--duration-fast);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
     --color-interaction: light-dark(#6b3f86, #c8a9ff);
+    --color-main-hover: light-dark(#e9a92b, #b896f7);
+    --color-main-press: light-dark(#d99a1a, #a682ec);
     --color-on-interaction: light-dark(#ffffff, #22123a);
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
@@ -499,18 +501,18 @@
     outline-color: var(--focus-outline-color);
   }
 
-  .astryx-button[data-variant="destructive"]:hover:not([aria-disabled="true"]) {
+  .astryx-button[data-variant="destructive"]:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
     box-shadow: inset 0 0 0 1px var(--color-border-error);
   }
 
   @media not all and (pointer: coarse) {
-  .astryx-button[data-variant="destructive"]:active:not([aria-disabled="true"]) {
+  .astryx-button[data-variant="destructive"]:hover:active:not([aria-disabled="true"]):not([aria-pressed="true"]) {
     box-shadow: inset 0 0 0 2px var(--color-border-error);
   }
   }
 
   @media (pointer: coarse) {
-  .astryx-button[data-variant="destructive"]:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]) {
+  .astryx-button[data-variant="destructive"]:hover:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]):not([aria-pressed="true"]) {
     box-shadow: inset 0 0 0 2px var(--color-border-error);
   }
   }
@@ -527,19 +529,43 @@
     border-style: none;
   }
 
-  .astryx-button[data-variant="avatar"]:hover:not([aria-disabled="true"]) {
+  .astryx-button[data-variant="avatar"]:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
     box-shadow: inset 0 0 0 1px var(--color-text-secondary);
   }
 
   @media not all and (pointer: coarse) {
-  .astryx-button[data-variant="avatar"]:active:not([aria-disabled="true"]) {
+  .astryx-button[data-variant="avatar"]:hover:active:not([aria-disabled="true"]):not([aria-pressed="true"]) {
     box-shadow: inset 0 0 0 2px var(--color-text-secondary);
   }
   }
 
   @media (pointer: coarse) {
-  .astryx-button[data-variant="avatar"]:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]) {
+  .astryx-button[data-variant="avatar"]:hover:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]):not([aria-pressed="true"]) {
     box-shadow: inset 0 0 0 2px var(--color-text-secondary);
+  }
+  }
+
+  .astryx-button[data-variant="avatar"]:is([aria-expanded="true"]) {
+    box-shadow: inset 0 0 0 2px var(--color-text-secondary);
+  }
+
+  .astryx-button[data-variant="avatar"]:hover:not([aria-disabled="true"]):not([aria-pressed="true"])[aria-expanded="true"] {
+    box-shadow: inset 0 0 0 2px var(--color-text-secondary);
+  }
+
+  .astryx-button[data-variant="primary"]:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
+    background-color: var(--color-main-hover);
+  }
+
+  @media not all and (pointer: coarse) {
+  .astryx-button[data-variant="primary"]:hover:active:not([aria-disabled="true"]):not([aria-pressed="true"]) {
+    background-color: var(--color-main-press);
+  }
+  }
+
+  @media (pointer: coarse) {
+  .astryx-button[data-variant="primary"]:hover:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]):not([aria-pressed="true"]) {
+    background-color: var(--color-main-press);
   }
   }
 
@@ -550,38 +576,38 @@
     border-color: var(--color-border-emphasized);
   }
 
-  .astryx-button[data-variant="secondary"]:hover:not([aria-disabled="true"]) {
+  .astryx-button[data-variant="secondary"]:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
     background-color: var(--color-background-muted);
     border-color: var(--color-text-secondary);
   }
 
   @media not all and (pointer: coarse) {
-  .astryx-button[data-variant="secondary"]:active:not([aria-disabled="true"]) {
-    background-color: var(--color-border);
+  .astryx-button[data-variant="secondary"]:hover:active:not([aria-disabled="true"]):not([aria-pressed="true"]) {
+    background-color: var(--color-border-emphasized);
     border-color: var(--color-text-secondary);
   }
   }
 
   @media (pointer: coarse) {
-  .astryx-button[data-variant="secondary"]:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]) {
-    background-color: var(--color-border);
+  .astryx-button[data-variant="secondary"]:hover:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]):not([aria-pressed="true"]) {
+    background-color: var(--color-border-emphasized);
     border-color: var(--color-text-secondary);
   }
   }
 
-  .astryx-button[data-variant="ghost"]:hover:not([aria-disabled="true"]) {
+  .astryx-button[data-variant="ghost"]:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
     background-color: var(--color-background-muted);
   }
 
   @media not all and (pointer: coarse) {
-  .astryx-button[data-variant="ghost"]:active:not([aria-disabled="true"]) {
-    background-color: var(--color-border);
+  .astryx-button[data-variant="ghost"]:hover:active:not([aria-disabled="true"]):not([aria-pressed="true"]) {
+    background-color: var(--color-border-emphasized);
   }
   }
 
   @media (pointer: coarse) {
-  .astryx-button[data-variant="ghost"]:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]) {
-    background-color: var(--color-border);
+  .astryx-button[data-variant="ghost"]:hover:is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])):not([aria-disabled="true"]):not([aria-pressed="true"]) {
+    background-color: var(--color-border-emphasized);
   }
   }
 
@@ -641,11 +667,15 @@
   }
 
   .astryx-badge {
-    border-radius: var(--radius-full);
+    border-radius: calc(var(--spacing-5) / 2);
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     text-align: start;
     height: auto;
+    min-height: var(--spacing-5);
+    min-width: min(100%, min-content);
+    padding-block: 2px;
+    line-height: calc(var(--spacing-5) - 4px);
   }
 
   .astryx-badge[data-variant="highlight"] {
@@ -984,7 +1014,24 @@
 
   .astryx-collapsible-trigger {
     min-height: var(--size-element-md);
+    position: relative;
+    border-radius: 0;
+  }
+
+  .astryx-collapsible-trigger:focus-visible {
+    outline-style: none;
+  }
+
+  .astryx-collapsible-trigger:focus-visible::after {
+    content: "";
+    position: absolute;
+    inset: 0;
     border-radius: var(--radius-full);
+    outline-style: solid;
+    outline-width: var(--focus-outline-width);
+    outline-color: var(--focus-outline-color);
+    outline-offset: var(--focus-outline-offset);
+    pointer-events: none;
   }
 
   .astryx-input-clear-button {
@@ -1301,6 +1348,8 @@
     --color-data-categorical-green: light-dark(#5e7d22, #b3d46a);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
     --color-interaction: light-dark(#6b3f86, #c8a9ff);
+    --color-main-hover: light-dark(#e9a92b, #b896f7);
+    --color-main-press: light-dark(#d99a1a, #a682ec);
     --color-on-interaction: light-dark(#ffffff, #22123a);
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
@@ -1462,6 +1511,8 @@
     --color-data-categorical-green: light-dark(#5e7d22, #b3d46a);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
     --color-interaction: light-dark(#6b3f86, #c8a9ff);
+    --color-main-hover: light-dark(#e9a92b, #b896f7);
+    --color-main-press: light-dark(#d99a1a, #a682ec);
     --color-on-interaction: light-dark(#ffffff, #22123a);
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
@@ -1623,6 +1674,8 @@
     --color-data-categorical-green: light-dark(#5e7d22, #b3d46a);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
     --color-interaction: light-dark(#6b3f86, #c8a9ff);
+    --color-main-hover: light-dark(#e9a92b, #b896f7);
+    --color-main-press: light-dark(#d99a1a, #a682ec);
     --color-on-interaction: light-dark(#ffffff, #22123a);
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
@@ -1785,6 +1838,8 @@
     --color-data-categorical-green: light-dark(#5e7d22, #b3d46a);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
     --color-interaction: light-dark(#6b3f86, #c8a9ff);
+    --color-main-hover: light-dark(#e9a92b, #b896f7);
+    --color-main-press: light-dark(#d99a1a, #a682ec);
     --color-on-interaction: light-dark(#ffffff, #22123a);
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);

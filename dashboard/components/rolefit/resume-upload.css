@@ -28,6 +28,16 @@
   cursor: pointer;
   user-select: none;
 }
+/* Hover and press as the theme's secondary button (Task 7 fix round 3): the muted fill and a
+   darker outline under the pointer, the strong border tint pressed. */
+.resume-upload__pill:hover {
+  background: var(--color-background-muted);
+  border-color: var(--color-text-secondary);
+}
+.resume-upload__pill:hover:active {
+  background: var(--color-border-emphasized);
+  border-color: var(--color-text-secondary);
+}
 .resume-upload__input:focus-visible + .resume-upload__pill {
   outline: var(--focus-outline-width) solid var(--focus-outline-color);
   outline-offset: var(--focus-outline-offset);

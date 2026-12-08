@@ -12,7 +12,7 @@ import { Link } from "@astryxdesign/core/Link";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { StableLabel } from "./detailControls";
+import { Announce, StableLabel } from "./detailControls";
 
 // First-run "your board is being built" affordance (spec F core / T6). Two shapes:
 //   • FULL card — shown on an empty board (firstRun) with the Review-now CTA.
@@ -214,6 +214,8 @@ export function ReviewNowPanel({ firstRun = false, onSettled, onNewMatches }: Re
         <Button variant="secondary" label={actionLabel} onClick={request} isLoading={busy}>
           <StableLabel shown={actionLabel} all={[STARTING, matchingPaused ? "Resume matching" : "Review my board now"]} />
         </Button>
+        {/* The busy state, announced from outside the button (its own region only says "Loading"). */}
+        <Announce>{busy ? STARTING : ""}</Announce>
       </HStack>
     </Card>
   );

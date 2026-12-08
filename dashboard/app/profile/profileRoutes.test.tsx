@@ -23,7 +23,7 @@ const boundaries = vi.hoisted(() => ({
 }));
 
 vi.mock("next/cache", () => ({ unstable_cache: (callback: unknown) => callback }));
-vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+vi.mock("next/navigation", () => ({ redirect: vi.fn(), useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/auth", () => ({
   getUserClaims: boundaries.getUserClaims,
   requireUserId: boundaries.requireUserId,
@@ -101,7 +101,7 @@ const modelSentinels = [
 ];
 
 async function renderRoute(route: Route) {
-  render(<ThemeProvider>{await route.renderPage()}</ThemeProvider>);
+  render(<ThemeProvider initialChoice="system">{await route.renderPage()}</ThemeProvider>);
   return document.body;
 }
 

@@ -1,9 +1,9 @@
 # Astryx and the Sunny side identity: proof (Task 1)
 
-What Task 1 established by running it, for the tasks after it. Where this file and the plan
-disagree, this file wins. Every claim below is covered by `npm run test:theme`
-(`tests/theme/theme-contract.spec.ts`, 16 tests, against a production build) unless it says
-it was checked by hand.
+What Task 1 established by running it, for the tasks after it, with what Task 2 added. Where
+this file and the plan disagree, this file wins. Every claim below is covered by
+`npm run test:theme` (`tests/theme/theme-contract.spec.ts`, 36 tests over two projects,
+against a production build) unless it says it was checked by hand.
 
 Installed, pinned exactly: `@astryxdesign/core@0.7.20`, `@astryxdesign/theme-neutral@0.7.20`,
 `@astryxdesign/cli@0.7.20` (dev), `@stylexjs/stylex@0.19.2` (newest in the peer range
@@ -23,8 +23,10 @@ Installed, pinned exactly: `@astryxdesign/core@0.7.20`, `@astryxdesign/theme-neu
     `sunnyTheme`: import it as `@/themes/sunny/built/sunny` (not `built/sunnyTheme`, as the
     plan's interface says).
 - `npm run theme:check` (`--check`) works as scripted: exit 0 when the five outputs match the
-  source, exit 1 naming the stale file after a one-byte edit to the CSS. It is not in CI yet
-  (a workflow edit is a `pipeline-change`; left for Andrew).
+  source, exit 1 naming the stale file after a one-byte edit to the CSS. Since Task 2,
+  `lib/theme/themeBuild.test.ts` runs it inside `npm test` (about 0.6s; a 120s timeout of its
+  own), so a stale build fails the unit suite and CI's existing test job without a workflow
+  edit.
 - The built theme imports `@astryxdesign/theme-neutral` at runtime (for its icons), so that
   package stays a dependency, not a dev dependency.
 - The theme source lives in `themes/sunny/`, not `src/themes/`; nothing needed it there.
@@ -73,15 +75,45 @@ Checked, all six cases (cookie light / dark / absent × OS light / dark):
 
 Cost, accepted by the spec: every page is now dynamic (the root layout reads a cookie).
 
-What Task 2 still has to do: the old `THEME_INIT_SCRIPT` is gone from the layout and
-`ThemeProvider` no longer writes `data-theme`, so the appearance toggle still stores its
-choice in localStorage but changes nothing. Task 2 must write the cookie (and refresh the
-server render, or set `Theme`'s mode in state) and keep `theme-color` in step
-(`<meta name="theme-color">` is still the old static `#f4f6fa`). Until then, legacy
-`--bg-*` tokens follow `data-theme` only, so with no cookie on a dark OS the legacy screens
-show their light tokens while Astryx parts are dark (the proof page's page background is
-the legacy one). Two old tests lost their `data-theme` assertion for this; see
-`components/theme/*.test.tsx`.
+### The toggle (Task 2)
+
+`ThemeProvider` (`components/theme/ThemeProvider.tsx`, mounted by `app/providers.tsx`) holds
+the choice, starting from the layout's `initialChoice`, and renders the root Astryx `Theme`
+with `mode={choice}`. `useThemeChoice()` returns `{ choice, setChoice }`; the resolved light
+or dark is Astryx's `useTheme().mode`. `setChoice` writes
+`rolefit-theme=<choice>; Max-Age=31536000; Path=/; SameSite=Lax`, moves the `Theme` at once
+(its effect writes `data-theme` on `<html>`, or removes it for System), and calls
+`router.refresh()` so the layout re-renders for the new cookie: that is what keeps
+`<meta name="theme-color">` in step (one tag, `THEME_COLOR[mode]`, for a forced mode; two
+`media="(prefers-color-scheme: …)"` tags for System). The toggle is Astryx
+`SegmentedControl` (a `radiogroup` named Theme with three radios). localStorage is no longer
+read or written; `THEME_STORAGE_KEY`, `THEME_INIT_SCRIPT` and `resolveTheme` are gone.
+Anything that sets the mode for a test sets the cookie (`context.addCookies`) before the
+first request; the visual, sandbox and render-smoke specs and `scripts/agent-screens.ts` do.
+
+Tested end to end (spec, "the appearance toggle"): Dark then System on the proof page moves
+`data-theme`, the page and the primary fill, writes the cookie, swaps theme-color, and
+survives a reload.
+
+**Legacy bridge, until Task 13.** The old `--bg-*` tokens followed `data-theme` only, so with
+System on a dark OS the old screens showed light text on their light page (1.10:1 on
+`/login`, measured). `app/globals.css` now repeats the old dark block under
+`@media (prefers-color-scheme: dark) { :root:not([data-theme]) { … } }`
+(`globals.theme.test.ts` keeps the two blocks equal). The spec reads `/login`'s heading
+against its background for cookie light, dark, system, garbage and absent, on a light and a
+dark OS: at least 4.5:1 in all ten.
+
+**Page background.** `body` is `var(--color-background-body)`: warm white / aubergine
+(spec asserts `palette.page` per mode). Body text colour is still the old token, for the
+unmigrated screens.
+
+**Hydration (checked for Task 2).** No hydration warning or console error on the proof page
+or `/login`, in any cookie and OS combination, in the production build (spec) and under
+`next dev` (by hand: proof page and `/login`, cookie light / dark / absent × OS light / dark,
+all clean). The production check alone could not prove it: production React does not report
+attribute mismatches. The `--x-transform` mismatch seen once on the checkbox did not
+reproduce; it needs a screenshot taken before hydration, so it looks like a Playwright
+artefact.
 
 ## Override keys
 
@@ -101,6 +133,27 @@ out marigold. The theme re-points each at a theme-local token,
 | `progress-bar-fill` | `variant:accent` | `backgroundColor` |
 | `selector-check` | `base` | `color` (the check on the chosen option) |
 | `text-input`, `text-area`, `selector` | `base` → `':focus-within'` | `borderColor`, `boxShadow: inset 0 0 0 1px` (Astryx draws a field's focus as its border in the accent plus an inner ring in `--color-accent-muted`, too faint on white) |
+| `radio-list`, `slider` (Task 2) | `base` | `--color-accent: var(--color-interaction)`, `--color-on-accent` likewise. The checked radio and the slider's fill and thumb paint from the accent, and the slider's fill is an unnamed element with no key, so the accent is re-pointed inside each control |
+| `spinner` (Task 2) | `base` | `--spinner-color` (the arc) |
+| `status-dot` (Task 2) | `variant:accent` | `backgroundColor` |
+
+**Marigold sweep (Task 2).** In light mode the spec reads `color`, every `border-*-color`,
+`outline-color`, `fill`, `stroke`, `background-color`, `caret-color` and
+`text-decoration-color` of every element and its `::before`/`::after` on the proof page, at
+rest, with each control hovered, at each of 60 Tab stops and with the selector open. Only a
+primary button's background may be marigold. Before the two rows above it found the checked
+radio (border and fill) and the slider's fill and thumb; nothing else.
+
+Other Task 2 keys:
+
+| Key | Style key | Sets |
+|---|---|---|
+| `button` | `variant:secondary` | transparent fill, `1px solid var(--color-border-emphasized)` (the reference's outline pill; Astryx's is a grey 6% fill with no border) |
+| `text-input`, `text-area`, `selector` | `base` | `backgroundColor: var(--color-field)` (a local token: `palette.field`) |
+| `badge` | `variant:highlight` (new variant) | the soft highlight: `--color-accent-muted` fill, primary text. Replaces the old "accent" badge |
+| `card` | `base` | `boxShadow: none` (flat) |
+| `chat-message-bubble` | `base`, `sender:user` | 20px corners with the bottom sender-side corner 6px (logical properties); your own message on the soft highlight. This replaces Astryx's grouped-corner tightening |
+| `radio-list-item`, `slider-control` | `base` | `minHeight: var(--size-element-md)` (both were 24px / 20px) |
 
 Also confirmed:
 
@@ -117,9 +170,51 @@ Also confirmed:
   neutral's scale (`base: 14, ratio: 1.2`). `family: "var(--font-outfit)"` works:
   `--font-family-body` becomes `var(--font-outfit), …fallbacks`, and the body's computed
   font is `Outfit, "Outfit Fallback", …`.
-- Not done in Task 1: the `field` colour (`#ffffff` / `#251839`) has no Astryx token, so
-  fields still use `--color-background-surface`. Toasts keep neutral's inverse colours
-  (near-black in light, white in dark).
+- The `field` colour (`#ffffff` / `#251839`) has no Astryx token; Task 2 maps it through the
+  local token `--color-field` (above). Toasts keep neutral's inverse colours (near-black in
+  light, white in dark).
+
+## Palette and tokens (Task 2)
+
+Values chosen for the keys Task 2 added (`themes/sunny/palette.ts`), with WCAG ratios
+(`lib/theme/contrast.test.ts` holds the floors):
+
+| Key | Light | Dark | Measured |
+|---|---|---|---|
+| `fieldBorder` | `#9c8758` | `#7d6aa3` | light 3.49 on field, 3.30 on page; dark 3.52 on field, 3.71 on page, 3.28 on surface |
+| `success` / `successMuted` | `#3d5c1f` / `#e3efd6` | `#9fe0b8` / `#1f4336` | 6.40 / 7.22 |
+| `warning` / `warningMuted` | `#a3320e` / `#fde4d6` | `#ffb49a` / `#4a2318` | 5.71 / 7.93; light hue 14.5°, marigold 40.1° |
+| `error` / `errorMuted` | `#b3261e` / `#fbe3e0` | `#ffaeb0` / `#4d1d27` | 5.34 / 7.85 |
+| `data1`–`data6` | `#7a4fa0` `#1f8577` `#c96a12` `#3d6fc2` `#c0456c` `#5e7d22` | `#c8a9ff` `#5fcfbf` `#f5b83d` `#8fb2ff` `#f58fae` `#b3d46a` | light 3.57–6.08 on page/surface, dark 6.9–9.2 on surface |
+
+Status maps onto Astryx's `--color-{success,warning,error}`, `-muted`, `--color-on-*`,
+`--color-on-*-muted`, `--color-text-*`, `--color-icon-*`, `--color-border-*`; the ink on a
+solid status fill is white in light, `page` in dark. Info is neutral: muted fill, secondary
+ink, the strong border. `data1`–`data6` are `--color-data-categorical-{purple,teal,orange,
+blue,pink,green}`. `--color-border-control` is `fieldBorder`.
+
+Local tokens, under the names the app already reads: `--logo-1`…`--logo-16` (unchanged),
+`--logo-disc`, `--logo-centre`, `--status-{ok,warn,running,failed,stale}`,
+`--status-running-{bg,text}`, `--status-failed-{bg,text}` (unchanged), `--content-*`, and
+the fit tints. **`light-dark()` holds colours only**: a `[light, dark]` tuple of numbers
+compiles to an invalid `light-dark(0.975, 0.36)`. So each fit-tint lightness is two tokens
+(`--fit-tint-l` 0.975 and `--fit-tint-dark-l` 0.36; `-vivid-` 0.95 / 0.42; `-border-` 0.905
+/ 0.52), and `lib/rolefit/fit.ts` picks the colour with
+`light-dark(oklch(var(--fit-tint-l) C H), oklch(var(--fit-tint-dark-l) C H))`. The score
+scale itself is unchanged. These local tokens share names with the old `:root` tokens in
+`globals.css`; the old ones win on `<html>` (unlayered), the theme's win inside the Theme
+wrapper, which is every rendered screen.
+
+## The ratchet (Task 2)
+
+`lib/uiContract.ts` exports `MIGRATED_ROOTS` (now `themes`, `app/ui-gallery/theme-proof`) and
+`LEGACY_TOKENS`. Under a migrated root, code `legacy-ui` reports: a class token starting
+`rf-`, `app-shell` or `settings-` (in `className`, or a CSS class selector); `var(--x)` for a
+legacy token; an import of `sonner` or of `components/ui/{Button,Action,Chip,FormControls,
+Icon,Panel}` (alias or relative path); `Tabs`, `SegmentedControl` or `TabList` imported from
+`components/ui/Navigation`. Fixtures always get the rule; the production walk skips
+`app/__fixtures__/ui-contract/`, and walks migrated roots outside `app/` and `components/`
+(`themes/`) for this rule alone.
 
 ## Forms
 
@@ -158,7 +253,11 @@ defaults to 680px for prose.
 ## Short controls
 
 Astryx draws several controls below `--size-element-*` (which the theme sets to 44 / 44 / 48).
-Raised in the theme, measured in the spec in both modes (height and width at least 44):
+Raised in the theme, measured in the spec in both modes (height and width at least 44), and
+again in the "touch" project (390px wide, `hasTouch`, `isMobile`; the spec asserts
+`(pointer: coarse)` matches there, so Astryx's coarse-pointer adaptations are live). The
+checkbox and switch are toggled by touchscreen taps there. Task 2 added `RadioList` rows and
+the `Slider` control to the measured set:
 
 | Control | Was | Fix |
 |---|---|---|

@@ -8,6 +8,12 @@ describe("fitColor", () => {
       expect(fitColor(f).strong).toMatch(/^oklch\(/);
     }
   });
+  test("tints take their lightness from the theme's light and dark tokens", () => {
+    const c = fitColor(80);
+    expect(c.tint).toMatch(/^light-dark\(oklch\(var\(--fit-tint-l, 0\.975\) [\d.]+ [\d.]+\), oklch\(var\(--fit-tint-dark-l, 0\.36\) [\d.]+ [\d.]+\)\)$/);
+    expect(c.tintVivid).toContain("var(--fit-tint-vivid-dark-l, 0.42)");
+    expect(c.tintBorder).toContain("var(--fit-tint-border-dark-l, 0.52)");
+  });
   test("low fit uses light text-on, high fit also defined", () => {
     expect(typeof fitColor(50).textOn).toBe("string");
     expect(typeof fitColor(95).textOn).toBe("string");

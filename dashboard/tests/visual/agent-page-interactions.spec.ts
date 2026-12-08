@@ -96,10 +96,8 @@ for (const viewport of VIEWPORTS) {
 
     test.beforeEach(async ({ page }) => {
       test.skip(AUTHENTICATED_ONLY, "Explicit authenticated-only screenshot subset.");
-      await page.addInitScript(() => {
-        localStorage.setItem("rolefit-theme", "light");
-        document.documentElement.dataset.theme = "light";
-      });
+      // The appearance choice is the rolefit-theme cookie, read by the root layout.
+      await page.context().addCookies([{ name: "rolefit-theme", value: "light", url: test.info().project.use.baseURL! }]);
     });
 
     test(`steps row opens and closes w${viewport.width}`, async ({ page }) => {

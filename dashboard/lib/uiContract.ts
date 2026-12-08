@@ -3,10 +3,40 @@ import path from "node:path";
 import ts from "typescript";
 import { VISUAL_ROUTES } from "@/tests/visual/routes";
 
-export type UiContractCode = "raw-control" | "unicode-control-icon" | "inline-geometry" | "raw-theme-value" | "undersized-target" | "overflow-risk" | "missing-shared-shell" | "unapproved-svg-icon" | "unapproved-action" | "undocumented-compact-density";
+export type UiContractCode = "legacy-ui" | "raw-control" | "unicode-control-icon" | "inline-geometry" | "raw-theme-value" | "undersized-target" | "overflow-risk" | "missing-shared-shell" | "unapproved-svg-icon" | "unapproved-action" | "undocumented-compact-density";
 export interface UiContractViolation { code: UiContractCode; file: string; line: number; detail: string }
 
 const ROOT = path.resolve(process.cwd());
+
+// The migration ratchet (Astryx plan, Task 2). A directory listed here has moved to Astryx:
+// it may not use the old UI layer again. Surface tasks add their directories; the old
+// layer is deleted once every directory is listed.
+export const MIGRATED_ROOTS: string[] = ["themes", "app/ui-gallery/theme-proof"];
+// The old design tokens (the left column of the token table in the Astryx plan), with the
+// wildcard families spelled out from app/globals.css.
+export const LEGACY_TOKENS: string[] = [
+  "--bg-page", "--bg-surface", "--bg-muted", "--border", "--border-strong",
+  "--text-primary", "--text-secondary", "--text-muted",
+  "--accent", "--accent-hover", "--accent-solid", "--text-on-accent", "--accent-bg",
+  "--success", "--success-bg", "--success-border", "--warning", "--warning-bg", "--warning-border", "--danger", "--danger-bg", "--danger-border",
+  "--focus-ring", "--focus-halo",
+  "--space-1", "--space-2", "--space-3", "--space-4", "--space-5", "--space-6", "--space-8",
+  "--radius-card", "--radius-control", "--radius-badge",
+  "--control-height", "--control-height-compact", "--control-height-lg", "--target-size",
+  "--chart-stage", "--chart-good", "--chart-bad", "--chart-amber", "--chart-muted", "--chart-violet",
+  "--elevation-card",
+  "--shadow-accent", "--shadow-accent-md", "--shadow-accent-sm", "--shadow-toast", "--shadow-toggle", "--shadow-popover", "--shadow-tooltip", "--shadow-menu", "--shadow-modal",
+  "--font-size-small", "--font-size-caption", "--font-size-help", "--font-size-control", "--font-size-body", "--font-size-heading",
+];
+const LEGACY_TOKEN_SET = new Set(LEGACY_TOKENS);
+const LEGACY_CLASS = /(?:^|[\s"'`{}])((?:rf-|app-shell|settings-)[A-Za-z0-9_-]*)/g;
+const LEGACY_CSS_CLASS = /\.((?:rf-|app-shell|settings-)[A-Za-z0-9_-]*)/g;
+const CSS_VAR = /var\(\s*(--[A-Za-z0-9_-]+)/g;
+const LEGACY_PRIMITIVE = /(?:^@\/|\/)components\/ui\/(?:Button|Action|Chip|FormControls|Icon|Panel)$/;
+const LEGACY_NAVIGATION = /(?:^@\/|\/)components\/ui\/Navigation$/;
+const LEGACY_NAVIGATION_PRIMITIVES = new Set(["Tabs", "SegmentedControl", "TabList"]);
+// The ui-contract fixtures each break one rule on purpose, so the production walk skips them.
+const RATCHET_SKIP = "app/__fixtures__/ui-contract/";
 const SOURCE_ROOTS = ["app", "components"];
 const CONTROL_ICON = /[←→▲▼△▽▾▿⌄⌃×✕✗✓✔⚠★☆]/g;
 const RAW_THEME = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(|\b(?:color|background(?:-color)?|border(?:-color)?|fill|stroke)\s*:\s*(?:["'`])?(?:white|black|red|blue|green|gray|grey|orange|yellow|purple)(?:["'`])?/gi;
@@ -61,6 +91,41 @@ function renderScope(node: ts.Node, sourceFile: ts.SourceFile): string {
   return "module";
 }
 
+function underMigratedRoot(file: string): boolean { return MIGRATED_ROOTS.some((root) => file === root || file.startsWith(`${root}/`)); }
+
+/** The ratchet: the old UI layer (classes, tokens, primitives, sonner) under a migrated root. */
+function auditLegacyUi(file: string, source: string): UiContractViolation[] {
+  const result: UiContractViolation[] = [];
+  const clean = stripComments(source);
+  const legacy = (index: number, detail: string) => result.push(violation("legacy-ui", file, clean, index, detail));
+  for (const match of clean.matchAll(CSS_VAR)) if (LEGACY_TOKEN_SET.has(match[1])) legacy(match.index, `${match[1]} is an old token; use its Astryx token (see the token table in the Astryx plan).`);
+  if (file.endsWith(".css")) {
+    for (const match of clean.matchAll(LEGACY_CSS_CLASS)) legacy(match.index, `.${match[1]} is an old class; use Astryx components.`);
+    return result;
+  }
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const visit = (node: ts.Node) => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      const from = node.moduleSpecifier.text;
+      const start = node.getStart(sourceFile);
+      if (from === "sonner") legacy(start, "sonner is the old toast; use useAppToast().");
+      else if (LEGACY_PRIMITIVE.test(from)) legacy(start, `${from} is an old primitive; use its Astryx component.`);
+      else if (LEGACY_NAVIGATION.test(from)) {
+        const clause = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
+        const names = clause && (ts.isNamedImports(clause) || ts.isNamedExports(clause)) ? clause.elements.map((element) => (element.propertyName ?? element.name).text) : [];
+        for (const name of names.filter((n) => LEGACY_NAVIGATION_PRIMITIVES.has(n))) legacy(start, `${name} from ${from} is an old primitive; use Astryx's.`);
+      }
+    }
+    if (ts.isJsxAttribute(node) && ["className", "class"].includes(node.name.getText(sourceFile)) && node.initializer) {
+      const text = node.initializer.getText(sourceFile);
+      for (const match of text.matchAll(LEGACY_CLASS)) legacy(node.initializer.getStart(sourceFile) + match.index, `${match[1]} is an old class; use Astryx components.`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return result;
+}
+
 function auditTsx(file: string, source: string, fixture: boolean): UiContractViolation[] {
   const result: UiContractViolation[] = [];
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -105,11 +170,25 @@ function auditCss(file: string, source: string): UiContractViolation[] {
   return result;
 }
 
-export function auditSource(file: string, source: string, fixture: boolean): UiContractViolation[] { return (file.endsWith(".css") ? auditCss(file, source) : auditTsx(file, source, fixture)).sort((a, b) => a.line - b.line || a.code.localeCompare(b.code)); }
+/**
+ * Every rule for one file. The ratchet (legacy-ui) applies under a migrated root, and
+ * always to a fixture, so its fixture can sit with the others outside every migrated root.
+ */
+export function auditSource(file: string, source: string, fixture: boolean): UiContractViolation[] {
+  const result = file.endsWith(".css") ? auditCss(file, source) : auditTsx(file, source, fixture);
+  if (fixture || underMigratedRoot(file)) result.push(...auditLegacyUi(file, source));
+  return result.sort((a, b) => a.line - b.line || a.code.localeCompare(b.code));
+}
 export function auditFixtureFile(relativeFile: string): UiContractViolation[] { return auditSource(relativeFile, readFileSync(path.join(ROOT, relativeFile), "utf8"), true); }
 export function auditProductionUi(): UiContractViolation[] {
   const files = SOURCE_ROOTS.flatMap((directory) => walk(path.join(ROOT, directory))).filter((absolute) => !absolute.includes(`${path.sep}__fixtures__${path.sep}`));
   const result = files.flatMap((absolute) => { const file = path.relative(ROOT, absolute); return auditSource(file, readFileSync(absolute, "utf8"), false); });
+  // Migrated roots outside app/ and components/ (themes/) get the ratchet alone.
+  const ratchetOnly = MIGRATED_ROOTS.filter((root) => !SOURCE_ROOTS.some((source) => root === source || root.startsWith(`${source}/`)));
+  for (const absolute of ratchetOnly.flatMap((directory) => walk(path.join(ROOT, directory)))) {
+    const file = path.relative(ROOT, absolute);
+    if (!file.startsWith(RATCHET_SKIP)) result.push(...auditLegacyUi(file, readFileSync(absolute, "utf8")));
+  }
   for (const route of VISUAL_ROUTES.filter((entry) => entry.access === "authenticated" && entry.source)) {
     const source = readFileSync(path.join(ROOT, route.source!), "utf8");
     if (route.shell === "app" && !source.includes("<AppShell")) result.push({ code: "missing-shared-shell", file: route.source!, line: 1, detail: `${route.id} must compose AppShell.` });

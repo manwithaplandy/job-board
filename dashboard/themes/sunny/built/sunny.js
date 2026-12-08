@@ -132,33 +132,33 @@ export const sunnyTheme = {
     "--color-on-dark": "#ffffff",
     "--color-on-light": "#111111",
     "--color-on-accent": "light-dark(#2a2100, #22123a)",
-    "--color-on-success": "light-dark(#ffffff, #111111)",
-    "--color-on-error": "light-dark(#ffffff, #111111)",
-    "--color-on-warning": "#111111",
-    "--color-info": "light-dark(#0074e2, #6d9cfe)",
-    "--color-info-muted": "light-dark(#b9d7ff, #88bcff3D)",
-    "--color-on-info": "light-dark(#ffffff, #111111)",
-    "--color-text-info": "light-dark(#0067ce, #a1caff)",
-    "--color-text-success": "light-dark(#2f7d33, #90ca90)",
-    "--color-text-warning": "light-dark(#836700, #eec448)",
-    "--color-text-error": "light-dark(#c0262c, #ffaea7)",
-    "--color-on-info-muted": "light-dark(#003978, #a1caff)",
-    "--color-on-success-muted": "light-dark(#00490b, #90ca90)",
-    "--color-on-warning-muted": "light-dark(#4b3900, #eec448)",
-    "--color-on-error-muted": "light-dark(#76000c, #ffaea7)",
+    "--color-on-success": "light-dark(#ffffff, #1f1431)",
+    "--color-on-error": "light-dark(#ffffff, #1f1431)",
+    "--color-on-warning": "light-dark(#ffffff, #1f1431)",
+    "--color-info": "light-dark(#685d45, #bdb1cf)",
+    "--color-info-muted": "light-dark(#f6ecd5, #3c2b57)",
+    "--color-on-info": "light-dark(#ffffff, #1f1431)",
+    "--color-text-info": "light-dark(#685d45, #bdb1cf)",
+    "--color-text-success": "light-dark(#3d5c1f, #9fe0b8)",
+    "--color-text-warning": "light-dark(#a3320e, #ffb49a)",
+    "--color-text-error": "light-dark(#b3261e, #ffaeb0)",
+    "--color-on-info-muted": "light-dark(#2a2417, #f7f2fb)",
+    "--color-on-success-muted": "light-dark(#3d5c1f, #9fe0b8)",
+    "--color-on-warning-muted": "light-dark(#a3320e, #ffb49a)",
+    "--color-on-error-muted": "light-dark(#b3261e, #ffaeb0)",
     "--color-icon-accent": "light-dark(#6b3f86, #dcc8ff)",
     "--color-icon-primary": "light-dark(#000000, #ffffff)",
     "--color-icon-secondary": "light-dark(#6a6a6a, #9e9e9e)",
     "--color-icon-disabled": "light-dark(#919191, #525252)",
-    "--color-success": "light-dark(#198100, #64af4c)",
-    "--color-warning": "#ffce2f",
-    "--color-error": "light-dark(#c9303a, #ff705d)",
-    "--color-success-muted": "light-dark(#bce0bb, #90ca903D)",
-    "--color-error-muted": "light-dark(#ffc4be, #ff98903D)",
-    "--color-warning-muted": "light-dark(#fae19e, #e2b6233D)",
+    "--color-success": "light-dark(#3d5c1f, #9fe0b8)",
+    "--color-warning": "light-dark(#a3320e, #ffb49a)",
+    "--color-error": "light-dark(#b3261e, #ffaeb0)",
+    "--color-success-muted": "light-dark(#e3efd6, #1f4336)",
+    "--color-error-muted": "light-dark(#fbe3e0, #4d1d27)",
+    "--color-warning-muted": "light-dark(#fde4d6, #4a2318)",
     "--color-border": "light-dark(#efe2c5, #3c2b57)",
     "--color-border-emphasized": "light-dark(#d8c79f, #5f4a86)",
-    "--color-border-control": "light-dark(#d8c79f, #5f4a86)",
+    "--color-border-control": "light-dark(#9c8758, #7d6aa3)",
     "--color-skeleton": "light-dark(#d4d4d4, #525252)",
     "--color-shadow": "light-dark(#0000001A, #0000004D)",
     "--color-tint-hover": "light-dark(#000000, #ffffff)",
@@ -218,6 +218,20 @@ export const sunnyTheme = {
     "--shadow-inset-warning": "inset 0px 0px 0px 2px #f8d36a4D",
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
     "--focus-outline-color": "light-dark(#6b3f86, #c8a9ff)",
+    "--color-icon-success": "light-dark(#3d5c1f, #9fe0b8)",
+    "--color-border-success": "light-dark(#3d5c1f, #9fe0b8)",
+    "--color-icon-warning": "light-dark(#a3320e, #ffb49a)",
+    "--color-border-warning": "light-dark(#a3320e, #ffb49a)",
+    "--color-icon-error": "light-dark(#b3261e, #ffaeb0)",
+    "--color-border-error": "light-dark(#b3261e, #ffaeb0)",
+    "--color-icon-info": "light-dark(#685d45, #bdb1cf)",
+    "--color-border-info": "light-dark(#d8c79f, #5f4a86)",
+    "--color-data-categorical-purple": "light-dark(#7a4fa0, #c8a9ff)",
+    "--color-data-categorical-teal": "light-dark(#1f8577, #5fcfbf)",
+    "--color-data-categorical-orange": "light-dark(#c96a12, #f5b83d)",
+    "--color-data-categorical-blue": "light-dark(#3d6fc2, #8fb2ff)",
+    "--color-data-categorical-pink": "light-dark(#c0456c, #f58fae)",
+    "--color-data-categorical-green": "light-dark(#5e7d22, #b3d46a)",
     "--size-element-sm": "44px",
     "--size-element-md": "44px",
     "--size-element-lg": "48px"
@@ -225,12 +239,90 @@ export const sunnyTheme = {
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)",
     "--color-interaction": "light-dark(#6b3f86, #c8a9ff)",
-    "--color-on-interaction": "light-dark(#ffffff, #22123a)"
+    "--color-on-interaction": "light-dark(#ffffff, #22123a)",
+    "--color-field": "light-dark(#ffffff, #251839)",
+    "--logo-disc": "light-dark(#f5b83d, #f5b83d)",
+    "--logo-centre": "light-dark(#2a2100, #2a2100)",
+    "--logo-1": "light-dark(#3f6695, #3f6695)",
+    "--logo-2": "light-dark(#4f8a7e, #4f8a7e)",
+    "--logo-3": "light-dark(#8a6da3, #8a6da3)",
+    "--logo-4": "light-dark(#a9663f, #a9663f)",
+    "--logo-5": "light-dark(#4a7a52, #4a7a52)",
+    "--logo-6": "light-dark(#b08a3e, #b08a3e)",
+    "--logo-7": "light-dark(#6f88a8, #6f88a8)",
+    "--logo-8": "light-dark(#9a5b6e, #9a5b6e)",
+    "--logo-9": "light-dark(#586b8c, #586b8c)",
+    "--logo-10": "light-dark(#5f8f6a, #5f8f6a)",
+    "--logo-11": "light-dark(#9c6a4a, #9c6a4a)",
+    "--logo-12": "light-dark(#5e7e9e, #5e7e9e)",
+    "--logo-13": "light-dark(#8a7d52, #8a7d52)",
+    "--logo-14": "light-dark(#7a6aa0, #7a6aa0)",
+    "--logo-15": "light-dark(#4f8a86, #4f8a86)",
+    "--logo-16": "light-dark(#a05f5f, #a05f5f)",
+    "--status-ok": "light-dark(#22c55e, #3ecf74)",
+    "--status-warn": "light-dark(#f59e0b, #e6a53c)",
+    "--status-running": "light-dark(#3b82f6, #5b93f5)",
+    "--status-failed": "light-dark(#ef4444, #f0665f)",
+    "--status-stale": "light-dark(#9aa3b0, #808b9d)",
+    "--status-running-bg": "light-dark(#eaf1fc, rgba(91,147,245,.16))",
+    "--status-running-text": "light-dark(#2f5cc0, #8fb2f5)",
+    "--status-failed-bg": "light-dark(#fdecf1, rgba(224,96,126,.16))",
+    "--status-failed-text": "light-dark(#b23a5b, #ec89a4)",
+    "--fit-tint-l": "0.975",
+    "--fit-tint-vivid-l": "0.95",
+    "--fit-tint-border-l": "0.905",
+    "--fit-tint-dark-l": "0.36",
+    "--fit-tint-vivid-dark-l": "0.42",
+    "--fit-tint-border-dark-l": "0.52",
+    "--content-form": "720px",
+    "--content-standard": "1200px",
+    "--content-workspace": "1600px",
+    "--content-reading": "720px",
+    "--content-wide": "1200px"
   },
   __localTokenOwners: {
     "--astryx-theme-neutral-color-status-fill-accent": "neutral",
     "--color-interaction": "sunny",
-    "--color-on-interaction": "sunny"
+    "--color-on-interaction": "sunny",
+    "--color-field": "sunny",
+    "--logo-disc": "sunny",
+    "--logo-centre": "sunny",
+    "--logo-1": "sunny",
+    "--logo-2": "sunny",
+    "--logo-3": "sunny",
+    "--logo-4": "sunny",
+    "--logo-5": "sunny",
+    "--logo-6": "sunny",
+    "--logo-7": "sunny",
+    "--logo-8": "sunny",
+    "--logo-9": "sunny",
+    "--logo-10": "sunny",
+    "--logo-11": "sunny",
+    "--logo-12": "sunny",
+    "--logo-13": "sunny",
+    "--logo-14": "sunny",
+    "--logo-15": "sunny",
+    "--logo-16": "sunny",
+    "--status-ok": "sunny",
+    "--status-warn": "sunny",
+    "--status-running": "sunny",
+    "--status-failed": "sunny",
+    "--status-stale": "sunny",
+    "--status-running-bg": "sunny",
+    "--status-running-text": "sunny",
+    "--status-failed-bg": "sunny",
+    "--status-failed-text": "sunny",
+    "--fit-tint-l": "sunny",
+    "--fit-tint-vivid-l": "sunny",
+    "--fit-tint-border-l": "sunny",
+    "--fit-tint-dark-l": "sunny",
+    "--fit-tint-vivid-dark-l": "sunny",
+    "--fit-tint-border-dark-l": "sunny",
+    "--content-form": "sunny",
+    "--content-standard": "sunny",
+    "--content-workspace": "sunny",
+    "--content-reading": "sunny",
+    "--content-wide": "sunny"
   },
   __localTokenLineage: ["neutral","sunny"],
   components: {
@@ -356,6 +448,12 @@ export const sunnyTheme = {
       },
       "base": {
         "borderRadius": "var(--radius-full)"
+      },
+      "variant:secondary": {
+        "backgroundColor": "transparent",
+        "borderWidth": "1px",
+        "borderStyle": "solid",
+        "borderColor": "var(--color-border-emphasized)"
       }
     },
     "badge": {
@@ -405,6 +503,10 @@ export const sunnyTheme = {
       },
       "base": {
         "borderRadius": "var(--radius-full)"
+      },
+      "variant:highlight": {
+        "backgroundColor": "var(--color-accent-muted)",
+        "color": "var(--color-text-primary)"
       }
     },
     "segmented-control": {
@@ -458,7 +560,8 @@ export const sunnyTheme = {
     },
     "card": {
       "base": {
-        "padding": "var(--spacing-3)"
+        "padding": "var(--spacing-3)",
+        "boxShadow": "none"
       },
       "variant:blue": {
         "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
@@ -496,6 +599,7 @@ export const sunnyTheme = {
     "selector": {
       "base": {
         "borderRadius": "var(--radius-full)",
+        "backgroundColor": "var(--color-field)",
         ":focus-within": {
           "borderColor": "var(--color-interaction)",
           "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
@@ -505,6 +609,7 @@ export const sunnyTheme = {
     "text-input": {
       "base": {
         "borderRadius": "var(--radius-full)",
+        "backgroundColor": "var(--color-field)",
         ":focus-within": {
           "borderColor": "var(--color-interaction)",
           "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
@@ -513,10 +618,22 @@ export const sunnyTheme = {
     },
     "text-area": {
       "base": {
+        "backgroundColor": "var(--color-field)",
         ":focus-within": {
           "borderColor": "var(--color-interaction)",
           "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
         }
+      }
+    },
+    "chat-message-bubble": {
+      "base": {
+        "borderRadius": "20px",
+        "borderEndStartRadius": "6px"
+      },
+      "sender:user": {
+        "borderEndStartRadius": "20px",
+        "borderEndEndRadius": "6px",
+        "backgroundColor": "var(--color-accent-muted)"
       }
     },
     "tab": {
@@ -545,6 +662,28 @@ export const sunnyTheme = {
     "selector-check": {
       "base": {
         "color": "var(--color-interaction)"
+      }
+    },
+    "spinner": {
+      "base": {
+        "--spinner-color": "var(--color-interaction)"
+      }
+    },
+    "radio-list": {
+      "base": {
+        "--color-accent": "var(--color-interaction)",
+        "--color-on-accent": "var(--color-on-interaction)"
+      }
+    },
+    "slider": {
+      "base": {
+        "--color-accent": "var(--color-interaction)",
+        "--color-on-accent": "var(--color-on-interaction)"
+      }
+    },
+    "status-dot": {
+      "variant:accent": {
+        "backgroundColor": "var(--color-interaction)"
       }
     },
     "link": {
@@ -582,6 +721,16 @@ export const sunnyTheme = {
         "minHeight": "var(--size-element-md)",
         "display": "flex",
         "alignItems": "center"
+      }
+    },
+    "radio-list-item": {
+      "base": {
+        "minHeight": "var(--size-element-md)"
+      }
+    },
+    "slider-control": {
+      "base": {
+        "minHeight": "var(--size-element-md)"
       }
     },
     "token": {

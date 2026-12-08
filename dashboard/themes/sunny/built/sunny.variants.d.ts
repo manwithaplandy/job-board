@@ -12,6 +12,7 @@ export {};
 declare module '@astryxdesign/core/Badge' {
   interface BadgeVariantMap {
     'gray': true;
+    'highlight': true;
   }
 }
 

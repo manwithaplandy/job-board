@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { auditFixtureFile, auditProductionUi, auditSource, type UiContractCode } from "@/lib/uiContract";
 
-const FIXTURE_BY_CODE: Record<UiContractCode, string> = {
+// Each fixture breaks one rule once. legacy-ui's fixture breaks it three ways (below).
+const FIXTURE_BY_CODE: Record<Exclude<UiContractCode, "legacy-ui">, string> = {
   "raw-control": "raw-controls.tsx", "unicode-control-icon": "unicode-icons.tsx",
   "inline-geometry": "inline-geometry.tsx", "raw-theme-value": "theme-drift.css",
   "undersized-target": "undersized-target.css", "overflow-risk": "overflow.css",
@@ -38,6 +39,39 @@ describe("cohesive interface source contracts", () => {
     expect(calculatedGeometry.map((violation) => violation.code)).toContain("inline-geometry");
     const boardMutation = auditSource("components/rolefit/RolefitBoard.tsx", `export function RolefitBoard(){return <div style={{ width: "calc(100% + 40px)" }}>unsafe</div>}`, false);
     expect(boardMutation.map((violation) => violation.code)).toContain("inline-geometry");
+  });
+
+  test("the migration ratchet: the legacy UI layer is reported under a migrated root, and only there", () => {
+    expect(auditFixtureFile("app/__fixtures__/ui-contract/legacy-ui.tsx").map((v) => v.code)).toEqual(["legacy-ui", "legacy-ui", "legacy-ui"]);
+    expect(auditSource("components/unmigrated/X.tsx", `export const X = () => <div className="rf-card" />`, false).map((v) => v.code)).not.toContain("legacy-ui");
+    expect(auditSource("themes/x.tsx", `export const X = () => <div className="rf-card" />`, false).map((v) => v.code)).toContain("legacy-ui");
+  });
+
+  test.each([
+    ["an rf- class", `export const X = () => <div className="stack rf-card" />`],
+    ["an app-shell class", `export const X = () => <div className={"app-shell__main"} />`],
+    ["a settings- class", "export const X = () => <div className={`settings-card ${y}`} />"],
+    ["a legacy token in a style", `export const X = () => <div style={{ background: "var(--bg-muted)" }} />`],
+    ["a legacy token with a fallback", `export const X = () => <div style={{ color: "var(--text-secondary, red)" }} />`],
+    ["the sonner toast", `import { toast } from "sonner";`],
+    ["an old primitive", `import { Chip } from "@/components/ui/Chip";`],
+    ["an old icon", `import { Icon } from "../../components/ui/Icon";`],
+    ["Tabs from the old navigation", `import { Tabs, PageHeader } from "@/components/ui/Navigation";`],
+    ["TabList from the old navigation", `import { TabList } from "@/components/ui/Navigation";`],
+    ["SegmentedControl from the old navigation", `import { SegmentedControl as S } from "@/components/ui/Navigation";`],
+  ])("reports %s under a migrated root", (_what, source) => {
+    expect(auditSource("app/ui-gallery/theme-proof/x.tsx", source, false).map((v) => v.code)).toContain("legacy-ui");
+  });
+
+  test.each([
+    ["an Astryx class", `export const X = () => <div className="astryx-card proof-rf-note" />`],
+    ["an Astryx token", `export const X = () => <div style={{ color: "var(--color-text-primary)" }} />`],
+    ["a theme-local token sharing a family name", `export const X = () => <div style={{ color: "var(--logo-3)", maxWidth: "var(--content-form)" }} />`],
+    ["Astryx's own Tabs", `import { Tab, TabList } from "@astryxdesign/core/TabList";`],
+    ["a surviving composite from the old navigation", `import { PageHeader } from "@/components/ui/Navigation";`],
+    ["a surviving app composite", `import { EmptyState } from "@/components/ui/EmptyState";`],
+  ])("does not report %s", (_what, source) => {
+    expect(auditSource("app/ui-gallery/theme-proof/x.tsx", source, false).map((v) => v.code)).not.toContain("legacy-ui");
   });
 
   test("production UI satisfies every source contract", () => {

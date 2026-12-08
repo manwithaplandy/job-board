@@ -12,6 +12,7 @@ import { SectionFormShell } from "./SectionFormShell";
 import { SettingsSectionCard } from "./SettingsSectionCard";
 
 vi.mock("@/app/actions/account", () => ({ deleteMyAccount: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const profileRoot = resolve(process.cwd());
 const source = (file: string) => readFileSync(resolve(profileRoot, file), "utf8");
@@ -96,14 +97,15 @@ describe("profile design-system convergence", () => {
     render(
       <>
         <SettingsSectionCard title="Résumé" status="Ready" summary="Current" explanation="Used for matching." href="/profile/resume" actionLabel="Review résumé" />
-        <ThemeProvider><AppearanceToggle /></ThemeProvider>
+        <ThemeProvider initialChoice="system"><AppearanceToggle /></ThemeProvider>
         <DangerZone />
       </>,
     );
     expect(screen.getByRole("article").classList).toContain("rf-card");
     expect(screen.getByText("Ready").classList).toContain("rf-badge");
     expect(screen.getByRole("link", { name: "Review résumé" }).classList).toContain("rf-button");
-    expect(screen.getByRole("radiogroup", { name: "Theme" }).classList).toContain("rf-segments");
+    // The appearance toggle is Astryx's SegmentedControl (Astryx plan Task 2).
+    expect(screen.getByRole("radiogroup", { name: "Theme" }).classList).toContain("astryx-segmented-control");
     expect(screen.getByRole("link", { name: "Export my data" }).classList).toContain("rf-button");
     expect(screen.getByRole("textbox", { name: /confirm account deletion/i }).classList).toContain("rf-control");
     expect(screen.getByRole("button", { name: "Delete account" }).classList).toContain("rf-button--destructive");

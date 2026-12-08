@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { palette } from "../../themes/sunny/palette";
+import { contrast } from "../../lib/theme/contrast";
 
 // The theme contract (Astryx plan Task 1, spec sections 2, 5 and 6): every control on
 // /ui-gallery/theme-proof is read for computed styles in light and dark, against the
@@ -17,6 +18,15 @@ function rgb(hex: string): string {
   const n = Number.parseInt(hex.slice(1), 16);
   return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
 }
+
+/** An opaque rgb() string as #rrggbb. */
+function hex(rgbString: string): string {
+  const parts = rgbString.match(/\d+(\.\d+)?/g)!.slice(0, 3).map((v) => Math.round(Number(v)));
+  return `#${parts.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** True in the "touch" project (playwright.theme.config.ts), a coarse-pointer phone. */
+const isTouch = () => test.info().project.name === "touch";
 
 /**
  * Every interactive control, by its data-proof name, with the element whose box is the
@@ -39,6 +49,8 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   // A checkbox or switch toggles from its 24px box and its label: the label is the target.
   ["checkbox", ".astryx-checkbox-input >> .astryx-checkbox-label"],
   ["switch", ".astryx-switch-label"],
+  ["radio-list", ".astryx-radio-list-item"],
+  ["slider", ".astryx-slider-control"],
   ["segmented-control", ".astryx-segmented-control-item"],
   ["tab-list", ".astryx-tab"],
   ["selectable-card", undefined],
@@ -131,10 +143,12 @@ for (const { scheme, m } of MODES) {
   test.describe(`${scheme} mode`, () => {
     test.use({ colorScheme: scheme });
 
-    test("controls take the palette, the type and the size", async ({ page }) => {
+    test("controls take the palette, the type and the size", { tag: "@size" }, async ({ page }) => {
       const errors = watchConsole(page);
       await page.goto(PROOF);
       await expect(page.locator('[data-proof="button-primary"]')).toBeVisible();
+      // The touch project really is a coarse pointer, so its sizes are measured there.
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), "coarse pointer").toBe(isTouch());
 
       for (const [proof, within] of CONTROLS) {
         const found = await boxes(page, proof, within);
@@ -158,11 +172,23 @@ for (const { scheme, m } of MODES) {
       expect(await css(page, "body", "font-family")).toContain("Outfit");
       // The app's own element defaults for inputs must not reach into an Astryx field.
       expect(await css(page, '[data-proof="text-input"]', "color")).toBe(rgb(palette.text[m]));
+      // Text fields, text areas and selectors sit on the input background.
+      for (const box of Object.values(FIELDS)) expect(await css(page, box, "background-color"), `${box} background`).toBe(rgb(palette.field[m]));
+      // The page: warm white in light, aubergine in dark.
+      expect(await css(page, "body", "background-color")).toBe(rgb(palette.page[m]));
+      // The secondary button is an outline pill: no fill, a hairline in the strong border.
+      const secondary = '[data-proof="button-secondary"]';
+      expect(await css(page, secondary, "background-color")).toBe("rgba(0, 0, 0, 0)");
+      for (const side of ["top", "right", "bottom", "left"]) {
+        expect(await css(page, secondary, `border-${side}-width`), `secondary border-${side}`).toBe("1px");
+        expect(await css(page, secondary, `border-${side}-style`), `secondary border-${side}`).toBe("solid");
+        expect(await css(page, secondary, `border-${side}-color`), `secondary border-${side}`).toBe(rgb(palette.controlBorder[m]));
+      }
 
       expect(errors).toEqual([]);
     });
 
-    test("a link in running text keeps the line's height; the selector's options are 44px", async ({ page }) => {
+    test("a link in running text keeps the line's height; the selector's options are 44px", { tag: "@size" }, async ({ page }) => {
       await page.goto(PROOF);
       // The inline exemption: the rule that raises a standalone Link must not stretch prose.
       const line = Number.parseFloat(await css(page, '[data-proof="inline-text"]', "line-height"));
@@ -180,16 +206,18 @@ for (const { scheme, m } of MODES) {
       for (const height of heights) expect(height, "selector option height").toBeGreaterThanOrEqual(44);
     });
 
-    test("a checkbox and a switch toggle from anywhere in their 44px label", async ({ page }) => {
+    test("a checkbox and a switch toggle from anywhere in their 44px label", { tag: "@size" }, async ({ page }) => {
       await page.goto(PROOF);
       for (const [label, input] of [
         ['.astryx-checkbox-input:has([data-proof="checkbox"]) .astryx-checkbox-label', '[data-proof="checkbox"]'],
         ['[data-proof="switch"] .astryx-switch-label', '[data-proof="switch"] input'],
       ]) {
+        await page.locator(label).scrollIntoViewIfNeeded();
         const box = (await page.locator(label).boundingBox())!;
         for (const [x, y] of [[box.x + 2, box.y + 2], [box.x + 2, box.y + box.height - 2], [box.x + box.width - 2, box.y + box.height / 2]]) {
           const before = await page.locator(input).isChecked();
-          await page.mouse.click(x, y);
+          if (isTouch()) await page.touchscreen.tap(x, y);
+          else await page.mouse.click(x, y);
           expect(await page.locator(input).isChecked(), `${label} at ${Math.round(x - box.x)},${Math.round(y - box.y)}`).toBe(!before);
         }
       }
@@ -204,6 +232,10 @@ for (const { scheme, m } of MODES) {
       expect(await css(page, '[data-proof="switch"] .astryx-switch', "background-color")).toBe(focus);
       expect(await css(page, '[data-proof="tab-list"] .astryx-tab-indicator[data-selected]', "background-color")).toBe(focus);
       expect(await css(page, '[data-proof="progress-bar"] .astryx-progress-bar-fill', "background-color")).toBe(focus);
+      expect(await css(page, '[data-proof="radio-list"] .astryx-radio-indicator[data-checked], [data-proof="radio-list"] [aria-checked="true"] .astryx-radio-indicator, [data-proof="radio-list"] :checked + .astryx-radio-indicator', "background-color"), "checked radio").toBe(focus);
+      expect(await css(page, '[data-proof="slider"]', "background-color"), "slider thumb").toBe(focus);
+      const spinnerStrokes = await page.locator('[data-proof="spinner"] circle, .astryx-spinner:has([data-proof="spinner"]) circle, [data-proof="spinner"]').evaluateAll((els) => els.flatMap((el) => [el, ...el.querySelectorAll("*")]).map((el) => getComputedStyle(el).stroke));
+      expect(spinnerStrokes, "the spinner's arc").toContain(focus);
       expect(errors).toEqual([]);
     });
 
@@ -267,4 +299,130 @@ test.describe("the rolefit-theme cookie picks the mode on the server", () => {
       });
     }
   }
+});
+
+// In light mode marigold is a fill only: never text, an icon or an outline (spec section 2).
+// Every element on the proof page is read, at rest, with each control hovered, with each
+// keyboard stop focused, and with the selector open. The primary buttons' fill is the only
+// place marigold may appear. In dark mode lilac is both the fill and the interaction colour,
+// so the same sweep has nothing to find.
+test.describe("light mode: marigold is a fill only", () => {
+  test.use({ colorScheme: "light" });
+
+  /** Every place marigold shows on the page now, except a primary button's background. */
+  async function marigoldOutsideFills(page: Page, state: string): Promise<string[]> {
+    const found = await page.evaluate((marigold) => {
+      const props = ["color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "fill", "stroke", "background-color", "caret-color", "text-decoration-color"];
+      const out: string[] = [];
+      const describe = (el: Element) => `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? `.${el.className.trim().split(/\s+/).filter((c) => c.startsWith("astryx")).join(".")}` : ""}${el.closest("[data-proof]") ? ` in ${el.closest("[data-proof]")!.getAttribute("data-proof")}` : ""}`;
+      for (const el of document.querySelectorAll("*")) {
+        for (const pseudo of [null, "::before", "::after"]) {
+          const s = getComputedStyle(el, pseudo);
+          for (const prop of props) {
+            if (s.getPropertyValue(prop) !== marigold) continue;
+            const primaryFill = prop === "background-color" && pseudo === null && el.matches('.astryx-button[data-variant="primary"], .astryx-button:not([data-variant])');
+            if (!primaryFill) out.push(`${describe(el)}${pseudo ?? ""} ${prop}`);
+          }
+        }
+      }
+      return out;
+    }, rgb(palette.main[0]));
+    return found.map((f) => `${state}: ${f}`);
+  }
+
+  test("no computed colour, border, outline, fill or stroke is marigold, in any state", async ({ page }) => {
+    await page.goto(PROOF);
+    await expect(page.locator('[data-proof="button-primary"]')).toBeVisible();
+    const found: string[] = [];
+    // The sweep would be blind if the primary fill were not marigold.
+    expect(await css(page, '[data-proof="button-primary"]', "background-color")).toBe(rgb(palette.main[0]));
+    found.push(...await marigoldOutsideFills(page, "at rest"));
+
+    const controls = page.locator('button, a[href], input:not([type="hidden"]), textarea, [role="radio"], [role="tab"], [role="slider"], [role="switch"], [role="combobox"]');
+    for (let i = 0, n = await controls.count(); i < n; i++) {
+      const control = controls.nth(i);
+      if (!(await control.isVisible())) continue;
+      await control.hover({ force: true });
+      found.push(...await marigoldOutsideFills(page, `hover ${i}`));
+    }
+    await page.mouse.move(0, 0);
+
+    await page.locator("body").focus();
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press("Tab");
+      const where = await page.evaluate(() => document.activeElement?.closest("[data-proof]")?.getAttribute("data-proof") ?? document.activeElement?.tagName ?? "none");
+      found.push(...await marigoldOutsideFills(page, `focus ${where}`));
+    }
+
+    await page.getByRole("combobox", { name: "Seniority" }).click();
+    await expect(page.locator(".astryx-selector-option-row").first()).toBeVisible();
+    await page.locator(".astryx-selector-option-row").first().hover();
+    found.push(...await marigoldOutsideFills(page, "selector open"));
+
+    expect([...new Set(found)]).toEqual([]);
+  });
+});
+
+// Unmigrated screens keep the old tokens until the old system goes (Task 13). They must read
+// in every combination of the appearance cookie and the OS: no cookie on a dark OS once
+// showed light text on the old light page (about 1.05:1).
+test.describe("unmigrated screens stay readable in every mode", () => {
+  for (const cookie of ["light", "dark", "system", "garbage", undefined] as const) {
+    for (const os of ["light", "dark"] as const) {
+      test(`/login, cookie ${cookie ?? "absent"}, OS ${os}: the heading reads at 4.5:1`, async ({ browser, baseURL }) => {
+        const context = await browser.newContext({ colorScheme: os });
+        if (cookie) await context.addCookies([{ name: "rolefit-theme", value: cookie, url: baseURL! }]);
+        const page = await context.newPage();
+        const errors = watchConsole(page);
+        await page.goto("/login", { waitUntil: "networkidle" });
+        const heading = page.getByRole("heading", { level: 1 });
+        await expect(heading).toBeVisible();
+        const { text, background } = await heading.evaluate((el) => {
+          let bg = "rgba(0, 0, 0, 0)";
+          for (let e: Element | null = el; e; e = e.parentElement) {
+            const c = getComputedStyle(e).backgroundColor;
+            if (c !== "rgba(0, 0, 0, 0)" && c !== "transparent") { bg = c; break; }
+          }
+          return { text: getComputedStyle(el).color, background: bg };
+        });
+        expect(background, "the heading sits on an opaque background").not.toBe("rgba(0, 0, 0, 0)");
+        expect(contrast(hex(text), hex(background)), `${text} on ${background}`).toBeGreaterThanOrEqual(4.5);
+        expect(errors).toEqual([]);
+        await context.close();
+      });
+    }
+  }
+});
+
+// The appearance toggle, end to end: the choice is written to the cookie, the page moves at
+// once, the server's re-render brings theme-color in step, and a reload keeps the choice.
+test.describe("the appearance toggle", () => {
+  test.use({ colorScheme: "light" });
+
+  const themeColors = (page: Page) => page.locator('meta[name="theme-color"]').evaluateAll((metas) => metas.map((m) => `${m.getAttribute("media") ?? "all"} ${m.getAttribute("content")}`));
+
+  test("choosing Dark, then System, moves the page, the cookie and theme-color", async ({ page, context }) => {
+    const errors = watchConsole(page);
+    await page.goto(PROOF, { waitUntil: "networkidle" });
+    const toggle = page.locator('[data-proof="appearance"]');
+    expect(await themeColors(page)).toEqual([`(prefers-color-scheme: light) ${palette.page[0]}`, `(prefers-color-scheme: dark) ${palette.page[1]}`]);
+
+    await toggle.getByRole("radio", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    // Colours transition, so they are polled.
+    await expect.poll(() => css(page, "body", "background-color")).toBe(rgb(palette.page[1]));
+    await expect.poll(() => css(page, '[data-proof="button-primary"]', "background-color")).toBe(rgb(palette.main[1]));
+    expect((await context.cookies()).find((c) => c.name === "rolefit-theme")?.value).toBe("dark");
+    await expect.poll(() => themeColors(page)).toEqual([`all ${palette.page[1]}`]);
+
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(toggle.getByRole("radio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
+
+    await toggle.getByRole("radio", { name: "System" }).click();
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
+    await expect.poll(() => css(page, "body", "background-color")).toBe(rgb(palette.page[0]));
+    await expect.poll(() => themeColors(page)).toEqual([`(prefers-color-scheme: light) ${palette.page[0]}`, `(prefers-color-scheme: dark) ${palette.page[1]}`]);
+    expect(errors).toEqual([]);
+  });
 });

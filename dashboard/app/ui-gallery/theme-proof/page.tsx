@@ -17,9 +17,12 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
+import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { SelectableCard } from "@astryxdesign/core/SelectableCard";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Slider } from "@astryxdesign/core/Slider";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
@@ -28,6 +31,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
+import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
 
 const MARKDOWN = `## Why this role fits
 
@@ -60,6 +64,8 @@ export default function ThemeProofPage() {
   const [title, setTitle] = useState("");
   const [level, setLevel] = useState<string | undefined>(undefined);
   const [formOutput, setFormOutput] = useState("");
+  const [arrangement, setArrangement] = useState("hybrid");
+  const [salary, setSalary] = useState(60);
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -78,6 +84,9 @@ export default function ThemeProofPage() {
     <main data-proof="page">
       <VStack gap={6} padding={6} maxWidth={880}>
         <Heading level={1}>Theme proof</Heading>
+        <div data-proof="appearance">
+          <AppearanceToggle />
+        </div>
 
         <Card>
           <VStack gap={4}>
@@ -102,6 +111,11 @@ export default function ThemeProofPage() {
             <TextInput data-proof="text-input" label="Company" value={text} onChange={setText} />
             <TextArea data-proof="text-area" label="Notes" value={notes} onChange={setNotes} />
             <Selector data-proof="selector" label="Seniority" options={LEVELS} value={choice} onChange={(v) => setChoice(v ?? undefined)} />
+            <RadioList data-proof="radio-list" label="Arrangement" value={arrangement} onChange={setArrangement}>
+              <RadioListItem value="remote" label="Remote" />
+              <RadioListItem value="hybrid" label="Hybrid" />
+            </RadioList>
+            <Slider data-proof="slider" label="Minimum salary" value={salary} onChange={setSalary} />
             <CheckboxInput data-proof="checkbox" label="Remote only" value={checked} onChange={setChecked} />
             <Switch data-proof="switch" label="Email me new roles" value={on} onChange={setOn} />
           </VStack>
@@ -126,6 +140,10 @@ export default function ThemeProofPage() {
               {tokenShown ? <Token data-proof="token" label="TypeScript" onRemove={() => setTokenShown(false)} /> : null}
             </HStack>
             <ProgressBar data-proof="progress-bar" label="Profile complete" value={60} />
+            <HStack gap={2} vAlign="center">
+              <Spinner data-proof="spinner" />
+              <Text>Loading roles</Text>
+            </HStack>
           </VStack>
         </Card>
 

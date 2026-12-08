@@ -4,6 +4,9 @@ import { defineConfig, devices } from "@playwright/test";
 // styles on /ui-gallery/theme-proof in light and dark against a production build
 // (`npm run test:theme` runs `next build` first). It takes no screenshots, so it runs on
 // macOS as well as Linux. Chromium only: the checks are about the theme's CSS, not engines.
+// "44px at every pointer type" is measured: the size checks (tagged @size) run again in a
+// "touch" project, a phone-width touch device (coarse pointer), where Astryx's coarse-pointer
+// adaptations apply.
 const PORT = Number(process.env.THEME_PORT ?? 3202);
 const baseURL = `http://127.0.0.1:${PORT}`;
 
@@ -23,7 +26,14 @@ export default defineConfig({
     video: "off",
     screenshot: "off",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "touch",
+      grep: /@size/,
+      use: { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+    },
+  ],
   webServer: {
     command: `npm run start -- --hostname 127.0.0.1 --port ${PORT}`,
     url: `${baseURL}/ui-gallery/theme-proof`,

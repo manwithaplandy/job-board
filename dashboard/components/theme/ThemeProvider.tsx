@@ -1,69 +1,43 @@
 "use client";
-import { createContext, useContext, useEffect, useState } from "react";
-import {
-  parseThemeChoice, resolveTheme, THEME_STORAGE_KEY,
-  type ResolvedTheme, type ThemeChoice,
-} from "@/lib/theme";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Theme } from "@astryxdesign/core/theme";
+import { sunnyTheme } from "@/themes/sunny/built/sunny";
+import { THEME_COOKIE, type ThemeChoice } from "@/lib/theme";
 
-type ThemeCtx = { choice: ThemeChoice; resolvedTheme: ResolvedTheme; setChoice: (c: ThemeChoice) => void };
-const Ctx = createContext<ThemeCtx | null>(null);
+type ThemeChoiceCtx = { choice: ThemeChoice; setChoice: (c: ThemeChoice) => void };
+const Ctx = createContext<ThemeChoiceCtx | null>(null);
 
-function prefersDark(): boolean {
-  return typeof window !== "undefined"
-    && window.matchMedia("(prefers-color-scheme: dark)").matches;
+const ONE_YEAR = 60 * 60 * 24 * 365;
+
+/**
+ * The appearance choice and the Astryx root Theme it drives. `initialChoice` is what the
+ * root layout read from the `rolefit-theme` cookie, so the first client render matches the
+ * server's. Choosing writes the cookie, moves the Theme at once (it writes `data-theme` on
+ * `<html>`, or removes it for System), and asks the server to re-render the layout for
+ * the new cookie, which keeps `<meta name="theme-color">` in step. The resolved light or
+ * dark mode is Astryx's `useTheme().mode`.
+ */
+export function ThemeProvider({ initialChoice, children }: { initialChoice: ThemeChoice; children: React.ReactNode }) {
+  const [choice, setChoiceState] = useState<ThemeChoice>(initialChoice);
+  const router = useRouter();
+
+  const setChoice = useCallback((next: ThemeChoice) => {
+    document.cookie = `${THEME_COOKIE}=${next}; Max-Age=${ONE_YEAR}; Path=/; SameSite=Lax`;
+    setChoiceState(next);
+    router.refresh();
+  }, [router]);
+
+  const value = useMemo(() => ({ choice, setChoice }), [choice, setChoice]);
+  return (
+    <Ctx.Provider value={value}>
+      <Theme theme={sunnyTheme} mode={choice}>{children}</Theme>
+    </Ctx.Provider>
+  );
 }
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // Start from "system" for a stable SSR/first-render; the mount effect syncs React
-  // state to storage.
-  const [choice, setChoiceState] = useState<ThemeChoice>("system");
-  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("light");
-
-  useEffect(() => {
-    // Post-mount sync from the external store (localStorage + matchMedia): the server
-    // rendered the stable "system"/"light" default, and only after mount can we read
-    // the client's real stored choice / OS preference. This is a genuine external-store
-    // sync, not a derived-state anti-pattern — it can't be a lazy useState initializer
-    // (a client-only initial value would hydration-mismatch the server render and the
-    // AppearanceToggle's aria-checked / System swatch). useSyncExternalStore is out of
-    // scope. Hence the deliberate setState-in-effect.
-    const stored = parseThemeChoice(safeGet());
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- see comment above
-    setChoiceState(stored);
-    setResolvedTheme(resolveTheme(stored, prefersDark()));
-  }, []);
-
-  useEffect(() => {
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (e: MediaQueryListEvent) => {
-      if (choice === "system") setResolvedTheme(resolveTheme("system", e.matches));
-    };
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, [choice]);
-
-  // <html data-theme> now belongs to Astryx's root Theme (app/providers.tsx), driven by
-  // the rolefit-theme cookie the root layout reads. This provider no longer writes it, so
-  // the two never fight; Task 2 of the Astryx plan replaces this provider and the toggle.
-
-  const setChoice = (c: ThemeChoice) => {
-    safeSet(c);
-    setChoiceState(c);
-    setResolvedTheme(resolveTheme(c, prefersDark()));
-  };
-
-  return <Ctx.Provider value={{ choice, resolvedTheme, setChoice }}>{children}</Ctx.Provider>;
-}
-
-export function useTheme(): ThemeCtx {
+export function useThemeChoice(): ThemeChoiceCtx {
   const v = useContext(Ctx);
-  if (!v) throw new Error("useTheme must be used within ThemeProvider");
+  if (!v) throw new Error("useThemeChoice must be used within ThemeProvider");
   return v;
-}
-
-function safeGet(): string | null {
-  try { return localStorage.getItem(THEME_STORAGE_KEY); } catch { return null; }
-}
-function safeSet(v: string) {
-  try { localStorage.setItem(THEME_STORAGE_KEY, v); } catch { /* storage blocked */ }
 }

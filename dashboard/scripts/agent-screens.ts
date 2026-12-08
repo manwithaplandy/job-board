@@ -152,10 +152,8 @@ async function main(): Promise<void> {
       for (const theme of THEMES) {
         for (const width of widths) {
           const context = await browser.newContext({ viewport: { width, height: HEIGHT }, colorScheme: theme });
-          await context.addInitScript((t) => {
-            localStorage.setItem("rolefit-theme", t);
-            document.documentElement.dataset.theme = t;
-          }, theme);
+          // The appearance choice is the rolefit-theme cookie, read by the root layout.
+          await context.addCookies([{ name: "rolefit-theme", value: theme, url: base }]);
           const page = await context.newPage();
           await page.route("**/api/agent", (route) =>
             route.fulfill({ status: 200, headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" }, body: failedTurnBody("model_error:402") }),

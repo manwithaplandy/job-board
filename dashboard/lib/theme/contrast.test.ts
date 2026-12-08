@@ -1,0 +1,32 @@
+import { describe, expect, test } from "vitest";
+import { palette } from "@/themes/sunny/palette";
+import { contrast } from "./contrast";
+
+// The palette's contrast floors (spec section 2): body text, secondary text and links
+// reach 4.5:1 on every surface they sit on, focus rings and control boundaries 3:1, and
+// each status colour 4.5:1 on its own tint.
+describe.each([
+  ["light", 0],
+  ["dark", 1],
+] as const)("the %s palette", (_mode, m) => {
+  test("text, links and the focus ring read on the page, the surface and the muted fill", () => {
+    for (const bg of [palette.page[m], palette.surface[m], palette.muted[m]]) {
+      expect(contrast(palette.text[m], bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(palette.textSecondary[m], bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(palette.link[m], bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(palette.focus[m], bg)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test("text on the main fill, and a field's boundary", () => {
+    expect(contrast(palette.onMain[m], palette.main[m])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(palette.fieldBorder[m], palette.field[m])).toBeGreaterThanOrEqual(3);
+    expect(contrast(palette.fieldBorder[m], palette.page[m])).toBeGreaterThanOrEqual(3);
+  });
+
+  test("each status colour reads on its own tint", () => {
+    for (const s of ["success", "warning", "error"] as const) {
+      expect(contrast(palette[s][m], palette[`${s}Muted`][m])).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});

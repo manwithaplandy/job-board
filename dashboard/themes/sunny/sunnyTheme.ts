@@ -26,10 +26,35 @@ const onInteraction = "var(--color-on-interaction)";
 
 const pill = { base: { borderRadius: "var(--radius-full)" } };
 
-/** A text field's focus: the border and an inner ring in the interaction colour. */
-const fieldFocus = {
-  base: { ":focus-within": { borderColor: interaction, boxShadow: `inset 0 0 0 1px ${interaction}` } },
+/**
+ * A text field's box: the input background (`field`, a step off the card surface in dark),
+ * and its focus, the border and an inner ring in the interaction colour.
+ */
+const fieldBox = {
+  backgroundColor: "var(--color-field)",
+  ":focus-within": { borderColor: interaction, boxShadow: `inset 0 0 0 1px ${interaction}` },
 };
+
+/** The sixteen company-badge colours, `--logo-1` to `--logo-16`. */
+const logoTokens = Object.fromEntries(
+  Array.from({ length: 16 }, (_, i) => [`--logo-${i + 1}`, pair(`logo${i + 1}` as PaletteKey)]),
+);
+
+/** The ink on a solid status fill: white on the dark light-mode fills, aubergine on the pale dark-mode ones. */
+const onStatus: [string, string] = [palette.surface[0], palette.page[1]];
+
+/** One status family's Astryx tokens from its palette pair and muted tint. */
+function status(s: "success" | "warning" | "error") {
+  return {
+    [`--color-${s}`]: pair(s),
+    [`--color-on-${s}`]: onStatus,
+    [`--color-${s}-muted`]: pair(`${s}Muted`),
+    [`--color-on-${s}-muted`]: pair(s),
+    [`--color-text-${s}`]: pair(s),
+    [`--color-icon-${s}`]: pair(s),
+    [`--color-border-${s}`]: pair(s),
+  };
+}
 
 export const colorModes = ["light", "dark"] as const;
 
@@ -41,9 +66,39 @@ export const sunnyTheme = defineTheme({
     body: fontStack,
     heading: fontStack,
   },
+  // Theme-local tokens: the interaction colour, the input background, and the app-only
+  // families Astryx has no slot for, under the names the app already reads.
   localTokens: {
     "--color-interaction": pair("focus"),
     "--color-on-interaction": pair("onFocus"),
+    "--color-field": pair("field"),
+    "--logo-disc": pair("logoDisc"),
+    "--logo-centre": pair("logoCentre"),
+    ...logoTokens,
+    "--status-ok": pair("statusOk"),
+    "--status-warn": pair("statusWarn"),
+    "--status-running": pair("statusRunning"),
+    "--status-failed": pair("statusFailed"),
+    "--status-stale": pair("statusStale"),
+    "--status-running-bg": pair("statusRunningBg"),
+    "--status-running-text": pair("statusRunningText"),
+    "--status-failed-bg": pair("statusFailedBg"),
+    "--status-failed-text": pair("statusFailedText"),
+    // Fit-score chip tints: lib/rolefit/fit.ts keeps the score's chroma and hue and takes
+    // the oklch lightness from these. light-dark() holds colours only, so each lightness is
+    // a pair of tokens and fit.ts picks with light-dark(). The dark values sit a step above
+    // the aubergine surface (oklch L 0.25), near the reference's good-fit chip (#1f4336).
+    "--fit-tint-l": "0.975",
+    "--fit-tint-vivid-l": "0.95",
+    "--fit-tint-border-l": "0.905",
+    "--fit-tint-dark-l": "0.36",
+    "--fit-tint-vivid-dark-l": "0.42",
+    "--fit-tint-border-dark-l": "0.52",
+    "--content-form": "720px",
+    "--content-standard": "1200px",
+    "--content-workspace": "1600px",
+    "--content-reading": "720px",
+    "--content-wide": "1200px",
   },
   tokens: {
     "--color-background-body": pair("page"),
@@ -52,7 +107,7 @@ export const sunnyTheme = defineTheme({
     "--color-background-popover": pair("surface"),
     "--color-background-muted": pair("muted"),
     "--color-border": pair("border"),
-    "--color-border-control": pair("controlBorder"),
+    "--color-border-control": pair("fieldBorder"),
     "--color-border-emphasized": pair("controlBorder"),
     "--color-text-primary": pair("text"),
     "--color-text-secondary": pair("textSecondary"),
@@ -62,6 +117,26 @@ export const sunnyTheme = defineTheme({
     "--color-text-accent": pair("link"),
     "--color-icon-accent": pair("link"),
     "--focus-outline-color": pair("focus"),
+    // Status families. Each colour is the text, icon, border and muted-tint ink; the
+    // solid fill carries the surface colour (white in light, aubergine in dark) as its ink.
+    ...status("success"),
+    ...status("warning"),
+    ...status("error"),
+    // Info is neutral: a muted surface, secondary ink, no hue.
+    "--color-info": pair("textSecondary"),
+    "--color-on-info": onStatus,
+    "--color-info-muted": pair("muted"),
+    "--color-on-info-muted": pair("text"),
+    "--color-text-info": pair("textSecondary"),
+    "--color-icon-info": pair("textSecondary"),
+    "--color-border-info": pair("controlBorder"),
+    // Chart series.
+    "--color-data-categorical-purple": pair("data1"),
+    "--color-data-categorical-teal": pair("data2"),
+    "--color-data-categorical-orange": pair("data3"),
+    "--color-data-categorical-blue": pair("data4"),
+    "--color-data-categorical-pink": pair("data5"),
+    "--color-data-categorical-green": pair("data6"),
     "--size-element-sm": "44px",
     "--size-element-md": "44px",
     "--size-element-lg": "48px",
@@ -69,11 +144,37 @@ export const sunnyTheme = defineTheme({
   },
   components: {
     // Shape: buttons, fields, chips and tabs are fully rounded.
-    button: pill,
-    selector: { base: { borderRadius: "var(--radius-full)", ...fieldFocus.base } },
-    "text-input": { base: { borderRadius: "var(--radius-full)", ...fieldFocus.base } },
-    "text-area": fieldFocus,
-    badge: pill,
+    // The secondary button is an outline pill: no fill, a hairline in the strong border.
+    button: {
+      base: { borderRadius: "var(--radius-full)" },
+      "variant:secondary": {
+        backgroundColor: "transparent",
+        borderWidth: "1px",
+        borderStyle: "solid",
+        borderColor: "var(--color-border-emphasized)",
+      },
+    },
+    selector: { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
+    "text-input": { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
+    "text-area": { base: fieldBox },
+    // `highlight` is the soft highlight (the current tab's tint), replacing the old
+    // "accent" badge.
+    badge: {
+      base: { borderRadius: "var(--radius-full)" },
+      "variant:highlight": { backgroundColor: "var(--color-accent-muted)", color: "var(--color-text-primary)" },
+    },
+    // Flat: borders and tints separate surfaces; only floating layers keep a shadow.
+    card: { base: { boxShadow: "none" } },
+    // Chat bubbles: 20px corners with one 6px corner, the bottom one on the sender's side
+    // (logical, so it follows reading direction). Your own message takes the soft highlight.
+    "chat-message-bubble": {
+      base: { borderRadius: "20px", borderEndStartRadius: "6px" },
+      "sender:user": {
+        borderEndStartRadius: "20px",
+        borderEndEndRadius: "6px",
+        backgroundColor: "var(--color-accent-muted)",
+      },
+    },
     tab: pill,
     "segmented-control": pill,
 
@@ -84,6 +185,13 @@ export const sunnyTheme = defineTheme({
     "tab-indicator": { selected: { backgroundColor: interaction } },
     "progress-bar-fill": { "variant:accent": { backgroundColor: interaction } },
     "selector-check": { base: { color: interaction } },
+    spinner: { base: { "--spinner-color": interaction } },
+    // The radio's checked fill and the slider's fill and thumb paint from --color-accent
+    // in parts with no theme key of their own (the slider's fill is an unnamed element), so
+    // the accent is re-pointed at the interaction colour inside each control.
+    "radio-list": { base: { "--color-accent": interaction, "--color-on-accent": onInteraction } },
+    slider: { base: { "--color-accent": interaction, "--color-on-accent": onInteraction } },
+    "status-dot": { "variant:accent": { backgroundColor: interaction } },
 
     // Short controls: Astryx sizes these below --size-element-*, so they are raised to 44px.
     // A standalone Link is a control and gets a 44px box; a link inside running text (an
@@ -117,6 +225,10 @@ export const sunnyTheme = defineTheme({
     // the part raised to a 44px row.
     "checkbox-label": { base: { minHeight: "var(--size-element-md)", display: "flex", alignItems: "center" } },
     "switch-label": { base: { minHeight: "var(--size-element-md)", display: "flex", alignItems: "center" } },
+    // A radio row (24px) toggles from its whole row, and the slider's control (20px) takes
+    // presses along its height: both raised to a 44px band, the track and thumb centred.
+    "radio-list-item": { base: { minHeight: "var(--size-element-md)" } },
+    "slider-control": { base: { minHeight: "var(--size-element-md)" } },
     token: {
       base: {
         borderRadius: "var(--radius-full)",

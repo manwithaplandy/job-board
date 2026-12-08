@@ -295,6 +295,145 @@
   --fit-tint-border-l: 0.46;
 }
 
+/* Bridge until the old system is deleted (Astryx plan Task 13). System mode leaves <html>
+   without data-theme and lets the OS pick (Astryx's light-dark() values follow it), so the
+   old tokens follow the OS the same way: on a dark OS with no forced mode they take the
+   dark values above. globals.theme.test.ts keeps this block equal to the one above. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --font-size-small: 11px;
+    --font-size-caption: 13px;
+    --font-size-help: 14px;
+    --font-size-control: 14px;
+    --font-size-body: 16px;
+    --font-size-heading: 32px;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --radius-badge: 999px;
+    --radius-control: 11px;
+    --radius-card: 16px;
+    --target-size: 44px;
+    --control-height: 44px;
+    --control-height-compact: 36px;
+    --control-height-lg: 48px;
+    --content-form: 720px;
+    --content-standard: 1200px;
+    --content-workspace: 1600px;
+    --content-reading: 720px;
+    --content-wide: 1200px;
+    --elevation-card: 0 1px 2px rgba(0,0,0,.18);
+    --motion-fast: 140ms;
+    --ease-standard: cubic-bezier(.2,.8,.2,1);
+    --bg-page: #12161e;
+    --bg-surface: #1a1f2a;
+    --bg-muted: #161b24;
+    --border: #2c3444;
+    --border-strong: #3a4150;
+    --text-primary: #e7eaf1;
+    --text-secondary: #98a1b1;
+    --text-muted: #7e8795;
+    --accent: #6796f0;
+    --accent-hover: #7aa4f2;
+    --accent-solid: #4c74c3;
+    --accent-solid-hover: #4468b0;
+    --accent-bg: rgba(91,141,239,.15);
+    --text-on-accent: #ffffff;
+    --success: #46b17e;
+    --success-bg: rgba(70,177,126,.16);
+    --warning: #d7a24c;
+    --warning-bg: rgba(215,162,76,.15);
+    --danger: #df6f6f;
+    --danger-bg: rgba(223,111,111,.15);
+    --focus-ring: #5b8def;
+    --focus-halo: rgba(91,141,239,.30);
+    /* Dark: soften the accent glow to a lower-alpha blue so it reads on charcoal
+       without haloing. Same geometry as light. */
+    --shadow-accent: 0 4px 12px rgba(91,141,239,.22);
+    --shadow-accent-md: 0 3px 10px rgba(91,141,239,.20);
+    --shadow-accent-sm: 0 3px 8px rgba(91,141,239,.24);
+    /* Dark: deepen to near-black so the elevated toast still reads over #12161e. */
+    --shadow-toast: 0 8px 22px rgba(0,0,0,.5);
+    /* Dark: deepen the toggle pill shadow so the raised button still reads on charcoal. */
+    --shadow-toggle: 0 1px 4px rgba(0,0,0,.45);
+    --shadow-popover: 0 8px 24px rgba(0,0,0,.42);
+    --shadow-tooltip: 0 6px 20px rgba(0,0,0,.5);
+    --shadow-menu: 0 16px 40px rgba(0,0,0,.5);
+    --overlay-backdrop: rgba(4,7,12,.72);
+    --shadow-modal: 0 30px 70px rgba(0,0,0,.65);
+    --scrollbar-thumb: #2c3444;
+    --scrollbar-thumb-hover: #3a4150;
+  
+    /* ── Categorical tokens (Task 6) — dark variants ───────────────────────────
+       Hues lightened to read on #12161e/#1a1f2a and kept mutually distinguishable;
+       tint backgrounds become low-alpha rgba of the hue instead of pale pastels.
+       Text hues target WCAG AA on the #1a1f2a surface. */
+  
+    /* Chart series — brighter so bars/lines separate from charcoal; six distinct hues. */
+    --chart-stage: #5b8def;
+    --chart-good: #46b17e;
+    --chart-bad: #ea7389;
+    --chart-amber: #e6a53c;
+    --chart-muted: #808b9d;
+    --chart-violet: #9a8bec;
+  
+    /* Pipeline status dots — vivid traffic-lights on charcoal. */
+    --status-ok: #3ecf74;
+    --status-warn: #e6a53c;
+    --status-running: #5b93f5;
+    --status-failed: #f0665f;
+    --status-stale: #808b9d;
+  
+    /* Status chips — low-alpha tint bg + AA-legible text. */
+    --status-running-bg: rgba(91,147,245,.16);
+    --status-running-text: #8fb2f5;
+    --status-failed-bg: rgba(224,96,126,.16);
+    --status-failed-text: #ec89a4;
+  
+    /* Tinted-chip borders — low-alpha of each family's hue. */
+    --success-border: rgba(70,177,126,.32);
+    --warning-border: rgba(215,162,76,.32);
+    --danger-border: rgba(223,111,111,.30);
+    --accent-border: rgba(91,141,239,.32);
+  
+    /* Inverted toasts — elevated charcoal (bg) that floats over #12161e; accent
+       links kept light so they read on the dark chip. */
+    --toast-bg: #2b333f;
+    --toast-link: #9ec1ff;
+    --toast-muted: #8fa0b8;
+    --toast-danger-bg: #5a2a20;
+    --toast-danger-link: #ffd2c8;
+  
+    /* Logo/avatar tiles — identical to light (opaque, white-text, theme-independent). */
+    --logo-1: #3f6695;
+    --logo-2: #4f8a7e;
+    --logo-3: #8a6da3;
+    --logo-4: #a9663f;
+    --logo-5: #4a7a52;
+    --logo-6: #b08a3e;
+    --logo-7: #6f88a8;
+    --logo-8: #9a5b6e;
+    --logo-9: #586b8c;
+    --logo-10: #5f8f6a;
+    --logo-11: #9c6a4a;
+    --logo-12: #5e7e9e;
+    --logo-13: #8a7d52;
+    --logo-14: #7a6aa0;
+    --logo-15: #4f8a86;
+    --logo-16: #a05f5f;
+  
+    /* Fit-score badge tint lightness — subtle colored chips on charcoal (first pass;
+       tuned in the later visual pass). Keeps fit.ts's computed chroma & hue. */
+    --fit-tint-l: 0.30;
+    --fit-tint-vivid-l: 0.36;
+    --fit-tint-border-l: 0.46;
+  }
+}
+
 /* Design base — verbatim from rolefit-reference.dc.html <style> block */
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -302,7 +441,8 @@ body {
   font-family: var(--font-family-body);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  background: var(--bg-page);
+  /* The page: warm white in light, aubergine in dark (the Sunny side theme). */
+  background: var(--color-background-body);
   color: var(--text-primary);
   /* Restores the base line-height Tailwind preflight set on `html` (dropped with
      @tailwind base); explicit per-element line-heights still override it. */

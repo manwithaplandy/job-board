@@ -1,16 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { resolveTheme, parseThemeChoice, THEME_STORAGE_KEY } from "./theme";
-
-describe("resolveTheme", () => {
-  test("explicit choices pass through regardless of OS", () => {
-    expect(resolveTheme("light", true)).toBe("light");
-    expect(resolveTheme("dark", false)).toBe("dark");
-  });
-  test("system follows the OS preference", () => {
-    expect(resolveTheme("system", true)).toBe("dark");
-    expect(resolveTheme("system", false)).toBe("light");
-  });
-});
+import { palette } from "@/themes/sunny/palette";
+import { parseThemeChoice, THEME_COLOR, THEME_COOKIE } from "./theme";
 
 describe("parseThemeChoice", () => {
   test("accepts the three valid choices", () => {
@@ -18,12 +8,19 @@ describe("parseThemeChoice", () => {
     expect(parseThemeChoice("light")).toBe("light");
     expect(parseThemeChoice("dark")).toBe("dark");
   });
-  test("defaults to system for junk/null/undefined/objects", () => {
-    for (const bad of [null, undefined, "", "DARK", "auto", 3, {}]) {
+  test("anything else is system", () => {
+    for (const bad of [undefined, "", "DARK", "banana", 42, null, {}]) {
       expect(parseThemeChoice(bad)).toBe("system");
     }
   });
-  test("exposes the storage key", () => {
-    expect(THEME_STORAGE_KEY).toBe("rolefit-theme");
+});
+
+describe("theme constants", () => {
+  test("the choice is the rolefit-theme cookie", () => {
+    expect(THEME_COOKIE).toBe("rolefit-theme");
+  });
+  test("the browser's theme-color is the page colour of each mode", () => {
+    expect(THEME_COLOR).toEqual({ light: "#fff8e8", dark: "#1f1431" });
+    expect(THEME_COLOR).toEqual({ light: palette.page[0], dark: palette.page[1] });
   });
 });

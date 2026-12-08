@@ -854,10 +854,8 @@ test.describe(`frame-src-none lane (${SANDBOX_LANES["frame-src-none"]})`, () => 
   }) => {
     const run = await startCase(page, request, browserName, "benign", "frame-src-none");
     requireControls(run, laneControls("frame-src-none", "benign"));
-    await page.addInitScript(() => {
-      localStorage.setItem("rolefit-theme", "dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    // The appearance choice is the rolefit-theme cookie, read by the root layout.
+    await page.context().addCookies([{ name: "rolefit-theme", value: "dark", url: test.info().project.use.baseURL! }]);
     await openHarness(run, "frame-src-none", "benign");
     run.note(`Parent CSP on the harness page: ${run.record.parentCsp}`);
     expect(await waitForProbe(run, "benign", "init", 8_000), `${run.at}: init never reached the frame over the port`).toBe(true);

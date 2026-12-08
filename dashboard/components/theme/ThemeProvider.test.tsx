@@ -1,99 +1,106 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { ThemeProvider, useTheme } from "./ThemeProvider";
-import { THEME_STORAGE_KEY } from "@/lib/theme";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { useTheme } from "@astryxdesign/core/theme";
+import { ThemeProvider, useThemeChoice } from "./ThemeProvider";
+import type { ThemeChoice } from "@/lib/theme";
 
-let listeners: Array<(e: { matches: boolean }) => void>;
+const refresh = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+
 function mockMatchMedia(prefersDark: boolean) {
-  listeners = [];
   window.matchMedia = ((q: string) => ({
-    matches: q.includes("dark") ? prefersDark : false,
-    media: q,
-    addEventListener: (_: string, cb: (e: { matches: boolean }) => void) => listeners.push(cb),
-    removeEventListener: () => {},
-    addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false,
+    matches: q.includes("dark") ? prefersDark : false, media: q,
+    addEventListener() {}, removeEventListener() {}, addListener() {},
+    removeListener() {}, onchange: null, dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
 
+/** Reads the choice from our context and the mode from the Astryx Theme it feeds. */
 function Probe() {
-  const { choice, resolvedTheme, setChoice } = useTheme();
+  const { choice, setChoice } = useThemeChoice();
+  const { mode } = useTheme();
   return (
     <div>
       <span data-testid="choice">{choice}</span>
-      <span data-testid="resolved">{resolvedTheme}</span>
+      <span data-testid="astryx-mode">{mode}</span>
       <button onClick={() => setChoice("dark")}>go-dark</button>
+      <button onClick={() => setChoice("light")}>go-light</button>
       <button onClick={() => setChoice("system")}>go-system</button>
     </div>
   );
 }
-const renderProbe = () => render(<ThemeProvider><Probe /></ThemeProvider>);
+const renderProbe = (initialChoice: ThemeChoice) => render(<ThemeProvider initialChoice={initialChoice}><Probe /></ThemeProvider>);
+const html = () => document.documentElement;
+
+function clearCookie() { document.cookie = "rolefit-theme=; Max-Age=0; Path=/"; }
 
 beforeEach(() => {
-  localStorage.clear();
-  document.documentElement.removeAttribute("data-theme");
+  mockMatchMedia(false);
+  clearCookie();
+  refresh.mockClear();
+  html().removeAttribute("data-theme");
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); clearCookie(); });
 
-describe("ThemeProvider / useTheme", () => {
-  test("defaults to system and resolves via OS (dark)", () => {
-    mockMatchMedia(true);
-    renderProbe();
-    expect(screen.getByTestId("choice").textContent).toBe("system");
-    expect(screen.getByTestId("resolved").textContent).toBe("dark");
-  });
-
-  test("setChoice persists and updates state", () => {
-    mockMatchMedia(false);
-    renderProbe();
-    fireEvent.click(screen.getByText("go-dark"));
+describe("ThemeProvider / useThemeChoice", () => {
+  test("the server's choice is the starting state, and a forced choice reaches the Astryx Theme and <html>", () => {
+    renderProbe("dark");
     expect(screen.getByTestId("choice").textContent).toBe("dark");
-    expect(screen.getByTestId("resolved").textContent).toBe("dark");
-    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
-    // Task 1 of the Astryx plan moved <html data-theme> to Astryx's root Theme, driven by
-    // the rolefit-theme cookie; the old provider no longer writes it. Task 2 rebuilds the
-    // toggle on the cookie and restores a data-theme assertion.
+    expect(screen.getByTestId("astryx-mode").textContent).toBe("dark");
+    expect(html().getAttribute("data-theme")).toBe("dark");
   });
 
-  test("in system mode, an OS change flips resolvedTheme live", () => {
-    mockMatchMedia(false);
-    renderProbe();
-    expect(screen.getByTestId("resolved").textContent).toBe("light");
-    // Dispatch the synthetic OS-preference change inside act() so React flushes the
-    // resulting state update before we assert (React 19 createRoot defers updates
-    // triggered from a raw callback outside act — this is a test-harness requirement,
-    // not a product concern: the listener + closure themselves are exercised as-is).
-    act(() => {
-      listeners.forEach((cb) => cb({ matches: true }));
-    });
-    expect(screen.getByTestId("resolved").textContent).toBe("dark");
+  test("an initialChoice of system writes no forced mode: <html> follows the OS", () => {
+    mockMatchMedia(true);
+    renderProbe("system");
+    expect(screen.getByTestId("choice").textContent).toBe("system");
+    expect(html().hasAttribute("data-theme")).toBe(false);
+    // (Astryx resolves "system" through the page's computed color-scheme, which needs its
+    // reset.css; jsdom has none, so the resolved mode is checked in the theme spec.)
+    expect(document.cookie).not.toContain("rolefit-theme");
   });
 
-  test("does not flash light on mount for a stored-dark user (first apply is skipped)", () => {
-    mockMatchMedia(false); // OS prefers light
-    localStorage.setItem(THEME_STORAGE_KEY, "dark");
-    // The <head> init script already painted the correct dark theme before hydration.
-    document.documentElement.dataset.theme = "dark";
+  test("setChoice writes the cookie, re-renders consumers and moves the Astryx Theme and <html>", () => {
+    renderProbe("system");
+    act(() => screen.getByText("go-dark").click());
+    expect(document.cookie).toContain("rolefit-theme=dark");
+    expect(screen.getByTestId("choice").textContent).toBe("dark");
+    expect(screen.getByTestId("astryx-mode").textContent).toBe("dark");
+    expect(html().getAttribute("data-theme")).toBe("dark");
+    // The server re-renders the layout for the new cookie (theme-color, <html> attributes).
+    expect(refresh).toHaveBeenCalledTimes(1);
 
-    // Record every data-theme value the provider WRITES during mount. The buggy
-    // first-apply would write the stale initial resolvedTheme ("light") on the first
-    // commit — before the mount sync re-commits "dark" — a visible dark→light→dark
-    // flash. With the firstApply skip, "light" is never written.
-    const el = document.documentElement;
-    const original = el.setAttribute;
+    act(() => screen.getByText("go-light").click());
+    expect(document.cookie).toContain("rolefit-theme=light");
+    expect(html().getAttribute("data-theme")).toBe("light");
+    expect(screen.getByTestId("astryx-mode").textContent).toBe("light");
+
+    act(() => screen.getByText("go-system").click());
+    expect(document.cookie).toContain("rolefit-theme=system");
+    expect(screen.getByTestId("choice").textContent).toBe("system");
+    expect(html().hasAttribute("data-theme")).toBe(false);
+  });
+
+  test("the cookie lasts a year on every path and is not sent cross-site", () => {
     const writes: string[] = [];
-    el.setAttribute = function (this: Element, name: string, value: string) {
-      if (name === "data-theme") writes.push(value);
-      return original.call(this, name, value);
-    } as typeof el.setAttribute;
+    const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, "cookie")!;
+    Object.defineProperty(document, "cookie", {
+      configurable: true,
+      get: () => descriptor.get!.call(document),
+      set: (value: string) => { writes.push(value); descriptor.set!.call(document, value); },
+    });
     try {
-      renderProbe();
+      renderProbe("system");
+      act(() => screen.getByText("go-dark").click());
     } finally {
-      el.setAttribute = original;
+      delete (document as { cookie?: string }).cookie;
     }
+    expect(writes).toEqual(["rolefit-theme=dark; Max-Age=31536000; Path=/; SameSite=Lax"]);
+  });
 
-    expect(writes).not.toContain("light");
-    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-    expect(screen.getByTestId("resolved").textContent).toBe("dark");
+  test("useThemeChoice outside the provider is an error", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => render(<Probe />)).toThrow(/ThemeProvider/);
   });
 });

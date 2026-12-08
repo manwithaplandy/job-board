@@ -234,10 +234,8 @@ for (const entry of ENTRIES) {
         const resultViewport = viewport.id;
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
         await page.emulateMedia({ colorScheme: theme });
-        await page.addInitScript((t) => {
-          localStorage.setItem("rolefit-theme", t);
-          document.documentElement.dataset.theme = t;
-        }, theme);
+        // The appearance choice is the rolefit-theme cookie, read by the root layout.
+        await page.context().addCookies([{ name: "rolefit-theme", value: theme, url: test.info().project.use.baseURL! }]);
         let frameLoads = 0;
         page.on("framenavigated", (f) => {
           if (f !== page.mainFrame()) frameLoads += 1;

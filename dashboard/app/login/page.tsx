@@ -4,10 +4,13 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile, saveBoardFilters } from "@/lib/queries";
 import { parseBoardFilters } from "@/lib/rolefit/boardFilters";
 import { SubmitButton } from "@/components/ui/SubmitButton";
-import { TextField } from "@/components/ui/FormControls";
-import { Alert, EntryShell } from "@/components/ui/SystemStates";
+import { TextField } from "@/components/ui/FormFields";
+import { Alert, EntryFooterLinks, EntryShell } from "@/components/ui/SystemStates";
 import { safeAuthMessage } from "@/lib/safeError";
-import { SupportLink, supportEmail } from "@/components/SupportLink";
+import { FormLayout } from "@astryxdesign/core/FormLayout";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Link } from "@astryxdesign/core/Link";
+import { VStack } from "@astryxdesign/core/VStack";
 
 export const dynamic = "force-dynamic";
 
@@ -46,25 +49,26 @@ export default async function LoginPage({
 }) {
   const { error, deleted } = await searchParams;
   return (
-    <EntryShell
-      title="Sign in"
-      footer={<><a href="/terms">Terms</a>{" · "}<a href="/privacy">Privacy</a>{supportEmail() && <>{" · "}<SupportLink label="Support" /></>}</>}
-    >
+    <EntryShell title="Sign in" footer={<EntryFooterLinks />}>
         {deleted && (
           <Alert tone="success">
             Your account and data have been permanently deleted.
           </Alert>
         )}
-        <form action={signIn} className="rf-entry-form">
-          <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
-          <TextField label="Password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
-          {error && <Alert tone="danger">{error}</Alert>}
-          <SubmitButton pendingLabel="Signing in…">Sign in</SubmitButton>
+        <form action={signIn}>
+          <VStack gap={4}>
+            <FormLayout defaultOptionality="required">
+              <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
+              <TextField label="Password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
+            </FormLayout>
+            {error && <Alert tone="danger">{error}</Alert>}
+            <SubmitButton pendingLabel="Signing in…" isFullWidth>Sign in</SubmitButton>
+          </VStack>
         </form>
-        <div className="rf-entry-links">
-          <a href="/signup" className="rf-entry-link rf-focusable">Create account</a>
-          <a href="/reset-password" className="rf-entry-link rf-focusable">Forgot password?</a>
-        </div>
+        <HStack justify="between" align="center" gap={3} wrap="wrap">
+          <Link href="/signup" isStandalone weight="semibold">Create account</Link>
+          <Link href="/reset-password" isStandalone weight="semibold">Forgot password?</Link>
+        </HStack>
     </EntryShell>
   );
 }

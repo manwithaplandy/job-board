@@ -1,32 +1,55 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { OnboardingForm } from "./OnboardingForm";
 
 afterEach(cleanup);
 
-describe("OnboardingForm shared typography", () => {
-  test("renders globally styled picker and upload metadata hooks on the real onboarding surface", () => {
-    render(<OnboardingForm action={async () => null} locationOptions={[{ location: "London", count: 2 }]} />);
-    expect(screen.getByText(/Locations to include/).classList).toContain("rf-picker-label");
-    expect(screen.getByRole("combobox").classList).toContain("rf-picker-input");
-    expect(screen.getByText("No file chosen").classList).toContain("resume-upload-filename");
-    // The submit button (Astryx) carries its own status region for its loading state.
-    expect(screen.getAllByRole("status").filter((status) => status.classList.contains("resume-upload-status"))).toHaveLength(1);
+const locationOptions = [{ location: "London", count: 2 }];
 
-    const globalCss = readFileSync("app/globals.css", "utf8");
-    expect(globalCss).toMatch(/\.rf-picker-label, \.rf-picker-input, \.rf-picker-listbox\s*\{[^}]*font-size:\s*13px/s);
-    expect(globalCss).toMatch(/\.rf-picker-chip\s*\{[^}]*font-size:\s*12px/s);
-    expect(globalCss).toMatch(/\.resume-upload-filename\s*\{[^}]*font-size:\s*12\.5px/s);
+describe("OnboardingForm", () => {
+  test("labels every field, with the picker as a named combobox and the upload as a file control", () => {
+    render(<OnboardingForm action={async () => null} locationOptions={locationOptions} />);
+    expect(screen.getByLabelText(/Résumé text/)).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: /Locations to include/ })).toBeTruthy();
+    expect(screen.getByLabelText(/Instructions \(optional\)/)).toBeTruthy();
+    expect(screen.getByText("No file chosen")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Build my board" })).toBeTruthy();
   });
 
-  test("gives the picker input a full-size touch target and a programmatic label", () => {
-    // The 13px picker type plus 11px padding rendered a ~39px combobox on onboarding,
-    // under the 44px target the authenticated visual contract enforces.
-    render(<OnboardingForm action={async () => null} locationOptions={[{ location: "London", count: 2 }]} />);
-    expect(screen.getByRole("combobox", { name: /Locations to include/ }).classList).toContain("rf-picker-input");
-    const globalCss = readFileSync("app/globals.css", "utf8");
-    expect(globalCss).toMatch(/\.rf-picker-input\s*\{[^}]*min-height:\s*var\(--control-height\)/s);
+  test("posts exactly resume_text, preferred_locations, instructions and resume_pdf", async () => {
+    const action = vi.fn(async (_prev: unknown, _form: FormData) => null);
+    render(<OnboardingForm action={action} locationOptions={locationOptions} />);
+    fireEvent.change(screen.getByLabelText(/Résumé text/), { target: { value: "Ten years of backend work" } });
+    fireEvent.change(screen.getByLabelText(/Instructions \(optional\)/), { target: { value: "avoid pure-frontend roles" } });
+    const picker = screen.getByRole("combobox", { name: /Locations to include/ });
+    fireEvent.focus(picker);
+    const option = await screen.findByRole("option", { name: /London/ }, { timeout: 2000 });
+    fireEvent.mouseDown(option);
+    fireEvent.click(option);
+
+    const form = screen.getByRole("button", { name: "Build my board" }).closest("form")!;
+    expect([...new FormData(form).keys()].sort()).toEqual(["instructions", "preferred_locations", "resume_pdf", "resume_text"]);
+
+    await act(async () => { fireEvent.submit(form); });
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    const posted = action.mock.calls[0][1] as FormData;
+    expect(posted.get("resume_text")).toBe("Ten years of backend work");
+    expect(posted.get("instructions")).toBe("avoid pure-frontend roles");
+    expect(posted.get("preferred_locations")).toBe('["London"]');
+    expect(posted.get("resume_pdf")).toBeInstanceOf(File);
+  });
+
+  test("shows each error from the action in its own wording, on the field or as an alert", async () => {
+    const action = vi.fn(async () => ({ errors: { resume: "Add your résumé.", locations: "Pick a location.", form: "Something went wrong." } }));
+    render(<OnboardingForm action={action as never} locationOptions={locationOptions} />);
+    await act(async () => { fireEvent.submit(screen.getByRole("button", { name: "Build my board" }).closest("form")!); });
+    await waitFor(() => expect(screen.getAllByRole("alert").map((a) => a.textContent).join("|")).toContain("Pick a location."));
+    expect(screen.getAllByRole("alert").map((a) => a.textContent).join("|")).toContain("Something went wrong.");
+    // The résumé error is the résumé field's own: invalid, and described by the message.
+    const resume = screen.getByLabelText(/Résumé text/);
+    expect(resume.getAttribute("aria-invalid")).toBe("true");
+    const described = (resume.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "");
+    expect(described.join("|")).toContain("Add your résumé.");
   });
 });

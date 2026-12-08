@@ -1,10 +1,13 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { VStack } from "@astryxdesign/core/VStack";
 import { LocationPicker } from "@/components/LocationPicker";
 import { ResumeUploadField } from "@/components/rolefit/ResumeUploadField";
 import { SubmitButton } from "@/components/ui/SubmitButton";
-import { TextArea } from "@/components/ui/FormControls";
+import { TextAreaField } from "@/components/ui/FormFields";
 import { FormActions } from "@/components/ui/Navigation";
 import { Alert } from "@/components/ui/SystemStates";
 import type { OnboardingState } from "@/app/actions/onboarding";
@@ -20,47 +23,52 @@ export function OnboardingForm({
 }) {
   const [state, formAction] = useActionState(action, null);
   const errors = state?.errors ?? {};
+  // Astryx's TextArea is controlled, so an extracted PDF is handed to it through state.
+  const [resumeText, setResumeText] = useState("");
 
   return (
-    <form action={formAction} className="rf-onboarding-form">
-      <div className="rf-field">
-        <div className="rf-field__label">Résumé</div>
-        <div className="rf-field__description">
-          Upload a PDF (it extracts into the box below for you to review) or paste your résumé text.
-        </div>
-        <ResumeUploadField textareaId="onboarding-resume-text" />
-        <TextArea
-          id="onboarding-resume-text"
-          label="Résumé text"
-          className="rf-onboarding-resume-text"
-          name="resume_text"
-          rows={12}
-          error={errors.resume}
+    <form action={formAction}>
+      <VStack gap={6}>
+        <VStack gap={2}>
+          <Text as="div" type="label" weight="bold">Résumé</Text>
+          <Text as="div" type="supporting">
+            Upload a PDF (it extracts into the box below for you to review) or paste your résumé text.
+          </Text>
+          <ResumeUploadField textareaId="onboarding-resume-text" onExtracted={setResumeText} />
+          <TextArea
+            id="onboarding-resume-text"
+            label="Résumé text"
+            htmlName="resume_text"
+            rows={12}
+            value={resumeText}
+            onChange={setResumeText}
+            status={errors.resume ? { type: "error", message: errors.resume } : undefined}
+          />
+        </VStack>
+
+        <VStack gap={2}>
+          {/* The LocationPicker renders the single visible label ("Locations to include …");
+              the cost-bounding rationale sits below it as helper text. */}
+          <LocationPicker name="preferred_locations" options={locationOptions} defaultValue={[]} />
+          <Text as="div" type="supporting">
+            Your board only reviews jobs in these locations — add &quot;Remote&quot; to include
+            remote roles. This is required — it keeps your board focused and your review costs bounded.
+          </Text>
+          {errors.locations && <Alert tone="danger">{errors.locations}</Alert>}
+        </VStack>
+
+        <TextAreaField
+          label="Instructions (optional)"
+          description="What to focus on or avoid — guides the AI review."
+          name="instructions"
+          rows={4}
+          placeholder="e.g. focus on backend/infra; avoid pure-frontend roles"
         />
-      </div>
 
-      <div className="rf-field">
-        {/* The LocationPicker renders the single visible label ("Locations to include …");
-            the cost-bounding rationale sits below it as helper text. */}
-        <LocationPicker name="preferred_locations" options={locationOptions} defaultValue={[]} />
-        <div className="rf-field__description">
-          Your board only reviews jobs in these locations — add &quot;Remote&quot; to include
-          remote roles. This is required — it keeps your board focused and your review costs bounded.
-        </div>
-        {errors.locations && <div className="rf-field__error" role="alert">{errors.locations}</div>}
-      </div>
+        {errors.form && <Alert tone="danger">{errors.form}</Alert>}
 
-      <TextArea
-        label="Instructions (optional)"
-        description="What to focus on or avoid — guides the AI review."
-        name="instructions"
-        rows={4}
-        placeholder="e.g. focus on backend/infra; avoid pure-frontend roles"
-      />
-
-      {errors.form && <Alert tone="danger">{errors.form}</Alert>}
-
-      <FormActions><SubmitButton pendingLabel="Setting up…">Build my board</SubmitButton></FormActions>
+        <FormActions><SubmitButton pendingLabel="Setting up…">Build my board</SubmitButton></FormActions>
+      </VStack>
     </form>
   );
 }

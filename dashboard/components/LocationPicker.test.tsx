@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { LocationPicker } from "./LocationPicker";
 
@@ -10,34 +10,46 @@ const options = [
   { location: "New York, NY", count: 8 },
 ];
 
+// The list fills in after the input is focused or typed into, so every lookup waits for it.
+const option = (name: RegExp) => screen.findByRole("option", { name }, { timeout: 2000 });
+const announced = () => screen.getAllByRole("status").map((el) => el.textContent).join("|");
+function choose(el: HTMLElement) {
+  fireEvent.mouseDown(el);
+  fireEvent.click(el);
+}
+
 describe("LocationPicker", () => {
-  test("stays expanded and announces an empty result set", () => {
+  test("stays expanded and announces an empty result set", async () => {
     render(<LocationPicker name="preferred_locations" options={options} defaultValue={[]} />);
     const combobox = screen.getByRole("combobox");
     fireEvent.focus(combobox);
     fireEvent.change(combobox, { target: { value: "nowhere" } });
 
+    await waitFor(() => expect(announced()).toContain("No matching locations"));
     expect(combobox.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("status").textContent).toContain("No matching locations");
   });
 
-  test("renders each result as the interactive option without a nested button", () => {
+  test("renders each result as the interactive option without a nested button", async () => {
     render(<LocationPicker name="preferred_locations" options={options} defaultValue={[]} />);
     fireEvent.focus(screen.getByRole("combobox"));
 
-    const option = screen.getByRole("option", { name: /London/ });
-    expect(option.querySelector("button")).toBeNull();
-    fireEvent.mouseDown(option);
-    expect((screen.getByDisplayValue('["London"]') as HTMLInputElement).name).toBe("preferred_locations");
+    const london = await option(/London/);
+    expect(london.querySelector("button")).toBeNull();
+    expect(london.textContent).toContain("12");
+    choose(london);
+    await waitFor(() => expect((screen.getByDisplayValue('["London"]') as HTMLInputElement).name).toBe("preferred_locations"));
   });
 
-  test("makes chip removal accessible and touch-sized", () => {
+  test("lists each chosen location with a named remove control that drops it from the posted value", () => {
     render(<LocationPicker name="preferred_locations" options={options} defaultValue={["London"]} />);
-    const remove = screen.getByRole("button", { name: "Remove London" });
-    expect(remove.classList.contains("location-chip-remove")).toBe(true);
+    expect(screen.getByText("London")).toBeTruthy();
+    expect((screen.getByDisplayValue('["London"]') as HTMLInputElement).name).toBe("preferred_locations");
+    fireEvent.click(screen.getByRole("button", { name: "Remove London" }));
+    expect((screen.getByDisplayValue("[]") as HTMLInputElement).name).toBe("preferred_locations");
+    expect(screen.queryByText("London")).toBeNull();
   });
 
-  test("dispatches bubbling input events only after user additions and removals", () => {
+  test("dispatches bubbling input events only after user additions and removals", async () => {
     const onInput = vi.fn();
     const { container } = render(
       <form onInput={onInput}>
@@ -52,17 +64,40 @@ describe("LocationPicker", () => {
     expect(onInput.mock.calls[0][0].target).toBe(hidden);
 
     fireEvent.focus(screen.getByRole("combobox"));
-    fireEvent.mouseDown(screen.getByRole("option", { name: /London/ }));
-    expect(onInput).toHaveBeenCalledTimes(2);
+    choose(await option(/London/));
+    await waitFor(() => expect(onInput).toHaveBeenCalledTimes(2));
     expect(onInput.mock.calls[1][0].target).toBe(hidden);
   });
 
-  test("exposes context-aware typography hooks for labels, inputs, options, and metadata", () => {
-    render(<div className="profile-detail"><LocationPicker name="preferred_locations" options={options} defaultValue={["London"]} /></div>);
-    expect(screen.getByText(/Locations to include/).classList).toContain("rf-picker-label");
-    expect(screen.getByRole("combobox").classList).toContain("rf-picker-input");
-    expect(screen.getByText("London").closest("li")?.classList).toContain("rf-picker-chip");
-    fireEvent.focus(screen.getByRole("combobox"));
-    expect(screen.getByRole("option", { name: /New York/ }).classList).toContain("rf-picker-option");
+  test("filters by a case-insensitive substring, hides chosen locations, and clears the query after a choice", async () => {
+    render(<LocationPicker name="preferred_locations" options={options} defaultValue={[]} />);
+    const combobox = screen.getByRole("combobox", { name: /Locations to include/ }) as HTMLInputElement;
+    fireEvent.focus(combobox);
+    fireEvent.change(combobox, { target: { value: "york" } });
+    choose(await option(/New York/));
+    await waitFor(() => expect(screen.getByDisplayValue('["New York, NY"]')).toBeTruthy());
+    expect(screen.queryByRole("option", { name: /London/ })).toBeNull();
+    await waitFor(() => expect(combobox.value).toBe(""));
+    fireEvent.focus(combobox);
+    expect(await option(/London/)).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /New York/ })).toBeNull();
+  });
+
+  test("reports each selection to the caller and marks the field invalid when asked", async () => {
+    const onSelectionChange = vi.fn();
+    render(<LocationPicker name="preferred_locations" options={options} defaultValue={[]} ariaInvalid onSelectionChange={onSelectionChange} />);
+    const combobox = screen.getByRole("combobox");
+    expect(combobox.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.focus(combobox);
+    choose(await option(/London/));
+    await waitFor(() => expect(onSelectionChange).toHaveBeenCalledWith(["London"]));
+  });
+
+  test("Enter in the open list never submits the surrounding form", async () => {
+    render(<form onSubmit={(event) => event.preventDefault()}><LocationPicker name="preferred_locations" options={options} defaultValue={[]} /></form>);
+    const combobox = screen.getByRole("combobox");
+    fireEvent.focus(combobox);
+    await option(/London/);
+    expect(fireEvent.keyDown(combobox, { key: "Enter" })).toBe(false);
   });
 });

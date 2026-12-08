@@ -19,6 +19,9 @@ export const MIGRATED_ROOTS: string[] = [
   "components/ui/useAppToast.ts", "components/ui/menuSize.ts", "components/SupportLink.tsx",
   // Pulled forward from Task 6 (fix round 1): the account menu is part of every header.
   "components/rolefit/AccountMenu.tsx",
+  // Task 4: the entry and reading pages.
+  "app/login", "app/signup", "app/reset-password", "app/onboarding", "app/privacy", "app/terms", "app/feedback",
+  "components/feedback", "components/OnboardingForm.tsx", "components/LocationPicker.tsx", "components/ui/FormFields.tsx",
 ];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names

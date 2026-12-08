@@ -19,15 +19,18 @@ export function SubmitButton({
   children,
   pendingLabel,
   style,
+  isFullWidth = false,
 }: {
   children: ReactNode;
   pendingLabel?: ReactNode;
   style?: CSSProperties;
+  /** Fill the form's width (the entry forms' one main action). */
+  isFullWidth?: boolean;
 }) {
   const { pending } = useFormStatus();
   const shown = pending ? pendingLabel ?? children : children;
   return (
-    <Button type="submit" variant="primary" label={textOf(shown)} isLoading={pending} style={style}>
+    <Button type="submit" variant="primary" label={textOf(shown)} isLoading={pending} width={isFullWidth ? "100%" : undefined} style={style}>
       {shown}
     </Button>
   );

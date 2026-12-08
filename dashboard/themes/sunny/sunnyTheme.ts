@@ -199,6 +199,9 @@ export const sunnyTheme = defineTheme({
     },
     selector: { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
     "text-input": { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
+    // The location picker: a Typeahead is a field like the others (pill, field fill, and the
+    // interaction colour, not the marigold accent, on focus).
+    typeahead: { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
     "text-area": { base: fieldBox },
     // `highlight` is the soft highlight (the current tab's tint), replacing the old
     // "accent" badge.
@@ -255,7 +258,10 @@ export const sunnyTheme = defineTheme({
       base: {
         ":not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *)": {
           minHeight: "var(--size-element-md)",
+          // A short word ("Terms") is a 44px-wide target too, and stays centred in it.
+          minWidth: "var(--size-element-md)",
           alignItems: "center",
+          justifyContent: "center",
         },
       },
     },
@@ -278,6 +284,8 @@ export const sunnyTheme = defineTheme({
     // The menu's height cap is a prop, not a key: components/ui/menuSize.ts says why.
     // The options in a Selector's popover are 30px rows.
     "selector-option-row": { base: { minHeight: "var(--size-element-md)" } },
+    // A Typeahead's results (the location picker) are 32px rows.
+    "typeahead-option": { base: { minHeight: "var(--size-element-md)" } },
     "segmented-control-item": { base: { borderRadius: "var(--radius-full)", minHeight: "var(--size-element-md)" } },
     // A checkbox or switch toggles from its 24px box and from its label, so the label is
     // the part raised to a 44px row.

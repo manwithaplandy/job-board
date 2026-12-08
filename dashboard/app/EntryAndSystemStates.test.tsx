@@ -35,7 +35,7 @@ describe("entry and system-state design contracts", () => {
     ]) {
       const source = read(file);
       expect(source).toContain("EntryShell");
-      expect(source).toContain("TextField");
+      expect(source).toMatch(/Text(Field|Input)/);
     }
   });
 
@@ -78,21 +78,5 @@ describe("entry and system-state design contracts", () => {
     expect(css).toContain(".rf-reading-shell");
     expect(css).toContain(".rf-empty-state");
     expect(css).toMatch(/@media \(max-width: 560px\)[\s\S]*\.rf-entry-shell/);
-  });
-
-  it("gives entry, consent, footer, and reading links the themed focus-visible ring", () => {
-    const css = read("components/ui/ui.css");
-    for (const selector of [
-      ".rf-entry-link:focus-visible",
-      ".rf-entry-footer a:focus-visible",
-      ".rf-entry-consent a:focus-visible",
-      ".rf-reading-content a:focus-visible",
-    ]) {
-      expect(css).toContain(selector);
-    }
-    expect(css).toMatch(/\.rf-entry-footer a\s*\{[^}]*min-width:\s*var\(--target-size\)[^}]*min-height:\s*var\(--target-size\)/s);
-    expect(read("app/login/page.tsx")).toContain("rf-entry-link rf-focusable");
-    expect(read("app/signup/page.tsx")).toContain("rf-entry-link rf-focusable");
-    expect(read("app/reset-password/page.tsx")).toContain("rf-entry-link rf-focusable");
   });
 });

@@ -700,6 +700,16 @@
     box-shadow: inset 0 0 0 1px var(--color-interaction);
   }
 
+  .astryx-typeahead {
+    border-radius: var(--radius-full);
+    background-color: var(--color-field);
+  }
+
+  .astryx-typeahead:focus-within {
+    border-color: var(--color-interaction);
+    box-shadow: inset 0 0 0 1px var(--color-interaction);
+  }
+
   .astryx-text-area {
     background-color: var(--color-field);
   }
@@ -784,7 +794,9 @@
 
   .astryx-link:not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *) {
     min-height: var(--size-element-md);
+    min-width: var(--size-element-md);
     align-items: center;
+    justify-content: center;
   }
 
   .astryx-markdown:where(*) a:focus-visible {
@@ -799,6 +811,10 @@
   }
 
   .astryx-selector-option-row {
+    min-height: var(--size-element-md);
+  }
+
+  .astryx-typeahead-option {
     min-height: var(--size-element-md);
   }
 

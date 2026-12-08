@@ -21,7 +21,8 @@ export async function assertRuntimeContracts(page: Page) {
       }).map((element) => element.outerHTML.slice(0, 180));
     const undersized = [...document.querySelectorAll("button,a[href],[role=button],[role=menuitem],[role=tab],[role=radio],input:not([type=hidden]),select,textarea,.rf-button,.rf-icon-button")]
       .filter(visible)
-      .filter((element) => !(element.tagName === "A" && element.closest(".reading-prose,.rf-entry-consent")))
+      // A link inside running text keeps its line's height (the theme's link rule; see the proof file).
+      .filter((element) => !(element.tagName === "A" && element.closest(".astryx-text,.astryx-markdown,p,li,td,th")))
       // The 1px native file input delegates its focusable 44px hit target to the
       // immediately following styled label (the documented FileUpload composite).
       .filter((element) => !(element.matches(".rf-file-upload__input") && element.nextElementSibling?.matches("label.rf-button")))

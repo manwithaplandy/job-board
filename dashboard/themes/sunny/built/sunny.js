@@ -629,6 +629,16 @@ export const sunnyTheme = {
         }
       }
     },
+    "typeahead": {
+      "base": {
+        "borderRadius": "var(--radius-full)",
+        "backgroundColor": "var(--color-field)",
+        ":focus-within": {
+          "borderColor": "var(--color-interaction)",
+          "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
+        }
+      }
+    },
     "text-area": {
       "base": {
         "backgroundColor": "var(--color-field)",
@@ -727,7 +737,9 @@ export const sunnyTheme = {
       "base": {
         ":not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *)": {
           "minHeight": "var(--size-element-md)",
-          "alignItems": "center"
+          "minWidth": "var(--size-element-md)",
+          "alignItems": "center",
+          "justifyContent": "center"
         }
       }
     },
@@ -747,6 +759,11 @@ export const sunnyTheme = {
       }
     },
     "selector-option-row": {
+      "base": {
+        "minHeight": "var(--size-element-md)"
+      }
+    },
+    "typeahead-option": {
       "base": {
         "minHeight": "var(--size-element-md)"
       }

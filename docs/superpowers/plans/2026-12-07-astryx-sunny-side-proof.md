@@ -392,8 +392,8 @@ mouse-opened menu closes on an outside press through the native `popover="auto"`
 dismiss, which jsdom does not run: the theme spec checks it in a browser.
 
 **main.** Astryx's AppShell renders the page's `role="main"` (and the skip link and the
-`role="banner"` header). The pages under it still render their own `<main>` (19 files:
-`app/{admin/*,applications,billing,companies,documents,feedback,looking-for,shortlist}/page.tsx`,
+`role="banner"` header). The pages under it still render their own `<main>` (18 files after Task 4, which dropped `app/feedback/page.tsx`:
+`app/{admin/*,applications,billing,companies,documents,looking-for,shortlist}/page.tsx`,
 the six `app/profile/*/page.tsx`, `components/analytics/PipelineDashboard.tsx`,
 `components/profile/ProfileHub.tsx`, `components/agent/AgentPageView.tsx`), so until each page's
 task runs there are two nested main landmarks. **Each surface task: render the page's content
@@ -454,15 +454,7 @@ outlived it:
   (`.shell-nav-wide` / `.shell-nav-narrow`); the profile section switch below 760px
   (`.shell-section-links` / `.shell-section-select`). Breakpoints in CSS so the first paint
   is right without JavaScript.
-- `components/ui/system-states.css` (Astryx tokens only): `.entry-footer` (the entry pages
-  pass their footer as plain links; each is a 44px target as before, and SupportLink's text
-  takes the footer's size) and `.reading-prose` (the legal pages' plain h2, p, ul and a
-  inside ReadingShell; bullets restored, since Astryx's reset removes them).
-  **Known exception:** `.entry-footer a` sizes plain `<a>` elements to 44px in this file,
-  outside the theme. The theme's link rule reaches only Astryx `Link`s, and these anchors
-  are written by the unmigrated entry pages (login, signup, reset), so the 44px target
-  they had would otherwise be lost. It goes when those pages render their footer links as
-  Astryx `Link`s.
+- `components/ui/system-states.css`: deleted in Task 4. The entry footer is Astryx `Link`s in `EntryFooterLinks` (each a 44px standalone link through the theme) and the legal pages are Astryx `Heading`, `Text`, `List` and `Link`; nothing of it survives.
 - `components/agent/agent.css`: `.agent-page-frame` below 900px with no workspace open
   (the agent page's conditional fill; see "Composition" above).
 - `app/globals.css`: `.sr-only`, still used by the old primitives and unmigrated screens.
@@ -478,3 +470,39 @@ the three imports: the element defaults for `input`, `textarea`, `select` and pl
 moved into `@layer reset` (see "Theme build"), the body font is `var(--font-family-body)`,
 and the old `html { color-scheme }` rules are gone (Astryx sets `color-scheme`). Later tasks
 add entries here as they move layout rules beside components.
+
+## Entry and reading pages (Task 4)
+
+- **Server pages and Astryx fields.** `TextInput`/`TextArea` are controlled, so a server-rendered page
+  cannot hold their state. `components/ui/FormFields.tsx` (client) exports `TextField` and
+  `TextAreaField`: the old `name` / `defaultValue` shape on Astryx's field (`htmlName`, state inside).
+  Use them from any server page that posts to a server action. They also pass the native `required` and
+  `minLength` through (Astryx sets only `aria-required`), so the browser still blocks an empty or
+  short value; `entryFormData.test.tsx` checks both. Wrap the fields in
+  `<FormLayout defaultOptionality="required">` where everything is required (no "Required" markers).
+  Astryx drops `name` from a disabled input, as a native disabled field does not post either.
+- **FormData keys are unchanged** (tests: `app/entryFormData.test.tsx`, `components/OnboardingForm.test.tsx`,
+  `components/feedback/FeedbackForm.test.tsx`): login `email,password`; signup `email,password,invite_code`;
+  reset `email`; new password `password`; onboarding `resume_text,preferred_locations,instructions,resume_pdf`;
+  feedback posts `{kind,message}` to its action, not FormData.
+- **Field-level errors** (`status={{type:"error",message}}`) set `aria-invalid` and `aria-describedby` on the
+  field and do not carry `role="alert"`; page-level messages use the shared `Alert`.
+- **LocationPicker** is an Astryx `Typeahead` that never holds a value (a pick is added to the list and the
+  field empties) over removable `Token`s; the hidden JSON input and its bubbling `input` event are as before
+  (`JobPreferencesForm` relies on them). Typeahead has no `name`, `htmlName` or `menuMaxHeight`; its popup
+  caps itself at about nine 44px rows and scrolls. Results arrive a tick after focus or typing, so tests
+  `await findByRole("option")` and pick with `mouseDown` then `click`.
+- **Theme keys added:** `typeahead` (pill, field fill, interaction-coloured focus: the focused field was
+  marigold), `typeahead-option` (`minHeight` 44, rows were 32), and standalone `link` gained
+  `minWidth: var(--size-element-md)` and `justifyContent: center` (a one-word link, "Terms", was 39px
+  wide). On the proof page as `typeahead` and `link-short`; the spec measures both and the typeahead's
+  results, and checks its background and focus ring with the other fields.
+- **ResumeUploadField** (outside Task 4) hands an extracted PDF to a controlled TextArea through
+  `onExtracted`. Its default path writes `textarea.value` and dispatches `input`, which React ignores on a
+  controlled field (the text would be wiped on the next render). Task 8 (profile résumé) must pass
+  `onExtracted` when it moves its TextArea.
+- **Left for later tasks:** the `.rf-picker-*` rules in `app/globals.css` and
+  `app/profile/profile-settings.css` now serve only `ModelPicker`; the `.rf-entry-*`, `.rf-reading-*`
+  rules in `components/ui/ui.css` are dead (Task 13). `tests/visual/runtime-contracts.ts` exempts links
+  inside `.astryx-text`, `.astryx-markdown`, `p`, `li`, `td`, `th` from the 44px check (was
+  `.reading-prose`, `.rf-entry-consent`).

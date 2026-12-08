@@ -43,9 +43,12 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   // A standalone Link is a control. A link inside running text ("link-inline", the
   // Markdown link) is exempt from the 44px minimum and is not measured here.
   ["link", undefined],
+  // A one-word link ("Terms" in the entry pages' footer) is 44px wide as well as tall.
+  ["link-short", undefined],
   ["text-input", ".astryx-text-input"],
   ["text-area", ".astryx-text-area"],
   ["selector", ".astryx-selector"],
+  ["typeahead", ".astryx-typeahead"],
   // A checkbox or switch toggles from its 24px box and its label: the label is the target.
   ["checkbox", ".astryx-checkbox-input >> .astryx-checkbox-label"],
   ["switch", ".astryx-switch-label"],
@@ -80,6 +83,7 @@ const FIELDS: Record<string, string> = {
   "text-input": ".astryx-text-input",
   "text-area": ".astryx-text-area",
   selector: ".astryx-selector",
+  typeahead: ".astryx-typeahead",
 };
 
 function watchConsole(page: Page): string[] {
@@ -207,6 +211,16 @@ for (const { scheme, m } of MODES) {
       const heights = (await rows.evaluateAll((els) => els.map((e) => (e as HTMLElement).offsetHeight))).filter((h) => h > 0);
       expect(heights, "the open selector's two options").toHaveLength(2);
       for (const height of heights) expect(height, "selector option height").toBeGreaterThanOrEqual(44);
+    });
+
+    test("a typeahead's results are 44px rows", { tag: "@size" }, async ({ page }) => {
+      await page.goto(PROOF);
+      await page.getByRole("combobox", { name: "Location" }).click();
+      const rows = page.locator(".astryx-typeahead-option");
+      await expect(rows.first()).toBeVisible();
+      const heights = (await rows.evaluateAll((els) => els.map((e) => (e as HTMLElement).offsetHeight))).filter((h) => h > 0);
+      expect(heights, "the open typeahead's two results").toHaveLength(2);
+      for (const height of heights) expect(height, "typeahead option height").toBeGreaterThanOrEqual(44);
     });
 
     test("a dropdown menu's rows are 44px; it opens by key, closes on Escape and on an outside press", { tag: "@size" }, async ({ page }) => {

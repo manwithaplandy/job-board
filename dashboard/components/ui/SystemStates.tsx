@@ -5,8 +5,10 @@ import { Divider } from "@astryxdesign/core/Divider";
 import { EmptyState as AstryxEmptyState, type EmptyStateProps } from "@astryxdesign/core/EmptyState";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Spinner } from "@astryxdesign/core/Spinner";
+import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
+import { SupportLink, supportEmail } from "@/components/SupportLink";
 
 // The app's state composites on Astryx parts. Their names and props are the ones every
 // screen already calls; the props Astryx has no counterpart for are mapped in place.
@@ -146,6 +148,19 @@ function ShellHeading({ title, description, size }: { title: ReactNode; descript
   );
 }
 
+/** The entry pages' footer: Terms, Privacy and, when configured, Support. Each is a standalone 44px link. */
+export function EntryFooterLinks() {
+  const dot = <Text aria-hidden="true" color="secondary">·</Text>;
+  return (
+    <HStack gap={2} align="center" justify="center" wrap="wrap">
+      <Link href="/terms" isStandalone weight="semibold">Terms</Link>
+      {dot}
+      <Link href="/privacy" isStandalone weight="semibold">Privacy</Link>
+      {supportEmail() && <>{dot}<SupportLink label="Support" /></>}
+    </HStack>
+  );
+}
+
 /** A signed-out page (sign in, sign up, reset, onboarding, the error page): one centred card. */
 export function EntryShell({
   title,
@@ -169,8 +184,7 @@ export function EntryShell({
           {footer && (
             <VStack gap={4}>
               <Divider />
-              {/* The page's own footer links (Terms, Privacy, Support): components/ui/system-states.css. */}
-              <footer className="entry-footer">{footer}</footer>
+              <footer>{footer}</footer>
             </VStack>
           )}
         </VStack>
@@ -195,8 +209,8 @@ export function ReadingShell({
         <VStack gap={5}>
           <ShellHeading title={title} description={meta} size="3xl" />
           <Divider />
-          {/* The page's own prose (headings, paragraphs, lists, links): components/ui/system-states.css. */}
-          <article className="reading-prose">{children}</article>
+          {/* The page's own prose: Astryx Heading, Text, List and Link, as the page writes it. */}
+          <article>{children}</article>
         </VStack>
       </Card>
     </VStack>

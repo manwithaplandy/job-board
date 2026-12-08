@@ -22,6 +22,7 @@ import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { SelectableCard } from "@astryxdesign/core/SelectableCard";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Typeahead, type SearchableItem } from "@astryxdesign/core/Typeahead";
 import { Slider } from "@astryxdesign/core/Slider";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Switch } from "@astryxdesign/core/Switch";
@@ -55,6 +56,12 @@ const LEVELS = [
 ];
 
 /** The mode Astryx resolved (light or dark), for the spec. */
+const LOCATIONS: SearchableItem[] = [{ id: "london", label: "London" }, { id: "ny", label: "New York, NY" }];
+const LOCATION_SOURCE = {
+  search: (query: string) => LOCATIONS.filter((item) => item.label.toLowerCase().includes(query.trim().toLowerCase())),
+  bootstrap: () => LOCATIONS,
+};
+
 function ResolvedMode() {
   const { mode } = useTheme();
   return <Text data-proof="resolved-mode">Resolved mode: {mode}</Text>;
@@ -112,6 +119,7 @@ export default function ThemeProofPage() {
               <Button data-proof="button-destructive" variant="destructive" label="Delete" />
               <IconButton data-proof="icon-button" label="Edit role" icon={<Icon icon={Pencil} />} />
               <Link data-proof="link" href="/ui-gallery" isStandalone>Back to the gallery</Link>
+              <Link data-proof="link-short" href="/terms" isStandalone>Terms</Link>
             </HStack>
             <Text data-proof="inline-text">
               A link inside running text, such as <Link data-proof="link-inline" href="/ui-gallery">the gallery</Link>, keeps the line&apos;s height.
@@ -125,6 +133,7 @@ export default function ThemeProofPage() {
             <TextInput data-proof="text-input" label="Company" value={text} onChange={setText} />
             <TextArea data-proof="text-area" label="Notes" value={notes} onChange={setNotes} />
             <Selector data-proof="selector" label="Seniority" options={LEVELS} value={choice} onChange={(v) => setChoice(v ?? undefined)} />
+            <Typeahead<SearchableItem> data-proof="typeahead" label="Location" placeholder="Type to filter" searchSource={LOCATION_SOURCE} value={null} onChange={() => {}} hasEntriesOnFocus debounceMs={0} />
             <RadioList data-proof="radio-list" label="Arrangement" value={arrangement} onChange={setArrangement}>
               <RadioListItem value="remote" label="Remote" />
               <RadioListItem value="hybrid" label="Hybrid" />

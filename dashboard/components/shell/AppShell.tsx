@@ -11,7 +11,10 @@ import { AppShell as AstryxAppShell } from "@astryxdesign/core/AppShell";
  * works on the board, which composes AppHeader without this shell.
  *
  * `height` "auto" lets the page grow and scroll with the window; "fill" holds the shell
- * to the viewport with the content scrolling inside it (the agent page).
+ * to the viewport with the content scrolling inside it. The root carries it as
+ * `data-height`. A page that fills only in some states narrows it in its own CSS through
+ * its className: the agent page fills at 900px and up or with a workspace open, and
+ * scrolls as a document otherwise (components/agent/agent.css).
  */
 export function AppShell({
   header,
@@ -27,6 +30,7 @@ export function AppShell({
   return (
     <AstryxAppShell
       data-testid="app-shell"
+      data-height={height}
       className={className}
       topNav={header}
       mobileNav={false}

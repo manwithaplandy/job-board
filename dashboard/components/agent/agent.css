@@ -9,6 +9,16 @@
    - 1100px and up with a workspace: the conversation and the workspace pane side by side,
      5fr / 7fr (workspace/workspace.css styles the pane itself). */
 
+/* The page frame (AppShell height="fill", className agent-page-frame) holds the viewport at
+   900px and up, and below it while a workspace is open, as the old shell did. Below 900px
+   with no workspace the frame takes its content's height, so the document scrolls. */
+@media (max-width: 899.98px) {
+  .agent-page-frame:not(:has(.rf-agent-conversation[data-workspace-open="true"])) {
+    height: auto;
+    min-height: 100dvh;
+  }
+}
+
 .rf-agent-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -169,6 +169,7 @@ Other Task 2 keys:
 | `switch` (fix round) | `base`, `checked` | off track `var(--color-track)` (= `fieldBorder`; was `#d8c79f`, 1.67:1 on the card); on track the interaction colour |
 | `switch-thumb` (fix round) | `checked` | `backgroundColor: var(--color-on-interaction)` |
 | `button` (fix round) | `variant:destructive` → `:focus-visible` | `outlineColor: var(--focus-outline-color)`: one focus ring for every control (Astryx gave the destructive button a red one) |
+| `dropdown-menu-item` (Task 3 fix round) | `base` | `minHeight: var(--size-element-md)` (Astryx's rows are 36px). The proof page has an account-style menu (`dropdown-trigger`); the spec opens it, measures its rows and checks it opens by key and closes on Escape (focus back on the trigger) and on an outside press |
 | `top-nav-item` (Task 3) | `base`, `selected` | pill (`--radius-full`), `minHeight: var(--size-element-md)` (Astryx draws it from padding, 32px); the current item on the soft highlight (`--color-accent-muted`, as in the reference; Astryx's is the neutral grey). The spec measures it (`top-nav`) and checks the colour |
 
 Also confirmed:
@@ -308,6 +309,7 @@ the `Slider` control to the measured set:
 | `Token` remove button | 16px (24px hit area) | see below |
 | `CheckboxInput`, `Switch` | 24px row; the control's own target 24x24 (checkbox) and 40x24 (switch) | `checkbox-label`, `switch-label` `base: { minHeight: var(--size-element-md), display: flex, alignItems: center }`, and (fix round) the hidden native input grown to a 44px square centred on the box or track. That covers the checkbox's 8px gap to its label, but reaches only 2px past the switch's 40px track, so (fix round 2) the switch label's box reaches back across the gap: `marginInlineStart: calc(-1 * var(--spacing-2))`, `paddingInlineStart: var(--spacing-2)`. The spec clicks every 2px column along the centre line from the target's left edge to the end of the label text, for the checkbox, the switch and both radio rows, and every column must act (desktop). The spec presses each corner of a 44x44 box centred on the indicator and on the track, at a fine and a coarse pointer, and checks it toggles; it still clicks three corners of each label. The input's 44px square does not depend on the label, but a hidden label is untested: keep labels visible. |
 | `RadioList` rows | 24px row, 24px input | `radio-list-item` `minHeight` and the same 44px input. The native radio is drawn round by Chrome whatever its `border-radius`, and hit-testing follows that shape, so the input takes `appearance: none` (it is invisible; Astryx paints the indicator) |
+| `DropdownMenu` rows (Task 3 fix round) | 36px | `dropdown-menu-item` `base.minHeight`. Without it the spec failed four times (each project and mode) |
 | `TopNavItem` (Task 3) | 32px (its padding and the label line) | `top-nav-item` `base.minHeight: var(--size-element-md)`; on the proof page as `top-nav`. The spec failed without it (6 failures: the height in every project, the highlight colour in both modes) |
 | `Slider` | 20px control, 20px thumb | `slider-control` `minHeight: var(--size-element-md)`. The spec presses each corner of a 44x44 box centred on the thumb and drags outward: the value follows, with a mouse and with a finger (a finger beside the thumb grabs it rather than jumping) |
 
@@ -347,8 +349,12 @@ token instead.
 `topNav={header}`, `variant="wash"` (the page colour behind the header and the content, as in
 the reference), `mobileNav={false}` and `data-testid="app-shell"`. `height` is new and
 optional: `"auto"` (default; the page scrolls with the window and Astryx makes the header
-sticky) or `"fill"` (the shell is the viewport and the content scrolls inside; the agent page
-and its fixture use it instead of the old `app-shell--agent` class). `AppHeader` is one
+sticky) or `"fill"` (the shell is the viewport and the content scrolls inside). The root
+carries it as `data-height`. The agent page and its fixture pass `height="fill"` with
+`className="agent-page-frame"`, and `components/agent/agent.css` keeps the old rule: below
+900px with no workspace open (`.rf-agent-conversation[data-workspace-open="true"]`), the
+frame's height goes back to `auto` (min `100dvh`) and the document scrolls; at 900px and up,
+or with a workspace open, it fills the viewport. `AppHeader` is one
 `TopNav` labelled **Primary**: `heading` is the brand (an Astryx `Link` to `/`, named
 "Rolefit board", `aria-current="page"` on the board, the logo mark plus the wordmark),
 `startContent` the six `TopNavItem`s, `centerContent` the page's `center`, `endContent` the
@@ -365,7 +371,23 @@ first paint is right at every width. `AppNavMenu` is an `IconButton` named **Ope
 (Astryx's own default label for this toggle; the old button had the same name) controlling a
 `MobileNav` (`isOpen`/`onOpenChange`, `side="end"`, `label="Navigation"`) of `SideNavItem`s. The
 old menu was `role="menu"` with arrow keys; the drawer is a modal dialog with a navigation
-landmark (focus held inside, Escape closes, focus back on the button), 44px rows.
+landmark (focus held inside, Escape closes, focus back on the button), 44px rows. The
+drawer renders after the TopNav (AppHeader returns both), not inside it, so its navigation
+landmark is a sibling of Primary; the button stays in the TopNav. Both sit in
+`.shell-nav-narrow` wrappers, so above 1280px the duplicate link set is `display: none`.
+
+**AccountMenu** (`components/rolefit/AccountMenu.tsx`, pulled forward from Task 6 in the
+fix round, in `MIGRATED_ROOTS`) is an Astryx `DropdownMenu`: `renderTrigger` gives an
+`IconButton` (secondary, the initial as its icon, named `Account: <email>`); the rows sit in
+a `DropdownMenuGroup` titled with the email (a DropdownMenu `header` would make the popup a
+dialog: `aria-haspopup="dialog"`), then a divider and Sign out. Same entries and order:
+Profile, Billing, Feedback, Invite, Admin (admins only), Sign out; `aria-current="page"`
+reaches the rows. Sign out submits a hidden same-origin `<form method="post"
+action="/auth/signout">` with `requestSubmit()`, a native form POST as before (the CSRF
+guard needs it). Behaviour in jsdom: Astryx moves focus to a row a tick after opening, and a
+closing menu stays mounted while it animates out, so tests wait and read `aria-expanded`. A
+mouse-opened menu closes on an outside press through the native `popover="auto"` light
+dismiss, which jsdom does not run: the theme spec checks it in a browser.
 
 **main.** Astryx's AppShell renders the page's `role="main"` (and the skip link and the
 `role="banner"` header). The pages under it still render their own `<main>` (19 files:
@@ -434,6 +456,13 @@ outlived it:
   pass their footer as plain links; each is a 44px target as before, and SupportLink's text
   takes the footer's size) and `.reading-prose` (the legal pages' plain h2, p, ul and a
   inside ReadingShell; bullets restored, since Astryx's reset removes them).
+  **Known exception:** `.entry-footer a` sizes plain `<a>` elements to 44px in this file,
+  outside the theme. The theme's link rule reaches only Astryx `Link`s, and these anchors
+  are written by the unmigrated entry pages (login, signup, reset), so the 44px target
+  they had would otherwise be lost. It goes when those pages render their footer links as
+  Astryx `Link`s.
+- `components/agent/agent.css`: `.agent-page-frame` below 900px with no workspace open
+  (the agent page's conditional fill; see "Composition" above).
 - `app/globals.css`: `.sr-only`, still used by the old primitives and unmigrated screens.
 - `components/rolefit/board.css`: the board header's own controls (`.app-header__search`,
   `__operator`, `__health`, `__reviewed-badge`, `__auth-actions`), and `.app-shell--board`'s

@@ -735,6 +735,11 @@ export const sunnyTheme = {
         }
       }
     },
+    "dropdown-menu-item": {
+      "base": {
+        "minHeight": "var(--size-element-md)"
+      }
+    },
     "selector-option-row": {
       "base": {
         "minHeight": "var(--size-element-md)"

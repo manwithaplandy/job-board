@@ -1,10 +1,10 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link } from "@astryxdesign/core/Link";
 import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { AccountMenu } from "@/components/rolefit/AccountMenu";
-import { AppNavMenu } from "./AppNavMenu";
+import { AppNavDrawer, AppNavMenuButton } from "./AppNavMenu";
 
 export type AppRoute =
   | "agent"
@@ -74,9 +74,14 @@ function Brand({ isCurrent }: { isCurrent: boolean }) {
  * the six destinations, the page's own controls and the account menu. Below 1280px the
  * destinations move into a menu button that opens a MobileNav drawer (AppNavMenu); the
  * switch is CSS (components/shell/shell-layout.css), so the first paint is already right.
+ * The drawer renders after the TopNav, not inside it, so its navigation landmark is a
+ * sibling of the Primary one.
  */
 export function AppHeader({ current, email, isAdmin = false, center, actions, showAccount = true, showNavigation = true }: AppHeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const drawerId = useId();
   return (
+    <>
     <TopNav
       label="Primary"
       heading={<Brand isCurrent={current === "board"} />}
@@ -91,7 +96,7 @@ export function AppHeader({ current, email, isAdmin = false, center, actions, sh
       endContent={
         <>
           {actions}
-          {showNavigation && <AppNavMenu items={NAV} current={current} />}
+          {showNavigation && <AppNavMenuButton open={menuOpen} drawerId={drawerId} onToggle={() => setMenuOpen((value) => !value)} />}
           {showAccount && (
             <AccountMenu
               email={email}
@@ -102,5 +107,7 @@ export function AppHeader({ current, email, isAdmin = false, center, actions, sh
         </>
       }
     />
+    {showNavigation && <AppNavDrawer items={NAV} current={current} open={menuOpen} drawerId={drawerId} onOpenChange={setMenuOpen} />}
+    </>
   );
 }

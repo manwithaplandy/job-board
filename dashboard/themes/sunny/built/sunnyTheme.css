@@ -787,6 +787,10 @@
     outline-offset: var(--focus-outline-offset);
   }
 
+  .astryx-dropdown-menu-item {
+    min-height: var(--size-element-md);
+  }
+
   .astryx-selector-option-row {
     min-height: var(--size-element-md);
   }

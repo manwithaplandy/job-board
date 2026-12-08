@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { type ComponentProps } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AccountMenu } from "./AccountMenu";
 
 // AccountMenu now transitively imports the "use server" actions module (via InviteModal),
@@ -19,6 +19,14 @@ const renderMenu = (over: Partial<ComponentProps<typeof AccountMenu>> = {}) =>
 
 const trigger = () => screen.getByRole("button", { name: /account/i });
 const openWithClick = () => fireEvent.click(trigger());
+// Astryx keeps a closing menu mounted while it animates out; aria-expanded is the state.
+const expectClosed = () => waitFor(() => expect(trigger().getAttribute("aria-expanded")).toBe("false"));
+/** Opens from the keyboard: the trigger focused, then an arrow key. Astryx moves focus a tick later. */
+async function openWithKey(key: "ArrowDown" | "ArrowUp") {
+  trigger().focus();
+  fireEvent.keyDown(trigger(), { key });
+  await waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("menuitem"));
+}
 
 describe("AccountMenu — trigger", () => {
   test("is a closed menu-button showing the email initial with the email as accessible name", () => {
@@ -58,17 +66,34 @@ describe("AccountMenu — open contents", () => {
     expect(billing.getAttribute("href")).toBe("/billing");
   });
 
-  test("Sign out is a submit button (role=menuitem) inside a same-origin form POST", () => {
+  test("Sign out submits a same-origin form POST to /auth/signout", () => {
+    // Pins the CSRF-guard contract: it MUST stay a native form submission, not a
+    // link/fetch. The Astryx row submits the form with requestSubmit().
+    const submitted: HTMLFormElement[] = [];
+    const requestSubmit = vi.spyOn(HTMLFormElement.prototype, "requestSubmit").mockImplementation(function (this: HTMLFormElement) {
+      submitted.push(this);
+    });
+    try {
+      renderMenu();
+      openWithClick();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+      expect(submitted).toHaveLength(1);
+      expect(submitted[0].getAttribute("method")).toBe("post");
+      expect(submitted[0].getAttribute("action")).toBe("/auth/signout");
+    } finally {
+      requestSubmit.mockRestore();
+    }
+  });
+
+  test("lists Profile, Billing, Feedback, Invite, Admin (admins only), then Sign out", () => {
+    renderMenu({ isAdmin: true });
+    openWithClick();
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Profile", "Billing", "Feedback", "Invite", "Admin", "Sign out"]);
+    cleanup();
     renderMenu();
     openWithClick();
-    const signOut = screen.getByRole("menuitem", { name: "Sign out" });
-    // Pins the CSRF-guard contract: it MUST stay a form-POST submit, not a link/fetch.
-    expect(signOut.tagName).toBe("BUTTON");
-    expect(signOut.getAttribute("type")).toBe("submit");
-    const form = signOut.closest("form")!;
-    expect(form).not.toBeNull();
-    expect(form.getAttribute("method")).toBe("post");
-    expect(form.getAttribute("action")).toBe("/auth/signout");
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Profile", "Billing", "Feedback", "Invite", "Sign out"]);
+    expect(screen.getByRole("menuitem", { name: "Feedback" }).getAttribute("href")).toBe("/feedback");
   });
 
   test("current='billing' marks the Billing item aria-current=page", () => {
@@ -120,56 +145,57 @@ describe("AccountMenu — open contents", () => {
 });
 
 describe("AccountMenu — keyboard + dismissal", () => {
-  test("ArrowDown on the closed trigger opens and focuses the first menuitem", () => {
+  test("ArrowDown on the closed trigger opens and focuses the first menuitem", async () => {
     renderMenu();
-    fireEvent.keyDown(trigger(), { key: "ArrowDown" });
+    await openWithKey("ArrowDown");
     expect(screen.getByRole("menu")).not.toBeNull();
     const items = screen.getAllByRole("menuitem");
     expect(document.activeElement).toBe(items[0]);
     expect((items[0] as HTMLElement).textContent).toBe("Profile");
   });
 
-  test("ArrowDown at the last item wraps to the first", () => {
+  test("ArrowDown at the last item wraps to the first", async () => {
     renderMenu();
     // ArrowUp opens and lands on the last item (Sign out).
-    fireEvent.keyDown(trigger(), { key: "ArrowUp" });
+    await openWithKey("ArrowUp");
     const items = screen.getAllByRole("menuitem");
     const last = items[items.length - 1];
     expect(document.activeElement).toBe(last);
     expect((last as HTMLElement).textContent).toBe("Sign out");
     // ArrowDown from the last item wraps to the first.
     fireEvent.keyDown(last, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(items[0]);
+    await waitFor(() => expect(document.activeElement).toBe(items[0]));
   });
 
-  test("Escape closes the menu and returns focus to the trigger", () => {
+  test("Escape closes the menu and returns focus to the trigger", async () => {
     renderMenu();
-    fireEvent.keyDown(trigger(), { key: "ArrowDown" });
-    const firstItem = screen.getAllByRole("menuitem")[0];
-    fireEvent.keyDown(firstItem, { key: "Escape" });
-    expect(screen.queryByRole("menu")).toBeNull();
+    await openWithKey("ArrowDown");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await expectClosed();
     expect(document.activeElement).toBe(trigger());
   });
 
-  test("a pointerdown outside the menu closes it", () => {
+  test("a press outside the menu closes it (the browser's popover light dismiss)", () => {
     renderMenu();
     openWithClick();
-    expect(screen.getByRole("menu")).not.toBeNull();
-    fireEvent.pointerDown(document.body);
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(trigger().getAttribute("aria-expanded")).toBe("true");
+    // Astryx closes a mouse-opened menu on an outside press through the native
+    // popover="auto" light dismiss, which jsdom does not run; the press itself is
+    // exercised in a real browser by tests/theme/theme-contract.spec.ts (the proof
+    // page's account-style menu). Here: the menu lives in a light-dismiss layer.
+    expect(screen.getByRole("menu").closest("[popover]")?.getAttribute("popover")).toBe("auto");
   });
 });
 
 describe("AccountMenu — Invite item", () => {
-  test("renders an Invite menuitem between Billing and Admin; selecting it closes the menu and opens the modal", () => {
+  test("renders an Invite menuitem between Billing and Admin; selecting it closes the menu and opens the modal", async () => {
     renderMenu({ isAdmin: true });
     openWithClick();
     const items = screen.getAllByRole("menuitem").map((el) => el.textContent);
     expect(items.indexOf("Invite")).toBeGreaterThan(items.indexOf("Billing"));
     expect(items.indexOf("Invite")).toBeLessThan(items.indexOf("Admin"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Invite" }));
-    expect(screen.queryByRole("menu")).toBeNull(); // menu closed
+    await expectClosed(); // menu closed
     expect(screen.getByRole("dialog")).not.toBeNull(); // modal open
-    expect(trigger().getAttribute("aria-expanded")).toBe("false");
   });
 });

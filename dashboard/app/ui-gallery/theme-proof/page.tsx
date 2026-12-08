@@ -9,6 +9,7 @@ import { Pencil } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { DropdownMenu, DropdownMenuDivider, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -146,6 +147,21 @@ export default function ThemeProofPage() {
               <TopNavItem data-proof="top-nav-selected" href="/ui-gallery/theme-proof" label="Agent" isSelected />
               <TopNavItem href="/ui-gallery" label="Shortlist" />
             </TopNav>
+            {/* An account-style menu (the header's AccountMenu): an avatar trigger, a titled group, a divider. */}
+            <HStack gap={2} vAlign="center">
+              <DropdownMenu
+                renderTrigger={(trigger) => (
+                  <IconButton {...trigger} data-proof="dropdown-trigger" label="Account menu" variant="secondary" icon={<Text weight="bold" color="inherit">S</Text>} />
+                )}
+              >
+                <DropdownMenuGroup title="sam@example.com">
+                  <DropdownMenuItem label="Profile" onClick={() => {}} />
+                  <DropdownMenuItem label="Invite" onClick={() => {}} />
+                </DropdownMenuGroup>
+                <DropdownMenuDivider />
+                <DropdownMenuItem label="Sign out" onClick={() => {}} />
+              </DropdownMenu>
+            </HStack>
             <SelectableCard data-proof="selectable-card" label="Senior engineer at Acme" isSelected={selected} onChange={setSelected}>
               Senior engineer at Acme
             </SelectableCard>

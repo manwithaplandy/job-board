@@ -55,6 +55,7 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   ["tab-list", ".astryx-tab"],
   // The header's destinations (Task 3): Astryx draws TopNavItem from its padding, 32px.
   ["top-nav", ".astryx-top-nav-item"],
+  ["dropdown-trigger", undefined],
   ["selectable-card", undefined],
   ["token", undefined],
   ["token", "button"],
@@ -206,6 +207,31 @@ for (const { scheme, m } of MODES) {
       const heights = (await rows.evaluateAll((els) => els.map((e) => (e as HTMLElement).offsetHeight))).filter((h) => h > 0);
       expect(heights, "the open selector's two options").toHaveLength(2);
       for (const height of heights) expect(height, "selector option height").toBeGreaterThanOrEqual(44);
+    });
+
+    test("a dropdown menu's rows are 44px; it opens by key, closes on Escape and on an outside press", { tag: "@size" }, async ({ page }) => {
+      await page.goto(PROOF);
+      const trigger = page.locator('[data-proof="dropdown-trigger"]');
+      await trigger.click();
+      await expect(page.getByRole("menuitem", { name: "Profile" })).toBeVisible();
+      // offsetHeight: the menu scales in, and a transform is not the row's size.
+      const heights = (await page.locator(".astryx-dropdown-menu-item").evaluateAll((els) => els.map((e) => (e as HTMLElement).offsetHeight))).filter((h) => h > 0);
+      expect(heights, "the open menu's three rows").toHaveLength(3);
+      for (const height of heights) expect(height, "dropdown menu row height").toBeGreaterThanOrEqual(44);
+      // Escape closes it and gives focus back to the trigger.
+      await page.keyboard.press("Escape");
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await expect(trigger).toBeFocused();
+      // From the keyboard: the arrow key opens it on the first row.
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("menuitem", { name: "Profile" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      // A press outside closes it.
+      await trigger.click();
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await page.getByRole("heading", { name: "Navigation and selection" }).click();
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
     });
 
     test("a checkbox and a switch toggle from anywhere in their 44px label", { tag: "@size" }, async ({ page }) => {

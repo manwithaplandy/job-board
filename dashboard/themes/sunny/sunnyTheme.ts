@@ -264,6 +264,8 @@ export const sunnyTheme = defineTheme({
         },
       },
     },
+    // A DropdownMenu's rows (the account menu) are 36px: padding around one label line.
+    "dropdown-menu-item": { base: { minHeight: "var(--size-element-md)" } },
     // The options in a Selector's popover are 30px rows.
     "selector-option-row": { base: { minHeight: "var(--size-element-md)" } },
     "segmented-control-item": { base: { borderRadius: "var(--radius-full)", minHeight: "var(--size-element-md)" } },

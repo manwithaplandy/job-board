@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { AppShell } from "./AppShell";
@@ -52,10 +53,50 @@ describe("AppShell", () => {
     expect(current?.getAttribute("aria-current")).toBe("page");
   });
 
-  test("keeps a passed class and fills the viewport only when asked", () => {
+  test("no navigation landmark sits inside another, with the drawer closed or open", () => {
+    render(
+      <AppShell header={<AppHeader current="shortlist" email="person@example.com" />}>
+        <p>Page content</p>
+      </AppShell>,
+    );
+    const nested = () => [...document.querySelectorAll("nav, [role=navigation]")]
+      .filter((nav) => nav.parentElement?.closest("nav, [role=navigation]"));
+    expect(nested()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+    expect(screen.getByRole("dialog", { name: "Navigation" }).querySelector("nav, [role=navigation]")).not.toBeNull();
+    expect(nested()).toEqual([]);
+  });
+
+  test("scrolls with the window by default and fills the viewport only when asked", () => {
     const { rerender } = render(<AppShell header={<div>Header</div>} className="page-x"><p>Body</p></AppShell>);
-    expect(screen.getByTestId("app-shell").classList.contains("page-x")).toBe(true);
+    const shell = () => screen.getByTestId("app-shell");
+    expect(shell().classList.contains("page-x")).toBe(true);
+    expect(shell().getAttribute("data-height")).toBe("auto");
     rerender(<AppShell header={<div>Header</div>} height="fill"><p>Body</p></AppShell>);
-    expect(screen.getByTestId("app-shell")).not.toBeNull();
+    expect(shell().getAttribute("data-height")).toBe("fill");
+  });
+
+  // The agent page fills the viewport only at 900px and up, or while a workspace is open
+  // (the old shell's rule). jsdom has no layout, so this covers the rule's two halves: the
+  // stylesheet scopes it, and its selector matches the frame only with no workspace open.
+  test("the agent page frame drops the fill below 900px unless a workspace is open", () => {
+    const css = readFileSync("components/agent/agent.css", "utf8");
+    const rule = /@media \(max-width: 899\.98px\)\s*\{\s*(\.agent-page-frame:not\(:has\(\.rf-agent-conversation\[data-workspace-open="true"\]\)\))\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*100dvh/s.exec(css);
+    expect(rule).not.toBeNull();
+    for (const file of ["app/agent/page.tsx", "components/agent/AgentPageFixture.tsx"]) {
+      expect(readFileSync(file, "utf8"), file).toContain('<AppShell height="fill" className="agent-page-frame"');
+    }
+
+    const page = (open: boolean) => (
+      <AppShell header={<div>Header</div>} height="fill" className="agent-page-frame">
+        <div className="rf-agent-conversation" data-workspace-open={open ? "true" : "false"}>Chat</div>
+      </AppShell>
+    );
+    const { rerender } = render(page(false));
+    const frame = screen.getByTestId("app-shell");
+    expect(frame.getAttribute("data-height")).toBe("fill");
+    expect(frame.matches(rule![1])).toBe(true);
+    rerender(page(true));
+    expect(frame.matches(rule![1])).toBe(false);
   });
 });

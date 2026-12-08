@@ -17,6 +17,8 @@ export const MIGRATED_ROOTS: string[] = [
   // listed: its old Tabs, SegmentedControl and TabList stay until Task 13.
   "components/shell", "components/generation", "components/ui/SystemStates.tsx", "components/ui/SubmitButton.tsx",
   "components/ui/useAppToast.ts", "components/SupportLink.tsx",
+  // Pulled forward from Task 6 (fix round 1): the account menu is part of every header.
+  "components/rolefit/AccountMenu.tsx",
 ];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names

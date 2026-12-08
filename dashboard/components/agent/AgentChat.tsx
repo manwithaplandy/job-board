@@ -17,7 +17,7 @@ import {
 import { useGenerationTracker } from "@/components/generation/GenerationToastProvider";
 import { Alert } from "@/components/ui/SystemStates";
 import { Button } from "@/components/ui/Button";
-import { AGENT_LIMITS } from "@/lib/agent/config";
+import { AGENT_LIMITS, OUTPUT_LIMIT_CODE } from "@/lib/agent/config";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { compareMessage } from "@/lib/agent/actions/compareText";
 import type { PendingApproval } from "@/lib/agent/actions/approvalCard";
@@ -131,13 +131,16 @@ export const GENERIC_PROBLEM = "The assistant could not answer just now. Try aga
 export const UNAVAILABLE_PROBLEM = "The assistant is unavailable right now. Try again later.";
 export const RATE_LIMITED_PROBLEM = "Too many requests right now. Try again in a minute.";
 export const PROVIDER_DOWN_PROBLEM = "The assistant's service is having trouble. Try again in a moment.";
+export const OUTPUT_LIMIT_PROBLEM = "The reply got too long and was cut off before it finished. Retry, or ask for less at once.";
 
 /**
  * The sentence for a turn that failed mid-stream. The route sends only a fixed reason
- * code as the stream's error text (lib/agent/modelError.ts: model_error:<status>), never
- * the provider's own words; anything else reads as the generic line.
+ * code as the stream's error text (lib/agent/modelError.ts: model_error:<status>; lib/agent/config.ts:
+ * OUTPUT_LIMIT_CODE for a reply cut off at its output limit), never the provider's own words;
+ * anything else reads as the generic line.
  */
 export function problemFromStreamError(errorText: string): string {
+  if (errorText.trim() === OUTPUT_LIMIT_CODE) return OUTPUT_LIMIT_PROBLEM;
   const m = /^model_error:(\d{3})$/.exec(errorText.trim());
   if (!m) return GENERIC_PROBLEM;
   const status = Number(m[1]);
@@ -358,7 +361,9 @@ function MessageView({
   // Memoised on the parts: the page re-renders every message on each clock tick (1 s while
   // a turn runs), and a stored message's parts never change.
   const hasSteps = steps !== null;
-  const summary = useMemo(() => (hasSteps ? summarizeSteps(message.parts) : null), [hasSteps, message.parts]);
+  // A turn that is over (done or stopped) never gives a call its missing result (lib/agent/steps.ts).
+  const over = steps !== null && (steps.state === "done" || steps.state === "stopped");
+  const summary = useMemo(() => (hasSteps ? summarizeSteps(message.parts, { over }) : null), [hasSteps, message.parts, over]);
   // Parts render in stored order. A tool call is a step, shown only in the steps row,
   // except present and edit_workspace (a receipt stands where it was made), ask_user (its questions are a card)
   // and propose_memo_change (its proposal is a card).

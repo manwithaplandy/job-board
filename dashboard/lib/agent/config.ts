@@ -25,10 +25,21 @@ export const AGENT_SPOT_CHECK_MODEL = "anthropic/claude-sonnet-5.5";
 
 export const AGENT_LIMITS = {
   maxSteps: 8,
+  // The output limit of one step of a user's turn (loop.ts), whatever the variant (Andrew
+  // 2026-12-07: "high enough that this should never be an issue"). Found in production that day:
+  // at 8,000 tokens a code view was cut off inside its edit_workspace call, although the prompt
+  // allows a 60,000 byte document (about 20,000 tokens), and a cut-off call makes no call at all,
+  // so the turn had no answer and no workspace change. 50,000 leaves room for the largest
+  // document, the step's reasoning and its other ops. Both models allow 128,000. The wall clock
+  // (wallClockMs) still ends a step that runs on: those turns wrote about 130 tokens a second, so
+  // it is reached near 30,000 tokens. A step that does hit this limit fails its turn (OUTPUT_LIMIT_CODE).
+  turnMaxOutputTokens: 50_000,
+  // The output limit of a re-render (rerender.ts, one view per call) and of a step of an eval run
+  // (evalStepOutputTokens), in variants 1 and 2. The eval pass budgets are sized against these
+  // (evals/matrixPlan.ts): the look-ahead reserves each call's whole limit.
   maxOutputTokens: 4000,
-  // PR 7 (inline-UI spec S9.6): a variant 3 step may emit twice as much. A view built from
-  // the kit is typically 5 to 12 KB, and 4,000 tokens cut anything past about 12 to 16 KB
-  // (a cut tool call is an invalid call). Variants 1 and 2 keep maxOutputTokens.
+  // PR 7 (inline-UI spec S9.6): the same, for variant 3 and for an eval step with code views on. A
+  // view built from the kit is typically 5 to 12 KB, and 4,000 tokens cut anything past about 12 to 16 KB.
   maxOutputTokensV3: 8000,
   wallClockMs: 240_000,
   backgroundMaxSteps: 6,
@@ -55,10 +66,30 @@ export const AGENT_LIMITS = {
   maxWorkspaceEditsPerRun: WORKSPACE_LIMITS.editsPerRun,
 } as const;
 
-/** The output limit of one model step in `variant` (spec 08 S9.6): 8000 for variant 3, else 4000. */
+/**
+ * The output limit of one re-render call in `variant` (spec 08 S9.6): 8000 for variant 3, else 4000.
+ * A user's turn uses AGENT_LIMITS.turnMaxOutputTokens instead.
+ */
 export function outputTokensFor(variant: Variant): number {
   return variant === 3 ? AGENT_LIMITS.maxOutputTokensV3 : AGENT_LIMITS.maxOutputTokens;
 }
+
+/**
+ * The output limit of one step of an eval run's turn (the live harness, evals/harness.ts): 8000
+ * when code views are on or the turn presents as variant 3 (spec 09 S3.1), else 4000. These are
+ * the limits a user's turn had before turnMaxOutputTokens. The eval plan is sized against them:
+ * at 50,000 the look-ahead reserve alone refuses the standard $2.49 pass before its first call.
+ */
+export function evalStepOutputTokens(variant: Variant, codeViews: boolean): number {
+  return codeViews || variant === 3 ? AGENT_LIMITS.maxOutputTokensV3 : outputTokensFor(variant);
+}
+
+/**
+ * The reason code of a turn whose last step the provider cut off at its output limit (the step's
+ * maxOutputTokens): stored on the run (agent_runs.error) and sent to the browser as the stream's
+ * error text. A step cut off inside a tool call made no call at all, so the turn has no answer.
+ */
+export const OUTPUT_LIMIT_CODE = "output_limit";
 
 // usage_counters.kind for agent spend; n is in micro-dollars.
 export const USAGE_KIND_AGENT = "agent_micros";

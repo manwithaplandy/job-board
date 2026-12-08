@@ -130,6 +130,15 @@ export function toolProgressLabel(name: string): string {
   return known(name)?.doing ?? "Working";
 }
 
+/**
+ * A short sentence for a tool call left without a result in a turn that is over (the turn was cut
+ * off or stopped while the call was being written or run), so it reads as neither done nor failed.
+ */
+export function toolUnfinishedLabel(name: string): string {
+  const doing = known(name)?.doing;
+  return doing ? `Did not finish: ${doing.charAt(0).toLowerCase()}${doing.slice(1)}` : "A step did not finish";
+}
+
 /** A short sentence for a tool call that ended in an error. */
 export function toolFailureLabel(name: string): string {
   return known(name)?.failed ?? "A step did not work";

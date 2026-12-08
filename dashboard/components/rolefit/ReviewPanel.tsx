@@ -18,10 +18,13 @@ import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import type { CorrectionForm } from "@/lib/rolefit/correction";
 import { DetailActionsContext } from "./DetailActions";
+import { StableLabel } from "./detailControls";
 import {
   VERDICTS, EXPERIENCE_MATCH, INDUSTRIES, SUBCATEGORIES_BY_INDUSTRY,
   ROLE_CATEGORIES, SENIORITY, WORK_ARRANGEMENT, CONFIDENCE, taxonomyLabel,
 } from "@/lib/rolefit/taxonomy";
+
+const SAVING = "Saving…";
 
 function initialForm(job: JobRow): CorrectionForm {
   return {
@@ -69,6 +72,12 @@ export function ReviewPanel({
   const [form, setForm] = useState<CorrectionForm>(() => initialForm(job));
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // A score field that refused its text is redrawn from the form's value (see `num`): a new key
+  // per redraw, and whether it should keep focus (Enter) or not (it was left).
+  const [scoreRedraw, setScoreRedraw] = useState<Record<string, { n: number; focus: boolean }>>({});
+  // The score field that should keep focus when it is redrawn (Enter in it, or focus moving to its
+  // own clear button).
+  const keepFocusIn = useRef<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
   // Mirror `editing` up to the board, and — critically — reset it to false on unmount so a
@@ -85,21 +94,22 @@ export function ReviewPanel({
     setForm((f) => ({ ...f, [k]: v }));
   }
 
+  function announce(msg: string) {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+  }
+
   async function onSave() {
     setSaving(true);
     try {
       const res = await saveReviewCorrection(job.id, form);
-      const msg = res.langfuseSynced ? "Saved." : "Saved. LangFuse sync failed — will reconcile.";
-      setToast(msg);
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+      announce(res.langfuseSynced ? "Saved." : "Saved. LangFuse sync failed — will reconcile.");
       setEditing(false);
       onCorrected?.(job.id, form);
     } catch (e) {
       console.error(e);
-      setToast(`Save failed: ${(e as Error).message}`);
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+      announce(`Save failed: ${(e as Error).message}`);
     } finally {
       setSaving(false);
     }
@@ -116,19 +126,44 @@ export function ReviewPanel({
     />
   );
 
-  // A 0–100 score: committed when the field is left or Enter is pressed; cleared, it saves null.
-  const num = (label: string, k: "skillsScore" | "experienceScore" | "compScore") => (
-    <NumberInput
-      label={label}
-      description="0–100"
-      value={form[k]}
-      onChange={(v) => set(k, v == null ? null : Math.max(0, Math.min(100, v)))}
-      min={0}
-      max={100}
-      hasClear
-      width={140}
-    />
-  );
+  // A 0–100 score: committed when the field is left or Enter is pressed (Astryx clamps a number
+  // outside 0–100 to the nearer end as it commits); cleared, it saves null. Text that is not a
+  // number is refused when it is committed: the field goes back to the last value it held and the
+  // refusal is announced, so the field always shows what Save will post.
+  const num = (label: string, k: "skillsScore" | "experienceScore" | "compScore") => {
+    const redraw = scoreRedraw[k];
+    return (
+      <div
+        key={`${k}:${redraw?.n ?? 0}`}
+        // Where focus is headed when the field is left: inside it (its clear button), the redrawn
+        // field takes focus back; elsewhere, it stays where it went.
+        onKeyDownCapture={(e) => { if (e.key === "Enter") keepFocusIn.current = k; }}
+        onBlurCapture={(e) => {
+          keepFocusIn.current = e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget) ? k : null;
+        }}
+      >
+        <NumberInput
+          label={label}
+          description="0–100"
+          value={form[k]}
+          onChange={(v) => set(k, v)}
+          entryErrorBehavior="blur-or-enter"
+          onEntryErrorChange={(error) => {
+            if (!error) return;
+            const keepFocus = keepFocusIn.current === k;
+            keepFocusIn.current = null;
+            setScoreRedraw((all) => ({ ...all, [k]: { n: (all[k]?.n ?? 0) + 1, focus: keepFocus } }));
+            announce(`${label} must be a number from 0 to 100.`);
+          }}
+          hasAutoFocus={redraw?.focus ?? false}
+          min={0}
+          max={100}
+          hasClear
+          width={140}
+        />
+      </div>
+    );
+  };
 
   // Sub-score bars
   const subScores: { label: string; value: number | null }[] = [
@@ -158,7 +193,7 @@ export function ReviewPanel({
           <VStack gap={2}>
             {!editing ? (
               <HStack>
-                <Button variant="secondary" label={job.corrected ? "Edit correction" : "Correct job details"} onClick={() => { setForm(initialForm(job)); setEditing(true); }} />
+                <Button variant="secondary" label={job.corrected ? "Edit correction" : "Correct job details"} onClick={() => { setForm(initialForm(job)); setScoreRedraw({}); setEditing(true); }} />
               </HStack>
             ) : (
               <Card padding={4}>
@@ -182,13 +217,9 @@ export function ReviewPanel({
                   <TextArea label="Reasoning" value={form.reasoning ?? ""} rows={3} onChange={(v) => set("reasoning", v || null)} />
                   <TextInput label="Note (why corrected)" value={form.note ?? ""} onChange={(v) => set("note", v || null)} />
                   <HStack gap={3} wrap="wrap">
-                    <Button
-                      variant="secondary"
-                      label={saving ? "Saving…" : "Save correction"}
-                      width={`${"Save correction".length + 6}ch`}
-                      onClick={onSave}
-                      isLoading={saving}
-                    />
+                    <Button variant="secondary" label={saving ? SAVING : "Save correction"} onClick={onSave} isLoading={saving}>
+                      <StableLabel shown={saving ? SAVING : "Save correction"} all={[SAVING, "Save correction"]} />
+                    </Button>
                     <Button variant="secondary" label="Cancel" onClick={() => setEditing(false)} isDisabled={saving} />
                   </HStack>
                 </VStack>

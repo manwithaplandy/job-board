@@ -71,9 +71,15 @@ function job(i: number): JobRow {
 export const HARNESS_JOBS: JobRow[] = Array.from({ length: 40 }, (_, i) => job(i));
 
 const noop = async () => {};
+// ?fail=1: every board action (reject, un-reject, mark applied, un-apply) fails, as a server error would.
+const failing = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  throw new Error("The harness was asked to fail");
+};
 
 /** Records what the Résumé dialog's form and the Invite dialog posted, so a spec can read it from the page. */
-export function BoardHarness() {
+export function BoardHarness({ fail = false }: { fail?: boolean } = {}) {
+  const action = fail ? failing : noop;
   const [posted, setPosted] = useState<Array<Record<string, string>>>([]);
   const [invites] = useState<InviteActions>(() => ({
     getInviteStatusAction: async () => ({ ok: true, remaining: 3, granted: 5, emailConfigured: true }),
@@ -97,10 +103,10 @@ export function BoardHarness() {
         isAuthed
         initialFilters={{ ...DEFAULT_FILTERS, cats: [], locs: [], sources: [], industries: [], sizes: [], countries: [] }}
         saveResume={saveResume}
-        rejectJob={noop}
-        unrejectJob={noop}
-        markApplied={noop}
-        unmarkApplied={noop}
+        rejectJob={action}
+        unrejectJob={action}
+        markApplied={action}
+        unmarkApplied={action}
         hasProfile
         viewerEmail="ada@example.com"
         resumeText="Ada Lovelace"

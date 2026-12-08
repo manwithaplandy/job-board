@@ -213,7 +213,7 @@ test("current posting is visible separately from saved review JD and saved packa
   }]} />);
   fireEvent.click(await screen.findByRole("button", {name:/Show full job description/}));
   expect(await screen.findByText("Current employer JD")).toBeTruthy();
-  expect(await screen.findByText("Saved review description")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", {name:"Saved review description"}));
   expect(await screen.findByText("Saved review JD")).toBeTruthy();
   const questionsToggle=await screen.findByRole("button", {name:/Application questions/});
   fireEvent.click(questionsToggle);
@@ -223,8 +223,9 @@ test("current posting is visible separately from saved review JD and saved packa
   while (savedPanel && !savedPanel.contains(questionsToggle)) savedPanel=savedPanel.parentElement;
   if (!(savedPanel instanceof HTMLElement)) throw new Error("saved answer panel missing");
   expect(within(savedPanel).queryByText("Current Q")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", {name:"Saved application description"}));
   expect(await screen.findByText("Saved application JD")).toBeTruthy();
-  expect(await screen.findByText("Current application questions")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", {name:"Current application questions"}));
   expect(await screen.findByText("Current Q")).toBeTruthy();
 });
 

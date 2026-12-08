@@ -127,6 +127,34 @@ describe("ReviewPanel — the corrections form", () => {
     expect(screen.getByRole("button", { name: "Save correction" })).toBeTruthy();
   });
 
+  // What a score field shows when Save is pressed is what is posted (Task 7 fix round 1).
+  for (const [typed, posted] of [["150", 100], ["-5", 0], ["42", 42], ["", null]] as const) {
+    test(`a score typed as "${typed}" posts ${posted} and the field shows it`, async () => {
+      render(<ReviewPanel job={JOB} isAuthed />);
+      open();
+      setScore(/^Skills/, typed);
+      const field = screen.getAllByLabelText(/^Skills/).find((el) => el.tagName === "INPUT") as HTMLInputElement;
+      expect(field.value).toBe(posted == null ? "" : String(posted));
+      fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+      await waitFor(() => expect(actions.saveReviewCorrection).toHaveBeenCalledOnce());
+      expect((actions.saveReviewCorrection.mock.calls[0] as [string, Record<string, unknown>])[1].skillsScore).toBe(posted);
+    });
+  }
+
+  test("a score that is not a number goes back to the last value, says why, and Save posts what it shows", async () => {
+    render(<ReviewPanel job={JOB} isAuthed />);
+    open();
+    setScore(/^Skills/, "a7");
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").some((el) => el.textContent === "Skills must be a number from 0 to 100.")).toBe(true),
+    );
+    const field = () => screen.getAllByLabelText(/^Skills/).find((el) => el.tagName === "INPUT") as HTMLInputElement;
+    expect(field().value).toBe("80");
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    await waitFor(() => expect(actions.saveReviewCorrection).toHaveBeenCalledOnce());
+    expect((actions.saveReviewCorrection.mock.calls[0] as [string, Record<string, unknown>])[1].skillsScore).toBe(80);
+  });
+
   test("Cancel closes the form without saving", () => {
     render(<ReviewPanel job={JOB} isAuthed />);
     open();

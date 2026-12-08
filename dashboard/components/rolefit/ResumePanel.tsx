@@ -17,6 +17,7 @@ import { downloadPdf } from "@/lib/rolefit/downloadPdf";
 import { composeResumeText } from "@/lib/rolefit/resumeText";
 import { ResumeScorePanel } from "@/components/rolefit/ResumeScorePanel";
 import { GenerationInstructions } from "./GenerationInstructions";
+import { Announce, StableLabel, useFocusReplacement } from "./detailControls";
 
 function legacyCopy(text: string) {
   try {
@@ -74,12 +75,19 @@ export function PanelCopy({ title, children }: { title: string; children?: React
   );
 }
 
-/** A copy button whose words flip ("Copy text" ↔ "Copied!") without moving: its width is the longer's. */
-export function CopyTextButton({ label, onClick }: { label: string; onClick: () => void }) {
+/**
+ * A copy button whose words flip ("Copy text" ↔ "Copied!", or "Copy" ↔ "Copied!") without moving:
+ * it is as wide as the longer words. Its name is what it shows; "Copied!" is also announced from a
+ * live region beside it, not inside it.
+ */
+export function CopyTextButton({ label, idle = "Copy text", onClick, size }: { label: string; idle?: string; onClick: () => void; size?: "sm" | "md" }) {
   return (
-    <Button variant="secondary" label={label} icon={<Icon icon={Copy} />} width={`${"Copy text".length + 7}ch`} onClick={onClick}>
-      <span aria-live="polite">{label}</span>
-    </Button>
+    <>
+      <Button variant="secondary" size={size} label={label} icon={<Icon icon={Copy} />} onClick={onClick}>
+        <StableLabel shown={label} all={[idle, "Copied!"]} />
+      </Button>
+      <Announce>{label === "Copied!" ? "Copied!" : ""}</Announce>
+    </>
   );
 }
 
@@ -109,6 +117,8 @@ export function ResumePanel({
   const isBusy = state === "busy";
   const isDone = state === "done";
   const isError = state === "error";
+  // Cancel unmounts itself: focus goes to whichever control the panel shows next.
+  const { arm: armFocus, takeFocus } = useFocusReplacement();
 
   // jsPDF download — shared helper handles the dynamic import + .txt fallback.
   // Layout lives in lib/rolefit/resumePdf so it's shared with the CLI harness.
@@ -153,7 +163,7 @@ export function ResumePanel({
             )}
             {instructionsBox}
           </div>
-          <Button variant="secondary" label="Generate résumé" icon={<Icon icon={Sparkles} />} onClick={onGenerate} isDisabled={generating} />
+          <Button ref={takeFocus} variant="secondary" label="Generate résumé" icon={<Icon icon={Sparkles} />} onClick={onGenerate} isDisabled={generating} />
         </HStack>
       )}
 
@@ -166,13 +176,13 @@ export function ResumePanel({
               Matching your background against this role&apos;s requirements. Usually about 30 seconds.
             </PanelCopy>
           </div>
-          {onCancelGeneration && <Button variant="secondary" size="sm" label="Cancel" onClick={onCancelGeneration} />}
+          {onCancelGeneration && <Button variant="secondary" size="sm" label="Cancel" onClick={() => { armFocus(); onCancelGeneration(); }} />}
         </HStack>
       )}
 
       {/* ── Done ── */}
       {isDone && data && (
-        <VStack gap={3} className="generation-row" data-tone="success">
+        <VStack gap={0} className="generation-row generation-done" data-tone="success">
           <HStack gap={2} vAlign="center">
             <Icon icon={CircleCheck} color="success" />
             <Text weight="bold" className="generation-row__copy">Résumé ready — tailored to {job.company_name}</Text>
@@ -193,7 +203,7 @@ export function ResumePanel({
             <Button variant="secondary" label="Download PDF" icon={<Icon icon={Download} />} onClick={handleDownload} />
             <CopyTextButton label={copyLabel} onClick={onCopy} />
             {allowGeneration && (
-              <Button variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={onRegenerate} isDisabled={generating} />
+              <Button ref={takeFocus} variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={onRegenerate} isDisabled={generating} />
             )}
           </HStack>
           {instructionsBox}
@@ -210,7 +220,7 @@ export function ResumePanel({
               {error && <Text type="supporting" color="secondary" weight="medium">{error}</Text>}
             </VStack>
           </div>
-          <Button variant="secondary" label="Retry" onClick={onGenerate} isDisabled={generating} />
+          <Button ref={takeFocus} variant="secondary" label="Retry" onClick={onGenerate} isDisabled={generating} />
         </HStack>
       )}
     </Card>

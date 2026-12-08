@@ -650,6 +650,24 @@ for (const { scheme, m } of MODES) {
       expect(JSON.parse(await page.locator('[data-proof="form-output"]').innerText())).toEqual({ title: "x", level: "senior" });
       expect(errors).toEqual([]);
     });
+
+    // Task 7 fix round: the disclosure trigger was square (radius 0), so its focus ring was a box
+    // among pills. It is a pill now, and the ring (an outline, which follows the radius) with it.
+    test("the disclosure trigger is a pill, and its keyboard focus ring follows the rounded shape", async ({ page }) => {
+      await page.goto(PROOF);
+      const trigger = page.locator('[data-proof="collapsible"] button');
+      await trigger.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(trigger).toBeFocused();
+      const ring = await trigger.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { outline: s.outlineStyle, width: parseFloat(s.outlineWidth), radius: parseFloat(s.borderTopLeftRadius), height: el.getBoundingClientRect().height };
+      });
+      expect(ring.outline).toBe("solid");
+      expect(ring.width).toBeGreaterThan(0);
+      expect(ring.radius).toBeGreaterThanOrEqual(ring.height / 2);
+    });
   });
 }
 

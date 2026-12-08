@@ -74,9 +74,10 @@ describe("accessibility and responsive acceptance contracts", () => {
     const css = read("components/ui/ui.css");
     const detail = read("components/rolefit/JobDetail.tsx");
 
-    // The applied chip's Undo: an Astryx ghost Button (44px through the theme's size tokens;
-    // tests/theme/board.spec.ts measures every control in the detail pane).
-    expect(detail).toMatch(/<Button variant="ghost"[^>]*label="Undo"/);
+    // The applied chip's Undo: an Astryx ghost Button (ArmedButton, which ignores a double tap's
+    // second tap; 44px through the theme's size tokens; tests/theme/board.spec.ts measures every
+    // control in the detail pane).
+    expect(detail).toMatch(/<ArmedButton variant="ghost"[^>]*label="Undo"/);
     expect(css).toMatch(/\.rf-button\s*\{[^}]*min-width:\s*var\(--target-size\)[^}]*min-height:\s*var\(--target-size\)/s);
   });
 

@@ -1120,3 +1120,361 @@ for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
     });
   });
 }
+
+// ---- Task 7, fix round 1 ----
+
+const scoreField = (page: Page, name: string) => page.getByRole("textbox", { name: new RegExp(`^${name}`) }).or(page.getByRole("spinbutton", { name: new RegExp(`^${name}`) }));
+
+async function typeScore(page: Page, name: string, value: string) {
+  await scoreField(page, name).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  if (value === "") await page.keyboard.press("Backspace");
+  else await page.keyboard.type(value);
+}
+
+test.describe("the correction scores post what they show", () => {
+  for (const [typed, expected] of [["150", 100], ["-5", 0], ["", null]] as const) {
+    test(`typed "${typed}", Save posts ${expected} and the field shows it`, async ({ page }) => {
+      await openDetail(page, "idle");
+      await page.getByRole("button", { name: "Correct job details" }).click();
+      await typeScore(page, "Skills", typed);
+      await page.getByRole("button", { name: "Save correction" }).click();
+      await expect.poll(async () => (await lastPosted(page, "saveReviewCorrection")) !== undefined).toBe(true);
+      const form = (await lastPosted(page, "saveReviewCorrection"))!.form as Record<string, unknown>;
+      expect(form.skillsScore).toBe(expected);
+      // The form closed on save; reopened, the field shows what was posted.
+      await page.getByRole("button", { name: "Edit correction" }).click();
+      await expect(scoreField(page, "Skills")).toHaveValue(expected == null ? "" : String(expected));
+    });
+  }
+
+  for (const leave of ["Tab", "Enter"] as const) {
+    test(`typed "a7" then ${leave}: the field goes back to its last value and says why, and Save posts what it shows`, async ({ page }) => {
+      await openDetail(page, "idle");
+      await page.getByRole("button", { name: "Correct job details" }).click();
+      await typeScore(page, "Skills", "a7");
+      await page.keyboard.press(leave);
+      await expect(page.getByRole("status").filter({ hasText: "Skills must be a number from 0 to 100." })).toBeAttached();
+      await expect(scoreField(page, "Skills")).toHaveValue("94");
+      // Enter keeps focus in the field; Tab moves on, as it would.
+      if (leave === "Enter") await expect(scoreField(page, "Skills")).toBeFocused();
+      else expect(await focusIsOnBody(page)).toBe(false);
+      await page.getByRole("button", { name: "Save correction" }).click();
+      await expect.poll(async () => ((await lastPosted(page, "saveReviewCorrection"))?.form as Record<string, unknown> | undefined)?.skillsScore).toBe(94);
+    });
+  }
+
+  test(`typed "a7", then Save pressed straight away: Save posts what the field shows`, async ({ page }) => {
+    await openDetail(page, "idle");
+    await page.getByRole("button", { name: "Correct job details" }).click();
+    await typeScore(page, "Skills", "a7");
+    await page.getByRole("button", { name: "Save correction" }).click();
+    await expect.poll(async () => ((await lastPosted(page, "saveReviewCorrection"))?.form as Record<string, unknown> | undefined)?.skillsScore).toBe(94);
+    await page.getByRole("button", { name: "Edit correction" }).click();
+    await expect(scoreField(page, "Skills")).toHaveValue("94");
+  });
+});
+
+test.describe("the saved descriptions and current questions are disclosures", () => {
+  for (const title of ["Saved application description", "Current application questions", "Saved review description"]) {
+    test(`"${title}": closed by default, its whole 44px row toggles it, closed it is hidden and out of the tab order`, async ({ page }) => {
+      await openDetail(page, "done", undefined, "&saved=1");
+      await page.getByRole("button", { name: /Show full job description/ }).click();
+      await expect(page.locator("details, summary")).toHaveCount(0);
+      const trigger = page.getByRole("button", { name: title });
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      const content = pane(page).getByText(title === "Saved application description" ? "The description as it was when you prepared this application." : title === "Current application questions" ? "Current question: are you authorised to work here?" : JOB_DESCRIPTION_START);
+      await expect(content).toHaveCount(0);
+      await trigger.scrollIntoViewIfNeeded();
+      const t = await box(trigger);
+      expect(t.height).toBeGreaterThanOrEqual(44);
+      await page.mouse.click(t.x + t.width - 4, t.y + t.height / 2);
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await expect(content.first()).toBeVisible();
+      await page.mouse.click(t.x + 4, t.y + t.height / 2);
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await expect(content).toHaveCount(0);
+      // Its focus ring is the theme's, around a rounded (pill) shape.
+      await trigger.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(trigger).toBeFocused();
+      const ring = await trigger.evaluate((el) => { const s = getComputedStyle(el); return { style: s.outlineStyle, radius: parseFloat(s.borderTopLeftRadius) }; });
+      expect(ring.style).toBe("solid");
+      expect(ring.radius).toBeGreaterThanOrEqual(20);
+    });
+  }
+});
+const JOB_DESCRIPTION_START = "About the role";
+
+/** The detail harness's Application header and its two actions. */
+const applyLink = (page: Page) => page.getByRole("link", { name: /^Apply on/ });
+for (const width of [1440, 521, 520, 519, 390]) {
+  test(`the Application header at ${width}px: ${width <= 520 ? "stacked, Prefill and Apply full width" : "one row, its copy in two lines"}`, async ({ page }) => {
+    await openDetail(page, "done", { width, height: 900 });
+    const apply = await box(applyLink(page));
+    const prefill = await box(page.getByRole("button", { name: "Re-prefill" }));
+    const header = await applyLink(page).evaluate((el) => { const r = el.parentElement!.getBoundingClientRect(); return { x: r.x, width: r.width }; });
+    if (width <= 520) {
+      expect(apply.width).toBeGreaterThanOrEqual(header.width - 1);
+      expect(prefill.width).toBeGreaterThanOrEqual(header.width - 1);
+      expect(prefill.y + prefill.height).toBeLessThanOrEqual(apply.y);
+    } else {
+      expect(apply.width).toBeLessThan(header.width / 2);
+    }
+    if (width === 1440) {
+      const copy = pane(page).getByText(/^Tailored résumé, prefilled answers/);
+      const lines = await copy.evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+      expect(lines).toBeLessThanOrEqual(2);
+    }
+  });
+}
+
+test("at 390px no line of the meta line starts with its separator", { tag: "@size" }, async ({ page }) => {
+  // The detail harness (a long company name) and the gallery's selected-role story ("Acme Systems · Remote · Remote").
+  for (const url of [`${DETAIL}?state=idle`, "/ui-gallery/states/board-selected"]) {
+    await page.setViewportSize(PHONE);
+    await page.goto(url, { waitUntil: "networkidle" });
+    const heading = page.getByRole("heading", { level: 1 }).last();
+    const starts = await heading.evaluate((h) => {
+      const meta = h.nextElementSibling!;
+      const text = meta.firstChild as Text;
+      const range = document.createRange();
+      const out: string[] = [];
+      let top = -1;
+      for (let i = 0; i < text.length; i++) {
+        range.setStart(text, i);
+        range.setEnd(text, i + 1);
+        const r = range.getBoundingClientRect();
+        if (r.width === 0) continue;
+        if (r.top > top + 2) { top = r.top; out.push(text.data[i]); }
+      }
+      return out;
+    });
+    expect(starts.length).toBeGreaterThan(0);
+    expect(starts).not.toContain("·");
+  }
+});
+
+test.describe("a double tap never reverses or repeats an action", () => {
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    for (const action of ["Mark as applied", "Reject"]) {
+      test(`${action}, two presses 150ms apart at one point, at ${viewport.width}px`, async ({ page }) => {
+        await open(page, viewport);
+        await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+        const button = page.getByRole("button", { name: action, exact: true });
+        await button.scrollIntoViewIfNeeded();
+        const b = await box(button);
+        const x = b.x + b.width / 2;
+        const y = b.y + b.height / 2;
+        // A real double press: the second press is the second of a multi-click, 150ms later.
+        await page.mouse.move(x, y);
+        await page.mouse.down({ clickCount: 1 });
+        await page.mouse.up({ clickCount: 1 });
+        await page.waitForTimeout(150);
+        await page.mouse.down({ clickCount: 2 });
+        await page.mouse.up({ clickCount: 2 });
+        await page.waitForTimeout(400);
+        // One role left the list, and it was this one; nothing was undone.
+        await expect(roleCount(page)).toHaveText(`${TOTAL - 1} of ${TOTAL - 1} roles`);
+        await expect(page.locator("[data-toast-id]")).toHaveCount(1);
+        if (viewport.width === PHONE.width) await page.getByRole("button", { name: "Back", exact: true }).click();
+        await expect(card(page, "Build Tools Lead 2")).toHaveCount(0);
+        await expect(card(page, "Principal Software Engineer, Developer Platform Infrastructure and Internal Tooling for Distributed Build Systems 3")).toBeVisible();
+      });
+    }
+  }
+
+  // In the detail harness the role stays on screen, so the control that replaces the pressed one
+  // sits where it was: Mark as applied → the applied chip's Undo, Reject → Un-reject.
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    for (const [action, undo] of [["Mark as applied", "unapply"], ["Reject", "unreject"]] as const) {
+      test(`${action} in place, two presses 150ms apart, at ${viewport.width}px: the second never undoes it`, viewport.width === PHONE.width ? { tag: "@size" } : {}, async ({ page }) => {
+        await openDetail(page, "idle", viewport);
+        const button = page.getByRole("button", { name: action, exact: true });
+        await button.scrollIntoViewIfNeeded();
+        const b = await box(button);
+        const x = b.x + b.width / 2;
+        const y = b.y + b.height / 2;
+        if (test.info().project.name === "touch") {
+          await page.touchscreen.tap(x, y);
+          await page.waitForTimeout(150);
+          await page.touchscreen.tap(x, y);
+        } else {
+          await page.mouse.move(x, y);
+          await page.mouse.down({ clickCount: 1 });
+          await page.mouse.up({ clickCount: 1 });
+          await page.waitForTimeout(150);
+          await page.mouse.down({ clickCount: 2 });
+          await page.mouse.up({ clickCount: 2 });
+        }
+        await page.waitForTimeout(300);
+        const actions = (await posted(page)).map((entry) => entry.action);
+        expect(actions).toContain(action === "Reject" ? "reject" : "markApplied");
+        expect(actions).not.toContain(undo);
+        await expect(pane(page).getByText(action === "Reject" ? "Rejected · you" : "Applied · you")).toBeVisible();
+        // A separate press later still works.
+        await page.waitForTimeout(500);
+        await page.getByRole("button", { name: action === "Reject" ? "Un-reject" : "Undo", exact: true }).click();
+        await expect.poll(async () => (await posted(page)).map((entry) => entry.action)).toContain(undo);
+      });
+    }
+  }
+
+  test("two taps 150ms apart on Mark as applied, at 390px with a finger", { tag: "@size" }, async ({ page }) => {
+    await open(page, PHONE);
+    await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+    const button = page.getByRole("button", { name: "Mark as applied", exact: true });
+    const b = await box(button);
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    if (test.info().project.name === "touch") {
+      await page.touchscreen.tap(x, y);
+      await page.waitForTimeout(150);
+      await page.touchscreen.tap(x, y);
+    } else {
+      await page.mouse.click(x, y);
+      await page.waitForTimeout(150);
+      await page.mouse.click(x, y);
+    }
+    await page.waitForTimeout(400);
+    await expect(page.locator("[data-toast-id]")).toHaveCount(1);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(roleCount(page)).toHaveText(`${TOTAL - 1} of ${TOTAL - 1} roles`);
+  });
+});
+
+test.describe("focus after a control unmounts itself", () => {
+  test("Cancel during a generation puts focus on the Generate button that replaces it", async ({ page }) => {
+    await openDetail(page, "generating");
+    await page.getByRole("button", { name: "Cancel" }).first().click();
+    await expect(page.getByRole("button", { name: /Generate résumé/ })).toBeFocused();
+    // The cover letter's own Cancel (the harness cancels both legs, as the board's one lock does).
+    await openDetail(page, "generating");
+    await page.getByRole("button", { name: "Cancel" }).nth(1).click();
+    await expect(page.getByRole("button", { name: /Generate cover letter/ })).toBeFocused();
+  });
+
+  test("Reset to generated puts focus on Edit letter", async ({ page }) => {
+    await openDetail(page, "done");
+    await page.getByRole("button", { name: /Edit letter/ }).click();
+    await page.getByLabel("Edited cover letter").click();
+    await page.keyboard.type(" P.S.");
+    await page.getByRole("button", { name: "Save edit" }).click();
+    await page.getByRole("button", { name: "Reset to generated" }).click();
+    await expect(page.getByRole("button", { name: "Reset to generated" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Edit letter/ })).toBeFocused();
+  });
+});
+
+test("a closed Generation instructions leaves the old spacing before the next control", async ({ page }) => {
+  await openDetail(page, "done");
+  const trigger = await box(instructionsTrigger(page, "résumé"));
+  const next = await box(page.getByRole("button", { name: /Score résumé/ }));
+  const gap = next.y - (trigger.y + trigger.height);
+  expect(gap).toBeGreaterThanOrEqual(25);
+  expect(gap).toBeLessThanOrEqual(31);
+});
+
+test.describe("failures", () => {
+  /** The message reached a live region (Astryx announces a toast from its own regions). */
+  const announced = (page: Page, message: string) =>
+    page.locator('[role="alert"], [role="status"], [aria-live]').filter({ hasText: message }).count().then((n) => n > 0);
+
+  test("a failed Reject from the detail pane puts the role back and says so, with focus on a real element", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
+    await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
+    await page.goto(`${BOARD}?fail=1`, { waitUntil: "networkidle" });
+    await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    const error = page.locator("[data-toast-id]").filter({ hasText: "Couldn't save rejection — try again." });
+    await expect(error).toBeVisible();
+    await expect.poll(() => announced(page, "Couldn't save rejection — try again.")).toBe(true);
+    await expect(card(page, "Build Tools Lead 2")).toBeVisible();
+    await expect(roleCount(page)).toHaveText(`${TOTAL} of ${TOTAL} roles`);
+    await expect.poll(() => focusIsOnBody(page)).toBe(false);
+  });
+
+  test("a failed Mark as applied rolls back and says so", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
+    await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
+    await page.goto(`${BOARD}?fail=1`, { waitUntil: "networkidle" });
+    await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+    await page.getByRole("button", { name: "Mark as applied", exact: true }).click();
+    const error = page.locator("[data-toast-id]").filter({ hasText: "Couldn’t mark as applied. Please try again." });
+    await expect(error).toBeVisible();
+    await expect.poll(() => announced(page, "Couldn’t mark as applied. Please try again.")).toBe(true);
+    await expect(card(page, "Build Tools Lead 2")).toBeVisible();
+    await expect(roleCount(page)).toHaveText(`${TOTAL} of ${TOTAL} roles`);
+    await expect.poll(() => focusIsOnBody(page)).toBe(false);
+  });
+
+  test("a failed generation shows its failed state, and Retry asks again", async ({ page }) => {
+    let calls = 0;
+    await page.route("**/api/resume", (route) => {
+      calls += 1;
+      return calls === 1 ? route.fulfill({ status: 500, json: { error: "The model is overloaded." } }) : route.fulfill({ status: 202, json: {} });
+    });
+    await open(page);
+    await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+    await page.getByRole("button", { name: /Generate résumé/ }).click();
+    await expect(page.getByText("Generation failed")).toBeVisible();
+    await expect(page.getByText("The model is overloaded.")).toBeVisible();
+    // The résumé panel's Retry (the detail fetch's own Retry is above it).
+    await page.getByRole("button", { name: "Retry", exact: true }).last().click();
+    await expect(page.getByText(/^Tailoring your résumé to /)).toBeVisible();
+    expect(calls).toBe(2);
+  });
+
+  test("a failed correction save keeps the form's values and announces the error", async ({ page }) => {
+    await openDetail(page, "idle", undefined, "&fail=1");
+    await page.getByRole("button", { name: "Correct job details" }).click();
+    await choose(page, /^Verdict/, "Deny");
+    await typeScore(page, "Skills", "55");
+    await page.getByLabel(/^Note/).click();
+    await page.keyboard.type("Seniority was off");
+    await page.getByRole("button", { name: "Save correction" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Save failed: The harness was asked to fail" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: /^Verdict/ })).toContainText("Deny");
+    await expect(scoreField(page, "Skills")).toHaveValue("55");
+    await expect(page.getByLabel(/^Note/)).toHaveValue("Seniority was off");
+  });
+});
+
+test.describe("other jobs: the main fill and the 44px sweep", () => {
+  const mainFills = (page: Page) => pane(page).evaluate((root) => {
+    const probe = document.createElement("div");
+    probe.style.background = "var(--color-accent)";
+    root.appendChild(probe);
+    const accent = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    // innerText: the words on show (a button's other, invisible label is left out).
+    return [...root.querySelectorAll<HTMLElement>("button, a[href]")].filter((el) => getComputedStyle(el).backgroundColor === accent).map((el) => el.innerText.trim());
+  });
+
+  test("a job with no apply link: Prefill application carries the main fill", async ({ page }) => {
+    await openDetail(page, "idle", undefined, "&noapply=1");
+    await expect(applyLink(page)).toHaveCount(0);
+    expect(await mainFills(page)).toEqual(["Prefill application"]);
+  });
+
+  test("a job with no review: Not yet reviewed, and the plain Apply carries the main fill", async ({ page }) => {
+    await openDetail(page, "idle", undefined, "&unreviewed=1");
+    await expect(pane(page).getByText("Not yet reviewed")).toBeVisible();
+    await expect(page.locator("svg[data-fit-score-ring]")).toHaveCount(0);
+    expect(await mainFills(page)).toEqual(["Apply"]);
+  });
+
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    test(`at ${viewport.width}px, the disclosures and every other control are 44x44, with every disclosure open and closed`, viewport.width === PHONE.width ? { tag: "@size" } : {}, async ({ page }) => {
+      await openDetail(page, "done", viewport, "&saved=1");
+      await page.getByRole("button", { name: /Show full job description/ }).click();
+      await expect(page.locator("summary")).toHaveCount(0);
+      await expect44(await controlsIn(pane(page)));
+      for (const title of ["Saved application description", "Current application questions", "Saved review description"]) await page.getByRole("button", { name: title }).click();
+      await expect44(await controlsIn(pane(page)));
+    });
+  }
+});

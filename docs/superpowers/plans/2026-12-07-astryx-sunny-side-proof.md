@@ -779,16 +779,43 @@ add entries here as they move layout rules beside components.
   state), so nothing hidden stays focusable. The textarea's name is now
   "Generation instructions for the résumé / cover letter" (a label is required; hidden). "Saved" is
   in an always-mounted `role="status"`. The Application questions panel is a `Collapsible` too.
-- **Saving buttons keep their width:** Save / Save edit / Save score / Save correction / Prefill /
-  Review my board now take `width` in `ch` from their longer label and `isLoading` while the action
-  runs (the label still reads "Saving…", "Prefilling… ~60s", "Starting…"). Copy buttons
-  ("Copy text" / "Copied!") likewise, with the flipped words in a polite live region.
+- **Saving buttons keep their width** (fix round 1): Save / Save edit / Save score / Save correction /
+  Prefill / Review my board now / the Copy buttons draw their words with `StableLabel`
+  (`components/rolefit/detailControls.tsx`): every label they can show in one grid cell, the others
+  `visibility: hidden` and `aria-hidden`, so the button is exactly as wide as its longest words (the
+  first version's `ch` widths overestimated and squeezed the Application header). The Button's
+  `label` is always the shown words, so its accessible name is what it shows; "Copied!" is
+  announced from a visually hidden live region beside the button, not inside it.
 - **The corrections form:** taxonomy selects are Astryx `Selector`s (`"—"` is the option `""`,
   saved as `null`, as before); scores are `NumberInput`s (0–100, `description="0–100"`,
-  `hasClear`: clearing commits `null`, which the old field allowed). A NumberInput commits on blur
-  or Enter, not per key; an out-of-range number is now refused with Astryx's entry error rather
-  than clamped as typed (the value still clamps to 0–100 in `onChange`). Posted object unchanged
-  (`ReviewPanel.test.tsx`, and the board spec types into it).
+  `hasClear`: clearing commits `null`, as the old empty field did). A NumberInput commits on blur
+  or Enter, not per key, and clamps a number outside 0–100 as it commits (150 → 100, -5 → 0).
+  **Fix round 1:** text that is not a number ("a7") was kept on show with Astryx's error while the
+  form held the previous value. Now (`entryErrorBehavior="blur-or-enter"`, `onEntryErrorChange`)
+  the field is redrawn from the form's value (a new key) and "Skills must be a number from 0 to
+  100." is announced; it keeps focus after Enter or a move to its own clear button. So the field
+  always shows what Save posts. Posted object otherwise unchanged.
+- **Theme key changed (fix round 1):** `collapsible-trigger` is a pill (`--radius-full`), so its
+  focus ring follows a rounded shape (it was a square box). The theme spec focuses the proof
+  page's collapsible by keyboard and checks the ring and the radius.
+- **Disclosures (fix round 1):** the saved application description, the current application
+  questions and the saved review description were native `<details>` (no marker, the browser's
+  focus ring). They are `DetailDisclosure`s now (a controlled `Collapsible`, chevron, 44px pill
+  trigger row, content not rendered when closed), closed by default. Their titles were `<summary>`
+  text, not headings, so they stay so.
+- **Action row (fix round 1):** Reject, Mark as applied, Un-reject and the applied chip's Undo are
+  `ArmedButton`s: a press counted as part of a multi-click (`event.detail > 1`), or one within
+  400ms of the previous press on any of them, is ignored. Without it a double tap on Mark as
+  applied at 390px landed its second tap on the Undo that took its place. Unit tests that press
+  two of them mock `performance.now`.
+- **Focus (fix round 1):** Cancel during a generation and "Reset to generated" unmount
+  themselves; focus goes to the control that replaces them (Generate / Regenerate / Retry, via
+  `useFocusReplacement`; "Edit letter").
+- **Layout (fix round 1):** the meta line joins with a no-break space before each "·", so no line
+  starts with one; at 520px and below the Application header stacks with Prefill and Apply full
+  width (`.generation-header`); a generated artifact's row has the old spacing (12px to the
+  artifact, 13px to the actions; `.generation-done`), so a closed instructions disclosure is
+  followed by 27px, not 39px.
 - **Theme key added:** `input-clear-button` (a field's 20px clear button) is a 44px square pulled
   back into the field's padding (`marginBlock: calc((44px - 20px) / -2)`), so the field stays 44px.
   On the proof page as `number-input`; the theme spec measures the field and its clear button.
@@ -799,7 +826,9 @@ add entries here as they move layout rules beside components.
   server actions the detail pane's own forms call (correction, cover-letter save and reset, résumé
   score), defaulting to the real ones. Unit tests still `vi.mock` the action modules.
 - **The browser guard:** `/ui-gallery/board/detail?state=idle|generating|done|failed|partial`
-  (`&fail=1`: Generate ends failed) renders the production `JobDetail` with fixed data (a very long
+  (`&fail=1`: every stub fails; `&noapply=1`, `&unreviewed=1`, `&saved=1`: no apply link, no
+  review, saved snapshots and current questions; `/ui-gallery/board?fail=1` makes the board
+  harness's reject / un-reject / mark applied / un-apply fail) renders the production `JobDetail` with fixed data (a very long
   title, company name and unbroken token), signed in, stub actions recording into
   `[data-testid=posted]`. `tests/theme/board.spec.ts` covers: selection shows the fit ring (arc =
   the card badge's colour) and three named progress bars; Reject in the detail pane then Undo at

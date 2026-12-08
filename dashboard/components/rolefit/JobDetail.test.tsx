@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { JobDetail, type JobDetailProps } from "./JobDetail";
 import type { ApplicationPackage, JobRow } from "@/lib/types";
@@ -176,7 +176,13 @@ for (const status of ["prepared","applied"] as const) {
     fireEvent.click(screen.getByRole("button",{name:/Application questions/}));
     expect(screen.getByText("Retained historical answer")).toBeTruthy();
     expect(screen.getByText("Historical orphan question")).toBeTruthy();
+    // The saved description and the current questions are closed disclosures: nothing of them
+    // is rendered until each is opened.
+    expect(screen.queryByText(/historical question schema is unavailable/)).toBeNull();
+    expect(screen.queryByText("Immutable application JD")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Current application questions" }));
     expect(screen.getByText(/historical question schema is unavailable/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Saved application description" }));
     expect(screen.getByText("Immutable application JD")).toBeTruthy();
     if(status === "applied") expect(screen.getByText("Applied · you")).toBeTruthy();
     else expect(screen.getByText("Prepared application")).toBeTruthy();
@@ -188,6 +194,13 @@ for (const status of ["prepared","applied"] as const) {
 // The detail pane's own actions: each keeps what it does (the board owns the optimistic
 // update, the Undo toast and the rollback; the pane only calls back with the job).
 describe("JobDetail — actions", () => {
+  // The action row ignores a press that follows another within a double tap's window (ArmedButton);
+  // each press here is a separate one, a second apart.
+  beforeEach(() => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (now += 1_000));
+  });
+  afterEach(() => vi.restoreAllMocks());
   const reviewed = makeJob({ fit_score: 88, verdict: "approve", skills_score: 90, experience_score: 85, comp_score: 70 });
 
   test("Reject and Mark as applied call back with the job", () => {

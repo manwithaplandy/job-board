@@ -14,6 +14,7 @@ import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { resumeChecks } from "@/lib/rolefit/resumeChecks";
 import { resumeOverall } from "@/lib/rolefit/resumeScore";
 import { DetailActionsContext } from "./DetailActions";
+import { StableLabel } from "./detailControls";
 
 export interface ResumeScorePanelProps {
   job: JobRow;
@@ -98,11 +99,12 @@ export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProp
             <Button
               variant="secondary"
               label={saving ? SAVING : "Save score"}
-              width={`${Math.max(SAVING.length, "Save score".length) + 6}ch`}
               onClick={onSave}
               isLoading={saving}
               isDisabled={!saving && !canSave}
-            />
+            >
+              <StableLabel shown={saving ? SAVING : "Save score"} all={[SAVING, "Save score"]} />
+            </Button>
             <Button variant="secondary" label="Cancel" onClick={() => { setOpen(false); setStatus(null); }} />
             <span role="status" aria-live="polite" className="job-detail__tone" data-tone={status ? (status.ok ? "success" : "error") : undefined}>
               {status && <Text type="supporting" weight="semibold" color="inherit">{status.text}</Text>}

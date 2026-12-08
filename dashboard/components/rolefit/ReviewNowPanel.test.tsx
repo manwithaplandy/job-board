@@ -104,6 +104,23 @@ describe("ReviewNowPanel (T6)", () => {
     expect(statuses.every((status) => !status.contains(button))).toBe(true);
   });
 
+  test("the action's name is the words it shows, also while the review starts", async () => {
+    nextResponse = { status: null, remaining: 400 };
+    let resolvePost!: () => void;
+    const posted = new Promise<void>((r) => { resolvePost = r; });
+    global.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      if (init?.method === "POST") { await posted; return { ok: true, status: 200, json: async () => ({ status: "pending" }) }; }
+      return { ok: true, status: 200, json: async () => nextResponse };
+    }) as unknown as typeof fetch;
+    render(<ReviewNowPanel firstRun />);
+    await flush(0);
+    const button = screen.getByRole("button", { name: "Review my board now" });
+    await act(async () => { fireEvent.click(button); });
+    expect(screen.getByRole("button", { name: "Starting…" })).toBe(button);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    await act(async () => { resolvePost(); });
+  });
+
   test("populated board (not firstRun) with no active request renders nothing", async () => {
     nextResponse = { status: null };
     const { container } = render(<ReviewNowPanel firstRun={false} />);

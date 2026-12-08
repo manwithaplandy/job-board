@@ -873,7 +873,8 @@ export const sunnyTheme = {
     },
     "collapsible-trigger": {
       "base": {
-        "minHeight": "var(--size-element-md)"
+        "minHeight": "var(--size-element-md)",
+        "borderRadius": "var(--radius-full)"
       }
     },
     "input-clear-button": {

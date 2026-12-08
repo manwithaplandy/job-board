@@ -913,6 +913,7 @@
 
   .astryx-collapsible-trigger {
     min-height: var(--size-element-md);
+    border-radius: var(--radius-full);
   }
 
   .astryx-input-clear-button {

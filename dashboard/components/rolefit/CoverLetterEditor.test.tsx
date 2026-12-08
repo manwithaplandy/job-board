@@ -41,12 +41,14 @@ describe("CoverLetterEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: /edit letter/i }));
     const ta = screen.getByLabelText(/edited cover letter/i);
     fireEvent.change(ta, { target: { value: "Dear Hiring Manager,\n\nEdited." } });
-    fireEvent.click(screen.getByRole("button", { name: /save edit/i }));
+    // The button's name is what it shows: "Save edit", then "Saving…" while it saves.
+    fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+    expect(screen.getByRole("button", { name: "Saving…" }).textContent).toContain("Saving…");
     await waitFor(() =>
       expect(actions.saveCoverLetterEdit).toHaveBeenCalledWith("job-1", "Dear Hiring Manager,\n\nEdited.", null),
     );
     expect(onSaved).toHaveBeenCalledWith("job-1", "Dear Hiring Manager,\n\nEdited.");
-    expect(screen.getByText(/edit saved/i)).toBeDefined();
+    expect(screen.getAllByRole("status").some((el) => el.textContent === "Edit saved.")).toBe(true);
   });
 
   test("failed LangFuse sync still saves, shows the reconcile note", async () => {
@@ -69,5 +71,7 @@ describe("CoverLetterEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: /reset to generated/i }));
     await waitFor(() => expect(actions.deleteCoverLetterEdit).toHaveBeenCalledWith("job-1"));
     expect(onReset).toHaveBeenCalledWith("job-1");
+    // The pressed button goes away with the edit: focus is on "Edit letter", never <body>.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit letter" }));
   });
 });

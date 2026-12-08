@@ -27,6 +27,9 @@ import { CoverLetterEditor } from "./CoverLetterEditor";
 import { GenerationInstructions } from "./GenerationInstructions";
 import { downloadPdf } from "@/lib/rolefit/downloadPdf";
 import type { PrepareLegStatus } from "./RolefitBoard";
+import { StableLabel, useFocusReplacement } from "./detailControls";
+
+const PREFILLING = "Prefilling… ~60s";
 
 function copyToClipboard(text: string) {
   try {
@@ -163,6 +166,9 @@ export function ApplicationPanel({
 
   // Phase 3: persisted package status + Greenhouse Q/A.
   const prepared = status === "prepared" || status === "applied";
+  // The cover letter's Cancel unmounts itself: focus goes to the control the panel shows next.
+  const { arm: armCoverFocus, takeFocus: takeCoverFocus } = useFocusReplacement();
+  const prefillLabel = preparing ? PREFILLING : prepared ? "Re-prefill" : "Prefill application";
   const applied = status === "applied";
   // Every text-answerable question this posting asks, paired with its prefilled answer
   // when one exists — so answered AND still-unanswered (required) questions both render.
@@ -239,7 +245,7 @@ export function ApplicationPanel({
       {/* ── Header: title + prepare + apply. "Apply on {ATS}" is the detail pane's one main-fill
           action at all times; Prefill leads only when the job has no usable apply url. ── */}
       <Card variant="muted" padding={4} className="generation-panel">
-        <HStack gap={4} vAlign="center" wrap="wrap">
+        <HStack gap={4} vAlign="center" wrap="wrap" className="generation-header">
           <div className="generation-row__copy generation-row__copy--wide">
             <PanelCopy title="Application">
               {job.ats === "greenhouse"
@@ -254,12 +260,13 @@ export function ApplicationPanel({
           {allowGeneration && isAuthed && job.ats === "greenhouse" && (
             <Button
               variant={applyHref || prepared ? "secondary" : "primary"}
-              label={preparing ? "Prefilling… ~60s" : prepared ? "Re-prefill" : "Prefill application"}
+              label={prefillLabel}
               icon={<Icon icon={Sparkles} />}
-              width={`${"Prefill application".length + 3}ch`}
               onClick={onPrepare}
               isDisabled={preparing || generating}
-            />
+            >
+              <StableLabel shown={prefillLabel} all={[PREFILLING, prepared ? "Re-prefill" : "Prefill application"]} />
+            </Button>
           )}
           {applyHref && (
             <Button
@@ -319,7 +326,7 @@ export function ApplicationPanel({
               <PanelCopy title="Cover letter">A focused letter that ties your background to this role.</PanelCopy>
               {coverInstructionsBox}
             </div>
-            <Button variant="secondary" label="Generate cover letter" icon={<Icon icon={Sparkles} />} onClick={onGenerateCover} isDisabled={generating} />
+            <Button ref={takeCoverFocus} variant="secondary" label="Generate cover letter" icon={<Icon icon={Sparkles} />} onClick={onGenerateCover} isDisabled={generating} />
           </HStack>
         )}
 
@@ -342,13 +349,13 @@ export function ApplicationPanel({
                 Connecting your experience to this role&apos;s requirements. Usually about 30 seconds.
               </PanelCopy>
             </div>
-            {onCancelGeneration && <Button variant="secondary" size="sm" label="Cancel" onClick={onCancelGeneration} />}
+            {onCancelGeneration && <Button variant="secondary" size="sm" label="Cancel" onClick={() => { armCoverFocus(); onCancelGeneration(); }} />}
           </HStack>
         )}
 
         {/* Done */}
         {coverDone && coverData && (
-          <VStack gap={3} className="generation-row" data-tone="success">
+          <VStack gap={0} className="generation-row generation-done" data-tone="success">
             <HStack gap={2} vAlign="center">
               <Icon icon={CircleCheck} color="success" />
               <Text weight="bold" className="generation-row__copy">Cover letter ready — tailored to {job.company_name}</Text>
@@ -379,7 +386,7 @@ export function ApplicationPanel({
                 onClick={() => flashCopied("cover", coverEditedText ?? composeCoverLetterText(coverData))}
               />
               {allowGeneration && (
-                <Button variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={onRegenerateCover} isDisabled={generating} />
+                <Button ref={takeCoverFocus} variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={onRegenerateCover} isDisabled={generating} />
               )}
             </HStack>
             {coverInstructionsBox}
@@ -403,7 +410,7 @@ export function ApplicationPanel({
                 {coverError && <Text type="supporting" color="secondary" weight="medium">{coverError}</Text>}
               </VStack>
             </div>
-            <Button variant="secondary" label="Retry" onClick={onGenerateCover} isDisabled={generating} />
+            <Button ref={takeCoverFocus} variant="secondary" label="Retry" onClick={onGenerateCover} isDisabled={generating} />
           </HStack>
         )}
       </Card>
@@ -451,15 +458,12 @@ export function ApplicationPanel({
                       <Text type="supporting" weight="bold" className="generation-row__copy">{row.label}</Text>
                       {row.required && <Badge variant="warning" label="Required" />}
                       {row.answer != null && (
-                        <Button
-                          variant="secondary"
+                        <CopyTextButton
                           size="sm"
+                          idle="Copy"
                           label={copiedKey === row.key ? "Copied!" : "Copy"}
-                          width={`${"Copied!".length + 5}ch`}
                           onClick={() => flashCopied(row.key, row.answer as string)}
-                        >
-                          <span aria-live="polite">{copiedKey === row.key ? "Copied!" : "Copy"}</span>
-                        </Button>
+                        />
                       )}
                     </HStack>
                     {row.answer != null ? (

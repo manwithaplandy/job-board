@@ -10,6 +10,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/VStack";
 import { INSTRUCTIONS_MAX_LENGTH } from "@/lib/rolefit/generationInstructions";
+import { StableLabel } from "./detailControls";
 
 export interface GenerationInstructionsProps {
   /** Current instructions text ("" = none). */
@@ -94,11 +95,12 @@ export function GenerationInstructions({
                 variant="secondary"
                 size="sm"
                 label={saving ? SAVING : "Save"}
-                width={`${SAVING.length + 6}ch`}
                 onClick={handleSave}
                 isLoading={saving}
                 isDisabled={!dirty && !saving}
-              />
+              >
+                <StableLabel shown={saving ? SAVING : "Save"} all={[SAVING, "Save"]} />
+              </Button>
             )}
             {/* Always mounted, so "Saved" is announced when it appears. */}
             {onSave && (

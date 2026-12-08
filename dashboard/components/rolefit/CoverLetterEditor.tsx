@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -11,6 +11,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import { DetailActionsContext } from "./DetailActions";
+import { StableLabel } from "./detailControls";
 
 export interface CoverLetterEditorProps {
   job: JobRow;
@@ -44,6 +45,8 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<null | { ok: boolean; text: string }>(null);
+  // "Reset to generated" goes away once the edit is gone: focus moves to "Edit letter".
+  const editRef = useRef<HTMLButtonElement>(null);
 
   if (!isAuthed) return null;
 
@@ -68,6 +71,7 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
     setBusy(true); setStatus(null);
     try {
       await deleteCoverLetterEdit(job.id);
+      editRef.current?.focus();
       onReset(job.id);
       setOpen(false);
     } catch {
@@ -107,16 +111,17 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
             <Button
               variant="secondary"
               label={busy ? SAVING : "Save edit"}
-              width={`${Math.max(SAVING.length, "Save edit".length) + 6}ch`}
               onClick={onSave}
               isLoading={busy}
               isDisabled={!busy && !text.trim()}
-            />
+            >
+              <StableLabel shown={busy ? SAVING : "Save edit"} all={[SAVING, "Save edit"]} />
+            </Button>
             <Button variant="secondary" label="Cancel" onClick={() => { setOpen(false); setStatus(null); }} />
           </>
         ) : (
           <>
-            <Button variant="secondary" size="sm" label="Edit letter" icon={<Icon icon={Pencil} />} onClick={() => { setText(letterText); setOpen(true); }} />
+            <Button ref={editRef} variant="secondary" size="sm" label="Edit letter" icon={<Icon icon={Pencil} />} onClick={() => { setText(letterText); setOpen(true); }} />
             {hasEdit && (
               <Button variant="secondary" size="sm" label="Reset to generated" onClick={onResetClick} isDisabled={busy} />
             )}

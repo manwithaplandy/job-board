@@ -357,7 +357,9 @@ export const sunnyTheme = defineTheme({
       },
     },
     // The disclosure row (17px) is a 44px target, the whole row.
-    "collapsible-trigger": { base: { minHeight: "var(--size-element-md)" } },
+    // A pill like the theme's other controls (Task 7 fix round), so its focus ring and press
+    // overlay are not a square box among pills.
+    "collapsible-trigger": { base: { minHeight: "var(--size-element-md)", borderRadius: "var(--radius-full)" } },
     // A field's clear (×) button (NumberInput's hasClear: the board's correction scores, Task 7)
     // is a 20px glyph button. A 44px square, pulled back into the field's padding so the field
     // stays 44px tall; the theme spec measures it (proof "number-input").

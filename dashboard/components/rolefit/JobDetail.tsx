@@ -24,6 +24,7 @@ import { applyUrl as normalizeApplyUrl } from "@/lib/rolefit/applyUrl";
 import { ApplicationPanel } from "./ApplicationPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { ErrorState, LoadingState } from "@/components/ui/SystemStates";
+import { ArmedButton, DetailDisclosure } from "./detailControls";
 
 // Generic "Apply" link → the job's ATS posting. Opens a new tab; rel guards the
 // opener. Now only the fallback for not-yet-reviewed roles (which have no
@@ -182,7 +183,8 @@ export function JobDetail({
   const seniorityLabel = displayEnumLabel(job.seniority);
   const metaLine = [job.company_name, job.location, arrangement]
     .filter(Boolean)
-    .join(" · ");
+    // A no-break space before each separator, so a line never starts with "·".
+    .join("\u00a0· ");
   const postedText = "Discovered " + fmtPosted(job.first_seen_at, nowIso);
 
   // Per-job gen state
@@ -265,21 +267,21 @@ export function JobDetail({
         <HStack gap={3} vAlign="center" hAlign="end" wrap="wrap" className="job-detail__actions">
           {(job.human_override || isRejected) && <Badge variant="error" label="Rejected · you" />}
           {isAuthed && isRejected && onUnreject && (
-            <Button variant="secondary" label="Un-reject" onClick={() => onUnreject(job)} />
+            <ArmedButton variant="secondary" label="Un-reject" onClick={() => onUnreject(job)} />
           )}
           {applied && (
             <HStack as="span" gap={1} vAlign="center">
               <Badge variant="success" icon={<Icon icon={Check} size="sm" />} label="Applied · you" />
-              {onUnapply && <Button variant="ghost" size="sm" label="Undo" onClick={() => onUnapply(job)} />}
+              {onUnapply && <ArmedButton variant="ghost" size="sm" label="Undo" onClick={() => onUnapply(job)} />}
             </HStack>
           )}
           {isAuthed && job.verdict === "approve" && !applied && !isRejected && (
-            <Button variant="destructive" label="Reject" onClick={() => onReject?.(job)} />
+            <ArmedButton variant="destructive" label="Reject" onClick={() => onReject?.(job)} />
           )}
           {/* Withheld while session-rejected so one click can't create the invalid
               applied+rejected state the board's reject gating guards against. */}
           {isAuthed && job.verdict === "approve" && !applied && !isRejected && (
-            <Button variant="secondary" label="Mark as applied" icon={<Icon icon={Check} />} onClick={() => onMarkApplied(job)} />
+            <ArmedButton variant="secondary" label="Mark as applied" icon={<Icon icon={Check} />} onClick={() => onMarkApplied(job)} />
           )}
         </HStack>
       )}
@@ -396,22 +398,20 @@ export function JobDetail({
       )}
 
       {pkg?.descriptionSnapshot && pkg.descriptionSnapshot !== fullJD && pkg.descriptionSnapshot !== (descriptionIsSaved ? job.description : null) && (
-        <details>
-          <summary className="job-detail__summary"><Text weight="semibold">Saved application description</Text></summary>
+        <DetailDisclosure title="Saved application description">
           <Text as="p" className="job-detail__prose">{pkg.descriptionSnapshot}</Text>
-        </details>
+        </DetailDisclosure>
       )}
 
       {(pkg?.prefilledAnswers != null || !hasReview) && currentQuestions && (
-        <details>
-          <summary className="job-detail__summary"><Text weight="semibold">Current application questions</Text></summary>
+        <DetailDisclosure title="Current application questions">
           <VStack gap={2}>
             {pkg?.prefilledAnswers != null && <Text as="p">{pkg.questionsSnapshot ? "Saved answers above use the questions captured with your application." : "The historical question schema is unavailable. Saved answers are retained without borrowing the current questions."}</Text>}
             <List listStyle="disc" edge="flush" density="compact">
               {currentQuestions.questions.map((question, index) => <ListItem key={`${index}:${question.label}`} label={question.label} />)}
             </List>
           </VStack>
-        </details>
+        </DetailDisclosure>
       )}
 
       {/* Full description and an Apply fallback for roles without an application
@@ -436,10 +436,9 @@ export function JobDetail({
             </>
           )}
           {descriptionIsSaved && job.description && job.description !== fullJD && (
-            <details>
-              <summary className="job-detail__summary"><Text weight="semibold">Saved review description</Text></summary>
+            <DetailDisclosure title="Saved review description">
               <Text as="p" className="job-detail__prose">{job.description}</Text>
-            </details>
+            </DetailDisclosure>
           )}
           {!hasApplication && applyUrl && <ApplyButton url={applyUrl} />}
         </VStack>

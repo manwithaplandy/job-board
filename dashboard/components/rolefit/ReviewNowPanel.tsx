@@ -12,6 +12,7 @@ import { Link } from "@astryxdesign/core/Link";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
+import { StableLabel } from "./detailControls";
 
 // First-run "your board is being built" affordance (spec F core / T6). Two shapes:
 //   • FULL card — shown on an empty board (firstRun) with the Review-now CTA.
@@ -209,14 +210,8 @@ export function ReviewNowPanel({ firstRun = false, onSettled, onNewMatches }: Re
             </HStack>
           )}
         </VStack>
-        <Button
-          variant="primary"
-          label={busy ? "Starting review" : actionLabel}
-          width={`${"Review my board now".length + 6}ch`}
-          onClick={request}
-          isLoading={busy}
-        >
-          {actionLabel}
+        <Button variant="primary" label={actionLabel} onClick={request} isLoading={busy}>
+          <StableLabel shown={actionLabel} all={[STARTING, matchingPaused ? "Resume matching" : "Review my board now"]} />
         </Button>
       </HStack>
     </Card>

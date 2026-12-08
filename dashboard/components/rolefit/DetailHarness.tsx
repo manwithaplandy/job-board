@@ -22,6 +22,9 @@ import { JobDetail } from "./JobDetail";
 //   done        both generated, a prepared Greenhouse package with prefilled answers
 //   failed      both legs failed, each with its message and Retry
 //   partial     the résumé done, the cover letter and the answers failed in the last prefill
+// Options: &fail=1 every stub fails (a Generate ends failed, saves reject); &noapply=1 the job has no
+// apply link; &unreviewed=1 the job has no review; &saved=1 the saved application description, the
+// saved review description and the current application questions all differ from what is shown.
 
 export type DetailHarnessState = "idle" | "generating" | "done" | "failed" | "partial";
 
@@ -91,12 +94,29 @@ function packageFor(state: DetailHarnessState): ApplicationPackage | undefined {
 
 type Posted = Record<string, unknown>;
 
-export function DetailHarness({ state, fail }: { state: DetailHarnessState; fail: boolean }) {
+export interface DetailHarnessOptions {
+  fail?: boolean;
+  noApply?: boolean;
+  unreviewed?: boolean;
+  saved?: boolean;
+}
+
+const failure = () => Promise.reject(new Error("The harness was asked to fail"));
+
+export function DetailHarness({ state, fail = false, noApply = false, unreviewed = false, saved = false }: { state: DetailHarnessState } & DetailHarnessOptions) {
   const id = JOB.id;
+  const initialJob: JobRow = {
+    ...JOB,
+    ...(noApply ? { url: null } : {}),
+    ...(unreviewed ? { fit_score: null, skills_score: null, experience_score: null, comp_score: null, verdict: null, reasoning: null } : {}),
+  };
   const [posted, setPosted] = useState<Posted[]>([]);
   const record = useCallback((entry: Posted) => setPosted((all) => [...all, entry]), []);
-  const [job, setJob] = useState(JOB);
-  const [pkg, setPkg] = useState(() => packageFor(state));
+  const [job, setJob] = useState(initialJob);
+  const [pkg, setPkg] = useState(() => {
+    const base = packageFor(state);
+    return base && saved ? { ...base, descriptionSnapshot: "The description as it was when you prepared this application." } : base;
+  });
   const [gen, setGen] = useState<Record<string, string>>(() =>
     state === "idle" ? {} : { [id]: state === "generating" ? "busy" : state === "failed" ? "error" : "done" });
   const [genData, setGenData] = useState<Record<string, TailoredResume>>(() => (state === "done" || state === "partial" ? { [id]: RESUME } : {}));
@@ -121,18 +141,22 @@ export function DetailHarness({ state, fail }: { state: DetailHarnessState; fail
   const [actions] = useState<DetailActions>(() => ({
     saveReviewCorrection: async (jobId: string, form: CorrectionForm) => {
       record({ action: "saveReviewCorrection", jobId, form });
+      if (fail) return failure();
       return { ok: true, langfuseSynced: true };
     },
     saveCoverLetterEdit: async (jobId: string, editedText: string, comment: string | null) => {
       record({ action: "saveCoverLetterEdit", jobId, editedText, comment });
+      if (fail) return failure();
       return { ok: true, langfuseSynced: true };
     },
     deleteCoverLetterEdit: async (jobId: string) => {
       record({ action: "deleteCoverLetterEdit", jobId });
+      if (fail) return failure();
       return { ok: true };
     },
     saveResumeScore: async (jobId: string, form: { grounding: number; jdRelevance: number; comment: string | null }) => {
       record({ action: "saveResumeScore", jobId, ...form });
+      if (fail) return failure();
       return { ok: true, langfuseSynced: true };
     },
   }) as unknown as DetailActions);
@@ -192,11 +216,13 @@ export function DetailHarness({ state, fail }: { state: DetailHarnessState; fail
             onSaveResumeInstructions={async (jobId) => {
               const value = (resumeInstructions[jobId] ?? "").trim();
               record({ action: "saveResumeInstructions", value });
+              if (fail) throw new Error("The harness was asked to fail");
               setSavedResume((m) => ({ ...m, [jobId]: value }));
             }}
             onSaveCoverInstructions={async (jobId) => {
               const value = (coverInstructions[jobId] ?? "").trim();
               record({ action: "saveCoverInstructions", value });
+              if (fail) throw new Error("The harness was asked to fail");
               setSavedCover((m) => ({ ...m, [jobId]: value }));
             }}
             coverEdited={coverEdited}
@@ -211,9 +237,9 @@ export function DetailHarness({ state, fail }: { state: DetailHarnessState; fail
             }}
             prepareStatus={prepareStatus}
             greenhouseQuestions={QUESTIONS}
-            currentDescription={null}
-            currentQuestions={null}
-            descriptionIsSaved={false}
+            currentDescription={saved ? "The current description, as the employer's page shows it today." : null}
+            currentQuestions={saved ? { questions: [{ label: "Current question: are you authorised to work here?", required: true, fields: [{ name: "q9", type: "input_text", options: [] }] }] } : null}
+            descriptionIsSaved={saved}
             pkg={pkg}
             resumeStale={false}
             onMarkApplied={() => {

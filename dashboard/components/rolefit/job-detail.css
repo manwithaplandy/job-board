@@ -102,6 +102,10 @@
 .generation-row > * { min-width: 0; max-width: 100%; }
 .generation-row__copy { flex: 1; min-width: 0; }
 .generation-row__copy--wide { flex: 1 1 200px; }
+/* A generated artifact's row: the old spacing between its parts (12px to the artifact, 13px to
+   the actions, then the instructions' and the subsections' own margins). */
+.generation-done > .generation-artifact { margin-block-start: 12px; }
+.generation-done > .generation-actions { margin-block-start: 13px; }
 /* A badge or note pushed to the end of its row (Edited, Outdated). */
 .generation-row__end { margin-inline-start: auto; }
 .generation-artifact {
@@ -174,20 +178,23 @@
     align-items: stretch;
   }
   .generation-row > .astryx-button,
-  .generation-actions > .astryx-button {
+  .generation-actions > .astryx-button,
+  .generation-header > .astryx-button {
     width: 100%;
     flex: none;
   }
+  /* The Application header stacks too: its copy, its status badges (their own width) and its
+     Prefill and Apply actions full width. */
+  .generation-header { flex-direction: column; align-items: stretch; }
+  .generation-header > :not(.astryx-button):not(.generation-row__copy) { align-self: flex-start; }
+  .generation-header > .generation-row__copy { flex: none; }
 }
 
 /* 5. The review-now card (ReviewNowPanel), in the board's gutter above the list. */
 .review-now { margin: 12px 16px 0; }
 .review-now__row { padding: 14px 18px; }
 
-/* The pane's native disclosures (saved snapshots, current questions): a 44px summary row. */
-.job-detail__summary {
-  display: flex;
-  align-items: center;
-  min-height: var(--size-element-md);
-  cursor: pointer;
-}
+/* A button label sized to its longest words (detailControls.tsx: StableLabel). */
+.stable-label { display: inline-grid; }
+.stable-label > * { grid-area: 1 / 1; }
+.stable-label__ghost { visibility: hidden; }

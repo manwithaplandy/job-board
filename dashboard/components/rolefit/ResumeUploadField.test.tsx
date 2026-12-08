@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { renderToStaticMarkup } from "react-dom/server";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ResumeUploadField } from "./ResumeUploadField";
@@ -15,6 +16,45 @@ function pick(container: HTMLElement, file: File) {
   Object.defineProperty(input, "files", { value: [file], configurable: true });
   fireEvent.change(input);
 }
+
+describe("ResumeUploadField without JavaScript", () => {
+  // What the server sends: no effects have run, so only plain HTML can open the file chooser.
+  const served = () => {
+    const doc = new DOMParser().parseFromString(renderToStaticMarkup(<ResumeUploadField onExtracted={() => {}} />), "text/html");
+    return doc.body;
+  };
+
+  test("serves a real file input named resume_pdf, reachable and labelled Upload PDF", () => {
+    const body = served();
+    const input = body.querySelector<HTMLInputElement>('input[name="resume_pdf"]')!;
+    expect(input).toBeTruthy();
+    expect(input.type).toBe("file");
+    expect(input.accept).toBe("application/pdf");
+    expect(input.hasAttribute("hidden")).toBe(false);
+    expect(input.hasAttribute("disabled")).toBe(false);
+    expect(input.getAttribute("aria-hidden")).toBeNull();
+    expect(input.getAttribute("tabindex")).not.toBe("-1");
+    expect(input.getAttribute("style") ?? "").not.toMatch(/display\s*:\s*none/);
+    expect(input.closest("[hidden]")).toBeNull();
+    // Labelled by an element whose text is "Upload PDF": clicking it opens the chooser.
+    expect(input.id).not.toBe("");
+    const labels = [...body.querySelectorAll(`label[for="${input.id}"]`)].map((label) => label.textContent?.trim());
+    expect(labels).toContain("Upload PDF");
+  });
+
+  test("the label reaches the input by click, and the input takes keyboard focus", () => {
+    const { container } = render(<ResumeUploadField onExtracted={() => {}} />);
+    const input = fileInput(container);
+    const clicked = vi.fn();
+    input.addEventListener("click", clicked);
+    fireEvent.click(screen.getByText("Upload PDF"));
+    expect(clicked).toHaveBeenCalledTimes(1);
+    // A focused file input opens its chooser on Space or Enter natively; it only has to be focusable.
+    input.focus();
+    expect(document.activeElement).toBe(input);
+    expect(input.tabIndex).toBeGreaterThanOrEqual(0);
+  });
+});
 
 describe("ResumeUploadField", () => {
   test("offers an Upload PDF control and a PDF-only file input posted as resume_pdf", () => {

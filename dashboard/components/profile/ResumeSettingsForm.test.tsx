@@ -33,7 +33,7 @@ describe("ResumeSettingsForm", () => {
     fireEvent.click(screen.getByRole("button", { name: /review extracted text/i }));
     expect(screen.getByRole("textbox", { name: /reviewed résumé text/i })).toBeTruthy();
     expect(screen.getByText("No file chosen")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Upload PDF" })).toBeTruthy();
+    expect(screen.getByLabelText("Upload PDF")).toBeTruthy();
     expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
   });
 

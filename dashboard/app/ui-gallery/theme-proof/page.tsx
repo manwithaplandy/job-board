@@ -22,6 +22,7 @@ import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { SelectableCard } from "@astryxdesign/core/SelectableCard";
 import { Selector } from "@astryxdesign/core/Selector";
+import { ResumeUploadField } from "@/components/rolefit/ResumeUploadField";
 import { Typeahead, type SearchableItem } from "@astryxdesign/core/Typeahead";
 import { Slider } from "@astryxdesign/core/Slider";
 import { Spinner } from "@astryxdesign/core/Spinner";
@@ -133,6 +134,7 @@ export default function ThemeProofPage() {
             <TextInput data-proof="text-input" label="Company" value={text} onChange={setText} />
             <TextArea data-proof="text-area" label="Notes" value={notes} onChange={setNotes} />
             <Selector data-proof="selector" label="Seniority" options={LEVELS} value={choice} onChange={(v) => setChoice(v ?? undefined)} />
+            <div data-proof="file-upload"><ResumeUploadField onExtracted={() => {}} /></div>
             <Typeahead<SearchableItem> data-proof="typeahead" label="Location" placeholder="Type to filter" searchSource={LOCATION_SOURCE} value={null} onChange={() => {}} hasEntriesOnFocus debounceMs={0} />
             <RadioList data-proof="radio-list" label="Arrangement" value={arrangement} onChange={setArrangement}>
               <RadioListItem value="remote" label="Remote" />

@@ -1,7 +1,6 @@
 "use client";
-import { useRef, useState } from "react";
+import { useId, useState } from "react";
 import { Upload } from "lucide-react";
-import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Text } from "@astryxdesign/core/Text";
@@ -12,8 +11,10 @@ import { VStack } from "@astryxdesign/core/VStack";
 // (`onExtracted`) to put into its résumé field for the user to review before saving —
 // resume_text is the source of truth, the uploaded file is archival. The caller owns that
 // field, so it can be a controlled one: nothing here reaches into the DOM. The real <input>
-// stays a form field (hidden, name="resume_pdf") so the save action still archives it and
-// the form's file dirty-check (name:size) is unchanged; only the trigger is a styled Button.
+// stays a form field (name="resume_pdf") so the save action still archives it and the form's
+// file dirty-check (name:size) is unchanged. It is visually hidden, not `hidden`, and its
+// <label> is the themed pill (resume-upload.css), so with JavaScript off the label still opens
+// the chooser and the form still posts the PDF.
 interface ResumeUploadFieldProps {
   onExtracted: (markdown: string) => void;
   hasUnsavedText?: boolean;
@@ -25,7 +26,7 @@ const UNREADABLE = "Couldn't read that file — paste your résumé text below i
 export function ResumeUploadField({ onExtracted, hasUnsavedText = false }: ResumeUploadFieldProps) {
   const [status, setStatus] = useState<string>("");
   const [filename, setFilename] = useState(EMPTY);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
 
   async function onChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -59,9 +60,9 @@ export function ResumeUploadField({ onExtracted, hasUnsavedText = false }: Resum
   return (
     <VStack gap={2}>
       <HStack gap={3} align="center" wrap="wrap">
-        {/* The file itself posts from this hidden input; the Button below opens its picker. */}
-        <input ref={inputRef} data-ui-contract-composite="resume PDF file input (hidden; the Upload PDF button opens it)" type="file" name="resume_pdf" accept="application/pdf" hidden tabIndex={-1} aria-hidden="true" onChange={onChange} />
-        <Button label="Upload PDF" variant="secondary" icon={<Icon icon={Upload} />} onClick={() => inputRef.current?.click()} />
+        {/* The file posts from this input, visually hidden but focusable; the pill after it is its label. */}
+        <input id={inputId} className="resume-upload__input" data-ui-contract-composite="resume PDF file input (visually hidden; the Upload PDF label is its pill)" type="file" name="resume_pdf" accept="application/pdf" onChange={onChange} />
+        <label htmlFor={inputId} className="resume-upload__pill"><Icon icon={Upload} size="sm" />Upload PDF</label>
         <Text type="supporting" color="secondary">{filename}</Text>
       </HStack>
       <HStack role="status" aria-live="polite" minHeight={20} align="center">

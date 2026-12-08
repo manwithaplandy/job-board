@@ -18,7 +18,7 @@ describe("critical control regressions", () => {
     expect(source("components/profile/SectionFormShell.tsx")).not.toMatch(/<button\b/);
     expect(source("components/LocationPicker.tsx")).not.toMatch(/<button\b/);
     expect(source("components/ModelPicker.tsx")).not.toMatch(/<button\b/);
-    expect(source("components/rolefit/ResumeUploadField.tsx")).toContain("<Button");
+    expect(source("components/rolefit/ResumeUploadField.tsx")).toContain("<label htmlFor");
     expect(source("components/rolefit/ResumeUploadField.tsx")).not.toMatch(/<button\b/);
   });
 

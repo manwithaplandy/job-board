@@ -221,6 +221,24 @@ for (const { scheme, m } of MODES) {
       for (const height of heights) expect(height, "selector option height").toBeGreaterThanOrEqual(44);
     });
 
+    test("the file-upload pill is a 44px outline pill, and the focused file input rings it", { tag: "@size" }, async ({ page }) => {
+      await page.goto(PROOF);
+      const input = page.locator('[data-proof="file-upload"] input[type="file"]');
+      const pill = page.locator('[data-proof="file-upload"] label', { hasText: "Upload PDF" });
+      const box = (await pill.boundingBox())!;
+      expect(box.height, "pill height").toBeGreaterThanOrEqual(44);
+      expect(box.width, "pill width").toBeGreaterThanOrEqual(44);
+      expect(Number.parseFloat(await css(page, '[data-proof="file-upload"] label', "border-top-left-radius")), "pill radius").toBeGreaterThanOrEqual(box.height / 2);
+      // The native input is reachable from the keyboard and rings the visible pill.
+      await input.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(input).toBeFocused();
+      expect(await css(page, '[data-proof="file-upload"] label', "outline-style")).toBe("solid");
+      expect(await css(page, '[data-proof="file-upload"] label', "outline-width")).toBe("2px");
+      expect(await css(page, '[data-proof="file-upload"] label', "outline-color")).toBe(rgb(palette.focus[m]));
+    });
+
     test("a typeahead's results are 44px rows", { tag: "@size" }, async ({ page }) => {
       await page.goto(PROOF);
       await page.getByRole("combobox", { name: "Location" }).click();

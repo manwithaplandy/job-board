@@ -5,6 +5,7 @@
 @import "../themes/sunny/built/sunnyTheme.css";
 @import "../components/ui/ui.css";
 @import "../components/shell/shell-layout.css";
+@import "../components/rolefit/resume-upload.css";
 @import "../components/rolefit/board.css";
 @import "../components/secondary-surfaces.css";
 @import "../components/agent/agent.css";

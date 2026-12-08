@@ -71,8 +71,9 @@ export function Header({ search, onSearch, isAuthed, hasProfile, operator, viewe
       )}
       {!isNarrow && <span className="board-header__reviewed"><Badge variant="highlight" label="AI-REVIEWED" /></span>}
       {isAuthed ? (
+        // Secondary: on the board the main fill is the detail pane's application action only.
         <Button
-          variant="primary"
+          variant="secondary"
           label={hasProfile ? "Résumé" : "Set up profile"}
           icon={hasProfile ? <Icon icon={Pencil} /> : undefined}
           onClick={onOpenProfile}

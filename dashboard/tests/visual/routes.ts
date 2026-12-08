@@ -68,7 +68,7 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   { id: "board-default", path: "/", access: "authenticated", family: "board", state: "default", shell: "board", source: "components/rolefit/RolefitBoard.tsx",
     // Pipeline-health operator strip, the review-now panel and the list/detail workspace
     // all track live pipeline/review state; the role counts sit in fixed-width slots.
-    live: { hide: [".board-header__operator", "[data-board-shell] > .board-filters ~ *"], mask: [".board-filters__count", ".board-filters__summary-count"] } },
+    live: { hide: [".board-header__operator", "[data-board-shell] .board-filters ~ *"], mask: [".board-filters__count", ".board-filters__summary-count"] } },
   // The ISR twin of the anon board (proxy rewrites anon GET / here) — same RolefitBoard
   // render as board-default, public access, no operator strip.
   { id: "board-public-isr", path: "/board", access: "public", family: "board", state: "default", shell: "board", source: "app/board/page.tsx" },

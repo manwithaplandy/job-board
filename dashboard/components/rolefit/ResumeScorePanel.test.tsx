@@ -25,6 +25,13 @@ const scaleButton = (scale: number, n: number) => screen.getAllByRole("button", 
 const unavailable = (el: HTMLElement) => (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true";
 
 describe("ResumeScorePanel", () => {
+  test("Cancel closes it and puts focus back on Score résumé", () => {
+    render(<ResumeScorePanel job={job} resume={resume} isAuthed />);
+    fireEvent.click(screen.getByRole("button", { name: /score résumé/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /score résumé/i }));
+  });
+
   test("renders nothing for anon", () => {
     const { container } = render(<ResumeScorePanel job={job} resume={resume} isAuthed={false} />);
     expect(container.innerHTML).toBe("");
@@ -33,6 +40,8 @@ describe("ResumeScorePanel", () => {
   test("picking both scores and saving posts them with the comment; the result shows", async () => {
     render(<ResumeScorePanel job={job} resume={resume} isAuthed />);
     fireEvent.click(screen.getByRole("button", { name: /score résumé/i }));
+    // Opening puts focus on the first score.
+    expect(document.activeElement).toBe(scaleButton(0, 1));
     const save = screen.getByRole("button", { name: "Save score" });
     expect(unavailable(save)).toBe(true);
     fireEvent.click(scaleButton(0, 4));

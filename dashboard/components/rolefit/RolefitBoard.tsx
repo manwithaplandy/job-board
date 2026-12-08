@@ -1446,6 +1446,13 @@ export function RolefitBoard({
   };
   return (
     <div className="board-frame" data-board-shell="" data-board-mode={isNarrow ? (selectedId ? "detail" : "list") : "split"}>
+      {/* Landmarks as on every other page (Astryx's AppShell gives them there): the skip link,
+          the header as the banner and everything after it as the one main landmark. */}
+      <Link href="#board-main" className="board-skip-link" onClick={(event) => {
+        event.preventDefault();
+        document.getElementById("board-main")?.focus();
+      }}>Skip to content</Link>
+      <header className="board-banner">
       <Header
         search={search}
         onSearch={setSearch}
@@ -1461,6 +1468,8 @@ export function RolefitBoard({
         // already modal-only.)
         onOpenProfile={() => setProfileOpen(true)}
       />
+      </header>
+      <main id="board-main" tabIndex={-1} className="board-main">
       <HStack gap={4} vAlign="center" wrap="wrap" className="board-lifecycle">
         <CheckboxInput
           label="Include older live jobs"
@@ -1651,6 +1660,7 @@ export function RolefitBoard({
           </div>
         )}
       </div>
+      </main>
 
       {/* The upsell's live region is ALWAYS mounted (empty when idle) so a screen reader
           observes it before its content changes — a region added to the DOM together with its

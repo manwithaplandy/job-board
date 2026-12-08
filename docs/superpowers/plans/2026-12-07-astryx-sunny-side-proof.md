@@ -477,7 +477,8 @@ outlived it:
   slot, the phone summary and two triggers a row at 760px and below), the job card's logo
   disc, fit badge, chips row and Reject slot, the arrival animation, the upsell's floating
   card, the résumé dialog's upload area and the invite dialog's lists, and the gallery's board
-  stories. The phone search row is still `.astryx-top-nav > :has(.board-search)` with `order:
+  stories; and (Task 7 fix round 2) the landmarks' rules: `.board-banner`, `.board-main` keeping
+  the frame's column, and the `.board-skip-link` kept off screen until it is focused. The phone search row is still `.astryx-top-nav > :has(.board-search)` with `order:
   1` (TopNav keeps its regions as direct children; no documented class names them):
   `tests/theme/board.spec.ts` now checks the search sits below the brand at 390px, so a TopNav
   change that breaks it fails the suite.
@@ -498,7 +499,11 @@ outlived it:
   letter), the résumé score's grid (`minmax(0,150px) repeat(5,44px)`, five equal columns under its
   label at 520px and below) with the pressed score on the soft highlight and the interaction ring,
   the generation rows and action rows stacking full width at 520px and below, the review-now card's
-  gutter, and the native `<summary>` rows at 44px. Breakpoints in CSS, as before.
+  gutter, the stable-width button labels, and (fix round 2) one keyboard focus ring for every
+  element in the pane that takes focus but is not a control (`.job-detail :where(div, p, span,
+  section, article, pre):focus-visible`). That covers the cover letter's scroll box, which Chrome
+  makes focusable and drew with its own 1px blue ring, and a busy generation row that has been
+  given focus. Breakpoints in CSS, as before. (The native `<summary>` rule went in fix round 1.)
  The only change to `app/globals.css` beyond
 the three imports: the element defaults for `input`, `textarea`, `select` and placeholders
 moved into `@layer reset` (see "Theme build"), the body font is `var(--font-family-body)`,
@@ -840,3 +845,40 @@ add entries here as they move layout rules beside components.
 - **jsdom notes:** an Astryx `Selector`'s options for every selector on the page are in the
   document; scope to the popup via the trigger's `aria-controls`. `NumberInput` commits on
   `blur`: `fireEvent.focus` / `change` / `blur`.
+
+### Task 7, fix round 2 (signed-in preview check)
+
+- **Landmarks on the board.** The board composes its own frame (BOARD_SHELL_COMPOSITE_EXCEPTION),
+  so it had no `main` and no banner. `RolefitBoard` now renders a "Skip to content" `Link` first
+  (off screen until focused; it moves focus to the main landmark), the `Header` inside a `<header>`
+  (the banner) and everything after it (lifecycle row, filters, review-now card, the list and
+  detail panes) inside one `<main id="board-main" tabIndex={-1}>`. No nav sits in another nav.
+  The live-hide selector in `tests/visual/routes.ts` became `[data-board-shell] .board-filters ~ *`.
+- **One main fill on the board:** the header's "Résumé" / "Set up profile" and the Review-now
+  card's action are secondary, so the detail pane's application action is the only main fill.
+  The signed-out header's "Sign up" stays primary: the ruling named only "Résumé" and the
+  Review-now action, and was not asked about.
+- **Focus never falls to `<body>` in the pane:** every control that unmounts itself hands focus
+  to whatever replaces it (`useFocusReplacement`):
+  - opening the correction form, the cover-letter editor or the résumé score moves focus to its
+    first field;
+  - Cancel, and a Save that collapses its form, move it back to the opener;
+  - Generate, Regenerate and Retry move it to Cancel or, when there is none (the board passes
+    none), to the busy row (`tabIndex=-1`);
+  - when a busy row settles, `useRefocusWhenSettled` puts focus on the panel's first control if it
+    fell to `<body>`.
+- **Chips show their whole text.** Astryx's `Badge` is one line at a fixed height with an
+  ellipsis; the full text is only in a `title`. The theme's `badge` key now sets `whiteSpace:
+  normal`, `overflowWrap: anywhere` and `height: auto`, so a long chip wraps inside itself. This
+  applies app-wide.
+- **Hover and press on buttons (theme `button`).**
+  - Secondary: the muted fill and a darker outline on hover, the border tint when pressed.
+  - Ghost: the same fills.
+  - Destructive and avatar, whose fills carry their label's contrast: an inner ring, 1px on hover
+    and 2px pressed.
+  - None of these apply to an aria-disabled button, and none use marigold. The theme spec checks,
+    in both modes, that each variant's hover and press differ from rest and that its label keeps
+    4.5:1 on the hovered fill.
+- **Switching the status view keeps the selected job.** Checked against `cd489066`: the old board
+  did the same (it selects by id across every pool, and changing the view never changed the
+  selection), so this is unchanged.

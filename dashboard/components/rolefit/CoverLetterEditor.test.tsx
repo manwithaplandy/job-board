@@ -51,6 +51,19 @@ describe("CoverLetterEditor", () => {
     expect(screen.getAllByRole("status").some((el) => el.textContent === "Edit saved.")).toBe(true);
   });
 
+  test("opening moves focus to the letter; Cancel and Save edit move it back to Edit letter", async () => {
+    render(
+      <CoverLetterEditor job={job} letterText="Dear…" hasEdit={false} isAuthed onSaved={() => {}} onReset={() => {}} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit letter" }));
+    expect(document.activeElement).toBe(screen.getByLabelText(/edited cover letter/i));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit letter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit letter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit letter" })));
+  });
+
   test("failed LangFuse sync still saves, shows the reconcile note", async () => {
     actions.saveCoverLetterEdit.mockResolvedValueOnce({ ok: true, langfuseSynced: false });
     render(

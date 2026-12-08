@@ -651,6 +651,44 @@ for (const { scheme, m } of MODES) {
       expect(errors).toEqual([]);
     });
 
+    // Task 7 fix round 2: a hovered or pressed button shows it, by fill or border, for every
+    // variant (the secondary pill showed nothing). Never marigold, except a primary's own fill.
+    test("buttons show hover and press: the fill or border differs from rest", async ({ page }) => {
+      test.skip(isTouch(), "hover is a fine-pointer state");
+      await page.goto(PROOF);
+      const marigold = rgb(palette.main[0]);
+      for (const proof of ["button-secondary", "button-ghost", "button-destructive", "dropdown-trigger"]) {
+        const button = page.locator(`[data-proof="${proof}"]`);
+        await page.mouse.move(1, 1);
+        await page.waitForTimeout(250);
+        const look = () => button.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return `${s.backgroundColor} | ${s.borderTopColor} | ${s.boxShadow}`;
+        });
+        const rest = await look();
+        await button.hover();
+        await page.waitForTimeout(250);
+        const hovered = await look();
+        expect(hovered, `${proof} hover`).not.toBe(rest);
+        // The label stays readable on the hovered fill (4.5:1).
+        const ink = await button.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return { fg: s.color, bg: s.backgroundColor };
+        });
+        if (!ink.bg.startsWith("rgba(0, 0, 0, 0)")) expect(contrast(hex(ink.fg), hex(ink.bg)), `${proof} hover contrast`).toBeGreaterThanOrEqual(4.5);
+        if (scheme === "light" && proof !== "button-primary") expect(hovered, `${proof} hover is not marigold`).not.toContain(marigold);
+        const b = (await button.boundingBox())!;
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        await page.mouse.down();
+        await page.waitForTimeout(150);
+        const pressed = await look();
+        await page.mouse.up();
+        expect(pressed, `${proof} press`).not.toBe(rest);
+        if (scheme === "light") expect(pressed, `${proof} press is not marigold`).not.toContain(marigold);
+        await page.keyboard.press("Escape");
+      }
+    });
+
     // Task 7 fix round: the disclosure trigger was square (radius 0), so its focus ring was a box
     // among pills. It is a pill now, and the ring (an outline, which follows the radius) with it.
     test("the disclosure trigger is a pill, and its keyboard focus ring follows the rounded shape", async ({ page }) => {

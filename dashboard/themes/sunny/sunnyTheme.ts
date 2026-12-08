@@ -36,6 +36,26 @@ const fieldBox = {
 };
 
 /**
+ * A button's hover and press (Task 7 fix round 2): the secondary pill, the ghost, the destructive
+ * button and the avatar showed no change under the pointer. The secondary pill and the ghost take
+ * the muted fill on hover and the border tint on press (the pill's outline darkens too); the
+ * destructive button and the avatar, whose fills carry their label's contrast, take an inner ring
+ * (1px on hover, 2px pressed). No marigold: in light mode marigold stays the main fill's. Not on
+ * a button announced as unavailable.
+ */
+const HOVER = ':hover:not([aria-disabled="true"])';
+const PRESS = ':active:not([aria-disabled="true"])';
+const pointerStates = (hover: string, press: string, border?: string) => ({
+  [HOVER]: { backgroundColor: hover, ...(border ? { borderColor: border } : {}) },
+  [PRESS]: { backgroundColor: press, ...(border ? { borderColor: border } : {}) },
+});
+/** For a button whose fill must keep its label's contrast (destructive, avatar): an inner ring. */
+const pointerRing = (colour: string) => ({
+  [HOVER]: { boxShadow: `inset 0 0 0 1px ${colour}` },
+  [PRESS]: { boxShadow: `inset 0 0 0 2px ${colour}` },
+});
+
+/**
  * A 44px square hit area centred on a small control's box (its positioned parent), centred
  * the way Astryx centres the checkbox's own input: from the middle, pulled back by half.
  */
@@ -182,7 +202,10 @@ export const sunnyTheme = defineTheme({
     button: {
       base: { borderRadius: "var(--radius-full)" },
       // Every control takes the theme's focus ring; Astryx gives the destructive one its red.
-      "variant:destructive": { ":focus-visible": { outlineColor: "var(--focus-outline-color)" } },
+      "variant:destructive": {
+        ":focus-visible": { outlineColor: "var(--focus-outline-color)" },
+        ...pointerRing("var(--color-border-error)"),
+      },
       // The avatar (the account menu's trigger, as in the reference): a circle in the muted
       // fill, the initial in the secondary text colour, no border.
       "variant:avatar": {
@@ -190,13 +213,16 @@ export const sunnyTheme = defineTheme({
         color: "var(--color-text-secondary)",
         borderWidth: "0",
         borderStyle: "none",
+        ...pointerRing("var(--color-text-secondary)"),
       },
       "variant:secondary": {
         backgroundColor: "transparent",
         borderWidth: "1px",
         borderStyle: "solid",
         borderColor: "var(--color-border-emphasized)",
+        ...pointerStates("var(--color-background-muted)", "var(--color-border)", "var(--color-text-secondary)"),
       },
+      "variant:ghost": pointerStates("var(--color-background-muted)", "var(--color-border)"),
     },
     selector: { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
     "text-input": { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
@@ -207,7 +233,11 @@ export const sunnyTheme = defineTheme({
     // `highlight` is the soft highlight (the current tab's tint), replacing the old
     // "accent" badge.
     badge: {
-      base: { borderRadius: "var(--radius-full)" },
+      // A chip shows its whole text (Task 7 fix round 2): Astryx's badge keeps one line and cuts
+      // the rest with an ellipsis (its full text only in a hover tooltip, out of reach on touch).
+      // It wraps instead, breaking a long word if it must.
+      // Its height follows the lines (Astryx fixes it at one line's height).
+      base: { borderRadius: "var(--radius-full)", whiteSpace: "normal", overflowWrap: "anywhere", textAlign: "start", height: "auto" },
       "variant:highlight": { backgroundColor: "var(--color-accent-muted)", color: "var(--color-text-primary)" },
     },
     // Flat: borders and tints separate surfaces; only floating layers keep a shadow.

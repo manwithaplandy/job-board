@@ -45,6 +45,8 @@ function job(i: number): JobRow {
     first_seen_at: `2026-07-${String((i % 28) + 1).padStart(2, "0")}T00:00:00.000Z`,
     closed_at: null,
     ats: pick(SOURCES),
+    // Every row has a posting, so the detail pane's "Apply on …" is its one main fill.
+    url: `https://jobs.example.com/harness/${i + 1}`,
     human_override: false,
     verdict: "approve",
     role_category: pick(CATEGORIES),
@@ -78,7 +80,7 @@ const failing = async () => {
 };
 
 /** Records what the Résumé dialog's form and the Invite dialog posted, so a spec can read it from the page. */
-export function BoardHarness({ fail = false }: { fail?: boolean } = {}) {
+export function BoardHarness({ fail = false, review = false }: { fail?: boolean; review?: boolean } = {}) {
   const action = fail ? failing : noop;
   const [posted, setPosted] = useState<Array<Record<string, string>>>([]);
   const [invites] = useState<InviteActions>(() => ({
@@ -111,6 +113,9 @@ export function BoardHarness({ fail = false }: { fail?: boolean } = {}) {
         viewerEmail="ada@example.com"
         resumeText="Ada Lovelace"
         currentProfileVersion={null}
+        // ?review=1: unreviewed roles are waiting, so the Review-now card mounts (the spec
+        // answers its /api/review/request poll).
+        operator={review ? { health: "ok", unreviewed: 12, reviewed: 40 } : undefined}
         initialPackages={[]}
         initialRejected={[]}
       />

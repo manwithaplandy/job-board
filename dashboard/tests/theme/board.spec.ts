@@ -1478,3 +1478,185 @@ test.describe("other jobs: the main fill and the 44px sweep", () => {
     });
   }
 });
+
+// ---- Task 7, fix round 2 (signed-in preview check) ----
+
+test.describe("the board's landmarks", () => {
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    test(`at ${viewport.width}px: one main, one banner, no nav inside a nav, and a skip link to the content`, async ({ page }) => {
+      await open(page, viewport);
+      await expect(page.getByRole("main")).toHaveCount(1);
+      await expect(page.getByRole("banner")).toHaveCount(1);
+      const nested = await page.evaluate(() => ({
+        main: [...document.querySelectorAll('main, [role="main"]')].filter((el) => el.parentElement?.closest('main, [role="main"]')).length,
+        banner: [...document.querySelectorAll('header, [role="banner"]')].filter((el) => el.parentElement?.closest('header, [role="banner"]')).length,
+        nav: [...document.querySelectorAll('nav, [role="navigation"]')].filter((el) => el.parentElement?.closest('nav, [role="navigation"]')).length,
+        bannerInMain: document.querySelector('main header, [role="main"] [role="banner"]') != null,
+      }));
+      expect(nested).toEqual({ main: 0, banner: 0, nav: 0, bannerInMain: false });
+      // The list and the detail are inside the main landmark; the header is the banner.
+      expect(await page.locator("main [data-job-card]").count()).toBeGreaterThan(0);
+      await expect(page.getByRole("banner").getByRole("link", { name: "Rolefit board" })).toBeVisible();
+      // The first Tab stop is "Skip to content"; it shows when focused and moves focus into main.
+      // (A freshly loaded headless page does not have window focus: its first Tab only gives the
+      // page focus, so Tab again while focus is still on <body>.)
+      await page.keyboard.press("Tab");
+      if (await focusIsOnBody(page)) await page.keyboard.press("Tab");
+      const skip = page.getByRole("link", { name: "Skip to content" });
+      await expect(skip).toBeFocused();
+      await expect(skip).toBeInViewport();
+      await page.keyboard.press("Enter");
+      expect(await page.evaluate(() => document.activeElement?.closest("main") != null)).toBe(true);
+    });
+  }
+});
+
+/** Focus is on a real element the user can see: not <body>, not inside something hidden. */
+async function focusIsOnVisible(page: Page) {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || el === document.body) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
+  });
+}
+
+test.describe("focus after a pressed control disappears, across the pane", () => {
+  test("Correct job details: opening puts focus in the form; Cancel and Save return it to the opener", async ({ page }) => {
+    await openDetail(page, "done");
+    await page.getByRole("button", { name: "Correct job details" }).click();
+    await expect(page.getByRole("combobox", { name: /^Verdict/ })).toBeFocused();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("button", { name: "Correct job details" })).toBeFocused();
+    await page.getByRole("button", { name: "Correct job details" }).click();
+    await page.getByRole("button", { name: "Save correction" }).click();
+    await expect(page.getByRole("button", { name: "Edit correction" })).toBeFocused();
+  });
+
+  test("Edit letter: opening puts focus in the editor; Cancel and Save edit return it to Edit letter", async ({ page }) => {
+    await openDetail(page, "done");
+    await page.getByRole("button", { name: /Edit letter/ }).click();
+    await expect(page.getByLabel("Edited cover letter")).toBeFocused();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("button", { name: /Edit letter/ })).toBeFocused();
+    await page.getByRole("button", { name: /Edit letter/ }).click();
+    await page.getByRole("button", { name: "Save edit" }).click();
+    await expect(page.getByRole("button", { name: /Edit letter/ })).toBeFocused();
+  });
+
+  test("Score résumé: opening puts focus in the form; Cancel returns it to Score résumé", async ({ page }) => {
+    await openDetail(page, "done");
+    await page.getByRole("button", { name: /Score résumé/ }).click();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[role="group"]')?.getAttribute("aria-label"))).toBe("Grounding (truthful)");
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("button", { name: /Score résumé/ })).toBeFocused();
+  });
+
+  test("Generate, Regenerate and Retry: focus stays on a real element while busy and after it settles", async ({ page }) => {
+    await openDetail(page, "idle");
+    await page.getByRole("button", { name: /Generate résumé/ }).click();
+    await expect(page.getByText(/^Tailoring your résumé to /)).toBeVisible();
+    expect(await focusIsOnVisible(page)).toBe(true);
+    await expect(page.getByText(/^Résumé ready/)).toBeVisible();
+    await expect.poll(() => focusIsOnVisible(page)).toBe(true);
+    await page.getByRole("button", { name: /Regenerate/ }).first().click();
+    expect(await focusIsOnVisible(page)).toBe(true);
+    await expect(page.getByText(/^Résumé ready/)).toBeVisible();
+    await expect.poll(() => focusIsOnVisible(page)).toBe(true);
+    await openDetail(page, "failed");
+    await page.getByRole("button", { name: "Retry", exact: true }).first().click();
+    expect(await focusIsOnVisible(page)).toBe(true);
+    await expect(page.getByText(/^Résumé ready/)).toBeVisible();
+    await expect.poll(() => focusIsOnVisible(page)).toBe(true);
+  });
+
+  test("on the board: Cancel in the correction form and the editor leave focus on a real element, at 1440 and 390", async ({ page }) => {
+    for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+      await open(page, viewport);
+      await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+      await page.getByRole("button", { name: "Correct job details" }).click();
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await expect(page.getByRole("button", { name: "Correct job details" })).toBeFocused();
+    }
+  });
+});
+
+test.describe("chips show their whole text", () => {
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    test(`at ${viewport.width}px no chip in the pane is cut`, viewport.width === PHONE.width ? { tag: "@size" } : {}, async ({ page }) => {
+      for (const state of ["idle", "done"]) {
+        await openDetail(page, state, viewport);
+        if (state === "done") await page.getByRole("button", { name: /Score résumé/ }).click();
+        const cut = await pane(page).evaluate((root) =>
+          [...root.querySelectorAll<HTMLElement>(".astryx-badge, .astryx-badge *")]
+            .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+            .map((el) => el.textContent),
+        );
+        expect(cut, state).toEqual([]);
+        // The long skill gap is there, whole and on screen.
+        await expect(pane(page).getByText("Production experience operating multi-region remote execution clusters with strict latency budgets", { exact: true })).toBeVisible();
+      }
+    });
+  }
+});
+
+test("every keyboard-focusable scroll region in the pane shows the theme's focus ring", async ({ page }) => {
+  await openDetail(page, "done");
+  const ringColour = await pane(page).evaluate((root) => {
+    const probe = document.createElement("div");
+    probe.style.color = "var(--focus-outline-color)";
+    root.appendChild(probe);
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  });
+  const regions = await pane(page).evaluate((root) =>
+    [...root.querySelectorAll<HTMLElement>("*")].filter((el) => {
+      const s = getComputedStyle(el);
+      return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1;
+    }).length,
+  );
+  expect(regions).toBeGreaterThan(0);
+  // Tab through the pane; at each scroll region, the ring is the theme's.
+  await page.getByRole("button", { name: "Reject", exact: true }).focus();
+  let seen = 0;
+  for (let i = 0; i < 80 && seen < regions; i++) {
+    await page.keyboard.press("Tab");
+    const info = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      const s = getComputedStyle(el);
+      const scroller = /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1;
+      return { scroller, style: s.outlineStyle, color: s.outlineColor, width: s.outlineWidth };
+    });
+    if (!info.scroller) continue;
+    seen += 1;
+    expect(info.style).toBe("solid");
+    expect(info.color).toBe(ringColour);
+    expect(parseFloat(info.width)).toBeGreaterThanOrEqual(2);
+  }
+  expect(seen).toBe(regions);
+});
+
+test("on the board the main fill is only the detail pane's application action", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
+  await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
+  // Unreviewed roles waiting and matching paused: the Review-now card shows "Resume matching".
+  await page.route("**/api/review/request*", (route) => route.fulfill({ status: 200, json: { status: null, matchingPaused: true, remaining: 5 } }));
+  await page.goto(`${BOARD}?review=1`, { waitUntil: "networkidle" });
+  await expect(page.getByRole("button", { name: "Resume matching" })).toBeVisible();
+  const fills = () => page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.background = "var(--color-accent)";
+    document.querySelector("[data-board-shell]")!.appendChild(probe);
+    const accent = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return [...document.querySelectorAll<HTMLElement>("button, a[href]")]
+      .filter((el) => getComputedStyle(el).backgroundColor === accent && el.getBoundingClientRect().width > 0)
+      .map((el) => el.innerText.trim());
+  });
+  expect(await fills()).toEqual([]);
+  await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
+  expect(await fills()).toEqual(["Apply on Lever"]);
+});

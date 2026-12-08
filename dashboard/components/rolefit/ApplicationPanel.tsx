@@ -27,7 +27,7 @@ import { CoverLetterEditor } from "./CoverLetterEditor";
 import { GenerationInstructions } from "./GenerationInstructions";
 import { downloadPdf } from "@/lib/rolefit/downloadPdf";
 import type { PrepareLegStatus } from "./RolefitBoard";
-import { StableLabel, useFocusReplacement } from "./detailControls";
+import { StableLabel, useFocusReplacement, useRefocusWhenSettled } from "./detailControls";
 
 const PREFILLING = "Prefilling… ~60s";
 
@@ -168,6 +168,8 @@ export function ApplicationPanel({
   const prepared = status === "prepared" || status === "applied";
   // The cover letter's Cancel unmounts itself: focus goes to the control the panel shows next.
   const { arm: armCoverFocus, takeFocus: takeCoverFocus } = useFocusReplacement();
+  const coverPanelRef = useRef<HTMLDivElement>(null);
+  useRefocusWhenSettled(coverPanelRef, coverBusy);
   const prefillLabel = preparing ? PREFILLING : prepared ? "Re-prefill" : "Prefill application";
   const applied = status === "applied";
   // Every text-answerable question this posting asks, paired with its prefilled answer
@@ -318,7 +320,7 @@ export function ApplicationPanel({
       />
 
       {/* ── Cover letter ── */}
-      <Card padding={0} className="generation-panel">
+      <Card ref={coverPanelRef} padding={0} className="generation-panel">
         {/* Idle (authed) */}
         {allowGeneration && isAuthed && coverIdle && (
           <HStack gap={4} vAlign="center" className="generation-row" data-tone="muted">
@@ -326,7 +328,7 @@ export function ApplicationPanel({
               <PanelCopy title="Cover letter">A focused letter that ties your background to this role.</PanelCopy>
               {coverInstructionsBox}
             </div>
-            <Button ref={takeCoverFocus} variant="secondary" label="Generate cover letter" icon={<Icon icon={Sparkles} />} onClick={onGenerateCover} isDisabled={generating} />
+            <Button ref={takeCoverFocus} variant="secondary" label="Generate cover letter" icon={<Icon icon={Sparkles} />} onClick={() => { armCoverFocus(); onGenerateCover(); }} isDisabled={generating} />
           </HStack>
         )}
 
@@ -342,14 +344,14 @@ export function ApplicationPanel({
 
         {/* Busy */}
         {coverBusy && (
-          <HStack gap={4} vAlign="center" className="generation-row" data-tone="muted">
+          <HStack ref={takeCoverFocus} tabIndex={-1} gap={4} vAlign="center" className="generation-row" data-tone="muted">
             <Spinner size="xl" aria-label="Generating" />
             <div className="generation-row__copy">
               <PanelCopy title={`Drafting your cover letter for ${job.company_name}…`}>
                 Connecting your experience to this role&apos;s requirements. Usually about 30 seconds.
               </PanelCopy>
             </div>
-            {onCancelGeneration && <Button variant="secondary" size="sm" label="Cancel" onClick={() => { armCoverFocus(); onCancelGeneration(); }} />}
+            {onCancelGeneration && <Button ref={takeCoverFocus} variant="secondary" size="sm" label="Cancel" onClick={() => { armCoverFocus(); onCancelGeneration(); }} />}
           </HStack>
         )}
 
@@ -386,7 +388,7 @@ export function ApplicationPanel({
                 onClick={() => flashCopied("cover", coverEditedText ?? composeCoverLetterText(coverData))}
               />
               {allowGeneration && (
-                <Button ref={takeCoverFocus} variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={onRegenerateCover} isDisabled={generating} />
+                <Button ref={takeCoverFocus} variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={() => { armCoverFocus(); onRegenerateCover(); }} isDisabled={generating} />
               )}
             </HStack>
             {coverInstructionsBox}
@@ -410,7 +412,7 @@ export function ApplicationPanel({
                 {coverError && <Text type="supporting" color="secondary" weight="medium">{coverError}</Text>}
               </VStack>
             </div>
-            <Button ref={takeCoverFocus} variant="secondary" label="Retry" onClick={onGenerateCover} isDisabled={generating} />
+            <Button ref={takeCoverFocus} variant="secondary" label="Retry" onClick={() => { armCoverFocus(); onGenerateCover(); }} isDisabled={generating} />
           </HStack>
         )}
       </Card>

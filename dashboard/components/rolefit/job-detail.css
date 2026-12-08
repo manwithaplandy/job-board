@@ -59,6 +59,14 @@
   color: var(--color-text-secondary);
 }
 
+/* Keyboard focus on anything in the pane that is not a control: a scroll region the browser
+   makes focusable (the cover letter's box) or a row given focus while it is busy. The theme's
+   ring, not the browser's (1px auto blue). One rule for every such region in the pane. */
+.job-detail :where(div, p, span, section, article, pre):focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
 /* A section under a hairline (About, the full description). */
 .job-detail__rule {
   padding-block-start: var(--spacing-5);

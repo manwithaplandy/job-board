@@ -14,6 +14,7 @@ import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { resumeChecks } from "@/lib/rolefit/resumeChecks";
 import { resumeOverall } from "@/lib/rolefit/resumeScore";
 import { DetailActionsContext } from "./DetailActions";
+import { useFocusReplacement } from "./detailControls";
 import { StableLabel } from "./detailControls";
 
 export interface ResumeScorePanelProps {
@@ -33,6 +34,8 @@ export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProp
   const [comment, setComment] = useState("");
   const [status, setStatus] = useState<null | { ok: boolean; text: string }>(null);
   const [saving, setSaving] = useState(false);
+  // Opening moves focus to the first score; Cancel back to "Score résumé".
+  const { arm: armFocus, takeFocus } = useFocusReplacement();
 
   if (!isAuthed) return null;
 
@@ -59,11 +62,11 @@ export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProp
 
   // A 1–5 scale: its label and five 44px toggle buttons (the chosen one pressed), grouped
   // under the label so "4" is announced as part of "JD relevance".
-  const scale = (value: number | null, set: (n: number) => void, label: string) => (
+  const scale = (value: number | null, set: (n: number) => void, label: string, first = false) => (
     <div className="resume-score-row" role="group" aria-label={label}>
       <Text type="supporting" weight="bold" className="resume-score-row__label">{label}</Text>
       {DIMS.map((n) => (
-        <Button key={n} variant="secondary" size="sm" label={String(n)} aria-pressed={value === n} onClick={() => set(n)} />
+        <Button key={n} ref={first && n === 1 ? takeFocus : undefined} variant="secondary" size="sm" label={String(n)} aria-pressed={value === n} onClick={() => set(n)} />
       ))}
     </div>
   );
@@ -71,7 +74,7 @@ export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProp
   return (
     <div className="generation-subsection">
       {!open ? (
-        <Button variant="secondary" size="sm" label="Score résumé" icon={<Icon icon={Star} />} onClick={() => setOpen(true)} />
+        <Button ref={takeFocus} variant="secondary" size="sm" label="Score résumé" icon={<Icon icon={Star} />} onClick={() => { armFocus(); setOpen(true); }} />
       ) : (
         <VStack gap={2}>
           <Text weight="bold" type="supporting">Score this résumé (1–5)</Text>
@@ -85,7 +88,7 @@ export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProp
             ))}
           </HStack>
 
-          {scale(grounding, setGrounding, "Grounding (truthful)")}
+          {scale(grounding, setGrounding, "Grounding (truthful)", true)}
           {scale(jd, setJd, "JD relevance")}
           {grounding !== null && jd !== null && (
             <Text type="supporting" color="secondary" weight="semibold">
@@ -105,7 +108,7 @@ export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProp
             >
               <StableLabel shown={saving ? SAVING : "Save score"} all={[SAVING, "Save score"]} />
             </Button>
-            <Button variant="secondary" label="Cancel" onClick={() => { setOpen(false); setStatus(null); }} />
+            <Button variant="secondary" label="Cancel" onClick={() => { armFocus(); setOpen(false); setStatus(null); }} />
             <span role="status" aria-live="polite" className="job-detail__tone" data-tone={status ? (status.ok ? "success" : "error") : undefined}>
               {status && <Text type="supporting" weight="semibold" color="inherit">{status.text}</Text>}
             </span>

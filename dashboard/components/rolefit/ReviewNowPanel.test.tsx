@@ -117,6 +117,8 @@ describe("ReviewNowPanel (T6)", () => {
     const button = screen.getByRole("button", { name: "Review my board now" });
     await act(async () => { fireEvent.click(button); });
     expect(screen.getByRole("button", { name: "Starting…" })).toBe(button);
+    // Secondary: on the board the main fill is the detail pane's application action only.
+    expect(button.getAttribute("data-variant")).toBe("secondary");
     expect(button.getAttribute("aria-busy")).toBe("true");
     await act(async () => { resolvePost(); });
   });

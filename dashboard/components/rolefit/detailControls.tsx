@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Text } from "@astryxdesign/core/Text";
 import { Button } from "@astryxdesign/core/Button";
@@ -91,4 +91,22 @@ export function useFocusReplacement() {
     }
   }, []);
   return { arm, takeFocus };
+}
+
+/**
+ * When a generation row stops being busy (done or failed) while focus was in it, the row's
+ * controls unmount and focus would fall to <body>: put it on the panel's first live control
+ * instead (Download PDF when done, Retry when failed).
+ */
+export function useRefocusWhenSettled(container: RefObject<HTMLElement | null>, busy: boolean) {
+  const wasBusy = useRef(busy);
+  useLayoutEffect(() => {
+    if (wasBusy.current && !busy) {
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        container.current?.querySelector<HTMLElement>('button:not([aria-disabled="true"]), a[href]')?.focus();
+      }
+    }
+    wasBusy.current = busy;
+  }, [busy, container]);
 }

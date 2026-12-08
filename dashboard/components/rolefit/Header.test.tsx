@@ -57,6 +57,8 @@ describe("Header — profile button label matrix", () => {
   test("authed + hasProfile → 'Résumé'", () => {
     renderHeader({ isAuthed: true, hasProfile: true });
     expect(screen.getByRole("button", { name: /Résumé/ })).not.toBeNull();
+    // Secondary: on the board the main fill is the detail pane's application action only.
+    expect(screen.getByRole("button", { name: /Résumé/ }).getAttribute("data-variant")).toBe("secondary");
   });
 
   test("authed + no profile → 'Set up profile'", () => {

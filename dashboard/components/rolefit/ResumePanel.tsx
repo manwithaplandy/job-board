@@ -17,7 +17,8 @@ import { downloadPdf } from "@/lib/rolefit/downloadPdf";
 import { composeResumeText } from "@/lib/rolefit/resumeText";
 import { ResumeScorePanel } from "@/components/rolefit/ResumeScorePanel";
 import { GenerationInstructions } from "./GenerationInstructions";
-import { Announce, StableLabel, useFocusReplacement } from "./detailControls";
+import { useRef } from "react";
+import { Announce, StableLabel, useFocusReplacement, useRefocusWhenSettled } from "./detailControls";
 
 function legacyCopy(text: string) {
   try {
@@ -117,8 +118,12 @@ export function ResumePanel({
   const isBusy = state === "busy";
   const isDone = state === "done";
   const isError = state === "error";
-  // Cancel unmounts itself: focus goes to whichever control the panel shows next.
+  // A pressed Generate / Regenerate / Retry / Cancel unmounts itself: focus goes to whichever
+  // control the panel shows next (Cancel, or the busy row; then Generate, Regenerate or Retry),
+  // and when a busy row settles, to the panel's first control.
   const { arm: armFocus, takeFocus } = useFocusReplacement();
+  const panelRef = useRef<HTMLDivElement>(null);
+  useRefocusWhenSettled(panelRef, isBusy);
 
   // jsPDF download — shared helper handles the dynamic import + .txt fallback.
   // Layout lives in lib/rolefit/resumePdf so it's shared with the CLI harness.
@@ -140,7 +145,7 @@ export function ResumePanel({
   );
 
   return (
-    <Card padding={0} className="generation-panel">
+    <Card ref={panelRef} padding={0} className="generation-panel">
       {/* ── Anon: sign-in prompt ── */}
       {allowGeneration && isAuthed === false && isIdle && (
         <HStack gap={4} vAlign="center" className="generation-row" data-tone="muted">
@@ -163,20 +168,20 @@ export function ResumePanel({
             )}
             {instructionsBox}
           </div>
-          <Button ref={takeFocus} variant="secondary" label="Generate résumé" icon={<Icon icon={Sparkles} />} onClick={onGenerate} isDisabled={generating} />
+          <Button ref={takeFocus} variant="secondary" label="Generate résumé" icon={<Icon icon={Sparkles} />} onClick={() => { armFocus(); onGenerate(); }} isDisabled={generating} />
         </HStack>
       )}
 
       {/* ── Busy ── */}
       {isBusy && (
-        <HStack gap={4} vAlign="center" className="generation-row" data-tone="muted">
+        <HStack ref={takeFocus} tabIndex={-1} gap={4} vAlign="center" className="generation-row" data-tone="muted">
           <Spinner size="xl" aria-label="Generating" />
           <div className="generation-row__copy">
             <PanelCopy title={`Tailoring your résumé to ${job.company_name}…`}>
               Matching your background against this role&apos;s requirements. Usually about 30 seconds.
             </PanelCopy>
           </div>
-          {onCancelGeneration && <Button variant="secondary" size="sm" label="Cancel" onClick={() => { armFocus(); onCancelGeneration(); }} />}
+          {onCancelGeneration && <Button ref={takeFocus} variant="secondary" size="sm" label="Cancel" onClick={() => { armFocus(); onCancelGeneration(); }} />}
         </HStack>
       )}
 
@@ -203,7 +208,7 @@ export function ResumePanel({
             <Button variant="secondary" label="Download PDF" icon={<Icon icon={Download} />} onClick={handleDownload} />
             <CopyTextButton label={copyLabel} onClick={onCopy} />
             {allowGeneration && (
-              <Button ref={takeFocus} variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={onRegenerate} isDisabled={generating} />
+              <Button ref={takeFocus} variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={() => { armFocus(); onRegenerate(); }} isDisabled={generating} />
             )}
           </HStack>
           {instructionsBox}
@@ -220,7 +225,7 @@ export function ResumePanel({
               {error && <Text type="supporting" color="secondary" weight="medium">{error}</Text>}
             </VStack>
           </div>
-          <Button ref={takeFocus} variant="secondary" label="Retry" onClick={onGenerate} isDisabled={generating} />
+          <Button ref={takeFocus} variant="secondary" label="Retry" onClick={() => { armFocus(); onGenerate(); }} isDisabled={generating} />
         </HStack>
       )}
     </Card>

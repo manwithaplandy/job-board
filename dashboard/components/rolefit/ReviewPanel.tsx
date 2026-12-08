@@ -18,7 +18,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import type { CorrectionForm } from "@/lib/rolefit/correction";
 import { DetailActionsContext } from "./DetailActions";
-import { StableLabel } from "./detailControls";
+import { StableLabel, useFocusReplacement } from "./detailControls";
 import {
   VERDICTS, EXPERIENCE_MATCH, INDUSTRIES, SUBCATEGORIES_BY_INDUSTRY,
   ROLE_CATEGORIES, SENIORITY, WORK_ARRANGEMENT, CONFIDENCE, taxonomyLabel,
@@ -78,6 +78,9 @@ export function ReviewPanel({
   // The score field that should keep focus when it is redrawn (Enter in it, or focus moving to its
   // own clear button).
   const keepFocusIn = useRef<string | null>(null);
+  // Opening the form moves focus to its first field; closing it (Save, Cancel) back to the
+  // button that opens it. Each pressed control unmounts itself.
+  const { arm: armFocus, takeFocus } = useFocusReplacement();
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
   // Mirror `editing` up to the board, and — critically — reset it to false on unmount so a
@@ -105,6 +108,7 @@ export function ReviewPanel({
     try {
       const res = await saveReviewCorrection(job.id, form);
       announce(res.langfuseSynced ? "Saved." : "Saved. LangFuse sync failed — will reconcile.");
+      armFocus();
       setEditing(false);
       onCorrected?.(job.id, form);
     } catch (e) {
@@ -117,8 +121,9 @@ export function ReviewPanel({
 
   // A taxonomy select: "—" (no value, saved as null) then each option by its label; the
   // token is what is saved.
-  const sel = (label: string, k: keyof CorrectionForm, opts: readonly string[]) => (
+  const sel = (label: string, k: keyof CorrectionForm, opts: readonly string[], first = false) => (
     <Selector
+      ref={first ? takeFocus : undefined}
       label={label}
       value={(form[k] as string | null) ?? ""}
       onChange={(v) => set(k, (v || null) as CorrectionForm[typeof k])}
@@ -193,13 +198,13 @@ export function ReviewPanel({
           <VStack gap={2}>
             {!editing ? (
               <HStack>
-                <Button variant="secondary" label={job.corrected ? "Edit correction" : "Correct job details"} onClick={() => { setForm(initialForm(job)); setScoreRedraw({}); setEditing(true); }} />
+                <Button ref={takeFocus} variant="secondary" label={job.corrected ? "Edit correction" : "Correct job details"} onClick={() => { setForm(initialForm(job)); setScoreRedraw({}); armFocus(); setEditing(true); }} />
               </HStack>
             ) : (
               <Card padding={4}>
                 <VStack gap={4}>
                   <Grid columns={{ minWidth: 180, repeat: "fill" }} gap={3}>
-                    {sel("Verdict", "verdict", VERDICTS)}
+                    {sel("Verdict", "verdict", VERDICTS, true)}
                     {sel("Experience match", "experienceMatch", EXPERIENCE_MATCH)}
                     {sel("Confidence", "confidence", CONFIDENCE)}
                     {sel("Role category", "roleCategory", ROLE_CATEGORIES)}
@@ -220,7 +225,7 @@ export function ReviewPanel({
                     <Button variant="secondary" label={saving ? SAVING : "Save correction"} onClick={onSave} isLoading={saving}>
                       <StableLabel shown={saving ? SAVING : "Save correction"} all={[SAVING, "Save correction"]} />
                     </Button>
-                    <Button variant="secondary" label="Cancel" onClick={() => setEditing(false)} isDisabled={saving} />
+                    <Button variant="secondary" label="Cancel" onClick={() => { armFocus(); setEditing(false); }} isDisabled={saving} />
                   </HStack>
                 </VStack>
               </Card>

@@ -452,6 +452,12 @@ export const sunnyTheme = {
         "color": "var(--color-on-error-muted)",
         ":focus-visible": {
           "outlineColor": "var(--focus-outline-color)"
+        },
+        ":hover:not([aria-disabled=\"true\"])": {
+          "boxShadow": "inset 0 0 0 1px var(--color-border-error)"
+        },
+        ":active:not([aria-disabled=\"true\"])": {
+          "boxShadow": "inset 0 0 0 2px var(--color-border-error)"
         }
       },
       "base": {
@@ -461,13 +467,35 @@ export const sunnyTheme = {
         "backgroundColor": "var(--color-background-muted)",
         "color": "var(--color-text-secondary)",
         "borderWidth": "0",
-        "borderStyle": "none"
+        "borderStyle": "none",
+        ":hover:not([aria-disabled=\"true\"])": {
+          "boxShadow": "inset 0 0 0 1px var(--color-text-secondary)"
+        },
+        ":active:not([aria-disabled=\"true\"])": {
+          "boxShadow": "inset 0 0 0 2px var(--color-text-secondary)"
+        }
       },
       "variant:secondary": {
         "backgroundColor": "transparent",
         "borderWidth": "1px",
         "borderStyle": "solid",
-        "borderColor": "var(--color-border-emphasized)"
+        "borderColor": "var(--color-border-emphasized)",
+        ":hover:not([aria-disabled=\"true\"])": {
+          "backgroundColor": "var(--color-background-muted)",
+          "borderColor": "var(--color-text-secondary)"
+        },
+        ":active:not([aria-disabled=\"true\"])": {
+          "backgroundColor": "var(--color-border)",
+          "borderColor": "var(--color-text-secondary)"
+        }
+      },
+      "variant:ghost": {
+        ":hover:not([aria-disabled=\"true\"])": {
+          "backgroundColor": "var(--color-background-muted)"
+        },
+        ":active:not([aria-disabled=\"true\"])": {
+          "backgroundColor": "var(--color-border)"
+        }
       }
     },
     "badge": {
@@ -516,7 +544,11 @@ export const sunnyTheme = {
         "color": "var(--color-text-gray)"
       },
       "base": {
-        "borderRadius": "var(--radius-full)"
+        "borderRadius": "var(--radius-full)",
+        "whiteSpace": "normal",
+        "overflowWrap": "anywhere",
+        "textAlign": "start",
+        "height": "auto"
       },
       "variant:highlight": {
         "backgroundColor": "var(--color-accent-muted)",

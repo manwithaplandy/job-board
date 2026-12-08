@@ -11,7 +11,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import { DetailActionsContext } from "./DetailActions";
-import { StableLabel } from "./detailControls";
+import { StableLabel, useFocusReplacement } from "./detailControls";
 
 export interface CoverLetterEditorProps {
   job: JobRow;
@@ -46,7 +46,9 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<null | { ok: boolean; text: string }>(null);
   // "Reset to generated" goes away once the edit is gone: focus moves to "Edit letter".
-  const editRef = useRef<HTMLButtonElement>(null);
+  const editRef = useRef<HTMLButtonElement | null>(null);
+  // Opening moves focus to the letter; Save edit and Cancel back to "Edit letter".
+  const { arm: armFocus, takeFocus } = useFocusReplacement();
 
   if (!isAuthed) return null;
 
@@ -59,6 +61,7 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
         text: res.langfuseSynced ? "Edit saved." : "Saved. LangFuse sync failed — will reconcile.",
       });
       onSaved(job.id, text.trim());
+      armFocus();
       setOpen(false);
     } catch {
       setStatus({ ok: false, text: "Save failed — try again." });
@@ -89,6 +92,7 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
         <>
           <Text weight="bold" type="supporting">Edit cover letter</Text>
           <TextArea
+            ref={takeFocus}
             label="Edited cover letter"
             isLabelHidden
             value={text}
@@ -109,6 +113,7 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
         {open ? (
           <>
             <Button
+              key="save"
               variant="secondary"
               label={busy ? SAVING : "Save edit"}
               onClick={onSave}
@@ -117,11 +122,19 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
             >
               <StableLabel shown={busy ? SAVING : "Save edit"} all={[SAVING, "Save edit"]} />
             </Button>
-            <Button variant="secondary" label="Cancel" onClick={() => { setOpen(false); setStatus(null); }} />
+            <Button key="cancel" variant="secondary" label="Cancel" onClick={() => { armFocus(); setOpen(false); setStatus(null); }} />
           </>
         ) : (
           <>
-            <Button ref={editRef} variant="secondary" size="sm" label="Edit letter" icon={<Icon icon={Pencil} />} onClick={() => { setText(letterText); setOpen(true); }} />
+            <Button
+              key="edit"
+              ref={(el: HTMLButtonElement | null) => { editRef.current = el; takeFocus(el); }}
+              variant="secondary"
+              size="sm"
+              label="Edit letter"
+              icon={<Icon icon={Pencil} />}
+              onClick={() => { setText(letterText); armFocus(); setOpen(true); }}
+            />
             {hasEdit && (
               <Button variant="secondary" size="sm" label="Reset to generated" onClick={onResetClick} isDisabled={busy} />
             )}

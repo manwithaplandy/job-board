@@ -41,10 +41,15 @@ const JOB: JobRow = {
   human_override: false, verdict: "approve", role_category: "Platform", seniority: "principal",
   work_arrangement: "hybrid", pay_min: 210_000, pay_max: 260_000, pay_currency: "USD", pay_period: "year",
   headcount: "1001-5000", skills_score: 94, experience_score: 88, comp_score: 71, fit_score: 92,
-  skill_gaps: ["Bazel remote execution", "Kubernetes operators"],
+  // Long chips on purpose: each must show its whole text in the pane, wrapping, at 390 and 1440.
+  skill_gaps: [
+    "Bazel remote execution",
+    "Kubernetes operators",
+    "Production experience operating multi-region remote execution clusters with strict latency budgets",
+  ],
   red_flags: ["On-call rotation every third week", "Relocation expected within a year"],
   reasoning: "Strong platform background and build-systems depth; the compensation band sits slightly under your floor.",
-  benefits: ["Health, dental and vision", "401(k) match", "Learning budget"],
+  benefits: ["Health, dental and vision", "401(k) match", "Learning budget", "Sixteen weeks of fully paid parental leave for every parent, plus a phased return"],
   requirements: [
     { text: "8+ years building developer infrastructure", met: true },
     { text: "Experience with hermetic build systems (Bazel, Buck or Pants)", met: true },
@@ -62,7 +67,7 @@ const JOB: JobRow = {
 const RESUME: TailoredResume = {
   name: "Ada Lovelace", contact: "ada@example.com", headline: "Platform engineer",
   summary: "Platform engineer who has run build and CI infrastructure for large monorepos, cut median CI time by 60% and kept remote execution reliable through three growth phases.",
-  skills: ["Bazel", "Go", "Kubernetes", "Remote execution", "CI/CD"],
+  skills: ["Bazel", "Go", "Kubernetes", "Remote execution", "CI/CD", "Designing hermetic, reproducible build graphs for very large monorepos"],
   experience: [{ role: "Staff Engineer", company: "Analytical Engines", dates: "2020–Present", bullets: ["Led the move to remote execution."] }],
   education: ["B.S. Mathematics"], certifications: [],
 };
@@ -71,6 +76,10 @@ const COVER: TailoredCoverLetter = {
   paragraphs: [
     "I build the platforms other engineers depend on, and your build infrastructure role is exactly that work.",
     "At Analytical Engines I moved four hundred engineers onto remote execution without a day of lost builds.",
+    // Long enough that the letter's box scrolls (it is a keyboard-focusable scroll region).
+    "Before that I ran the CI fleet for a payments company, where I cut the median pipeline from forty minutes to eleven by caching test results across branches and sharding the slowest suites by their measured runtime.",
+    "I care about the people who wait on builds: every minute saved is a minute an engineer spends on the product, and I measure the platform by how rarely anyone has to think about it.",
+    "I would like to bring the same care to your build infrastructure, starting with the remote execution migration your posting describes, and I would be glad to talk through how I would approach the first ninety days.",
   ],
   closing: "Sincerely,", signature: "Ada Lovelace",
 };

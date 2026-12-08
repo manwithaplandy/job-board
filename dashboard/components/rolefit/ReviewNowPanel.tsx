@@ -210,7 +210,8 @@ export function ReviewNowPanel({ firstRun = false, onSettled, onNewMatches }: Re
             </HStack>
           )}
         </VStack>
-        <Button variant="primary" label={actionLabel} onClick={request} isLoading={busy}>
+        {/* Secondary: on the board the main fill is the detail pane's application action only. */}
+        <Button variant="secondary" label={actionLabel} onClick={request} isLoading={busy}>
           <StableLabel shown={actionLabel} all={[STARTING, matchingPaused ? "Resume matching" : "Review my board now"]} />
         </Button>
       </HStack>

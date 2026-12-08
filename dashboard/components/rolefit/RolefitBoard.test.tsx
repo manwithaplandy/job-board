@@ -113,6 +113,24 @@ async function renderAndPrepare(status: number, body: Record<string, unknown>) {
   fireEvent.click(await screen.findByRole("button", { name: /Prefill application/ }));
 }
 
+test("the board has one main landmark around its content, one banner for its header, a skip link and no nested navs", async () => {
+  mockFetch({ status: 200, body: {} });
+  render(<RolefitBoard {...baseProps} />);
+  const main = screen.getByRole("main");
+  expect(screen.getAllByRole("main")).toHaveLength(1);
+  const banner = screen.getByRole("banner");
+  expect(screen.getAllByRole("banner")).toHaveLength(1);
+  expect(main.contains(banner) || banner.contains(main)).toBe(false);
+  // The board's own controls are in main; the header's (the search) in the banner.
+  expect(main.contains(screen.getByRole("checkbox", { name: "Include older live jobs" }))).toBe(true);
+  expect(banner.contains(screen.getByRole("searchbox", { name: "Search roles" }))).toBe(true);
+  for (const nav of screen.getAllByRole("navigation", { hidden: true })) expect(nav.parentElement?.closest("nav")).toBeNull();
+  const skip = screen.getByRole("link", { name: "Skip to content" });
+  expect(skip.getAttribute("href")).toBe(`#${main.id}`);
+  fireEvent.click(skip);
+  expect(document.activeElement).toBe(main);
+});
+
 describe("RolefitBoard — tier-gate upsell pill (/billing CTA)", () => {
   test("429 allowance_exhausted → monthly-limit message + Upgrade-to-Pro link; panes revert, no error state", async () => {
     await renderAndPrepare(429, {

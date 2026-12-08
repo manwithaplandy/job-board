@@ -158,9 +158,12 @@ describe("ReviewPanel — the corrections form", () => {
   test("Cancel closes the form without saving", () => {
     render(<ReviewPanel job={JOB} isAuthed />);
     open();
+    // Opening puts focus on the form's first field; Cancel puts it back on the opener.
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: /^Verdict/ }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(actions.saveReviewCorrection).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Correct job details" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Correct job details" }));
   });
 
   test("the sub-scores show their labels and percentages", () => {

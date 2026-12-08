@@ -547,6 +547,29 @@ export const sunnyTheme = {
         "color": "var(--color-interaction)"
       }
     },
+    "link": {
+      "base": {
+        ":not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *)": {
+          "minHeight": "var(--size-element-md)",
+          "alignItems": "center"
+        }
+      }
+    },
+    "markdown": {
+      "base": {
+        ":where(*) a:focus-visible": {
+          "outlineStyle": "solid",
+          "outlineWidth": "var(--focus-outline-width)",
+          "outlineColor": "var(--focus-outline-color)",
+          "outlineOffset": "var(--focus-outline-offset)"
+        }
+      }
+    },
+    "selector-option-row": {
+      "base": {
+        "minHeight": "var(--size-element-md)"
+      }
+    },
     "checkbox-label": {
       "base": {
         "minHeight": "var(--size-element-md)",

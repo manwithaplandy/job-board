@@ -22,6 +22,7 @@ import { SelectableCard } from "@astryxdesign/core/SelectableCard";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
@@ -87,8 +88,11 @@ export default function ThemeProofPage() {
               <Button data-proof="button-ghost" variant="ghost" label="Ghost" />
               <Button data-proof="button-destructive" variant="destructive" label="Delete" />
               <IconButton data-proof="icon-button" label="Edit role" icon={<Icon icon={Pencil} />} />
-              <Link data-proof="link" href="/ui-gallery">Back to the gallery</Link>
+              <Link data-proof="link" href="/ui-gallery" isStandalone>Back to the gallery</Link>
             </HStack>
+            <Text data-proof="inline-text">
+              A link inside running text, such as <Link data-proof="link-inline" href="/ui-gallery">the gallery</Link>, keeps the line&apos;s height.
+            </Text>
           </VStack>
         </Card>
 

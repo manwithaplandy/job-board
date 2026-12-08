@@ -30,6 +30,9 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   ["button-ghost", undefined],
   ["button-destructive", undefined],
   ["icon-button", undefined],
+  // A standalone Link is a control. A link inside running text ("link-inline", the
+  // Markdown link) is exempt from the 44px minimum and is not measured here.
+  ["link", undefined],
   ["text-input", ".astryx-text-input"],
   ["text-area", ".astryx-text-area"],
   ["selector", ".astryx-selector"],
@@ -118,9 +121,9 @@ async function ringAfterTab(page: Page, proof: string) {
       active.parentElement?.querySelector(".astryx-checkbox-indicator, .astryx-switch") ?? null,
     ];
     const ring = candidates.find(visible);
-    if (!ring) return { focusVisible: active.matches(":focus-visible"), color: "none", offset: "0px" };
+    if (!ring) return { focusVisible: active.matches(":focus-visible"), color: "none", offset: "0px", width: "0px" };
     const s = getComputedStyle(ring);
-    return { focusVisible: active.matches(":focus-visible"), color: s.outlineColor, offset: s.outlineOffset };
+    return { focusVisible: active.matches(":focus-visible"), color: s.outlineColor, offset: s.outlineOffset, width: s.outlineWidth };
   }, proof);
 }
 
@@ -159,6 +162,24 @@ for (const { scheme, m } of MODES) {
       expect(errors).toEqual([]);
     });
 
+    test("a link in running text keeps the line's height; the selector's options are 44px", async ({ page }) => {
+      await page.goto(PROOF);
+      // The inline exemption: the rule that raises a standalone Link must not stretch prose.
+      const line = Number.parseFloat(await css(page, '[data-proof="inline-text"]', "line-height"));
+      for (const inline of ['[data-proof="link-inline"]', '[data-proof="markdown"] a']) {
+        const height = (await page.locator(inline).first().boundingBox())!.height;
+        expect(height, `${inline} height`).toBeLessThanOrEqual(Math.ceil(line));
+      }
+      await page.getByRole("combobox", { name: "Seniority" }).click();
+      const rows = page.locator(".astryx-selector-option-row");
+      await expect(rows.first()).toBeVisible();
+      // offsetHeight: the popover scales in from 95%, and a transform is not the row's size.
+      // Closed popovers keep their rows in the DOM undisplayed, so only the rendered ones count.
+      const heights = (await rows.evaluateAll((els) => els.map((e) => (e as HTMLElement).offsetHeight))).filter((h) => h > 0);
+      expect(heights, "the open selector's two options").toHaveLength(2);
+      for (const height of heights) expect(height, "selector option height").toBeGreaterThanOrEqual(44);
+    });
+
     test("a checkbox and a switch toggle from anywhere in their 44px label", async ({ page }) => {
       await page.goto(PROOF);
       for (const [label, input] of [
@@ -190,13 +211,15 @@ for (const { scheme, m } of MODES) {
       const errors = watchConsole(page);
       await page.goto(PROOF);
       const focus = rgb(palette.focus[m]);
-      for (const proof of ["button-primary", "button-secondary", "button-ghost", "icon-button", "link", "segmented-control", "tab-list", "selectable-card", "checkbox", "switch", "token", "toast-trigger"]) {
+      for (const proof of ["button-primary", "button-secondary", "button-ghost", "icon-button", "link", "segmented-control", "tab-list", "selectable-card", "checkbox", "switch", "token", "toast-trigger", "link-inline", "markdown"]) {
         const ring = await ringAfterTab(page, proof);
         expect(ring, `${proof} takes focus`).not.toBeNull();
         expect(ring!.focusVisible, `${proof} :focus-visible`).toBe(true);
         expect(ring!.color, `${proof} ring colour`).toBe(focus);
         // The ring stands clear of a same-coloured fill.
         expect(Number.parseFloat(ring!.offset), `${proof} ring offset`).toBeGreaterThanOrEqual(2);
+        // One ring for every control: the theme's width (2px), not the browser's 1px.
+        expect(ring!.width, `${proof} ring width`).toBe("2px");
       }
       for (const [proof, box] of Object.entries(FIELDS)) {
         const ring = await ringAfterTab(page, proof);

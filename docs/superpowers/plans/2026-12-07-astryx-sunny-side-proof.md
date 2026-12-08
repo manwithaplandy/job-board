@@ -162,6 +162,8 @@ Raised in the theme, measured in the spec in both modes (height and width at lea
 
 | Control | Was | Fix |
 |---|---|---|
+| Standalone `Link` (a link used as a control, e.g. "Back to the gallery") | 20px | `link` `base[":not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *)"] = { minHeight: var(--size-element-md), alignItems: center }` (Link is `inline-flex`, so the box grows and the text stays centred) |
+| `Selector` popover options | 32px rows (measured with `offsetHeight`; the popover scales in from 95%) | `selector-option-row` `base.minHeight: var(--size-element-md)` |
 | `SegmentedControl` item | 36px | `segmented-control-item` `base.minHeight: var(--size-element-md)` (the control's track grows around it) |
 | `Token` | 36px | `token` `base.height: var(--size-element-md)`, `size:lg` → `--size-element-lg` |
 | `Token` remove button | 16px (24px hit area) | see below |
@@ -169,7 +171,24 @@ Raised in the theme, measured in the spec in both modes (height and width at lea
 
 Already 44px or more with the size tokens: `Button` (every variant), `IconButton` (44×44),
 `TextInput`, `Selector`, `TextArea`, `Tab`, `SelectableCard`, the toast's Undo button.
-Not raised: inline `Link` (a text link in a sentence, 20px) and `Badge` (not interactive).
+Not raised: `Badge` (not interactive).
+
+**The link rule: a standalone link is 44px; a link inside running text is exempt.** Link
+reflects no attribute for `isStandalone` (only `data-color`), so the theme keys on where the
+link sits: a pseudo-class block (`:not(...)`, a documented kind of override) raises every
+`Link` that is not inside an Astryx `Text`, a `Markdown` block, or a `p`, `li`, `td` or `th`.
+So: put a link inside a sentence in `Text` (or Markdown) and it keeps the line's height; put
+it on its own (in a stack, a toolbar, a header) and it is a 44px control. Pass `isStandalone`
+on those anyway, for its type size. The spec measures the standalone link and checks that
+the inline link and the Markdown link stay within one line's height.
+
+**Markdown links' focus ring.** Markdown draws links as plain `<a>`s with no target class,
+so they took the browser's ring (`rgb(0, 95, 204)` light, `rgb(153, 200, 255)` dark, 1px,
+offset 1px). The theme gives them the focus ring with
+`markdown.base[":where(*) a:focus-visible"] = { outlineStyle: solid, outlineWidth/Color/Offset:
+var(--focus-outline-*) }`: the same undocumented descendant key as the remove button below.
+The spec's focus walk now tabs to the Markdown link and the inline link and checks colour,
+2px width and offset for every control.
 
 **The token's remove button has no theme key.** Astryx's own docs say a theme key cannot
 carry a descendant scope. It is raised anyway with a nested block whose key starts with a

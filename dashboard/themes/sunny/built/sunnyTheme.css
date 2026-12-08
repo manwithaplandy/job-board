@@ -653,6 +653,22 @@
     color: var(--color-interaction);
   }
 
+  .astryx-link:not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *) {
+    min-height: var(--size-element-md);
+    align-items: center;
+  }
+
+  .astryx-markdown:where(*) a:focus-visible {
+    outline-style: solid;
+    outline-width: var(--focus-outline-width);
+    outline-color: var(--focus-outline-color);
+    outline-offset: var(--focus-outline-offset);
+  }
+
+  .astryx-selector-option-row {
+    min-height: var(--size-element-md);
+  }
+
   .astryx-checkbox-label {
     min-height: var(--size-element-md);
     display: flex;
@@ -683,25 +699,49 @@
 
   .astryx-heading[data-color="primary"] { color: var(--color-text-primary); }
 
+  .astryx-link[data-color="primary"] { color: var(--color-text-primary); }
+
+  @media (hover: hover) {
+    .astryx-link[data-color="primary"]:where(:hover):where(:not(:disabled,[aria-disabled="true"])) { color: color-mix(in srgb, var(--color-text-primary), var(--color-tint-hover) 15%); }
+  }
+
   .astryx-text[data-color="secondary"] { color: var(--color-text-secondary); }
 
   .astryx-heading[data-color="secondary"] { color: var(--color-text-secondary); }
+
+  .astryx-link[data-color="secondary"] { color: var(--color-text-secondary); }
+
+  @media (hover: hover) {
+    .astryx-link[data-color="secondary"]:where(:hover):where(:not(:disabled,[aria-disabled="true"])) { color: color-mix(in srgb, var(--color-text-secondary), var(--color-tint-hover) 15%); }
+  }
 
   .astryx-text[data-color="disabled"] { color: var(--color-text-disabled); }
 
   .astryx-heading[data-color="disabled"] { color: var(--color-text-disabled); }
 
+  .astryx-link[data-color="disabled"] { color: var(--color-text-disabled); }
+
   .astryx-text[data-color="placeholder"] { color: var(--color-text-secondary); }
 
   .astryx-heading[data-color="placeholder"] { color: var(--color-text-secondary); }
+
+  .astryx-link[data-color="placeholder"] { color: var(--color-text-secondary); }
 
   .astryx-text[data-color="accent"] { color: var(--color-text-accent); }
 
   .astryx-heading[data-color="accent"] { color: var(--color-text-accent); }
 
+  .astryx-link[data-color="accent"] { color: var(--color-text-accent); }
+
+  @media (hover: hover) {
+    .astryx-link[data-color="accent"]:where(:hover):where(:not(:disabled,[aria-disabled="true"])) { color: color-mix(in srgb, var(--color-text-accent), var(--color-tint-hover) 15%); }
+  }
+
   .astryx-text[data-color="inherit"] { color: inherit; }
 
   .astryx-heading[data-color="inherit"] { color: inherit; }
+
+  .astryx-link[data-color="inherit"] { color: inherit; }
 
   .astryx-text[data-size="4xs"] { font-size: var(--font-size-4xs); }
 

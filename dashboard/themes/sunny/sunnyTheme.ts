@@ -86,6 +86,32 @@ export const sunnyTheme = defineTheme({
     "selector-check": { base: { color: interaction } },
 
     // Short controls: Astryx sizes these below --size-element-*, so they are raised to 44px.
+    // A standalone Link is a control and gets a 44px box; a link inside running text (an
+    // Astryx Text, a paragraph, Markdown) is exempt. Link reflects no attribute for
+    // isStandalone, so the rule keys on where it sits: a pseudo-class block, `:not()`.
+    link: {
+      base: {
+        ":not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *)": {
+          minHeight: "var(--size-element-md)",
+          alignItems: "center",
+        },
+      },
+    },
+    // Markdown draws its links as plain anchors with no target class, so they took the
+    // browser's focus ring. Same undocumented descendant key as the token's remove button
+    // (below); the spec's focus walk covers it.
+    markdown: {
+      base: {
+        ":where(*) a:focus-visible": {
+          outlineStyle: "solid",
+          outlineWidth: "var(--focus-outline-width)",
+          outlineColor: "var(--focus-outline-color)",
+          outlineOffset: "var(--focus-outline-offset)",
+        },
+      },
+    },
+    // The options in a Selector's popover are 30px rows.
+    "selector-option-row": { base: { minHeight: "var(--size-element-md)" } },
     "segmented-control-item": { base: { borderRadius: "var(--radius-full)", minHeight: "var(--size-element-md)" } },
     // A checkbox or switch toggles from its 24px box and from its label, so the label is
     // the part raised to a 44px row.

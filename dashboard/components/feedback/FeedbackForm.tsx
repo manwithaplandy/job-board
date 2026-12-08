@@ -1,6 +1,5 @@
 "use client";
 import { useState } from "react";
-import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -37,10 +36,8 @@ export function FeedbackForm() {
     finally { setPending(false); }
   }}>
     <VStack gap={4}>
-      <FormLayout defaultOptionality="required">
       <Selector label="Feedback type" options={KINDS} value={kind} onChange={value => { if (value) setKind(value); }} isDisabled={pending} isRequired />
       <TextArea label="Message" description="Up to 4000 characters. Please leave out passwords and sensitive personal information." value={message} onChange={setMessage} htmlMaxLength={FEEDBACK_MAX_LENGTH} rows={8} isRequired {...NATIVE_REQUIRED} isDisabled={pending} />
-      </FormLayout>
       <Text as="p">You can send up to 5 messages per hour. Your feedback is shared privately with the team.</Text>
       {error && <Alert tone="danger">{error}</Alert>}
       {/* A live region that is always present, so the confirmation is announced when it appears. */}

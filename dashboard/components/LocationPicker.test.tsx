@@ -49,6 +49,22 @@ describe("LocationPicker", () => {
     expect(screen.queryByText("London")).toBeNull();
   });
 
+  test("after a chip is removed, focus moves to the picker's input, not to the page", async () => {
+    render(<LocationPicker name="preferred_locations" options={options} defaultValue={["London", "New York, NY"]} />);
+    const remove = screen.getByRole("button", { name: "Remove London" });
+    remove.focus();
+    expect(document.activeElement).toBe(remove);
+    fireEvent.click(remove);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("combobox")));
+    expect(screen.queryByRole("button", { name: "Remove London" })).toBeNull();
+    // The same from the keyboard: Enter on the button activates it, and focus still has somewhere to go.
+    const second = screen.getByRole("button", { name: "Remove New York, NY" });
+    second.focus();
+    fireEvent.keyDown(second, { key: "Enter" });
+    fireEvent.click(second);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("combobox")));
+  });
+
   test("dispatches bubbling input events only after user additions and removals", async () => {
     const onInput = vi.fn();
     const { container } = render(

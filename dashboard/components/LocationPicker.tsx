@@ -38,6 +38,7 @@ export function LocationPicker({
 }) {
   const [selected, setSelected] = useState<string[]>(defaultValue);
   const hiddenRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const inputId = id ?? `location-picker-${name}`;
 
   // What the list offers: the options not yet chosen whose name contains the query
@@ -74,12 +75,15 @@ export function LocationPicker({
     setSelected(next);
     onSelectionChange?.(next);
     announceSelection(next);
+    // The Remove button is about to unmount; keep focus in the picker rather than on <body>.
+    inputRef.current?.focus();
   };
 
   return (
     <VStack gap={2}>
       <input ref={hiddenRef} type="hidden" name={name} value={JSON.stringify(selected)} />
       <Typeahead<LocationItem>
+        ref={inputRef}
         id={inputId}
         label={label}
         placeholder="Type to filter locations…"

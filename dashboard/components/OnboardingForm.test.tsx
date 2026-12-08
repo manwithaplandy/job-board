@@ -17,6 +17,14 @@ describe("OnboardingForm", () => {
     expect(screen.getByRole("button", { name: "Build my board" })).toBeTruthy();
   });
 
+  test("marks no field as required (none was)", () => {
+    render(<OnboardingForm action={async () => null} locationOptions={locationOptions} />);
+    for (const field of [screen.getByLabelText(/Résumé text/), screen.getByLabelText(/Instructions/)] as HTMLInputElement[]) {
+      expect(field.required).toBe(false);
+      expect(field.labels?.[0]?.textContent ?? "").not.toMatch(/\*|Required/);
+    }
+  });
+
   test("posts exactly resume_text, preferred_locations, instructions and resume_pdf", async () => {
     const action = vi.fn(async (_prev: unknown, _form: FormData) => null);
     render(<OnboardingForm action={action} locationOptions={locationOptions} />);
@@ -44,8 +52,11 @@ describe("OnboardingForm", () => {
     const action = vi.fn(async () => ({ errors: { resume: "Add your résumé.", locations: "Pick a location.", form: "Something went wrong." } }));
     render(<OnboardingForm action={action as never} locationOptions={locationOptions} />);
     await act(async () => { fireEvent.submit(screen.getByRole("button", { name: "Build my board" }).closest("form")!); });
-    await waitFor(() => expect(screen.getAllByRole("alert").map((a) => a.textContent).join("|")).toContain("Pick a location."));
-    expect(screen.getAllByRole("alert").map((a) => a.textContent).join("|")).toContain("Something went wrong.");
+    // Every message is announced: it sits in an alert (or the field's live announcement) when it appears.
+    const alerts = () => screen.getAllByRole("alert").map((a) => a.textContent).join("|");
+    await waitFor(() => expect(alerts()).toContain("Pick a location."));
+    await waitFor(() => expect(alerts()).toContain("Something went wrong."));
+    await waitFor(() => expect(alerts()).toContain("Add your résumé."));
     // The résumé error is the résumé field's own: invalid, and described by the message.
     const resume = screen.getByLabelText(/Résumé text/);
     expect(resume.getAttribute("aria-invalid")).toBe("true");

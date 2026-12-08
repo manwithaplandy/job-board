@@ -34,9 +34,8 @@ export function OnboardingForm({
           <Text as="div" type="supporting">
             Upload a PDF (it extracts into the box below for you to review) or paste your résumé text.
           </Text>
-          <ResumeUploadField textareaId="onboarding-resume-text" onExtracted={setResumeText} />
+          <ResumeUploadField onExtracted={setResumeText} />
           <TextArea
-            id="onboarding-resume-text"
             label="Résumé text"
             htmlName="resume_text"
             rows={12}

@@ -740,11 +740,19 @@ export const sunnyTheme = {
           "minWidth": "var(--size-element-md)",
           "alignItems": "center",
           "justifyContent": "center"
+        },
+        ":where(.astryx-text *, .astryx-markdown *, p *, li *, td *, th *)": {
+          "textDecorationLine": "underline",
+          "textUnderlineOffset": "3px"
         }
       }
     },
     "markdown": {
       "base": {
+        ":where(*) a": {
+          "textDecorationLine": "underline",
+          "textUnderlineOffset": "3px"
+        },
         ":where(*) a:focus-visible": {
           "outlineStyle": "solid",
           "outlineWidth": "var(--focus-outline-width)",

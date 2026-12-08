@@ -4,7 +4,6 @@ import { createClient } from "@/lib/supabase/server";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { TextField } from "@/components/ui/FormFields";
 import { Alert, EntryShell } from "@/components/ui/SystemStates";
-import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Link } from "@astryxdesign/core/Link";
 import { VStack } from "@astryxdesign/core/VStack";
 
@@ -50,9 +49,7 @@ export default async function ResetPasswordPage({
     <EntryShell title="Reset password" description="Enter your email and we’ll send you a link to set a new password.">
         <form action={sendReset}>
           <VStack gap={4}>
-            <FormLayout defaultOptionality="required">
               <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
-            </FormLayout>
             <SubmitButton pendingLabel="Sending…" isFullWidth>Send reset link</SubmitButton>
           </VStack>
         </form>

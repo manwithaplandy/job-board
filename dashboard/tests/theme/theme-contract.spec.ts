@@ -203,6 +203,14 @@ for (const { scheme, m } of MODES) {
         const height = (await page.locator(inline).first().boundingBox())!.height;
         expect(height, `${inline} height`).toBeLessThanOrEqual(Math.ceil(line));
       }
+      // A link in running text is told from the words around it by more than colour: underlined.
+      // A standalone link (a control on its own line) is not.
+      for (const inline of ['[data-proof="link-inline"]', '[data-proof="markdown"] a']) {
+        expect(await css(page, inline, "text-decoration-line"), `${inline} underline`).toBe("underline");
+      }
+      for (const standalone of ['[data-proof="link"]', '[data-proof="link-short"]']) {
+        expect(await css(page, standalone, "text-decoration-line"), `${standalone} underline`).toBe("none");
+      }
       await page.getByRole("combobox", { name: "Seniority" }).click();
       const rows = page.locator(".astryx-selector-option-row");
       await expect(rows.first()).toBeVisible();
@@ -658,6 +666,28 @@ test.describe("unmigrated screens stay readable in every mode", () => {
 
 // The appearance toggle, end to end: the choice is written to the cookie, the page moves at
 // once, the server's re-render brings theme-color in step, and a reload keeps the choice.
+// The legal pages read at the reading width (--content-reading, 720px): one card of that
+// width, its text a card-padding narrower, and a line of prose no longer than the old pages'.
+test.describe("the reading pages keep the reading width", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  for (const route of ["/privacy", "/terms"]) {
+    test(`${route}: a 720px card, prose at most 100 characters a line`, async ({ page }) => {
+      await page.goto(route, { waitUntil: "networkidle" });
+      const measure = await page.evaluate(() => {
+        const card = document.querySelector("main .astryx-card")!.getBoundingClientRect().width;
+        const article = document.querySelector("article")!.getBoundingClientRect().width;
+        const p = document.querySelector("article p")!;
+        const text = (p.textContent ?? "").replace(/\s+/g, " ").trim();
+        const lines = Math.round(p.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(p).lineHeight));
+        return { card, article, perLine: text.length / lines };
+      });
+      expect(measure.card).toBe(720);
+      expect(measure.article).toBeLessThanOrEqual(720);
+      expect(measure.perLine).toBeLessThanOrEqual(100);
+    });
+  }
+});
+
 test.describe("the appearance toggle", () => {
   test.use({ colorScheme: "light" });
 

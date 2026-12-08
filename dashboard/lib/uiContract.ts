@@ -22,6 +22,8 @@ export const MIGRATED_ROOTS: string[] = [
   // Task 4: the entry and reading pages.
   "app/login", "app/signup", "app/reset-password", "app/onboarding", "app/privacy", "app/terms", "app/feedback",
   "components/feedback", "components/OnboardingForm.tsx", "components/LocationPicker.tsx", "components/ui/FormFields.tsx",
+  // Task 4, fix round 1: pulled forward from the board surface; both onboarding and the profile résumé page use it.
+  "components/rolefit/ResumeUploadField.tsx",
 ];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names

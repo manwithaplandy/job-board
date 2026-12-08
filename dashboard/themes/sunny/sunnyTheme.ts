@@ -263,6 +263,12 @@ export const sunnyTheme = defineTheme({
           alignItems: "center",
           justifyContent: "center",
         },
+        // A link inside running text is underlined, so it is not told from the words around it
+        // by colour alone. (A standalone link is a control and stays plain.)
+        ":where(.astryx-text *, .astryx-markdown *, p *, li *, td *, th *)": {
+          textDecorationLine: "underline",
+          textUnderlineOffset: "3px",
+        },
       },
     },
     // Markdown draws its links as plain anchors with no target class, so they took the
@@ -270,6 +276,8 @@ export const sunnyTheme = defineTheme({
     // (below); the spec's focus walk covers it.
     markdown: {
       base: {
+        // Its links are running text: underlined, as an inline Link is.
+        ":where(*) a": { textDecorationLine: "underline", textUnderlineOffset: "3px" },
         ":where(*) a:focus-visible": {
           outlineStyle: "solid",
           outlineWidth: "var(--focus-outline-width)",

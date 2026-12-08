@@ -7,7 +7,6 @@ import { SubmitButton } from "@/components/ui/SubmitButton";
 import { TextField } from "@/components/ui/FormFields";
 import { Alert, EntryFooterLinks, EntryShell } from "@/components/ui/SystemStates";
 import { safeAuthMessage } from "@/lib/safeError";
-import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Link } from "@astryxdesign/core/Link";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -57,10 +56,8 @@ export default async function LoginPage({
         )}
         <form action={signIn}>
           <VStack gap={4}>
-            <FormLayout defaultOptionality="required">
               <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
               <TextField label="Password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
-            </FormLayout>
             {error && <Alert tone="danger">{error}</Alert>}
             <SubmitButton pendingLabel="Signing in…" isFullWidth>Sign in</SubmitButton>
           </VStack>

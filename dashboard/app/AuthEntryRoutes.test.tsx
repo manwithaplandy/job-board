@@ -68,7 +68,7 @@ describe("auth entry route composition", () => {
 
     const form = screen.getByRole("button", { name: "Send reset link" }).closest("form");
     expect(form).not.toBeNull();
-    expect(within(form!).getByRole("textbox", { name: "Email" }).getAttribute("name")).toBe("email");
+    expect(within(form!).getByRole("textbox", { name: /^Email/ }).getAttribute("name")).toBe("email");
   });
 
   it("shows safe update-password errors only after the recovery-session gate", async () => {

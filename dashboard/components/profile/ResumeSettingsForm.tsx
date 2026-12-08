@@ -43,7 +43,6 @@ export function ResumeSettingsForm({ profile }: { profile: ProfileRow }) {
         <h2 id="resume-upload-heading">Upload or replace PDF archive</h2>
         <ResumeUploadField
           key={uploadKey}
-          textareaId="resume_text"
           hasUnsavedText={resumeText !== savedResumeText}
           onExtracted={(markdown) => setResumeText(markdown)}
         />

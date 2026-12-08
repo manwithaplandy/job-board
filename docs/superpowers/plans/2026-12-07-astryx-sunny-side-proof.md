@@ -478,9 +478,7 @@ add entries here as they move layout rules beside components.
   `TextAreaField`: the old `name` / `defaultValue` shape on Astryx's field (`htmlName`, state inside).
   Use them from any server page that posts to a server action. They also pass the native `required` and
   `minLength` through (Astryx sets only `aria-required`), so the browser still blocks an empty or
-  short value; `entryFormData.test.tsx` checks both. Wrap the fields in
-  `<FormLayout defaultOptionality="required">` where everything is required (no "Required" markers).
-  Astryx drops `name` from a disabled input, as a native disabled field does not post either.
+  short value; `entryFormData.test.tsx` checks both.   Astryx drops `name` from a disabled input, as a native disabled field does not post either.
 - **FormData keys are unchanged** (tests: `app/entryFormData.test.tsx`, `components/OnboardingForm.test.tsx`,
   `components/feedback/FeedbackForm.test.tsx`): login `email,password`; signup `email,password,invite_code`;
   reset `email`; new password `password`; onboarding `resume_text,preferred_locations,instructions,resume_pdf`;
@@ -497,10 +495,30 @@ add entries here as they move layout rules beside components.
   `minWidth: var(--size-element-md)` and `justifyContent: center` (a one-word link, "Terms", was 39px
   wide). On the proof page as `typeahead` and `link-short`; the spec measures both and the typeahead's
   results, and checks its background and focus ring with the other fields.
-- **ResumeUploadField** (outside Task 4) hands an extracted PDF to a controlled TextArea through
-  `onExtracted`. Its default path writes `textarea.value` and dispatches `input`, which React ignores on a
-  controlled field (the text would be wiped on the next render). Task 8 (profile résumé) must pass
-  `onExtracted` when it moves its TextArea.
+- **ResumeUploadField** (pulled into Task 4 in fix round 1) is on Astryx and works only through its
+  callback: `onExtracted(markdown)` is required, `textareaId` is gone, and nothing touches the DOM, so
+  the field it feeds can be a controlled `TextArea`. Astryx `FileInput` could not post the file (it
+  clears its native input after each pick and keeps the `File` in state), so the trigger is an
+  Astryx `Button` ("Upload PDF") that opens a hidden native `<input type="file" name="resume_pdf"
+  accept="application/pdf">`; that input still posts the file and keeps the form's `name:size`
+  dirty-check. Filename ("No file chosen"), status line (polite `role="status"`) and every message are
+  unchanged. The profile résumé page only lost its `textareaId` prop.
+- **Required markers.** Required fields show Astryx's own "Required" marker (`isRequired`, which
+  `FormFields` sets from `required`). Do not wrap fields in `<FormLayout defaultOptionality="required">`:
+  it hides the marker. Tests read the label (`*` before, "Required" now). Field names then end in
+  "Required", so tests match labels with a regular expression.
+- **Field-level errors are announced.** `status={{type:"error", message}}` renders a status box without a
+  role, but Field also sends the message to Astryx's shared assertive live region (a body-level
+  `role="alert"`), so `getAllByRole("alert")` finds it once it appears.
+- **Links in running text are underlined** (theme: `link` `:where(.astryx-text *, .astryx-markdown *,
+  p *, li *, td *, th *)` and `markdown` `:where(*) a`, `text-decoration-line: underline`, 3px offset). A
+  standalone link stays plain. The spec checks the inline and Markdown links and both standalone links.
+- **Focus after a token is removed** goes to the picker's input (the Remove button unmounts).
+- **Reading width:** `ReadingShell` is a 720px card (`--content-reading`) with a 672px column, as the old
+  page was (the old baseline measures 720 and about 670). Outfit is narrower than the old face, so the
+  first line of the privacy intro holds 110 characters where the old one held 99; the paragraph still
+  wraps to 4 lines (about 94 characters a line on both). The spec pins the 720px card and at most 100
+  characters a line.
 - **Left for later tasks:** the `.rf-picker-*` rules in `app/globals.css` and
   `app/profile/profile-settings.css` now serve only `ModelPicker`; the `.rf-entry-*`, `.rf-reading-*`
   rules in `components/ui/ui.css` are dead (Task 13). `tests/visual/runtime-contracts.ts` exempts links

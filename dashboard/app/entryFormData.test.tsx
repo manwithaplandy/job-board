@@ -62,6 +62,8 @@ function fill(label: RegExp, value: string) {
   fireEvent.change(input, { target: { value } });
   return input;
 }
+// A required field shows a visible marker in its label ("*" before, Astryx's "Required" now).
+const marked = (input: HTMLElement) => /\*|Required/.test(((input as HTMLInputElement).labels?.[0]?.textContent) ?? "");
 async function submit(form: HTMLFormElement) {
   await act(async () => { fireEvent.submit(form); });
 }
@@ -77,6 +79,7 @@ describe("sign in form", () => {
     expect(password.type).toBe("password");
     expect(password.getAttribute("autocomplete")).toBe("current-password");
     expect(password.required).toBe(true);
+    expect([marked(email), marked(password)]).toEqual([true, true]);
 
     const form = formOf("Sign in");
     expect(keysOf(form)).toEqual(["email", "password"]);
@@ -101,6 +104,7 @@ describe("sign up form", () => {
     expect(password.getAttribute("autocomplete")).toBe("new-password");
     expect(password.required).toBe(true);
     expect(password.minLength).toBe(8);
+    expect([marked(email), marked(password), marked(code)]).toEqual([true, true, true]);
 
     const form = formOf("Create account");
     expect(keysOf(form)).toEqual(["email", "invite_code", "password"]);
@@ -119,6 +123,7 @@ describe("reset password form", () => {
     expect(email.type).toBe("email");
     expect(email.getAttribute("autocomplete")).toBe("email");
     expect(email.required).toBe(true);
+    expect(marked(email)).toBe(true);
 
     const form = formOf("Send reset link");
     expect(keysOf(form)).toEqual(["email"]);
@@ -136,6 +141,7 @@ describe("set a new password form", () => {
     expect(password.getAttribute("autocomplete")).toBe("new-password");
     expect(password.required).toBe(true);
     expect(password.minLength).toBe(8);
+    expect(marked(password)).toBe(true);
 
     const form = formOf("Update password");
     expect(keysOf(form)).toEqual(["password"]);

@@ -34,8 +34,13 @@ test("preserves text and announces submission errors", async () => {
   await waitFor(() => expect(announced("alert")).toBe("Please try again later."));
   expect((screen.getByLabelText(/Message/) as HTMLTextAreaElement).value).toBe("Keep my draft");
 });
-test("sends issue by default and keeps the message required", () => {
+test("sends issue by default, and both fields are required and say so", () => {
   render(<FeedbackForm />);
-  expect((screen.getByLabelText(/Message/) as HTMLTextAreaElement).required).toBe(true);
+  const message = screen.getByLabelText(/Message/) as HTMLTextAreaElement;
+  expect(message.required).toBe(true);
+  // A visible marker on each label ("*" before, Astryx's "Required" now).
+  const labelText = (el: HTMLElement) => (el as HTMLInputElement).labels?.[0]?.textContent ?? el.closest("label")?.textContent ?? document.querySelector(`[id="${el.getAttribute("aria-labelledby")}"]`)?.textContent ?? "";
+  expect(labelText(message)).toMatch(/\*|Required/);
+  expect(labelText(screen.getByRole("combobox", { name: /Feedback type/ }))).toMatch(/\*|Required/);
   expect(screen.getByRole("button", {name:"Send feedback"})).toBeTruthy();
 });

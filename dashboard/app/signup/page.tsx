@@ -1,7 +1,6 @@
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { TextField } from "@/components/ui/FormFields";
 import { Alert, EntryFooterLinks, EntryShell } from "@/components/ui/SystemStates";
-import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -32,12 +31,10 @@ export default async function SignupPage({
     <EntryShell title="Create account" footer={<EntryFooterLinks />}>
         <form action={signUp}>
           <VStack gap={4}>
-            <FormLayout defaultOptionality="required">
               <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
               <TextField label="Password" name="password" type="password" autoComplete="new-password" required minLength={8} placeholder="••••••••" />
               {/* defaultValue: the /signup?code= invite-link landing pre-fills the code (still editable + required). */}
               <TextField label="Invite code" name="invite_code" required defaultValue={code ?? ""} placeholder="Your invite code" description="Rolefit is in invite-only beta — an invite code is required." />
-            </FormLayout>
             {error && <Alert tone="danger">{error}</Alert>}
             <Text as="p" type="supporting">
               By creating an account you agree to the{" "}

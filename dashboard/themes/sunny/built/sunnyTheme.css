@@ -576,6 +576,11 @@
     border-color: var(--color-border-emphasized);
   }
 
+  .astryx-button[data-variant="secondary"]:is([aria-pressed="true"]) {
+    background-color: var(--color-accent-muted);
+    border-color: var(--color-interaction);
+  }
+
   .astryx-button[data-variant="secondary"]:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
     background-color: var(--color-background-muted);
     border-color: var(--color-text-secondary);
@@ -820,6 +825,39 @@
   .astryx-text-area:focus-within {
     border-color: var(--color-interaction);
     box-shadow: inset 0 0 0 1px var(--color-interaction);
+  }
+
+  .astryx-app-shell:where(*) [data-testid='skip-to-content'] {
+    min-height: var(--size-element-md);
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .astryx-number-input {
+    border-radius: var(--radius-full);
+    background-color: var(--color-field);
+    --_field-radius: var(--radius-full);
+  }
+
+  .astryx-number-input:focus-within {
+    border-color: var(--color-interaction);
+    box-shadow: inset 0 0 0 1px var(--color-interaction);
+  }
+
+  .astryx-date-input {
+    border-radius: var(--radius-full);
+    background-color: var(--color-field);
+  }
+
+  .astryx-date-input:focus-within {
+    border-color: var(--color-interaction);
+    box-shadow: inset 0 0 0 1px var(--color-interaction);
+  }
+
+  .astryx-date-input:where(*) button[aria-label='Open calendar'] {
+    min-width: var(--size-element-md);
+    min-height: var(--size-element-md);
+    margin-block: calc((var(--size-element-md) - 16px) / -2);
   }
 
   .astryx-chat-message-bubble {

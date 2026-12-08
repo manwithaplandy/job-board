@@ -189,3 +189,13 @@ export const COMPANIES: CompanyBrowseRow[] = [
 ];
 
 export const EMPTY_COMPANIES: CompanyBrowseRow[] = [];
+
+/** Twenty-five agent changes, for the agent page's activity panel in its sidebar (its height is capped there). */
+export const MANY_ACTIVITY: ActivityItem[] = Array.from({ length: 25 }, (_, i) => ({
+  id: 100 + i,
+  label: "Moved a job on your shortlist",
+  subject: `Engineer ${i + 1} at Acme Systems`,
+  unattended: i % 3 === 0,
+  undone: false,
+  createdAt: `2026-11-25T${String(10 + (i % 12)).padStart(2, "0")}:00:00.000Z`,
+}));

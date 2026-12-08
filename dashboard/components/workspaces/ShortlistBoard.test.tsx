@@ -370,3 +370,54 @@ test("Add to shortlist and Refresh suggestions go through their actions with no 
   fireEvent.click(screen.getByRole("button", { name: "Add to shortlist" }));
   await waitFor(() => expect(actions.setShortlistStateAction).toHaveBeenCalledWith("gh:acme:9", "shortlisted"));
 });
+
+test("each triage action announces busy, then its result, from a live region outside the buttons", async () => {
+  renderBoard([row("gh:acme:1", { state: "shortlisted" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Later" }));
+  await waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === "Saved Title gh:acme:1 for later.")).toBe(true));
+  const region = screen.getAllByRole("status").find((r) => r.textContent === "Saved Title gh:acme:1 for later.")!;
+  expect(region.closest("button")).toBeNull();
+});
+
+test("Shortlist, Skip, Start preparing, Add to shortlist and Refresh suggestions announce their results", async () => {
+  const cases: Array<[() => void, string]> = [
+    [() => fireEvent.click(screen.getByRole("button", { name: "Shortlist" })), "Shortlisted Title gh:acme:1."],
+    [() => { fireEvent.click(screen.getByRole("button", { name: "Skip" })); fireEvent.click(screen.getByRole("button", { name: "Pay" })); }, "Skipped Title gh:acme:1."],
+  ];
+  for (const [act, text] of cases) {
+    const view = renderBoard([row("gh:acme:1")]);
+    act();
+    await waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === text)).toBe(true));
+    view.unmount();
+  }
+  const view = renderBoard([row("gh:acme:1", { state: "later", setBy: "user" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Start preparing" }));
+  await waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === "Title gh:acme:1 is now on your applications at Preparing.")).toBe(true));
+  view.unmount();
+  render(<ShortlistBoard rows={[]} markers={{}} filters={NO_FILTERS} browseError={false} browse={[{ jobId: "gh:acme:9", title: "Data Engineer", company: "Initech", url: "https://jobs.example.com/9", fitScore: 70, pay: null, ageDays: 3 }]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add to shortlist" }));
+  await waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === "Shortlisted Data Engineer.")).toBe(true));
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Refresh suggestions" }));
+  await waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === "Suggestions refreshed.")).toBe(true));
+});
+
+test("the filter form posts verdict, minFit and remote as chosen, and an empty minimum as an empty field", () => {
+  const { container } = render(<ShortlistBoard rows={[]} markers={{}} browse={[]} filters={{ verdict: "approve", minFit: 70, remote: true }} browseError={false} />);
+  const form = container.querySelector("form")!;
+  expect([...new FormData(form).entries()]).toEqual([["verdict", "approve"], ["minFit", "70"], ["remote", "1"]]);
+  cleanup();
+  const empty = render(<ShortlistBoard rows={[]} markers={{}} browse={[]} filters={NO_FILTERS} browseError={false} />);
+  expect([...new FormData(empty.container.querySelector("form")!).entries()]).toEqual([["verdict", ""], ["minFit", ""], ["remote", ""]]);
+});
+
+test("text the minimum fit field refused blocks the form", () => {
+  const { container } = render(<ShortlistBoard rows={[]} markers={{}} browse={[]} filters={NO_FILTERS} browseError={false} />);
+  const input = screen.getByLabelText("Minimum fit");
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "7a5" } });
+  fireEvent.blur(input);
+  const submit = new Event("submit", { bubbles: true, cancelable: true });
+  container.querySelector("form")!.dispatchEvent(submit);
+  expect(submit.defaultPrevented).toBe(true);
+});

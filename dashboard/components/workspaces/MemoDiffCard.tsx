@@ -37,6 +37,7 @@ export function MemoDiffCard({
   onEdit,
   onDecline,
   actions,
+  emphasis = "normal",
 }: {
   proposal: MemoProposal;
   current: MemoDoc;
@@ -47,6 +48,8 @@ export function MemoDiffCard({
   onDecline: () => void;
   /** Replaces Approve, Edit and Decline (the agent page's block, for an outdated proposal). */
   actions?: ReactNode;
+  /** "main" gives Approve the main fill (the memo page sets it on the one proposal it leads with). The agent's renderers never do. */
+  emphasis?: "normal" | "main";
 }) {
   const changes = diffMemo(current, proposal.proposedDoc);
   // From useId, not the proposal id: the agent page can show one proposal in two surfaces.
@@ -94,7 +97,7 @@ export function MemoDiffCard({
               <>
                 {!outdated && (
                   <>
-                    <Button variant="secondary" label="Approve" isDisabled={pending} onClick={onApprove} />
+                    <Button variant={emphasis === "main" ? "primary" : "secondary"} label="Approve" isDisabled={pending} onClick={onApprove} />
                     <Button variant="secondary" label="Edit" isDisabled={pending} onClick={onEdit} />
                   </>
                 )}

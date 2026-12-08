@@ -56,6 +56,11 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   // A number field (Task 7: the board's correction scores) and its clear button (20px in Astryx).
   ["number-input", ".astryx-number-input"],
   ["number-input", "button"],
+  // The Browse-all filter and the tracker's date (Task 8 fix round 1): the date's calendar button was 16px.
+  ["number-plain", ".astryx-number-input"],
+  ["date-input", ".astryx-date-input"],
+  ["date-input", "button[aria-label='Open calendar']"],
+  ["date-input", "button[aria-label^='Clear']"],
   // A checkbox or switch toggles from its 24px box and its label: the label is the target.
   ["checkbox", ".astryx-checkbox-input >> .astryx-checkbox-label"],
   ["switch", ".astryx-switch-label"],
@@ -608,7 +613,7 @@ for (const { scheme, m } of MODES) {
       await expect(page.getByRole("dialog", { name: "Popover proof" })).toBeVisible();
       await page.getByRole("button", { name: "Inside the popover" }).focus();
       await page.keyboard.press("Tab");
-      const close = page.locator("[data-astryx-popover-fallback-close] button");
+      const close = page.locator("[data-astryx-popover-fallback-close] button:focus");
       await expect(close).toBeFocused();
       // offsetWidth/Height: the popover scales in from 95%, which a bounding box would include.
       const b = await close.evaluate((el) => ({ width: (el as HTMLElement).offsetWidth, height: (el as HTMLElement).offsetHeight }));
@@ -858,7 +863,7 @@ test.describe("light mode: marigold is a fill only", () => {
     await page.mouse.move(0, 0);
 
     await page.locator("body").focus();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 90; i++) {
       await page.keyboard.press("Tab");
       const where = await page.evaluate(() => document.activeElement?.closest("[data-proof]")?.getAttribute("data-proof") ?? document.activeElement?.tagName ?? "none");
       found.push(...await marigoldOutsideFills(page, `focus ${where}`));
@@ -965,3 +970,84 @@ test.describe("the appearance toggle", () => {
     expect(errors).toEqual([]);
   });
 });
+
+
+// Task 8 fix round 1: the calendar the tracker's date field opens, and the companies toggles.
+for (const mode of MODES) {
+  test.describe(`${mode.scheme}: date calendar and pressed toggles`, () => {
+    test.use({ colorScheme: mode.scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode.scheme, url: baseURL! }]);
+    });
+
+    test("the date field's calendar opens by key; its controls are 44px, inside the viewport at 390, and a day is chosen by key", async ({ page }) => {
+      // Under a coarse pointer the field opens the browser's own date picker; this is the fine-pointer calendar.
+      test.skip(isTouch(), "the calendar is Astryx's only under a fine pointer");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(PROOF);
+      const field = page.locator('[data-proof="date-input"]');
+      await field.getByRole("button", { name: "Open calendar" }).focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog").first();
+      await expect(dialog).toBeVisible();
+      const viewport = page.viewportSize()!;
+      const small: string[] = [];
+      for (const control of await dialog.locator("button, [role=gridcell] button, [role=button]").all()) {
+        if (!(await control.isVisible())) continue;
+        const box = (await control.boundingBox())!;
+        const name = (await control.getAttribute("aria-label")) ?? (await control.textContent()) ?? "?";
+        if (box.width < 43.5 || box.height < 43.5) small.push(`${name.trim()} ${Math.round(box.width)}x${Math.round(box.height)}`);
+        if (box.x < -0.5 || box.x + box.width > viewport.width + 0.5) small.push(`${name.trim()} outside the viewport`);
+      }
+      expect(small).toEqual([]);
+      // By keyboard: arrow to another day and press Enter; the field shows it.
+      // Focus starts on the month navigation; Tab reaches the day grid, whose arrows move by day.
+      for (let i = 0; i < 4 && !(await page.evaluate(() => Boolean(document.activeElement?.closest("[role=gridcell]")))); i += 1) await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => Boolean(document.activeElement?.closest("[role=gridcell]")))).toBe(true);
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Enter");
+      await expect(field.getByRole("combobox")).not.toHaveValue("2026-12-09");
+    });
+
+    // Every Astryx field kind the app uses: focused, its border and inner ring are the interaction colour
+    // (Astryx paints them marigold, the accent). Waits out the border transition.
+    const FIELDS: [name: string, focus: string, box: string][] = [
+      ["text input", '[data-proof="text-input"]', ".astryx-text-input"],
+      ["text area", '[data-proof="text-area"]', ".astryx-text-area"],
+      ["selector", '[data-proof="selector"]', ".astryx-selector"],
+      ["typeahead", '[data-proof="typeahead"]', ".astryx-typeahead"],
+      ["number input", '[data-proof="number-input"] input', ".astryx-number-input"],
+      ["number input without clear", '[data-proof="number-plain"] input', ".astryx-number-input"],
+      ["date input", '[data-proof="date-input"] input', ".astryx-date-input"],
+    ];
+    for (const [name, focus, box] of FIELDS) {
+      test(`a focused ${name} has the interaction colour for its border and ring`, async ({ page }) => {
+        await page.goto(PROOF);
+        await page.locator(focus).focus();
+        const field = page.locator(focus).locator(`xpath=ancestor-or-self::*[contains(@class,"${box.slice(1)}")]`).first();
+        const want = rgb(palette.focus[mode.m]);
+        await expect.poll(() => field.evaluate((el) => getComputedStyle(el).borderTopColor), { timeout: 3000 }).toBe(want);
+        expect(await field.evaluate((el) => getComputedStyle(el).boxShadow)).toContain(want.replace(/^rgb\(/, "").replace(/\)$/, ""));
+      });
+    }
+
+    test("a pressed Include is the soft highlight with its check; a pressed Exclude is the destructive fill (4.5:1)", async ({ page }) => {
+      await page.goto(PROOF);
+      const m = mode.m;
+      const on = '[data-proof="toggle-include-on"]';
+      const off = '[data-proof="toggle-include-off"]';
+      expect(await css(page, on, "background-color")).not.toBe(await css(page, off, "background-color"));
+      expect(await css(page, on, "border-top-color")).toBe(rgb(palette.focus[m]));
+      const exclude = '[data-proof="toggle-exclude-on"]';
+      const fg = hex(await css(page, exclude, "color"));
+      const bg = hex(await css(page, exclude, "background-color"));
+      expect(bg, "Exclude on is the error tone's fill").toBe(hex(rgb(palette.errorMuted[m])));
+      expect(fg, "and its text the error colour").toBe(hex(rgb(palette.error[m])));
+      expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+      // The pressed look holds under the pointer.
+      const before = await css(page, on, "background-color");
+      await page.locator(on).hover();
+      expect(await css(page, on, "background-color")).toBe(before);
+    });
+  });
+}

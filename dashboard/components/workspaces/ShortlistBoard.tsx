@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -20,6 +20,8 @@ import type { ShortlistRow, ShortlistState, Stage } from "@/lib/workspaces/types
 
 export type { BrowseFilters, BrowseRow };
 
+const NO_STAGES: Record<string, Stage> = {};
+
 const SECTIONS: Array<{ state: ShortlistState; title: string; empty: string }> = [
   { state: "suggested", title: "Suggested", empty: "No suggestions right now." },
   { state: "shortlisted", title: "Shortlisted", empty: "Nothing shortlisted yet." },
@@ -35,7 +37,7 @@ const SECTIONS: Array<{ state: ShortlistState; title: string; empty: string }> =
 export function ShortlistBoard({
   rows,
   markers,
-  stages = {},
+  stages = NO_STAGES,
   browse,
   filters,
   browseError,
@@ -61,19 +63,27 @@ export function ShortlistBoard({
   const [checked, setChecked] = useState<string[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const remember = useRestoreFocus(rows);
+  // The row's controls also change when the tracker stage arrives (Start preparing), not only the rows.
+  const shown = useMemo(() => ({ rows, stages }), [rows, stages]);
+  const remember = useRestoreFocus(shown);
+  // What happened, said from a live region outside every button: busy while saving, then the result.
+  const [announcement, setAnnouncement] = useState("");
 
-  const run = (work: () => Promise<unknown>, failure: string) => {
+  const titleOf = (jobId: string) => rows.find((r) => r.jobId === jobId)?.job.title ?? browse.find((b) => b.jobId === jobId)?.title ?? "the job";
+  const run = (work: () => Promise<unknown>, failure: string, done: string) => {
     // One action at a time: a second press while one is in flight does nothing.
     if (inFlight.current) return;
     inFlight.current = true;
     startTransition(async () => {
       setFailed(null);
+      setAnnouncement("Saving");
       try {
         await work();
         router.refresh();
+        setAnnouncement(done);
       } catch {
         setFailed(failure);
+        setAnnouncement("");
       } finally {
         inFlight.current = false;
       }
@@ -88,15 +98,16 @@ export function ShortlistBoard({
           ? setShortlistState(jobId, state)
           : setShortlistState(jobId, state, reasonCode, reasonText),
       "That change could not be saved. Try again.",
+      state === "skipped" ? `Skipped ${titleOf(jobId)}.` : state === "later" ? `Saved ${titleOf(jobId)} for later.` : `Shortlisted ${titleOf(jobId)}.`,
     );
   };
   const refresh = () => {
     // The button goes once suggestions arrive: focus goes to the first of them.
     remember(null, '[data-workspace-section="suggested"] [data-workspace-row]');
-    run(() => refreshSuggested(), "Suggestions could not be refreshed. Try again.");
+    run(() => refreshSuggested(), "Suggestions could not be refreshed. Try again.", "Suggestions refreshed.");
   };
   const startPreparing = (jobId: string) =>
-    run(() => setStage(jobId, "preparing"), "That job could not be added to your applications. Try again.");
+    run(() => setStage(jobId, "preparing"), "That job could not be added to your applications. Try again.", `${titleOf(jobId)} is now on your applications at Preparing.`);
   const toggle = (jobId: string, on: boolean) =>
     setChecked((current) => (on ? [...current.filter((id) => id !== jobId), jobId] : current.filter((id) => id !== jobId)));
 
@@ -125,6 +136,7 @@ export function ShortlistBoard({
 
   return (
     <VStack gap={6} data-workspace-board>
+      <Announce>{announcement}</Announce>
       <HStack gap={3} align="center" wrap="wrap">
         {compareHref ? (
           <Button variant="primary" href={compareHref} label="Compare" />

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { VStack } from "@astryxdesign/core/VStack";
 import { CompaniesView } from "@/components/companies/CompaniesView";
+import { AgentPageView } from "@/components/agent/AgentPageView";
 import { AppHeader } from "@/components/shell/AppHeader";
 import { AppShell } from "@/components/shell/AppShell";
 import { DocumentsPage } from "@/components/workspaces/DocumentsPage";
@@ -12,11 +13,11 @@ import { ShortlistBoard } from "@/components/workspaces/ShortlistBoard";
 import { TrackerBoard } from "@/components/workspaces/TrackerBoard";
 import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { SectionTitle, WorkspaceScreen } from "@/components/workspaces/WorkspaceParts";
-import { COMPANIES, EMPTY_COMPANIES, EMPTY_STATE_ROWS, SAMPLE } from "@/components/workspaces/workspacesHarnessData";
+import { COMPANIES, EMPTY_COMPANIES, EMPTY_STATE_ROWS, MANY_ACTIVITY, SAMPLE } from "@/components/workspaces/workspacesHarnessData";
 import type { CompanyBrowseRow } from "@/lib/types";
 import type { ApplicationRow, MemoDoc, MemoVersion, Stage } from "@/lib/workspaces/types";
 
-export type HarnessPage = "shortlist" | "applications" | "documents" | "looking-for" | "companies";
+export type HarnessPage = "shortlist" | "applications" | "documents" | "looking-for" | "companies" | "agent";
 
 // The production workspace and companies pages' bodies, inside the app shell, with fixed sample data and
 // stubbed server actions, for tests/theme/workspaces.spec.ts. The page files read the signed-in user's
@@ -173,6 +174,24 @@ export function WorkspacesHarness({ page, fail = false, empty = false }: { page:
             </VStack>
           </WorkspaceScreen>
         );
+      case "agent":
+        // The agent page's layout (its thread list and the activity panel in the sidebar's footer) with
+        // twenty-five changes, to check the panel's height is capped and it scrolls inside itself.
+        return (
+          <AgentPageView
+            badge={null}
+            threads={[
+              { id: "00000000-0000-4000-8000-0000000000a2", title: "Compare Acme and Globex" },
+              { id: "00000000-0000-4000-8000-0000000000a3", title: "Prep my Acme application" },
+              { id: "00000000-0000-4000-8000-0000000000a4", title: "Which roles went stale this week?" },
+            ]}
+            currentId="00000000-0000-4000-8000-0000000000a2"
+            notFound={false}
+            activity={MANY_ACTIVITY}
+          >
+            <div data-testid="agent-conversation">The conversation</div>
+          </AgentPageView>
+        );
       case "companies":
         return (
           <CompaniesView
@@ -192,7 +211,10 @@ export function WorkspacesHarness({ page, fail = false, empty = false }: { page:
 
   return (
     <WorkspaceActionsContext.Provider value={actions}>
-      <AppShell header={<AppHeader current={page === "companies" ? "companies" : page} email="ada@example.com" isAdmin={false} />}>
+      <AppShell
+        header={<AppHeader current={page === "companies" ? "companies" : page} email="ada@example.com" isAdmin={false} />}
+        {...(page === "agent" ? { height: "fill" as const, className: "agent-page-frame" } : null)}
+      >
         {body}
       </AppShell>
       <div hidden data-testid="posted">{JSON.stringify(posted)}</div>

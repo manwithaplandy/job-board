@@ -103,3 +103,10 @@
 
 /* 15. A heading disclosure's button reads from the start of its row, not the middle. */
 .workspace-disclosure-button, .workspace-disclosure-button > * { justify-content: flex-start; }
+
+/* 16. Short fixed labels (a fit score, "Cover letter") stay on one line wherever they sit; the theme's
+       badge wraps only so long text can (Task 8 fix round 1). */
+.workspace-chip { white-space: nowrap; }
+
+/* 17. The compare checkbox sits centred on its 44px row, level with the title's first line. */
+.workspace-check { display: flex; align-items: center; min-height: var(--size-element-md); }

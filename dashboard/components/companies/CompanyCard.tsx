@@ -3,7 +3,6 @@
 import { useRef, useState, useTransition } from "react";
 import { Check } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -12,7 +11,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import type { CompanyBrowseRow } from "@/lib/types";
 import { redFlagLabel } from "@/lib/redFlags";
 import { INDUSTRY_LABELS, countryLabel } from "@/lib/companyMeta";
-import { Announce } from "@/components/rolefit/detailControls";
+import { Announce, ArmedButton } from "@/components/rolefit/detailControls";
 import "@/components/workspaces/workspace-layout.css";
 import "./companies-layout.css";
 
@@ -72,9 +71,10 @@ export function CompanyCard({
               <Badge
                 variant={verdict === "include" ? "success" : "error"}
                 label={`${verdict === "include" ? "Included" : "Excluded"} · you`}
+                className="workspace-chip"
               />
             )}
-            {!classified && <Badge variant="warning" label="Not yet classified" />}
+            {!classified && <Badge variant="warning" label="Not yet classified" className="workspace-chip" />}
             <Text type="supporting" className="company-card__meta">
               {company.ats} · {company.token}
             </Text>
@@ -102,19 +102,17 @@ export function CompanyCard({
             </HStack>
           )}
           <HStack gap={2} wrap="wrap" className="company-card__actions">
-            <Button
+            <ArmedButton
               variant="secondary"
               label="Include"
-              className="company-toggle"
               aria-pressed={verdict === "include"}
               icon={verdict === "include" ? <Icon icon={Check} size="sm" /> : undefined}
               isDisabled={pending}
               onClick={() => act("include")}
             />
-            <Button
+            <ArmedButton
               variant={verdict === "exclude" ? "destructive" : "secondary"}
               label="Exclude"
-              className="company-toggle"
               aria-pressed={verdict === "exclude"}
               icon={verdict === "exclude" ? <Icon icon={Check} size="sm" /> : undefined}
               isDisabled={pending}

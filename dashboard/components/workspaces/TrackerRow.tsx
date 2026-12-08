@@ -73,7 +73,7 @@ export function TrackerRow({
   const [nextStep, setNextStep] = useState(row.nextStepOn ?? "");
   const inFlight = useRef(false);
 
-  const run = (work: () => Promise<unknown>, failure: string, after?: () => void) => {
+  const run = (work: () => Promise<unknown>, failure: string, after?: () => void, onFail?: () => void) => {
     // One action at a time: a second press while one is in flight does nothing.
     if (inFlight.current) return;
     inFlight.current = true;
@@ -86,6 +86,7 @@ export function TrackerRow({
         router.refresh();
       } catch {
         setFailed(failure);
+        onFail?.();
       } finally {
         inFlight.current = false;
       }
@@ -101,6 +102,12 @@ export function TrackerRow({
     run(
       () => (stage === "closed" && reason !== "" ? setStageFn(row.jobId, stage, reason) : setStageFn(row.jobId, stage)),
       "That move could not be saved. Try again.",
+      undefined,
+      // What the control shows is what is saved: back to the application's real stage.
+      () => {
+        setStage(row.stage);
+        setReason("");
+      },
     );
   const saveNote = () =>
     run(() => addNoteFn(row.jobId, note), "That note could not be saved. Try again.", () => setNote(""));
@@ -126,13 +133,13 @@ export function TrackerRow({
         </StackItem>
         <HStack gap={2} wrap="wrap" justify="end">
           {row.stage === "closed" && row.closedReason && <Badge label={CLOSED_REASON_LABELS[row.closedReason]} />}
-          {row.job.closed && <Badge variant="warning" label="Posting closed" />}
+          {row.job.closed && <Badge variant="warning" label="Posting closed" className="workspace-chip" />}
         </HStack>
       </HStack>
       <HStack gap={2} align="center" wrap="wrap">
-        {docs.resume && <Badge variant="success" label="Résumé" />}
-        {docs.cover && <Badge variant="success" label="Cover letter" />}
-        {(docs.resume || docs.cover) && docs.outdated && <Badge variant="warning" label="Outdated" />}
+        {docs.resume && <Badge variant="success" label="Résumé" className="workspace-chip" />}
+        {docs.cover && <Badge variant="success" label="Cover letter" className="workspace-chip" />}
+        {(docs.resume || docs.cover) && docs.outdated && <Badge variant="warning" label="Outdated" className="workspace-chip" />}
         {!docs.resume && !docs.cover && <Text type="supporting">No documents yet</Text>}
         {showMarker && actionId !== null && <AgentMarker actionId={actionId} onUndone={onActed} />}
       </HStack>

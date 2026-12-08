@@ -66,6 +66,9 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
   }
 
   const base = editing ? editing.proposedDoc : memo.doc;
+  // One main fill on the page: Approve on the first proposal that can still be approved while one waits,
+  // "Approve with edits" while one is being edited, and Save otherwise.
+  const lead = editing ? null : (memo.pending.find((p) => p.baseVersion === memo.version)?.id ?? null);
   const overflow = compiledMemoOverflow(draft);
   const dirty = !sameDoc(draft, memo.doc);
 
@@ -146,6 +149,7 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
                 proposal={p}
                 current={memo.doc}
                 outdated={p.baseVersion !== memo.version}
+                emphasis={p.id === lead ? "main" : "normal"}
                 pending={pending}
                 onApprove={() => approve(p)}
                 onEdit={() => startEdit(p)}
@@ -202,7 +206,7 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
             <>
               <Button
                 ref={saveTakesFocus}
-                variant="primary"
+                variant={lead ? "secondary" : "primary"}
                 label="Save"
                 isDisabled={pending || overflow > 0 || !dirty}
                 isLoading={pending}

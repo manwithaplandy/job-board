@@ -52,8 +52,8 @@ const props = () => ({
 });
 
 let now = 0; // never reset: the last press is remembered across tests
-/** The native file input behind the "Add a file" control (the other match is the button that opens it). */
-const fileInput = () => screen.getAllByLabelText("Add a file").find((e): e is HTMLInputElement => (e as HTMLInputElement).type === "file")!;
+/** The native file input, labelled by the "Add a file" pill. */
+const fileInput = () => screen.getByLabelText("Add a file") as HTMLInputElement;
 
 beforeEach(() => {
   // A press within 400ms of another on a confirmation's buttons is taken for a double tap (ArmedButton).

@@ -241,7 +241,7 @@ test("a double press on Move moves the row once", async () => {
   expect(actions.setStageAction).toHaveBeenCalledTimes(1);
 });
 
-test("a failed move says so in an alert and leaves the controls as they were", async () => {
+test("a failed move says so in an alert and the control goes back to the application's real stage", async () => {
   actions.setStageAction.mockRejectedValue(new Error("nope"));
   render(<TrackerBoard rows={[app("gh:a:1", "applied")]} markers={{}} />);
   const card = screen.getByRole("article", { name: "Title gh:a:1" });
@@ -249,7 +249,7 @@ test("a failed move says so in an alert and leaves the controls as they were", a
   fireEvent.click(within(card).getByRole("button", { name: "Move" }));
   await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent === "That move could not be saved. Try again.")).toBe(true));
   expect(actions.refresh).not.toHaveBeenCalled();
-  expect(within(card).getByRole("combobox", { name: "Stage" }).textContent).toContain("Offer");
+  expect(within(card).getByRole("combobox", { name: "Stage" }).textContent).toContain("Applied");
 });
 
 test("after Move, the row comes back under its new stage with focus on it, not on <body>", async () => {

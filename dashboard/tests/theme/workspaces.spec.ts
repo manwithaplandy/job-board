@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contrast } from "../../lib/theme/contrast";
 
 // The four workspace pages and the companies page (Astryx plan Task 8): the production components
@@ -47,27 +47,33 @@ for (const mode of ["light", "dark"] as const) {
         }
         const small = await page.evaluate(() => {
           const out: string[] = [];
-          const sel = "button, a[href], input:not([type=hidden]), textarea, [role=combobox], [role=checkbox], [role=radio], [role=switch]";
+          // A field is measured by its control root (the box the theme sizes), never by the inner input or
+          // trigger; everything else, and every button inside a field, by its own box.
+          const FIELD = ".astryx-text-input, .astryx-number-input, .astryx-date-input, .astryx-selector, .astryx-text-area, .astryx-typeahead";
+          const sel = `button, a[href], input:not([type=hidden]):not([type=file]), textarea, [role=combobox], [role=checkbox], [role=radio], [role=switch], label.resume-upload__pill, ${FIELD}`;
+          const seen = new Set<Element>();
           for (const el of document.querySelectorAll<HTMLElement>(sel)) {
-            const r = el.getBoundingClientRect();
-            const style = getComputedStyle(el);
-            if (r.width === 0 || r.height === 0 || style.visibility === "hidden" || el.closest("[hidden],[aria-hidden=true]")) continue;
-            // A link inside running text is exempt; a file input's native element is hidden behind its button.
-            if (el.tagName === "A" && el.closest("p, li, td, th, .astryx-text")) continue;
-            if (el.getAttribute("type") === "file" || el.closest(".astryx-visually-hidden")) continue;
-            // The skip link is a 1px box until it is focused.
-            if (r.width <= 1 && r.height <= 1) continue;
-            // A field's inner input or trigger sits inside the 44px control box the theme sets: measure that box.
-            let box: HTMLElement | null = el;
-            for (let i = 0; i < 4 && box && box.getBoundingClientRect().height < 43.5; i += 1) box = box.parentElement;
-            const b = box?.getBoundingClientRect() ?? r;
-            const inField = el.tagName !== "A" && b.height >= 43.5 && b.width >= r.width && el !== box;
-            if (inField) continue;
-            if (r.width < 43.5 || r.height < 43.5) out.push(`${el.tagName} ${el.getAttribute("aria-label") ?? el.textContent?.trim().slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+            if (el.closest("[hidden],[aria-hidden=true]") || getComputedStyle(el).visibility === "hidden") continue;
+            // A link inside running text is exempt.
+            if (el.tagName === "A" && el.closest("p, td, th, .astryx-text, .astryx-markdown")) continue;
+            const root = el.closest(FIELD);
+            const target = root && el !== root && el.matches("input, textarea, [role=combobox]") ? root : el;
+            if (seen.has(target)) continue;
+            seen.add(target);
+            const r = target.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) continue;
+            // The skip link is a 1px box until it is focused (measured on its own below).
+            if (target.getAttribute("data-testid") === "skip-to-content") continue;
+            if (r.width < 43.5 || r.height < 43.5) out.push(`${target.tagName}${target.className && typeof target.className === "string" ? "." + target.className.split(" ")[0] : ""} ${target.getAttribute("aria-label") ?? target.textContent?.trim().slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`);
           }
           return out;
         });
         expect(small).toEqual([]);
+        // The skip link, once focused.
+        await page.goto(URL(p));
+        await page.keyboard.press("Tab");
+        const skip = await page.getByTestId("skip-to-content").boundingBox();
+        expect(skip!.height, "skip link height").toBeGreaterThanOrEqual(43.5);
         expect(await page.locator('[data-variant="primary"]').count()).toBeLessThanOrEqual(1);
       });
     }
@@ -313,7 +319,7 @@ test.describe("looking for", () => {
   });
 
   test("Save keeps its size while saving (the saved message may move the page, as it always did)", async ({ page }) => {
-    await open(page, "looking-for");
+    await open(page, "looking-for", "&empty=1");
     await typeInto(page, /^Must-haves/, "Go");
     const save = page.getByRole("button", { name: "Save", exact: true });
     const before = await save.boundingBox();
@@ -362,5 +368,314 @@ test.describe("companies", () => {
     await open(page, "companies", "&empty=1");
     await expect(page.getByRole("heading", { name: "No companies yet" })).toBeVisible();
     await expect(page.getByRole("link", { name: "company preferences" })).toHaveAttribute("href", "/profile");
+  });
+});
+
+
+// ---- Fix round 1 -----------------------------------------------------------------------------------
+
+const visibleFocus = async (page: Page, what: string) => {
+  await expect
+    .poll(() => page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || el === document.body) return "body";
+      const r = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && style.visibility !== "hidden" ? "ok" : "hidden";
+    }), { message: `focus after ${what}` })
+    .toBe("ok");
+};
+
+test.describe("the agent page's activity panel", () => {
+  test("is capped at 30dvh, scrolls inside itself, leaves the conversation list visible, and every Undo is reachable by keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 840 });
+    await open(page, "agent");
+    await page.getByRole("button", { name: "Agent activity (25)" }).click();
+    const list = page.locator(".workspace-activity__list");
+    await expect(list).toBeVisible();
+    const box = (await list.boundingBox())!;
+    expect(box.height, "list height").toBeLessThanOrEqual(840 * 0.3 + 1);
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight), "the list scrolls inside itself").toBe(true);
+    expect(await list.evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
+    // The conversation list stays on screen, above the panel, and the sidebar does not grow past the viewport.
+    const threads = page.getByRole("link", { name: "Prep my Acme application" });
+    await expect(threads).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+    // One top rule, not two.
+    const rules = await page.locator(".workspace-activity").evaluate((el) => `${getComputedStyle(el).borderTopWidth}|${getComputedStyle(el).paddingTop}`);
+    expect(rules).toBe("0px|0px");
+    // By keyboard: Tab through the entries' Undo buttons; each one scrolls into view inside the list.
+    await page.getByRole("button", { name: "Agent activity (25)" }).focus();
+    const names = new Set<string>();
+    for (let i = 0; i < 80 && names.size < 25; i += 1) {
+      await page.keyboard.press("Tab");
+      const info = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement;
+        const li = el.closest("li");
+        if (!li || el.textContent?.trim() !== "Undo") return null;
+        const r = el.getBoundingClientRect();
+        const box = li.parentElement!.getBoundingClientRect();
+        return { key: li.textContent ?? "", inside: r.top >= box.top - 1 && r.bottom <= box.bottom + 1 };
+      });
+      if (info) {
+        expect(info.inside, "the focused Undo is visible inside the list").toBe(true);
+        names.add(info.key + names.size);
+      }
+    }
+    expect(names.size).toBe(25);
+  });
+});
+
+test.describe("the skip link and the documents controls", () => {
+  test("Add a file: Tab reaches it, the focus ring is visible in the interaction colour, and Enter and Space open the chooser", async ({ page }) => {
+    await open(page, "documents");
+    const input = page.getByLabel("Add a file");
+    await input.focus();
+    await expect(input).toBeFocused();
+    const pill = page.locator("label.resume-upload__pill", { hasText: "Add a file" });
+    expect(await pill.evaluate((el) => `${getComputedStyle(el).outlineStyle} ${getComputedStyle(el).outlineWidth}`)).toBe("solid 2px");
+    for (const key of ["Enter", "Space"]) {
+      const chooser = page.waitForEvent("filechooser");
+      await page.keyboard.press(key);
+      await chooser;
+    }
+  });
+
+  test("the job-title links under Generated for jobs are 44px tall and underline on hover only", async ({ page }) => {
+    await open(page, "documents");
+    const link = page.getByRole("list", { name: "Generated documents" }).getByRole("link").first();
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    expect(await link.evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("none");
+    await link.hover();
+    await expect.poll(() => link.evaluate((el) => getComputedStyle(el).textDecorationLine)).toContain("underline");
+  });
+});
+
+test.describe("focus never falls to the body", () => {
+  // Every control that goes away or is replaced when pressed: pressed by keyboard, focus is on a visible element after.
+  const CASES: Array<[page: string, extra: string, name: string, act: (p: Page) => Promise<void>]> = [
+    ["shortlist", "", "Start preparing", async (p) => p.getByRole("article", { name: "Engineer 4" }).getByRole("button", { name: "Start preparing" }).press("Enter")],
+    ["shortlist", "", "Shortlist", async (p) => p.getByRole("article", { name: "Engineer 2" }).getByRole("button", { name: "Shortlist" }).press("Enter")],
+    ["shortlist", "", "Later", async (p) => p.getByRole("article", { name: "Engineer 2" }).getByRole("button", { name: "Later" }).press("Enter")],
+    ["shortlist", "", "Skip then Cancel", async (p) => { const r = p.getByRole("article", { name: "Engineer 2" }); await r.getByRole("button", { name: "Skip" }).press("Enter"); await r.getByRole("button", { name: "Cancel" }).press("Enter"); }],
+    ["shortlist", "", "Skip then a reason", async (p) => { const r = p.getByRole("article", { name: "Engineer 2" }); await r.getByRole("button", { name: "Skip" }).press("Enter"); await p.waitForTimeout(450); await r.getByRole("button", { name: "Pay" }).press("Enter"); }],
+    ["shortlist", "", "Undo on the agent's change", async (p) => p.getByRole("article", { name: "Engineer 6" }).getByRole("button", { name: "Undo" }).press("Enter")],
+    ["shortlist", "&empty=1", "Refresh suggestions", async (p) => p.getByRole("button", { name: "Refresh suggestions" }).press("Enter")],
+    ["applications", "", "Move", async (p) => { const r = p.getByRole("article", { name: "Engineer 42" }); await r.getByRole("combobox", { name: "Stage" }).click(); await p.getByRole("option", { name: "Offer", exact: true }).click(); await r.getByRole("button", { name: "Move" }).press("Enter"); }],
+    ["applications", "", "Undo on the agent's move", async (p) => p.getByRole("article", { name: "Engineer 43" }).getByRole("button", { name: "Undo" }).press("Enter")],
+    ["documents", "", "Delete then Cancel", async (p) => { const r = p.getByRole("article", { name: "cv-2026.pdf" }); await r.getByRole("button", { name: "Delete" }).press("Enter"); await r.getByRole("button", { name: "Cancel" }).press("Enter"); }],
+    ["documents", "", "Delete permanently", async (p) => { const r = p.getByRole("article", { name: "cv-2026.pdf" }); await r.getByRole("button", { name: "Delete" }).press("Enter"); await p.waitForTimeout(450); await r.getByRole("button", { name: "Delete permanently" }).press("Enter"); }],
+    ["documents", "", "Restore a version", async (p) => { const r = p.getByRole("list", { name: "Earlier résumés" }).getByRole("listitem").first(); await r.getByRole("button", { name: "Restore", exact: true }).press("Enter"); await p.waitForTimeout(450); await r.getByRole("button", { name: "Restore this version" }).press("Enter"); }],
+    ["looking-for", "", "Approve", async (p) => p.getByRole("button", { name: "Approve", exact: true }).press("Enter")],
+    ["looking-for", "", "Decline", async (p) => p.getByRole("button", { name: "Decline" }).press("Enter")],
+    ["looking-for", "", "Edit then Approve with edits", async (p) => { await p.getByRole("button", { name: "Edit", exact: true }).press("Enter"); await p.getByRole("button", { name: "Approve with edits" }).press("Enter"); }],
+    ["looking-for", "", "Edit then Cancel edit", async (p) => { await p.getByRole("button", { name: "Edit", exact: true }).press("Enter"); await p.getByRole("button", { name: "Cancel edit" }).press("Enter"); }],
+    ["companies", "", "Include", async (p) => p.locator("[data-company-card]").filter({ hasText: "Company 5" }).getByRole("button", { name: "Include" }).press("Enter")],
+    ["companies", "", "Refresh", async (p) => p.getByRole("button", { name: "Refresh", exact: true }).press("Enter")],
+  ];
+  for (const [pageName, extra, name, act] of CASES) {
+    test(`${pageName}: after ${name}`, async ({ page }) => {
+      await open(page, pageName, extra);
+      await act(page);
+      await page.waitForTimeout(500);
+      await visibleFocus(page, name);
+    });
+  }
+});
+
+test.describe("a double tap does the action once @size", () => {
+  // Two touch taps at the same point, 60ms apart: the second lands on whatever the first left there (the next row's
+  // button, once the row has moved away), so it must be ignored.
+  async function doubleTap(page: Page, target: Locator) {
+    await target.scrollIntoViewIfNeeded();
+    const box = (await target.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(60);
+    await page.touchscreen.tap(x, y);
+  }
+  const card = (p: Page) => p.locator("[data-company-card]").filter({ hasText: "Company 5" });
+  const row = (p: Page, name: string) => p.getByRole("article", { name });
+  const TAPS: Array<[page: string, name: string, target: (p: Page) => Locator, call: string]> = [
+    ["companies", "Include", (p) => card(p).getByRole("button", { name: "Include" }), "setCompanyOverride"],
+    ["companies", "Exclude", (p) => card(p).getByRole("button", { name: "Exclude" }), "setCompanyOverride"],
+    ["shortlist", "Shortlist", (p) => row(p, "Engineer 2").getByRole("button", { name: "Shortlist" }), "setShortlistState"],
+    ["shortlist", "Later", (p) => row(p, "Engineer 2").getByRole("button", { name: "Later" }), "setShortlistState"],
+    ["shortlist", "Start preparing", (p) => row(p, "Engineer 4").getByRole("button", { name: "Start preparing" }), "setStage"],
+    ["shortlist", "Add to shortlist", (p) => p.getByRole("button", { name: "Add to shortlist" }).first(), "setShortlistState"],
+  ];
+  for (const [pageName, name, target, call] of TAPS) {
+    test(`${pageName}: ${name}`, async ({ page }) => {
+      test.skip(test.info().project.name !== "touch", "a touch project test");
+      await open(page, pageName);
+      await doubleTap(page, target(page));
+      await page.waitForTimeout(700);
+      expect((await named(page, call)).length).toBe(1);
+    });
+  }
+
+  test("shortlist: Skip, then a double tap on a reason", async ({ page }) => {
+    test.skip(test.info().project.name !== "touch", "a touch project test");
+    await open(page, "shortlist");
+    await row(page, "Engineer 2").getByRole("button", { name: "Skip" }).tap();
+    await page.waitForTimeout(450);
+    await doubleTap(page, row(page, "Engineer 2").getByRole("button", { name: "Pay" }));
+    await page.waitForTimeout(700);
+    expect((await named(page, "setShortlistState")).length).toBe(1);
+  });
+});
+
+test.describe("Browse all's minimum fit and what the GET form submits", () => {
+  async function submit(page: Page, prepare: (p: Page) => Promise<void>): Promise<string> {
+    await open(page, "shortlist");
+    let url = "";
+    await page.route("**/shortlist?**", async (route) => { url = route.request().url(); await route.fulfill({ status: 200, contentType: "text/html", body: "ok" }); });
+    await prepare(page);
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect.poll(() => url).not.toBe("");
+    return new globalThis.URL(url).search;
+  }
+  const choose = async (page: Page, label: string, option: string) => {
+    await page.getByRole("combobox", { name: label }).click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+  };
+  const minFit = (page: Page) => page.getByRole("textbox", { name: /Minimum fit/ }).or(page.getByRole("spinbutton", { name: /Minimum fit/ })).first();
+
+  test("left alone, the form submits the three fields empty, as the old form did", async ({ page }) => {
+    expect(await submit(page, async () => {})).toBe("?verdict=&minFit=&remote=");
+  });
+
+  test("a verdict, a minimum fit and the remote option are submitted as chosen", async ({ page }) => {
+    const search = await submit(page, async (p) => {
+      await choose(p, "Verdict", "Approved");
+      await minFit(p).click();
+      await p.keyboard.type("70");
+      await choose(p, "Arrangement", "Remote only");
+    });
+    expect(search).toBe("?verdict=approve&minFit=70&remote=1");
+  });
+
+  test("a non-number and a fraction are never submitted", async ({ page }) => {
+    await open(page, "shortlist");
+    let submitted = false;
+    await page.route("**/shortlist?**", async (route) => { submitted = true; await route.fulfill({ status: 200, contentType: "text/html", body: "ok" }); });
+    await minFit(page).click();
+    await page.keyboard.type("7a5");
+    await page.keyboard.press("Tab");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page.waitForTimeout(500);
+    expect(submitted, "7a5 is not submitted").toBe(false);
+    await expect(page.getByRole("alert").filter({ hasText: /number/i }).first()).toBeVisible();
+    await minFit(page).fill("7.5");
+    await page.keyboard.press("Tab");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page.waitForTimeout(500);
+    expect(submitted, "7.5 is not submitted").toBe(false);
+  });
+
+  test("a number over the range is held to it, and the arrow keys step by 1 and stop at 0 and 100", async ({ page }) => {
+    await open(page, "shortlist");
+    const field = minFit(page);
+    await field.click();
+    await page.keyboard.type("150");
+    await page.keyboard.press("Tab");
+    await expect(field).toHaveValue("100");
+    await field.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue("100");
+    await page.keyboard.press("ArrowDown");
+    await expect(field).toHaveValue("99");
+    await field.fill("0");
+    await page.keyboard.press("Tab");
+    await field.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(field).toHaveValue("0");
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue("1");
+  });
+});
+
+test.describe("announcements, failures and one main fill", () => {
+  test("a shortlist triage action announces its result from a live region outside the button", async ({ page }) => {
+    await open(page, "shortlist");
+    await page.getByRole("article", { name: "Engineer 2" }).getByRole("button", { name: "Later" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Saved Engineer 2 for later." }).first()).toBeAttached();
+    expect(await page.getByRole("status").filter({ hasText: "Saved Engineer 2 for later." }).first().evaluate((el) => Boolean(el.closest("button")))).toBe(false);
+  });
+
+  test("a failed stage move puts the Stage control back on the application's real stage, with the error announced", async ({ page }) => {
+    await open(page, "applications", "&fail=1");
+    const row = page.getByRole("article", { name: "Engineer 42" });
+    await expect(row.getByRole("combobox", { name: "Stage" })).toContainText("Applied");
+    await row.getByRole("combobox", { name: "Stage" }).click();
+    await page.getByRole("option", { name: "Offer", exact: true }).click();
+    await expect(row.getByRole("combobox", { name: "Stage" })).toContainText("Offer");
+    await row.getByRole("button", { name: "Move" }).click();
+    await failures(page, "That move could not be saved. Try again.");
+    await expect(row.getByRole("combobox", { name: "Stage" })).toContainText("Applied");
+  });
+
+  test("a failed admin Refresh shows an announced error in place, the page stays, and focus stays on the button", async ({ page }) => {
+    await open(page, "companies", "&fail=1");
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    await refresh.press("Enter");
+    await failures(page, "Refresh failed. Try again.");
+    await expect(refresh).toBeFocused();
+    await expect(page.getByRole("heading", { level: 1, name: "Companies" })).toBeVisible();
+  });
+
+  test("the credit notice is a warning with its icon and wording", async ({ page }) => {
+    await open(page, "companies");
+    const banner = page.locator("[data-company-credit] .astryx-banner");
+    await expect(banner).toHaveAttribute("data-status", "warning");
+    await expect(banner).toContainText("Company classification paused — OpenRouter out of credits. 1,200 companies awaiting classification.");
+    await expect(banner.locator("svg").first()).toBeVisible();
+  });
+
+  test("looking for: one main fill with a proposal waiting (Approve) and with none (Save)", async ({ page }) => {
+    await open(page, "looking-for");
+    const primary = page.locator('[data-variant="primary"]');
+    await expect(primary).toHaveCount(1);
+    await expect(primary).toHaveAccessibleName("Approve");
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(primary).toHaveCount(1);
+    await expect(primary).toHaveAccessibleName("Approve with edits");
+    await page.getByRole("button", { name: "Cancel edit" }).click();
+    await page.getByRole("button", { name: "Decline" }).click();
+    await expect(page.getByRole("button", { name: "Decline" })).toHaveCount(0);
+    await expect(primary).toHaveCount(1);
+    await expect(primary).toHaveAccessibleName("Save");
+  });
+
+  test("the compare checkbox is level with the title; a 93 fit and the Cover letter chip stay on one line at 390", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await open(page, "shortlist");
+    const row = page.getByRole("article", { name: "Engineer 2" });
+    const box = await row.locator("input[type=checkbox]").boundingBox();
+    const title = await row.getByRole("link", { name: "Engineer 2" }).boundingBox();
+    expect(Math.abs((box!.y + box!.height / 2) - (title!.y + title!.height / 2))).toBeLessThanOrEqual(2);
+    for (const where of [["shortlist", "fit"], ["documents", "Cover letter"], ["applications", "Cover letter"]] as const) {
+      await open(page, where[0]);
+      const chips = page.locator(".workspace-chip", { hasText: where[1] });
+      for (const chip of await chips.all()) {
+        const lines = await chip.evaluate((el) => Math.round(el.getBoundingClientRect().height) <= 24);
+        expect(lines, `${where[1]} chip is one line`).toBe(true);
+      }
+    }
+  });
+
+  test("the checkbox is a 44px target at each corner of its box", async ({ page }) => {
+    await open(page, "shortlist");
+    const box = (await page.getByRole("checkbox", { name: "Compare Engineer 2" }).boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(43.5);
+    expect(box.height).toBeGreaterThanOrEqual(43.5);
+    const check = page.getByRole("checkbox", { name: "Compare Engineer 2" });
+    for (const [dx, dy] of [[3, 3], [box.width - 3, 3], [3, box.height - 3], [box.width - 3, box.height - 3]]) {
+      await page.mouse.click(box.x + dx, box.y + dy);
+      await expect(check).toBeChecked();
+      await page.mouse.click(box.x + dx, box.y + dy);
+      await expect(check).not.toBeChecked();
+    }
   });
 });

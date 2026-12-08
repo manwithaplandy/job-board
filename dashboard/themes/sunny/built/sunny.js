@@ -494,6 +494,10 @@ export const sunnyTheme = {
         }
       },
       "variant:secondary": {
+        ":is([aria-pressed=\"true\"])": {
+          "backgroundColor": "var(--color-accent-muted)",
+          "borderColor": "var(--color-interaction)"
+        },
         "backgroundColor": "transparent",
         "borderWidth": "1px",
         "borderStyle": "solid",
@@ -702,6 +706,40 @@ export const sunnyTheme = {
         ":focus-within": {
           "borderColor": "var(--color-interaction)",
           "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
+        }
+      }
+    },
+    "app-shell": {
+      "base": {
+        ":where(*) [data-testid='skip-to-content']": {
+          "minHeight": "var(--size-element-md)",
+          "display": "inline-flex",
+          "alignItems": "center"
+        }
+      }
+    },
+    "number-input": {
+      "base": {
+        "borderRadius": "var(--radius-full)",
+        "backgroundColor": "var(--color-field)",
+        ":focus-within": {
+          "borderColor": "var(--color-interaction)",
+          "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
+        }
+      }
+    },
+    "date-input": {
+      "base": {
+        "borderRadius": "var(--radius-full)",
+        "backgroundColor": "var(--color-field)",
+        ":focus-within": {
+          "borderColor": "var(--color-interaction)",
+          "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
+        },
+        ":where(*) button[aria-label='Open calendar']": {
+          "minWidth": "var(--size-element-md)",
+          "minHeight": "var(--size-element-md)",
+          "marginBlock": "calc((var(--size-element-md) - 16px) / -2)"
         }
       }
     },

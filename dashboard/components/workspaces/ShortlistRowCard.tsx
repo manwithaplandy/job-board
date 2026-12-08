@@ -74,12 +74,14 @@ export function ShortlistRowCard({
   return (
     <RowCard titleId={titleId} rowId={row.jobId}>
       <HStack gap={3} align="start">
-        <CheckboxInput
-          label={`Compare ${row.job.title}`}
-          isLabelHidden
-          value={checked}
-          onChange={(on) => onCheck(on)}
-        />
+        <div className="workspace-check">
+          <CheckboxInput
+            label={`Compare ${row.job.title}`}
+            isLabelHidden
+            value={checked}
+            onChange={(on) => onCheck(on)}
+          />
+        </div>
         <StackItem size="fill">
           <VStack gap={1} className="workspace-plain-text">
             <JobLink id={titleId} url={row.job.url}>
@@ -93,8 +95,8 @@ export function ShortlistRowCard({
           </VStack>
         </StackItem>
         <HStack gap={2} wrap="wrap" justify="end">
-          {fit && <Badge variant="highlight" label={fit} />}
-          {row.job.closed && <Badge variant="warning" label="Closed" />}
+          {fit && <Badge variant="highlight" label={fit} className="workspace-chip" />}
+          {row.job.closed && <Badge variant="warning" label="Closed" className="workspace-chip" />}
         </HStack>
       </HStack>
       {(row.briefWhy || row.briefRisk) && (

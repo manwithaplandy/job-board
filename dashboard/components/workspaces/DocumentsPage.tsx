@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { FileInput } from "@astryxdesign/core/FileInput";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Upload } from "lucide-react";
 import { HStack } from "@astryxdesign/core/HStack";
 import { StackItem } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
@@ -223,21 +224,29 @@ export function DocumentsPage({
 
       <VStack as="section" gap={3} aria-labelledby="ws-docs-uploads" data-workspace-section="uploads">
         <SectionTitle id="ws-docs-uploads" count={documents.length}>Uploads</SectionTitle>
-        <HStack gap={3} align="end" wrap="wrap" data-workspace-upload>
-          <StackItem size="fill" className="workspace-upload-field">
-            <FileInput
+        {/* The file comes from a native input, visually hidden but focusable, with its label drawn as the theme's
+            pill (the same pattern as the résumé upload): Tab reaches it, the focus ring shows on the pill, and
+            Enter or Space opens the chooser. */}
+        <VStack gap={2} data-workspace-upload>
+          <HStack gap={3} align="center" wrap="wrap">
+            <input
               key={uploadKey}
-              label="Add a file"
-              description="PDF, PNG, JPEG, WebP, plain text or Markdown, up to 4 MB. Text in images is read by the agent and counts toward its budget."
+              id="ws-docs-file"
+              className="resume-upload__input"
+              data-ui-contract-composite="documents file input (visually hidden; the Add a file label is its pill)"
+              type="file"
               accept={UPLOAD_ACCEPT}
-              isDisabled={pending}
-              value={file}
-              onChange={(next) => setFile(Array.isArray(next) ? (next[0] ?? null) : next)}
+              disabled={pending}
+              aria-describedby="ws-docs-file-help"
+              onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
             />
-          </StackItem>
-          <Button variant="secondary" label="Upload" isDisabled={pending || file === null} isLoading={pending && file !== null} onClick={upload} />
-          <Announce>{pending && file !== null ? "Uploading" : ""}</Announce>
-        </HStack>
+            <label htmlFor="ws-docs-file" className="resume-upload__pill"><Icon icon={Upload} size="sm" />Add a file</label>
+            <Text type="supporting" className="workspace-plain-text">{file ? file.name : "No file chosen"}</Text>
+            <Button variant="secondary" label="Upload" isDisabled={pending || file === null} isLoading={pending && file !== null} onClick={upload} />
+            <Announce>{pending && file !== null ? "Uploading" : ""}</Announce>
+          </HStack>
+          <Text id="ws-docs-file-help" type="supporting">PDF, PNG, JPEG, WebP, plain text or Markdown, up to 4 MB. Text in images is read by the agent and counts toward its budget.</Text>
+        </VStack>
         {documents.length === 0 ? (
           <EmptyLine>No uploads yet.</EmptyLine>
         ) : (
@@ -261,7 +270,7 @@ export function DocumentsPage({
                       </VStack>
                     </StackItem>
                     <HStack gap={2} wrap="wrap" justify="end">
-                      <Badge variant={state.variant} label={state.label} />
+                      <Badge variant={state.variant} label={state.label} className="workspace-chip" />
                     </HStack>
                   </HStack>
                   {state.note && <Text type="supporting" className="workspace-plain-text">{state.note}</Text>}
@@ -297,9 +306,10 @@ export function DocumentsPage({
         {generated.length === 0 ? (
           <EmptyLine>No tailored résumés or cover letters yet. Prepare an application from the board.</EmptyLine>
         ) : (
-          <VStack as="ul" gap={3} aria-label="Generated documents" className="workspace-list-plain">
+          // Not a ul: the theme reads a link inside an li as running text (20px). A role keeps the list.
+          <VStack role="list" gap={3} aria-label="Generated documents">
             {generated.map((g) => (
-              <li key={g.job.jobId}>
+              <div role="listitem" key={g.job.jobId}>
                 <Card padding={4}>
                   <HStack gap={3} align="start">
                     <StackItem size="fill">
@@ -312,13 +322,13 @@ export function DocumentsPage({
                       </VStack>
                     </StackItem>
                     <HStack gap={2} wrap="wrap" justify="end">
-                      {g.resume && <Badge variant="success" label="Résumé" />}
-                      {g.cover && <Badge variant="success" label="Cover letter" />}
-                      {g.outdated && <Badge variant="warning" label="Outdated" />}
+                      {g.resume && <Badge variant="success" label="Résumé" className="workspace-chip" />}
+                      {g.cover && <Badge variant="success" label="Cover letter" className="workspace-chip" />}
+                      {g.outdated && <Badge variant="warning" label="Outdated" className="workspace-chip" />}
                     </HStack>
                   </HStack>
                 </Card>
-              </li>
+              </div>
             ))}
           </VStack>
         )}

@@ -13,10 +13,6 @@
   .company-card__actions > * { min-width: 0; flex: 1 1 0; }
 }
 
-/* A toggle that is on (Include chosen, Exclude chosen): the soft highlight, so the choice shows
-   without relying on colour alone (it also carries a check mark and aria-pressed). */
-.company-toggle[aria-pressed="true"] { background-color: var(--color-accent-muted); }
-
 /* The paused-classification banner's Refresh button takes the full width on a phone. */
 @media (max-width: 560px) {
   .company-credit__action { width: 100%; }

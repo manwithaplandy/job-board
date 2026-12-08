@@ -228,6 +228,10 @@ export const sunnyTheme = defineTheme({
       // mainPress; the label keeps 4.5:1 on both).
       "variant:primary": pointerStates("var(--color-main-hover)", "var(--color-main-press)"),
       "variant:secondary": {
+        // A toggle that is on (aria-pressed): the soft highlight with the interaction colour's border, held
+        // under the pointer (the hover and press rules above skip it). Task 8 fix round 1: it was a
+        // per-page rule that beat Astryx's own states.
+        ':is([aria-pressed="true"])': { backgroundColor: "var(--color-accent-muted)", borderColor: interaction },
         backgroundColor: "transparent",
         borderWidth: "1px",
         borderStyle: "solid",
@@ -244,6 +248,32 @@ export const sunnyTheme = defineTheme({
     // interaction colour, not the marigold accent, on focus).
     typeahead: { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
     "text-area": { base: fieldBox },
+    // The shell's "Skip to content" link (Astryx draws it 36px tall when it takes focus; there is no key
+    // of its own, so a descendant key reaches it by its test id): a 44px control.
+    "app-shell": {
+      base: {
+        ":where(*) [data-testid='skip-to-content']": {
+          minHeight: "var(--size-element-md)",
+          display: "inline-flex",
+          alignItems: "center",
+        },
+      },
+    },
+    // The number and date fields are fields like the others (Task 8 fix round 1): Astryx drew their focus
+    // border and ring in the marigold accent. The date's calendar button is 16px: a 44px square pulled back
+    // into the field's padding (as the clear button below), so the field stays 44px tall.
+    "number-input": { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
+    "date-input": {
+      base: {
+        borderRadius: "var(--radius-full)",
+        ...fieldBox,
+        ":where(*) button[aria-label='Open calendar']": {
+          minWidth: "var(--size-element-md)",
+          minHeight: "var(--size-element-md)",
+          marginBlock: "calc((var(--size-element-md) - 16px) / -2)",
+        },
+      },
+    },
     // `highlight` is the soft highlight (the current tab's tint), replacing the old
     // "accent" badge.
     badge: {

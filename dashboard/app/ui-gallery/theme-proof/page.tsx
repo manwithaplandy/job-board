@@ -9,6 +9,7 @@ import { Pencil } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { DateInput } from "@astryxdesign/core/DateInput";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuDivider, DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@astryxdesign/core/DropdownMenu";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -93,6 +94,8 @@ export default function ThemeProofPage() {
   const [salary, setSalary] = useState(60);
   const [band, setBand] = useState<[number, number]>([200, 800]);
   const [score, setScore] = useState<number | null>(72);
+  const [fit, setFit] = useState<number | null>(70);
+  const [date, setDate] = useState<Parameters<typeof DateInput>[0]["value"]>("2026-12-09");
   const [where, setWhere] = useState("all");
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -149,6 +152,16 @@ export default function ThemeProofPage() {
             <Typeahead<SearchableItem> data-proof="typeahead-selected" label="Chosen value" searchSource={LOCATION_SOURCE} value={{ id: "london", label: "London" }} onChange={() => {}} hasClear={false} debounceMs={0} />
             {/* A number with a value and its clear button (the board's correction scores). */}
             <div data-proof="number-input"><NumberInput label="Score" description="0–100" value={score} onChange={(v) => setScore(v)} min={0} max={100} hasClear width={140} /></div>
+            {/* The number and date fields as the Browse-all filter and the tracker use them (Task 8 fix round 1):
+                their focus border and ring are the interaction colour, and the date's calendar button is a 44px target. */}
+            <div data-proof="number-plain"><NumberInput label="Minimum fit" value={fit} onChange={(v) => setFit(v)} min={0} max={100} isIntegerOnly width={200} /></div>
+            <div data-proof="date-input"><DateInput label="Next step on" format="system_date" value={date} onChange={(v) => setDate(v)} hasClear width={240} /></div>
+            {/* Toggles that are on, as on the companies page: Include pressed is the soft highlight with a check; Exclude pressed is the destructive fill. */}
+            <HStack gap={2} data-proof="toggles">
+              <Button variant="secondary" label="Include" aria-pressed="true" data-proof="toggle-include-on" />
+              <Button variant="destructive" label="Exclude" aria-pressed="true" data-proof="toggle-exclude-on" />
+              <Button variant="secondary" label="Include" aria-pressed="false" data-proof="toggle-include-off" />
+            </HStack>
             <div data-proof="collapsible"><Collapsible defaultIsOpen={false} trigger="More options"><Text as="p">Hidden until opened.</Text></Collapsible></div>
             <RadioList data-proof="radio-list" label="Arrangement" value={arrangement} onChange={setArrangement}>
               <RadioListItem value="remote" label="Remote" />

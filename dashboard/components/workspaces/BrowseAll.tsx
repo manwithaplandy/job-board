@@ -63,9 +63,20 @@ export function BrowseAll({
   const [verdict, setVerdict] = useState<string>(filters.verdict ?? "");
   const [minFit, setMinFit] = useState<number | null>(filters.minFit);
   const [arrangement, setArrangement] = useState<string>(filters.remote ? "1" : "");
+  // Text the number field refused (not a number, a fraction): shown with its own announced message, and the
+  // form does not submit while it stands, so a value that was never accepted is never sent.
+  const [refused, setRefused] = useState(false);
   return (
     <VStack gap={4}>
-      <form method="get" action="/shortlist">
+      <form
+        method="get"
+        action="/shortlist"
+        onSubmit={(event) => {
+          if (!refused) return;
+          event.preventDefault();
+          event.currentTarget.querySelector<HTMLElement>("input[aria-invalid='true']")?.focus();
+        }}
+      >
         <div className="workspace-browse-filters">
           <Selector
             label="Verdict"
@@ -74,15 +85,20 @@ export function BrowseAll({
             value={verdict}
             onChange={setVerdict}
           />
+          {/* As the old number input: whole numbers from 0 to 100, arrow keys step by 1 and stop at the bounds.
+              What is posted is the accepted number (or nothing), from a hidden field, never the raw text. */}
           <NumberInput
             label="Minimum fit"
-            htmlName="minFit"
             isIntegerOnly
             min={0}
             max={100}
+            step={1}
+            hasClear
             value={minFit}
             onChange={(value) => setMinFit(value)}
+            onEntryErrorChange={(error) => setRefused(error !== null)}
           />
+          <input type="hidden" name="minFit" value={minFit === null ? "" : String(minFit)} />
           <Selector
             label="Arrangement"
             htmlName="remote"
@@ -117,7 +133,7 @@ export function BrowseAll({
                       </HStack>
                     </VStack>
                   </StackItem>
-                  <HStack gap={2} wrap="wrap" justify="end">{fit && <Badge variant="highlight" label={fit} />}</HStack>
+                  <HStack gap={2} wrap="wrap" justify="end">{fit && <Badge variant="highlight" label={fit} className="workspace-chip" />}</HStack>
                 </HStack>
                 <RowActions>
                   <ArmedButton variant="secondary" label="Add to shortlist" isDisabled={pending} onClick={() => onShortlist(row.jobId)} />

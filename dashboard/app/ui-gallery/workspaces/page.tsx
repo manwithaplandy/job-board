@@ -1,6 +1,6 @@
 import { WorkspacesHarness, type HarnessPage } from "@/components/workspaces/WorkspacesHarness";
 
-const PAGES: readonly string[] = ["shortlist", "applications", "documents", "looking-for", "companies"];
+const PAGES: readonly string[] = ["shortlist", "applications", "documents", "looking-for", "companies", "agent"];
 
 // The production workspace and companies pages' bodies, in the app shell, with fixed sample data and
 // stubbed actions, driven by tests/theme/workspaces.spec.ts. ?page= picks the page; ?fail=1 makes

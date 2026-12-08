@@ -268,3 +268,24 @@ test("the proposal card, the editor and the versions are named regions of the pa
   expect(screen.getByRole("region", { name: /Your memo/ })).toBeTruthy();
   expect(screen.getByRole("region", { name: "Versions" })).toBeTruthy();
 });
+
+test("Approve carries the main fill while a proposal can be approved, and Save does; otherwise Save does", () => {
+  const variants = () => screen.getAllByRole("button").filter((b) => b.getAttribute("data-variant") === "primary").map((b) => b.textContent?.trim());
+  const view = render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [proposal()] }} versions={[]} />);
+  expect(variants()).toEqual(["Approve"]);
+  view.unmount();
+  const older = render(<MemoEditor memo={{ version: 4, doc: doc(), pending: [proposal()] }} versions={[]} />);
+  expect(variants()).toEqual(["Save"]);
+  older.unmount();
+  render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [] }} versions={[]} />);
+  expect(variants()).toEqual(["Save"]);
+});
+
+test("MemoDiffCard is secondary by default (the agent's renderers) and only a page's emphasis makes Approve primary", () => {
+  const props = { proposal: proposal(), current: doc(), onApprove: vi.fn(), onEdit: vi.fn(), onDecline: vi.fn() };
+  const view = render(<MemoDiffCard {...props} />);
+  expect(screen.getByRole("button", { name: "Approve" }).getAttribute("data-variant")).toBe("secondary");
+  view.unmount();
+  render(<MemoDiffCard {...props} emphasis="main" />);
+  expect(screen.getByRole("button", { name: "Approve" }).getAttribute("data-variant")).toBe("primary");
+});

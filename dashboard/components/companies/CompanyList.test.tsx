@@ -43,12 +43,18 @@ function renderList(companies: CompanyBrowseRow[], props: Partial<React.Componen
   );
 }
 
+let now = 0; // never reset: the last press is remembered across tests
 beforeEach(() => {
+  // A press within 400ms of another on Include or Exclude is taken for a double tap (ArmedButton).
+  vi.spyOn(performance, "now").mockImplementation(() => (now += 1000));
   override.mockReset().mockResolvedValue(undefined);
   refresh.mockReset().mockResolvedValue(undefined);
   router.replace.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("a card shows the name, the facts, the red flags and the tags as chips, and the ATS and token", () => {
   renderList([
@@ -168,4 +174,25 @@ test("the paused-classification banner is a status with a Refresh only for an ad
   renderList([company(1)], { state: halted, canRefresh: true });
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+});
+
+test("a failed admin Refresh shows an announced error in place and keeps the button", async () => {
+  refresh.mockRejectedValue(new Error("nope"));
+  renderList([company(1)], { state: { halted_no_credits: true, resume_requested_at: null, backlog: 0 }, canRefresh: true });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent === "Refresh failed. Try again.")).toBe(true));
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
+});
+
+test("the credit notice is a warning banner", () => {
+  const { container } = renderList([company(1)], { state: { halted_no_credits: true, resume_requested_at: null, backlog: 0 } });
+  expect(container.querySelector("[data-company-credit] .astryx-banner")?.getAttribute("data-status")).toBe("warning");
+});
+
+test("Include sent twice in quick succession (a double tap) is sent once", async () => {
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  renderList([company(1)]);
+  fireEvent.click(screen.getByRole("button", { name: "Include" }));
+  fireEvent.click(screen.getByRole("button", { name: "Include" }));
+  await waitFor(() => expect(override).toHaveBeenCalledTimes(1));
 });

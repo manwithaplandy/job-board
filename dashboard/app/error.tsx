@@ -2,7 +2,7 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
 import { SupportLink } from "@/components/SupportLink";
 import { EntryShell, ErrorState } from "@/components/ui/SystemStates";
 
@@ -41,9 +41,7 @@ export default function ErrorPage({
         title="An unexpected error occurred"
         description="Please try again. If the problem continues, contact support and include the reference below."
         action={<>
-          <Button variant="primary" onClick={retry} disabled={isPending}>
-            {isPending ? "Retrying..." : "Try again"}
-          </Button>
+          <Button variant="primary" label={isPending ? "Retrying..." : "Try again"} onClick={retry} isLoading={isPending} />
           <SupportLink label="Contact support" subject={digest ? `Error report (ref ${digest})` : "Error report"} />
         </>}
         reference={digest && <>Reference: <code>{digest}</code></>}

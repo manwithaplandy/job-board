@@ -4,7 +4,7 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
 } from "react";
 import { useRouter } from "next/navigation";
-import { Toaster, toast } from "sonner";
+import { useAppToast } from "@/components/ui/useAppToast";
 import {
   OPEN_JOB_EVENT,
   parseGenerationJobList,
@@ -92,17 +92,16 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
     if (unclaimed) router.push(`/?job=${encodeURIComponent(jobId)}`);
   }, [router]);
 
+  // Astryx toasts are info or error, with one line of text: a success and a partial
+  // (warning) ready are info, a failure is error, and the note follows the title.
+  const toast = useAppToast();
   const fireToast = useCallback((job: GenerationJobView) => {
     const copy = toastCopyFor(job);
-    const options = {
-      description: copy.description ?? undefined,
-      action: { label: "View", onClick: () => openJob(job.jobId) },
-      duration: 10_000,
-    };
-    if (copy.tone === "success") toast.success(copy.title, options);
-    else if (copy.tone === "warning") toast.warning(copy.title, options);
-    else toast.error(copy.title, options);
-  }, [openJob]);
+    const body = copy.description ? `${copy.title}. ${copy.description}` : copy.title;
+    const view = { label: "View", onAction: () => openJob(job.jobId) };
+    if (copy.tone === "error") toast.error(body, view);
+    else toast.info(body, view);
+  }, [openJob, toast]);
 
   const applyServer = useCallback((list: GenerationJobView[]) => {
     const prev = jobsRef.current;
@@ -215,30 +214,6 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
   return (
     <GenerationTrackerContext.Provider value={value}>
       {children}
-      {/* Bottom-right, clear of the board's own bottom-center toast/upsell stack.
-          Styled as the board's dark action pill (see RolefitBoard's Undo toast);
-          the description tint lives in globals.css ([data-sonner-toast]). */}
-      <Toaster
-        position="bottom-right"
-        gap={8}
-        toastOptions={{
-          style: {
-            background: "var(--toast-bg)",
-            color: "var(--text-on-accent)",
-            border: "none",
-            borderRadius: "12px",
-            boxShadow: "var(--shadow-toast)",
-            fontSize: "13.5px",
-            fontWeight: 600,
-            fontFamily: "inherit",
-          },
-          actionButtonStyle: {
-            background: "var(--accent)",
-            color: "var(--text-on-accent)",
-            fontWeight: 700,
-          },
-        }}
-      />
     </GenerationTrackerContext.Provider>
   );
 }

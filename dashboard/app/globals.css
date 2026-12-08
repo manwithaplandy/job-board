@@ -4,7 +4,8 @@
 @import "@astryxdesign/core/astryx.css";
 @import "../themes/sunny/built/sunnyTheme.css";
 @import "../components/ui/ui.css";
-@import "../components/shell/shell.css";
+@import "../components/shell/shell-layout.css";
+@import "../components/ui/system-states.css";
 @import "../components/rolefit/board.css";
 @import "../components/secondary-surfaces.css";
 @import "../components/agent/agent.css";
@@ -468,6 +469,10 @@ body {
 
 /* color-scheme comes from Astryx: reset.css gives <html> "light dark" (System follows the
    OS) and the theme maps html[data-theme="light|dark"] to one scheme. */
+
+/* Visually hidden text for the old primitives and the screens not yet on Astryx (Astryx
+   code uses VisuallyHidden). Moved here from components/shell/shell.css (Task 3). */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @keyframes rf-spin { to { transform: rotate(360deg); } }
 

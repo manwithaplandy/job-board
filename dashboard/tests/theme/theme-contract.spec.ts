@@ -53,6 +53,8 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   ["slider", ".astryx-slider-control"],
   ["segmented-control", ".astryx-segmented-control-item"],
   ["tab-list", ".astryx-tab"],
+  // The header's destinations (Task 3): Astryx draws TopNavItem from its padding, 32px.
+  ["top-nav", ".astryx-top-nav-item"],
   ["selectable-card", undefined],
   ["token", undefined],
   ["token", "button"],
@@ -231,6 +233,8 @@ for (const { scheme, m } of MODES) {
       expect(await css(page, '.astryx-checkbox-input:has([data-proof="checkbox"]) .astryx-checkbox-indicator', "background-color")).toBe(focus);
       expect(await css(page, '[data-proof="switch"] .astryx-switch', "background-color")).toBe(focus);
       expect(await css(page, '[data-proof="tab-list"] .astryx-tab-indicator[data-selected]', "background-color")).toBe(focus);
+      // The header's current destination sits on the soft highlight, as in the reference.
+      expect(await css(page, '[data-proof="top-nav-selected"]', "background-color"), "current header item").toBe(rgb(palette.soft[m]));
       expect(await css(page, '[data-proof="progress-bar"] .astryx-progress-bar-fill', "background-color")).toBe(focus);
       expect(await css(page, '[data-proof="radio-list"] .astryx-radio-indicator[data-checked], [data-proof="radio-list"] [aria-checked="true"] .astryx-radio-indicator, [data-proof="radio-list"] :checked + .astryx-radio-indicator', "background-color"), "checked radio").toBe(focus);
       expect(await css(page, '[data-proof="slider"]', "background-color"), "slider thumb").toBe(focus);

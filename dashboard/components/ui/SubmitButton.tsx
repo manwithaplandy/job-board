@@ -1,12 +1,20 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import { Children, isValidElement, type CSSProperties, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
-import { Button } from "./Button";
+import { Button } from "@astryxdesign/core/Button";
+
+/** The plain text of a label, for the Button's accessible name. */
+function textOf(node: ReactNode): string {
+  return Children.toArray(node)
+    .map((child) => (typeof child === "string" || typeof child === "number" ? String(child) : isValidElement<{ children?: ReactNode }>(child) ? textOf(child.props.children) : ""))
+    .join("");
+}
 
 // Form submit button that reflects the enclosing <form>'s pending state via
-// useFormStatus (must render inside the form). Disables + swaps to pendingLabel
-// while the server action is in flight.
+// useFormStatus (must render inside the form): Astryx's primary Button, which while the
+// server action is in flight shows its spinner, is busy (aria-busy, re-activation
+// blocked, focus kept) and swaps to pendingLabel.
 export function SubmitButton({
   children,
   pendingLabel,
@@ -17,9 +25,10 @@ export function SubmitButton({
   style?: CSSProperties;
 }) {
   const { pending } = useFormStatus();
+  const shown = pending ? pendingLabel ?? children : children;
   return (
-    <Button type="submit" variant="primary" disabled={pending} style={style}>
-      {pending ? pendingLabel ?? children : children}
+    <Button type="submit" variant="primary" label={textOf(shown)} isLoading={pending} style={style}>
+      {shown}
     </Button>
   );
 }

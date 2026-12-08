@@ -165,7 +165,7 @@ async function main(): Promise<void> {
             if (state === LIVE_FAILED) {
               await page.getByLabel(/^Message/).fill("Show me remote platform roles.");
               await page.getByRole("button", { name: "Send" }).click();
-              await page.waitForSelector(".rf-agent-turn-error, .rf-alert", { timeout: 10_000 });
+              await page.waitForSelector(".rf-agent-turn-error, .astryx-banner", { timeout: 10_000 });
             }
             await page.waitForTimeout(150);
             const problems = await layoutProblems(page);

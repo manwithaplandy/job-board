@@ -137,7 +137,7 @@ export default async function AgentPage({
   );
 
   return (
-    <AppShell className="app-shell--agent" header={<AppHeader current="agent" email={claims?.email ?? null} isAdmin={admin} />}>
+    <AppShell height="fill" header={<AppHeader current="agent" email={claims?.email ?? null} isAdmin={admin} />}>
       <AgentPageView
         badge={<TestDataBadge admin={admin} clock={clock} />}
         threads={threads.map((t) => ({ id: t.id, title: t.title }))}

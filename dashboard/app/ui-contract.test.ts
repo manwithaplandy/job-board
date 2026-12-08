@@ -68,6 +68,20 @@ describe("cohesive interface source contracts", () => {
     expect(auditSource("app/ui-gallery/theme-proof/x.tsx", source, false).map((v) => v.code)).toContain("legacy-ui");
   });
 
+  // A migrated file inside components/ui reaches the old primitives by a sibling path.
+  test.each([
+    ["an old primitive by a sibling path", `import { Button } from "./Button";`],
+    ["an old primitive by a parent path", `import { Card } from "../ui/Panel";`],
+    ["TabList from the old navigation by a sibling path", `import { TabList } from "./Navigation";`],
+  ])("reports %s from a migrated file in components/ui", (_what, source) => {
+    expect(auditSource("components/ui/SubmitButton.tsx", source, false).map((v) => v.code)).toContain("legacy-ui");
+  });
+
+  test("does not report a surviving composite imported by a sibling path", () => {
+    const source = `import { PageHeader } from "./Navigation"; import { useAppToast } from "./useAppToast";`;
+    expect(auditSource("components/ui/SystemStates.tsx", source, false).map((v) => v.code)).not.toContain("legacy-ui");
+  });
+
   test.each([
     ["an Astryx class", `export const X = () => <div className="astryx-card proof-rf-note" />`],
     ["an Astryx token", `export const X = () => <div style={{ color: "var(--color-text-primary)" }} />`],

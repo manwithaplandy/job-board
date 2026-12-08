@@ -193,7 +193,8 @@ describe("shared settings primitives", () => {
       </>,
     );
     expect(screen.getByRole("navigation", { name: "Profile settings" })).not.toBeNull();
-    expect(screen.getByRole("link", { name: "Job preferences" }).getAttribute("aria-current")).toBe("page");
+    // The sections are Astryx link tabs, which mark the current one aria-current="true".
+    expect(screen.getByRole("link", { name: "Job preferences" }).getAttribute("aria-current")).toBe("true");
     expect(screen.getByRole("article").querySelector("h2")?.textContent).toBe("Job preferences");
     expect(screen.getByRole("link", { name: "Review preferences" }).getAttribute("href")).toBe("/profile/job-preferences");
   });
@@ -225,7 +226,8 @@ describe("shared settings primitives", () => {
         <SectionFormShell action={idleAction} submitLabel="Save"><input name="value" defaultValue="" /></SectionFormShell>
       </>,
     );
-    expect(screen.getByRole("navigation").querySelector("a")?.className).toContain("settings-nav-link");
+    // The section links are Astryx tabs, 44px through the theme (tests/theme measures them).
+    expect(screen.getByRole("navigation", { name: "Profile settings" }).querySelector("a")?.classList.contains("astryx-tab")).toBe(true);
     expect(screen.getByRole("link", { name: "Open account" }).className).toContain("settings-card-action");
     expect(screen.getByRole("button", { name: "Save" }).className).toContain("section-save");
     const css = readFileSync("app/profile/profile-settings.css", "utf8");

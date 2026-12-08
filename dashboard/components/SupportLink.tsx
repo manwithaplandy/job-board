@@ -1,3 +1,5 @@
+import { Link } from "@astryxdesign/core/Link";
+
 // Support/contact affordance (spec subsystem F). The address comes from
 // NEXT_PUBLIC_SUPPORT_EMAIL (public — inlined at build), falling back to the operator's
 // address when the env is unset, so the contact affordance ALWAYS renders — the legal
@@ -14,7 +16,10 @@ export function supportEmail(): string {
   return SUPPORT_EMAIL && SUPPORT_EMAIL.trim() ? SUPPORT_EMAIL.trim() : FALLBACK_SUPPORT_EMAIL;
 }
 
-/** A mailto link to support (NEXT_PUBLIC_SUPPORT_EMAIL, or the operator fallback). */
+/**
+ * A mailto link to support (NEXT_PUBLIC_SUPPORT_EMAIL, or the operator fallback): an
+ * Astryx Link, so it is a 44px control on its own and keeps the line's height in a sentence.
+ */
 export function SupportLink({
   label,
   subject,
@@ -29,12 +34,8 @@ export function SupportLink({
     ? `mailto:${email}?subject=${encodeURIComponent(subject)}`
     : `mailto:${email}`;
   return (
-    <a
-      href={href}
-      className="rf-support-link"
-      style={{ color: "var(--accent)", fontWeight: 600, textDecoration: "none", ...style }}
-    >
+    <Link href={href} weight="semibold" style={style}>
       {label ?? email}
-    </a>
+    </Link>
   );
 }

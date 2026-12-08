@@ -30,6 +30,7 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { Token } from "@astryxdesign/core/Token";
+import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useTheme } from "@astryxdesign/core/theme";
 import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
@@ -140,6 +141,11 @@ export default function ThemeProofPage() {
               <Tab data-proof="tab-selected" value="roles" label="Roles" />
               <Tab value="companies" label="Companies" />
             </TabList>
+            {/* The header's destinations (AppHeader): pill items, the current one on the soft highlight. */}
+            <TopNav data-proof="top-nav" label="Proof destinations">
+              <TopNavItem data-proof="top-nav-selected" href="/ui-gallery/theme-proof" label="Agent" isSelected />
+              <TopNavItem href="/ui-gallery" label="Shortlist" />
+            </TopNav>
             <SelectableCard data-proof="selectable-card" label="Senior engineer at Acme" isSelected={selected} onChange={setSelected}>
               Senior engineer at Acme
             </SelectableCard>

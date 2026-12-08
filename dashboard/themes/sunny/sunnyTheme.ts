@@ -212,6 +212,12 @@ export const sunnyTheme = defineTheme({
     },
     tab: pill,
     "segmented-control": pill,
+    // The header's destinations (TopNavItem): pills, the current one on the soft highlight,
+    // as in the reference (Astryx's is the neutral grey). Raised to 44px below.
+    "top-nav-item": {
+      base: { borderRadius: "var(--radius-full)", minHeight: "var(--size-element-md)" },
+      selected: { backgroundColor: "var(--color-accent-muted)" },
+    },
 
     // Interaction colour for selected, checked and progress states (spec section 2).
     "selectable-card": { "selected:true": { borderColor: interaction, boxShadow: `inset 0 0 0 2px ${interaction}` } },

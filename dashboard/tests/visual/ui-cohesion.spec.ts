@@ -86,7 +86,7 @@ for (const viewport of VIEWPORTS) {
               return;
             }
             if (route.shell === "app" || route.shell === "board") expect(runtime.shellCount, `${route.id} authenticated shell`).toBe(1);
-            if (route.shell === "entry") expect(await page.locator(".rf-entry-shell").count(), `${route.id} entry shell`).toBe(1);
+            if (route.shell === "entry") expect(await page.locator('[data-testid="entry-shell"]').count(), `${route.id} entry shell`).toBe(1);
             // Applied only after the runtime contracts have run against the full page.
             if (route.live?.hide.length) await page.addStyleTag({ content: `${route.live.hide.join(",\n")} { display: none !important; }` });
             await expect(page).toHaveScreenshot(`${route.id}-${viewport.id}-${theme}.png`, {

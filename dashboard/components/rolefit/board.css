@@ -515,3 +515,41 @@
 .rf-lifecycle-controls { display: flex; flex-wrap: wrap; gap: 16px; padding: 8px 20px; align-items: center; }
 .rf-lifecycle-older { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; cursor: pointer; }
 .rf-lifecycle-older input { accent-color: var(--accent); }
+
+/* The board header's own controls, in the shared AppHeader's slots (components/rolefit/
+   Header.tsx). Moved here from components/shell/shell.css when the shell moved to Astryx
+   (Task 3); the board's surface task replaces them. */
+/* A definite width: TopNav sizes its centre slot from its content, so a percentage width
+   there collapses. The slot wraps onto its own row when the header is too narrow. */
+/* ui-contract-allow-overflow: max-width 100% caps it on narrow screens */
+.app-header__search {
+  width: 460px;
+  max-width: 100%;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-muted);
+  color: var(--text-muted);
+}
+.app-header__search input { min-width: 0; width: 100%; min-height: var(--target-size); border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: .84375rem; }
+.app-header__operator { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; color: var(--text-secondary); font-size: .75rem; }
+.app-header__operator a { min-height: var(--target-size); display: inline-flex; align-items: center; color: var(--accent); font-weight: 600; text-decoration: none; }
+.app-header__health { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
+.app-header__reviewed-badge { padding: 3px var(--space-2); border: 1px solid var(--accent-border); border-radius: var(--radius-badge); background: var(--accent-bg); color: var(--accent); font-size: .625rem; font-weight: 800; letter-spacing: .05em; white-space: nowrap; }
+.app-header__auth-actions { display: flex; align-items: center; gap: var(--space-2); }
+@media (max-width: 1280px) {
+  .app-header__operator,
+  .app-header__reviewed-badge { display: none; }
+}
+/* On a phone the brand and the actions share the first row and the search takes a row of
+   its own below them, as before: TopNav would wrap its regions in source order. */
+@media (max-width: 760px) {
+  .astryx-top-nav > :has(> .app-header__search) { order: 1; flex-basis: 100%; max-width: none; }
+}
+/* The board's root: a full-height column (the rest of its geometry is inline, see
+   BOARD_SHELL_COMPOSITE_EXCEPTION in RolefitBoard.tsx). */
+.app-shell--board { min-width: 0; min-height: 100vh; }

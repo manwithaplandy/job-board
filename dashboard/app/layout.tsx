@@ -42,7 +42,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <Providers initialChoice={choice}>
           {/* Global so background-generation completion toasts survive navigating
-              away from the board (the poller + <Toaster/> live above every page). */}
+              away from the board (the poller here, and the toast viewport in
+              Providers, live above every page). */}
           <GenerationToastProvider>{children}</GenerationToastProvider>
         </Providers>
       </body>

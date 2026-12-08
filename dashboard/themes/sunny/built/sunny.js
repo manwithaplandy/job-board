@@ -648,6 +648,15 @@ export const sunnyTheme = {
         "borderRadius": "var(--radius-full)"
       }
     },
+    "top-nav-item": {
+      "base": {
+        "borderRadius": "var(--radius-full)",
+        "minHeight": "var(--size-element-md)"
+      },
+      "selected": {
+        "backgroundColor": "var(--color-accent-muted)"
+      }
+    },
     "selectable-card": {
       "selected:true": {
         "borderColor": "var(--color-interaction)",

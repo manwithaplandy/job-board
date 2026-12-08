@@ -12,7 +12,8 @@ describe("OnboardingForm shared typography", () => {
     expect(screen.getByText(/Locations to include/).classList).toContain("rf-picker-label");
     expect(screen.getByRole("combobox").classList).toContain("rf-picker-input");
     expect(screen.getByText("No file chosen").classList).toContain("resume-upload-filename");
-    expect(screen.getByRole("status").classList).toContain("resume-upload-status");
+    // The submit button (Astryx) carries its own status region for its loading state.
+    expect(screen.getAllByRole("status").filter((status) => status.classList.contains("resume-upload-status"))).toHaveLength(1);
 
     const globalCss = readFileSync("app/globals.css", "utf8");
     expect(globalCss).toMatch(/\.rf-picker-label, \.rf-picker-input, \.rf-picker-listbox\s*\{[^}]*font-size:\s*13px/s);

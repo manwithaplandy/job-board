@@ -1,7 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import type { ReactNode } from "react";
+import { Link } from "@astryxdesign/core/Link";
+import { TopNav, TopNavItem } from "@astryxdesign/core/TopNav";
 import { AccountMenu } from "@/components/rolefit/AccountMenu";
 import { AppNavMenu } from "./AppNavMenu";
 
@@ -44,44 +45,62 @@ export interface AppHeaderProps {
   isAdmin?: boolean;
   center?: ReactNode;
   actions?: ReactNode;
+  /** Kept for callers (the board on a narrow screen). The TopNav lays itself out by width. */
   compact?: boolean;
   showAccount?: boolean;
   showNavigation?: boolean;
 }
 
-export function AppHeader({ current, email, isAdmin = false, center, actions, compact = false, showAccount = true, showNavigation = true }: AppHeaderProps) {
+/** The brand: the marigold disc with its dark centre, and the wordmark. Links to the board. */
+function Brand({ isCurrent }: { isCurrent: boolean }) {
   return (
-    <header className={["app-header", compact && "app-header--compact"].filter(Boolean).join(" ")}>
-      <Link href="/" className="app-header__brand" aria-label="Rolefit board" aria-current={current === "board" ? "page" : undefined}>
-        <span className="app-header__logo" aria-hidden="true"><span /></span>
-        <span className="app-header__wordmark">Rolefit</span>
-      </Link>
+    <Link
+      href="/"
+      label="Rolefit board"
+      aria-current={isCurrent ? "page" : undefined}
+      color="primary"
+      type="large"
+      weight="bold"
+      isStandalone
+    >
+      <span className="shell-logo" aria-hidden="true" />
+      Rolefit
+    </Link>
+  );
+}
 
-      {showNavigation && <nav className="app-header__desktop-nav" aria-label="Primary">
-        {NAV.map((item) => (
-          <Link
-            key={item.key}
-            href={item.href}
-            aria-current={current === item.key ? "page" : undefined}
-            className="app-header__nav-link rf-focusable"
-          >
-            {item.label}
-          </Link>
-        ))}
-      </nav>}
-
-      {center && <div className="app-header__center">{center}</div>}
-      <div className="app-header__actions">
-        {actions}
-        {showNavigation && <AppNavMenu items={NAV} current={current} />}
-        {showAccount && (
-          <AccountMenu
-            email={email}
-            isAdmin={isAdmin}
-            current={current === "profile" || current === "billing" || current === "admin" ? current : undefined}
-          />
-        )}
-      </div>
-    </header>
+/**
+ * The header of every signed-in page: an Astryx TopNav named "Primary" holding the brand,
+ * the six destinations, the page's own controls and the account menu. Below 1280px the
+ * destinations move into a menu button that opens a MobileNav drawer (AppNavMenu); the
+ * switch is CSS (components/shell/shell-layout.css), so the first paint is already right.
+ */
+export function AppHeader({ current, email, isAdmin = false, center, actions, showAccount = true, showNavigation = true }: AppHeaderProps) {
+  return (
+    <TopNav
+      label="Primary"
+      heading={<Brand isCurrent={current === "board"} />}
+      startContent={showNavigation ? (
+        <div className="shell-nav-wide">
+          {NAV.map((item) => (
+            <TopNavItem key={item.key} href={item.href} label={item.label} isSelected={current === item.key} />
+          ))}
+        </div>
+      ) : undefined}
+      centerContent={center}
+      endContent={
+        <>
+          {actions}
+          {showNavigation && <AppNavMenu items={NAV} current={current} />}
+          {showAccount && (
+            <AccountMenu
+              email={email}
+              isAdmin={isAdmin}
+              current={current === "profile" || current === "billing" || current === "admin" ? current : undefined}
+            />
+          )}
+        </>
+      }
+    />
   );
 }

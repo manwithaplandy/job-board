@@ -11,7 +11,13 @@ const ROOT = path.resolve(process.cwd());
 // The migration ratchet (Astryx plan, Task 2). A directory listed here has moved to Astryx:
 // it may not use the old UI layer again. Surface tasks add their directories; the old
 // layer is deleted once every directory is listed.
-export const MIGRATED_ROOTS: string[] = ["themes", "app/ui-gallery/theme-proof"];
+export const MIGRATED_ROOTS: string[] = [
+  "themes", "app/ui-gallery/theme-proof",
+  // Task 3: the shell, toasts and shared composites. components/ui/Navigation.tsx is not
+  // listed: its old Tabs, SegmentedControl and TabList stay until Task 13.
+  "components/shell", "components/generation", "components/ui/SystemStates.tsx", "components/ui/SubmitButton.tsx",
+  "components/ui/useAppToast.ts", "components/SupportLink.tsx",
+];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names
 // (--logo-*, --status-*, --fit-tint-*, --content-*). app/ui-contract.test.ts holds the two
@@ -110,7 +116,10 @@ function auditLegacyUi(file: string, source: string): UiContractViolation[] {
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const visit = (node: ts.Node) => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      const from = node.moduleSpecifier.text;
+      // A relative path is resolved against the importing file, so a sibling import inside
+      // components/ui ("./Button") is caught like the alias.
+      const written = node.moduleSpecifier.text;
+      const from = written.startsWith(".") ? `@/${path.posix.normalize(path.posix.join(path.posix.dirname(file), written))}` : written;
       const start = node.getStart(sourceFile);
       if (from === "sonner") legacy(start, "sonner is the old toast; use useAppToast().");
       else if (LEGACY_PRIMITIVE.test(from)) legacy(start, `${from} is an old primitive; use its Astryx component.`);

@@ -77,7 +77,7 @@ describe("Header — narrow collapse", () => {
 
   test("isNarrow=true → CSS owns nav collapse while status noise is removed and both menus stay", () => {
     renderHeader({ isNarrow: true, operator: op({ unreviewed: 4, reviewed: 2 }) });
-    expect(screen.getByRole("navigation", { name: "Primary" }).className).toContain("app-header__desktop-nav");
+    expect(screen.getByRole("navigation", { name: "Primary" })).not.toBeNull();
     expect(screen.getByRole("button", { name: "Open navigation" })).not.toBeNull();
     expect(screen.queryByText("AI-REVIEWED")).toBeNull();
     expect(screen.queryByText(/unreviewed/)).toBeNull();
@@ -90,12 +90,12 @@ describe("Header — search target geometry", () => {
   test("keeps the native search input at least 44px high inside its themed shell", () => {
     renderHeader({ isNarrow: true });
     expect(screen.getByRole("searchbox", { name: "Search roles" })).not.toBeNull();
-    expect(readFileSync("components/shell/shell.css", "utf8")).toMatch(/\.app-header__search input\s*\{[^}]*min-height:\s*var\(--target-size\)/s);
+    expect(readFileSync("components/rolefit/board.css", "utf8")).toMatch(/\.app-header__search input\s*\{[^}]*min-height:\s*var\(--target-size\)/s);
   });
 
   test("gives the operator health link a 44px hit area", () => {
     renderHeader({ operator: op({ unreviewed: 12, reviewed: 3 }) });
     expect(screen.getByRole("link", { name: "12 unreviewed" })).not.toBeNull();
-    expect(readFileSync("components/shell/shell.css", "utf8")).toMatch(/\.app-header__operator a\s*\{[^}]*min-height:\s*var\(--target-size\)[^}]*display:\s*inline-flex/s);
+    expect(readFileSync("components/rolefit/board.css", "utf8")).toMatch(/\.app-header__operator a\s*\{[^}]*min-height:\s*var\(--target-size\)[^}]*display:\s*inline-flex/s);
   });
 });

@@ -169,6 +169,7 @@ Other Task 2 keys:
 | `switch` (fix round) | `base`, `checked` | off track `var(--color-track)` (= `fieldBorder`; was `#d8c79f`, 1.67:1 on the card); on track the interaction colour |
 | `switch-thumb` (fix round) | `checked` | `backgroundColor: var(--color-on-interaction)` |
 | `button` (fix round) | `variant:destructive` → `:focus-visible` | `outlineColor: var(--focus-outline-color)`: one focus ring for every control (Astryx gave the destructive button a red one) |
+| `top-nav-item` (Task 3) | `base`, `selected` | pill (`--radius-full`), `minHeight: var(--size-element-md)` (Astryx draws it from padding, 32px); the current item on the soft highlight (`--color-accent-muted`, as in the reference; Astryx's is the neutral grey). The spec measures it (`top-nav`) and checks the colour |
 
 Also confirmed:
 
@@ -246,6 +247,15 @@ Icon,Panel}` (alias or relative path); `Tabs`, `SegmentedControl` or `TabList` i
 `app/__fixtures__/ui-contract/`, and walks migrated roots outside `app/` and `components/`
 (`themes/`) for this rule alone.
 
+Task 3 added `components/shell`, `components/generation`, `components/ui/SystemStates.tsx`,
+`components/ui/SubmitButton.tsx`, `components/ui/useAppToast.ts` and
+`components/SupportLink.tsx` (a root may be a single file). `components/ui/Navigation.tsx` is
+not listed while its old primitives remain. Task 3 also found that a relative import made from
+inside `components/ui` (`./Button`) slipped past the primitive check, which only matched
+paths containing `components/ui/`: relative paths are now resolved against the importing
+file first (`app/ui-contract.test.ts` covers `./Button`, `../ui/Panel` and
+`TabList` from `./Navigation`).
+
 ## Forms
 
 `TextInput`, `TextArea` and `Selector` have **no `name` prop**: they post under **`htmlName`**.
@@ -298,6 +308,7 @@ the `Slider` control to the measured set:
 | `Token` remove button | 16px (24px hit area) | see below |
 | `CheckboxInput`, `Switch` | 24px row; the control's own target 24x24 (checkbox) and 40x24 (switch) | `checkbox-label`, `switch-label` `base: { minHeight: var(--size-element-md), display: flex, alignItems: center }`, and (fix round) the hidden native input grown to a 44px square centred on the box or track. That covers the checkbox's 8px gap to its label, but reaches only 2px past the switch's 40px track, so (fix round 2) the switch label's box reaches back across the gap: `marginInlineStart: calc(-1 * var(--spacing-2))`, `paddingInlineStart: var(--spacing-2)`. The spec clicks every 2px column along the centre line from the target's left edge to the end of the label text, for the checkbox, the switch and both radio rows, and every column must act (desktop). The spec presses each corner of a 44x44 box centred on the indicator and on the track, at a fine and a coarse pointer, and checks it toggles; it still clicks three corners of each label. The input's 44px square does not depend on the label, but a hidden label is untested: keep labels visible. |
 | `RadioList` rows | 24px row, 24px input | `radio-list-item` `minHeight` and the same 44px input. The native radio is drawn round by Chrome whatever its `border-radius`, and hit-testing follows that shape, so the input takes `appearance: none` (it is invisible; Astryx paints the indicator) |
+| `TopNavItem` (Task 3) | 32px (its padding and the label line) | `top-nav-item` `base.minHeight: var(--size-element-md)`; on the proof page as `top-nav`. The spec failed without it (6 failures: the height in every project, the highlight colour in both modes) |
 | `Slider` | 20px control, 20px thumb | `slider-control` `minHeight: var(--size-element-md)`. The spec presses each corner of a 44x44 box centred on the thumb and drags outward: the value follows, with a mouse and with a finger (a finger beside the thumb grabs it rather than jumping) |
 
 Already 44px or more with the size tokens: `Button` (every variant), `IconButton` (44×44),
@@ -330,9 +341,108 @@ documented use; if a later Astryx stops compiling it, the spec's remove-button m
 fails. The fallback is to not use `Token`'s `onRemove` and put an `IconButton` beside the
 token instead.
 
+## The shell, toasts and composites (Task 3)
+
+**Composition.** `AppShell({ header, children, className, height })` is Astryx `AppShell` with
+`topNav={header}`, `variant="wash"` (the page colour behind the header and the content, as in
+the reference), `mobileNav={false}` and `data-testid="app-shell"`. `height` is new and
+optional: `"auto"` (default; the page scrolls with the window and Astryx makes the header
+sticky) or `"fill"` (the shell is the viewport and the content scrolls inside; the agent page
+and its fixture use it instead of the old `app-shell--agent` class). `AppHeader` is one
+`TopNav` labelled **Primary**: `heading` is the brand (an Astryx `Link` to `/`, named
+"Rolefit board", `aria-current="page"` on the board, the logo mark plus the wordmark),
+`startContent` the six `TopNavItem`s, `centerContent` the page's `center`, `endContent` the
+page's `actions`, the menu button and the `AccountMenu`. So the brand link is inside the
+Primary nav now (tests expect it first). `compact` is still accepted and does nothing: the
+TopNav wraps by width.
+
+**Why Astryx's own mobile bar is off.** The board composes `AppHeader` without `AppShell`
+(its BOARD_SHELL_COMPOSITE_EXCEPTION), and `MobileNavToggle` renders nothing outside an
+AppShell, so the board would have lost its menu on narrow screens. Instead `AppHeader` owns
+the collapse, in CSS, at the old breakpoint: below 1280px the links (`.shell-nav-wide`) hide
+and `AppNavMenu` (`.shell-nav-narrow`) shows. CSS rather than `useMediaQuery`, so the server's
+first paint is right at every width. `AppNavMenu` is an `IconButton` named **Open navigation**
+(Astryx's own default label for this toggle; the old button had the same name) controlling a
+`MobileNav` (`isOpen`/`onOpenChange`, `side="end"`, `label="Navigation"`) of `SideNavItem`s. The
+old menu was `role="menu"` with arrow keys; the drawer is a modal dialog with a navigation
+landmark (focus held inside, Escape closes, focus back on the button), 44px rows.
+
+**main.** Astryx's AppShell renders the page's `role="main"` (and the skip link and the
+`role="banner"` header). The pages under it still render their own `<main>` (19 files:
+`app/{admin/*,applications,billing,companies,documents,feedback,looking-for,shortlist}/page.tsx`,
+the six `app/profile/*/page.tsx`, `components/analytics/PipelineDashboard.tsx`,
+`components/profile/ProfileHub.tsx`, `components/agent/AgentPageView.tsx`), so until each page's
+task runs there are two nested main landmarks. **Each surface task: render the page's content
+without `<main>`** (a `VStack`/`Layout`); the shell already provides it.
+
+**ProfileSectionNav** is an Astryx `TabList` of link `Tab`s (a navigation landmark, "Profile
+settings") above 760px and one `Selector` ("Profile section") below it, switched in CSS. Astryx
+marks the current link tab `aria-current="true"`, deliberately and not overridably (the old
+links said `"page"`); tests assert `"true"`.
+
+**Toasts.** `useAppToast()` (`components/ui/useAppToast.ts`) is the app's one interface:
+`info(body, action?)` and `error(body, action?)` (an optional action on `error` too, because the
+failed-generation toast keeps its View). An action is a ghost `Button` in the toast's end slot
+that runs once and dismisses the toast; an action toast stays 10 seconds (as sonner's did;
+Astryx pauses it on hover and focus); an error stays until dismissed (Astryx's default).
+Astryx has no success or warning type: `GenerationToastProvider` sends a success and a partial
+(warning) ready as `info`, a failure as `error`, and one line of text, `"<title>. <note>"`.
+Sonner's `<Toaster />` moved from `GenerationToastProvider` to `app/providers.tsx`, unchanged,
+for its three remaining callers.
+
+**Composites.** `Alert` is a `Banner` (`danger` → `status="error"` with `role="alert"`, which
+Banner puts on the message alone; the other tones `role="status"` on the frame); the title is
+an `h2` in the banner's type, the children its description (or its message, with no title).
+`EmptyState` is Astryx's (`headingLevel={2}`; `compact` → `isCompact`; title and description
+render ReactNodes although typed as strings, so the composite widens the type once).
+`LoadingState` is an `HStack` status with a decorative `Spinner` beside the label. `ErrorState`
+is an error `Banner` (`role="alert"`, the action at its end, the reference below,
+`collapsible={false}`). `EntryShell`/`ReadingShell` are a `VStack as="main"` with one `Card`
+(`EntryShell` carries `data-testid="entry-shell"`, which `tests/visual/ui-cohesion.spec.ts`
+counts). `PageHeader` is an `HStack as="header"` (eyebrow `Text`, `Heading level={1}`,
+description, actions); the eyebrow is no longer upper-cased (Text has no transform).
+`FormActions` is an `HStack role="group"`. `BackLink` is a standalone `Link` with
+`ArrowLeft`. `SubmitButton` is a primary `Button` with `isLoading` from `useFormStatus` (busy,
+blocked and still focusable, where the old one was natively disabled). `SupportLink` is a
+`Link`.
+
+**Testing with Astryx in jsdom** (for later tasks):
+- Astryx keeps shared, empty live regions in `document.body` (a `role="status"` and a
+  `role="alert"`) once anything announces, and every `Button` carries its own
+  `role="status"` region. A test that did `getByRole("status")` or `getByRole("alert")`
+  must pick the element holding its text (`getAllByRole(...).filter(textContent)`).
+- Popover layers (the toast viewport, a Selector's options) are never shown by jsdom, so
+  their contents count as hidden: query with `{ hidden: true }`, or scope to the row.
+- `MobileNav` is a `<dialog>`: jsdom has no `showModal()`. The shell tests stub it (set
+  `open`). Its close waits for the slide-out, so wait for `open` to go.
+- Astryx `Tab` repeats its label in a hidden width-keeping copy: compare `href`s or
+  accessible names, not `textContent`.
+- Classes that later tests may key on are Astryx's documented ones
+  (`.astryx-empty-state[data-variant="compact"]`, `.astryx-banner[data-status]`).
+
 ## Surviving CSS
 
-None yet. Task 1 keeps every legacy stylesheet. The only change to `app/globals.css` beyond
+Task 1 kept every legacy stylesheet. Task 3 deleted `components/shell/shell.css` and moved what
+outlived it:
+
+- `components/shell/shell-layout.css` (Astryx tokens only): the logo mark (a 28px disc in
+  `--logo-disc` with a 10px centre in `--logo-centre`); the header's collapse below 1280px
+  (`.shell-nav-wide` / `.shell-nav-narrow`); the profile section switch below 760px
+  (`.shell-section-links` / `.shell-section-select`). Breakpoints in CSS so the first paint
+  is right without JavaScript.
+- `components/ui/system-states.css` (Astryx tokens only): `.entry-footer` (the entry pages
+  pass their footer as plain links; each is a 44px target as before, and SupportLink's text
+  takes the footer's size) and `.reading-prose` (the legal pages' plain h2, p, ul and a
+  inside ReadingShell; bullets restored, since Astryx's reset removes them).
+- `app/globals.css`: `.sr-only`, still used by the old primitives and unmigrated screens.
+- `components/rolefit/board.css`: the board header's own controls (`.app-header__search`,
+  `__operator`, `__health`, `__reviewed-badge`, `__auth-actions`), and `.app-shell--board`'s
+  full-height column. The search now has a definite `width: 460px; max-width: 100%`
+  (TopNav's centre slot sizes from content, so `min(100%, 460px)` collapsed). Below 760px
+  `.astryx-top-nav > :has(> .app-header__search)` takes `order: 1` and a full row, so the
+  brand and the actions share row 1 and the search sits below, as before. That rule leans on
+  TopNav's DOM (its centre region is a direct child); the board's task should replace it.
+ The only change to `app/globals.css` beyond
 the three imports: the element defaults for `input`, `textarea`, `select` and placeholders
 moved into `@layer reset` (see "Theme build"), the body font is `var(--font-family-body)`,
 and the old `html { color-scheme }` rules are gone (Astryx sets `color-scheme`). Later tasks

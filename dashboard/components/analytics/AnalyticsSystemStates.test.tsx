@@ -24,7 +24,8 @@ describe("analytics shared system states", () => {
       <SimpleTableCard title="Table" data={[]} empty="No rows yet." />
     </>);
 
-    expect(container.querySelectorAll(".rf-empty-state--compact")).toHaveLength(4);
+    // Astryx EmptyState marks its compact variant with data-variant.
+    expect(container.querySelectorAll('.astryx-empty-state[data-variant="compact"]')).toHaveLength(4);
     for (const text of ["No bars yet.", "No lines yet.", "No ranks yet.", "No rows yet."]) {
       expect(screen.getByRole("heading", { name: text })).toBeTruthy();
     }
@@ -36,8 +37,10 @@ describe("analytics shared system states", () => {
 
     render(<PipelineDashboard snapshot={snapshot} series={series} nowIso="2026-07-13T12:00:00.000Z" />);
 
-    const status = screen.getByRole("status");
-    expect(status.className).toContain("rf-alert--info");
+    // Astryx keeps shared, empty live regions in the body; this is the one with the text.
+    const [status] = screen.getAllByRole("status").filter((element) => element.textContent?.includes("No reviews yet."));
+    // The shared Alert: an Astryx Banner in its (neutral) info status.
+    expect(status.querySelector('.astryx-banner[data-status="info"]')).not.toBeNull();
     expect(status.textContent).toContain("No reviews yet.");
     expect(status.textContent).toContain("Review my board now");
   });

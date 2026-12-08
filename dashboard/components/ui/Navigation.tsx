@@ -1,7 +1,17 @@
 "use client";
 
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
-import { Icon } from "./Icon";
+import { ArrowLeft } from "lucide-react";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+
+// Tabs, SegmentedControl and TabList below are the old primitives, kept unchanged for the
+// screens not yet on Astryx (Task 13 removes them). BackLink, PageHeader and FormActions,
+// at the end, are app composites on Astryx parts.
 
 export interface TabItem { label: string; href: string; active?: boolean; disabled?: boolean }
 
@@ -69,17 +79,37 @@ export function TabList({ label, items, value, onChange, panelId, className }: {
   return <div role="tablist" aria-label={label} className={["rf-tablist", className].filter(Boolean).join(" ")}>{items.map((item, index) => <button ref={(node) => { refs.current[index] = node; }} key={item.id} id={`tab-${item.id}`} type="button" role="tab" aria-selected={item.id === value} aria-controls={panelId(item.id)} aria-disabled={item.pending ? "true" : undefined} data-pending={item.pending ? "true" : undefined} tabIndex={index === tabStop ? 0 : -1} onKeyDown={(event) => move(event, index)} onClick={() => { if (!item.pending) onChange(item.id); }} className="rf-tablist__tab rf-focusable">{item.label}{item.marked && <MarkedIndicator />}</button>)}</div>;
 }
 
+/** A standalone link back to a parent page: an Astryx Link (a 44px control) with a back arrow. */
 export function BackLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
   const label = typeof children === "string" && children.toLowerCase().startsWith("back ")
     ? children
     : `Back to ${typeof children === "string" ? children : "previous page"}`;
-  return <a href={href} className={["rf-back-link", "rf-focusable", className].filter(Boolean).join(" ")} aria-label={label}><Icon name="arrow-left" size={16} />{children}</a>;
+  return (
+    <Link href={href} label={label} className={className} isStandalone>
+      <HStack as="span" gap={2} align="center"><Icon icon={ArrowLeft} size="sm" />{children}</HStack>
+    </Link>
+  );
 }
 
+/** A page's title block: an optional eyebrow, the h1, a description, and actions at its end. */
 export function PageHeader({ title, description, eyebrow, actions, className }: { title: ReactNode; description?: ReactNode; eyebrow?: ReactNode; actions?: ReactNode; className?: string }) {
-  return <header className={["rf-page-header", className].filter(Boolean).join(" ")}><div className="rf-page-header__copy">{eyebrow && <div className="rf-page-header__eyebrow">{eyebrow}</div>}<h1>{title}</h1>{description && <p>{description}</p>}</div>{actions && <div className="rf-page-header__actions">{actions}</div>}</header>;
+  return (
+    <HStack as="header" justify="between" align="start" gap={6} wrap="wrap" className={className}>
+      <VStack gap={2}>
+        {eyebrow && <Text type="label" color="secondary" weight="bold">{eyebrow}</Text>}
+        <Heading level={1}>{title}</Heading>
+        {description && <Text as="p" color="secondary">{description}</Text>}
+      </VStack>
+      {actions && <HStack gap={3} align="center" justify="end" wrap="wrap">{actions}</HStack>}
+    </HStack>
+  );
 }
 
+/** A form's submit and cancel row, named for assistive technology. */
 export function FormActions({ children, className }: { children: ReactNode; className?: string }) {
-  return <div role="group" aria-label="Form actions" className={["rf-form-actions", className].filter(Boolean).join(" ")}>{children}</div>;
+  return (
+    <HStack role="group" aria-label="Form actions" gap={3} align="center" justify="end" wrap="wrap" className={className}>
+      {children}
+    </HStack>
+  );
 }

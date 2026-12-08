@@ -25,7 +25,8 @@ describe("Admin first-run empty states", () => {
   ])("renders %s through compact shared EmptyState", async (_name, page, title) => {
     const { container } = render(await page());
 
-    expect(container.querySelector(".rf-empty-state--compact")).not.toBeNull();
+    // Astryx EmptyState marks its compact variant with data-variant.
+    expect(container.querySelector('.astryx-empty-state[data-variant="compact"]')).not.toBeNull();
     expect(screen.getByRole("heading", { name: title })).toBeTruthy();
   });
 });

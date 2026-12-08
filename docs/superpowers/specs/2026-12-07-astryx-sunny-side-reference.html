@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunny side with Aubergine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Standalone fallbacks for the label chrome around the mockups. */
+  :root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; --foreground: #222222; --muted-foreground: #666666; --radius: 12px; }
+  body { max-width: 728px; margin: 24px auto; padding: 0 16px; }
+  .dir { margin: 0 0 22px; }
+  .dir:last-child { margin-bottom: 0; }
+  .dir-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0 0 4px; }
+  .dir-letter { font: 700 12px/1 var(--font-mono); letter-spacing: .08em; color: var(--muted-foreground); }
+  .dir-name { font: 600 16px/1.3 var(--font-sans); color: var(--foreground); margin: 0; }
+  .dir-tag { font: 500 12px/1.3 var(--font-sans); color: var(--muted-foreground); }
+  .dir-note { font: 400 13px/1.5 var(--font-sans); color: var(--muted-foreground); margin: 0 0 10px; }
+
+  .app {
+    /* Sunny side shape and type, shared by every variant */
+    --display: "Outfit", "Avenir Next", system-ui, sans-serif;
+    --body: "Outfit", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --r-card: 18px; --r-ctl: 999px; --r-chip: 999px; --r-bubble: 20px 20px 6px 20px; --r-field: 999px;
+    background: var(--bg); color: var(--ink); font-family: var(--body);
+    border-radius: var(--radius); padding: 16px; font-size: 14px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app * { box-sizing: border-box; }
+  .nav { display: flex; align-items: center; gap: 6px; padding: 0 0 12px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 9px; margin-right: 12px; font-family: var(--display); font-weight: 700; font-size: 17px; letter-spacing: -.02em; }
+  .mark { width: 28px; height: 28px; border-radius: 50%; background: #f5b83d; display: grid; place-items: center; }
+  .mark i { width: 10px; height: 10px; border-radius: 50%; background: #2a2100; display: block; }
+  .tab { min-height: 44px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: var(--r-ctl); color: var(--ink2); font-weight: 600; font-size: 13.5px; }
+  .tab.on { color: var(--accent-ink); background: var(--accent-soft); }
+  .me { margin-left: auto; width: 36px; height: 36px; border-radius: 50%; background: var(--muted); color: var(--ink2); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 16px; align-items: start; }
+  .hello { font-family: var(--display); font-weight: 700; font-size: 28px; line-height: 1.15; letter-spacing: -.02em; margin: 6px 0 6px; }
+  .sub { color: var(--ink2); margin: 0 0 14px; font-size: 14.5px; }
+
+  .job { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: 14px; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; margin-bottom: 10px; }
+  .job:last-child { margin-bottom: 0; }
+  .job.sel { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
+  .logo { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 13px; }
+  .job h4 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.3; }
+  .job p { margin: 1px 0 8px; color: var(--ink2); font-size: 13px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { padding: 3px 9px; border-radius: var(--r-chip); background: var(--muted); color: var(--ink2); font-size: 12px; font-weight: 600; }
+  .chip.fit { background: var(--fit-bg); color: var(--fit-ink); }
+
+  .chat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .you { justify-self: end; max-width: 88%; background: var(--accent-soft); color: var(--ink); padding: 10px 14px; border-radius: var(--r-bubble); }
+  .agent { margin: 0; }
+  .agent b { font-weight: 700; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { min-height: 44px; display: inline-flex; align-items: center; padding: 0 18px; border-radius: var(--r-ctl); font-weight: 700; font-size: 14px; border: 1px solid transparent; }
+  .btn.pri { background: var(--accent); color: var(--on-accent); }
+  .btn.sec { background: transparent; color: var(--ink); border-color: var(--border-strong); }
+  .ask { display: flex; align-items: center; gap: 8px; background: var(--field); border: 1px solid var(--border-strong); border-radius: var(--r-field); padding: 5px 5px 5px 14px; }
+  .ask span { flex: 1; min-width: 0; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ask .btn { padding: 0 16px; flex: none; }
+
+  @media (max-width: 560px) { .cols { grid-template-columns: 1fr; } .tab.hide-s { display: none; } }
+
+  .agent a { color: var(--link); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .ask.focus { border-color: var(--focus); box-shadow: 0 0 0 3px var(--halo); }
+  .me { background: var(--me-bg, var(--muted)); color: var(--me-ink, var(--ink2)); }
+
+  /* Light, amber as the second colour (as chosen) */
+  .light {
+    --bg: #fff8e8; --surface: #ffffff; --field: #ffffff; --muted: #f6ecd5;
+    --border: #efe2c5; --border-strong: #d8c79f;
+    --ink: #2a2417; --ink2: #685d45;
+    --accent: #f5b83d; --accent-ink: #7a5200; --accent-soft: #fdebc6; --on-accent: #2a2100; --ring: #b97f10;
+    --link: #7a5200; --focus: #b97f10; --halo: rgba(185,127,16,.25);
+    --fit-bg: #e3efd6; --fit-ink: #3d5c1f;
+  }
+  /* Light, plum as the second colour */
+  .lightplum {
+    --bg: #fff8e8; --surface: #ffffff; --field: #ffffff; --muted: #f6ecd5;
+    --border: #efe2c5; --border-strong: #d8c79f;
+    --ink: #2a2417; --ink2: #685d45;
+    --accent: #f5b83d; --accent-ink: #2a2417; --accent-soft: #fdebc6; --on-accent: #2a2100; --ring: #6b3f86;
+    --link: #6b3f86; --focus: #6b3f86; --halo: rgba(107,63,134,.22);
+    --me-bg: #ecdff4; --me-ink: #5b3573;
+    --fit-bg: #e3efd6; --fit-ink: #3d5c1f;
+  }
+  /* Dark, Aubergine */
+  .plum {
+    --bg: #1f1431; --surface: #2c1d42; --field: #251839; --muted: #3c2b57;
+    --border: #3c2b57; --border-strong: #5f4a86;
+    --ink: #f7f2fb; --ink2: #bdb1cf;
+    --accent: #c8a9ff; --accent-ink: #dcc8ff; --accent-soft: #43305f; --on-accent: #22123a; --ring: #c8a9ff;
+    --link: #dcc8ff; --focus: #c8a9ff; --halo: rgba(200,169,255,.3);
+    --fit-bg: #1f4336; --fit-ink: #9fe0b8;
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+  const dirs = [
+    { k: 'lightplum', letter: 'L', name: 'Light: Sunny side', tag: '',
+      note: 'Marigold buttons. Links, the selected card and the focus ring use plum.' },
+    { k: 'plum', letter: 'D', name: 'Dark: Aubergine', tag: '',
+      note: 'Lilac buttons, links, selected card and focus ring. The logo stays marigold.' },
+  ];
+  const app = (d) => `
+    <section class="dir">
+      <div class="dir-head"><span class="dir-letter">${d.letter}</span><h3 class="dir-name">${d.name}</h3><span class="dir-tag">${d.tag}</span></div>
+      <p class="dir-note">${d.note}</p>
+      <div class="app ${d.k}">
+        <div class="nav">
+          <div class="brand"><span class="mark"><i></i></span>Rolefit</div>
+          <span class="tab on">Agent</span><span class="tab">Shortlist</span><span class="tab hide-s">Applications</span><span class="tab hide-s">Documents</span>
+          <span class="me">S</span>
+        </div>
+        <div class="cols">
+          <div>
+            <h2 class="hello">Good morning, Sam</h2>
+            <p class="sub">Three roles are worth a look today. Take them one at a time.</p>
+            <div class="job sel">
+              <span class="logo" style="background:#4f8a7e">AS</span>
+              <div><h4>Senior Product Engineer</h4><p>Acme Systems · Remote</p>
+                <div class="chips"><span class="chip fit">92 fit</span><span class="chip">$175k–210k</span></div></div>
+            </div>
+            <div class="job">
+              <span class="logo" style="background:#8a6da3">GL</span>
+              <div><h4>Build Tools Lead</h4><p>Globex · Austin</p>
+                <div class="chips"><span class="chip fit">81 fit</span><span class="chip">On-site</span></div></div>
+            </div>
+          </div>
+          <div class="chat">
+            <div class="you">Which of these fits my platform background best?</div>
+            <p class="agent"><b>Acme is the closest match.</b> Your CI and build-systems work lines up with what they list. <a>See the full review</a></p>
+            <div class="acts"><span class="btn pri">Draft my résumé</span><span class="btn sec">Save for later</span></div>
+            <div class="ask focus"><span>Ask about your jobs, companies or profile</span><span class="btn pri">Send</span></div>
+          </div>
+        </div>
+      </div>
+    </section>`;
+  document.getElementById('root').innerHTML = dirs.map(app).join('');
+</script>
+</body>
+</html>

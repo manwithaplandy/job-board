@@ -9,7 +9,7 @@ import { Pencil } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { DropdownMenu, DropdownMenuDivider, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuDivider, DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@astryxdesign/core/DropdownMenu";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -184,6 +184,16 @@ export default function ThemeProofPage() {
               </DropdownMenu>
               <DropdownMenu menuMaxHeight={MENU_MAX_HEIGHT} button={{ label: "Long menu", variant: "secondary" }}>
                 {LONG_MENU.map((label) => <DropdownMenuItem key={label} label={label} onClick={() => {}} />)}
+              </DropdownMenu>
+              {/* The board's filter menus (Task 6): a checked checkbox row and a chosen radio row. */}
+              <DropdownMenu menuMaxHeight={MENU_MAX_HEIGHT} button={{ label: "Filter menu", variant: "secondary" }}>
+                <DropdownMenuCheckboxItem label="Engineering" value onChange={() => {}} />
+                <DropdownMenuCheckboxItem label="Design" value={false} onChange={() => {}} />
+                <DropdownMenuDivider />
+                <DropdownMenuRadioGroup label="Sort roles" value="match" onChange={() => {}}>
+                  <DropdownMenuRadioItem value="match" label="Best match" />
+                  <DropdownMenuRadioItem value="pay" label="Highest pay" />
+                </DropdownMenuRadioGroup>
               </DropdownMenu>
             </HStack>
             <SelectableCard data-proof="selectable-card" label="Senior engineer at Acme" isSelected={selected} onChange={setSelected}>

@@ -469,13 +469,21 @@ outlived it:
 - `components/billing/billing-layout.css` (Task 5): the billing page padding and the two-plan grid,
   at the old 560px / 700px breakpoints.
 - `app/globals.css`: `.sr-only`, still used by the old primitives and unmigrated screens.
-- `components/rolefit/board.css`: the board header's own controls (`.app-header__search`,
-  `__operator`, `__health`, `__reviewed-badge`, `__auth-actions`), and `.app-shell--board`'s
-  full-height column. The search now has a definite `width: 460px; max-width: 100%`
-  (TopNav's centre slot sizes from content, so `min(100%, 460px)` collapsed). Below 760px
-  `.astryx-top-nav > :has(> .app-header__search)` takes `order: 1` and a full row, so the
-  brand and the actions share row 1 and the search sits below, as before. That rule leans on
-  TopNav's DOM (its centre region is a direct child); the board's task should replace it.
+- `components/rolefit/board-layout.css` (Astryx tokens only, Task 6; in `MIGRATED_ROOTS`): the
+  board's list side. The frame (a full-height column with its panes scrolling inside it above
+  760px; `height: auto` and the document scrolling at 760px and below), the 400px list pane and
+  the detail pane, the header's search width (460px) and the operator status hidden at 1280px
+  and below, the filter bar (strip, active trigger on `--color-accent-muted`, the 128px count
+  slot, the phone summary and two triggers a row at 760px and below), the job card's logo
+  disc, fit badge, chips row and Reject slot, the arrival animation, the upsell's floating
+  card, the résumé dialog's upload area and the invite dialog's lists, and the gallery's board
+  stories. The phone search row is still `.astryx-top-nav > :has(.board-search)` with `order:
+  1` (TopNav keeps its regions as direct children; no documented class names them):
+  `tests/theme/board.spec.ts` now checks the search sits below the brand at 390px, so a TopNav
+  change that breaks it fails the suite.
+- `components/rolefit/board.css`: only the detail side's rules remain (`.rf-job-detail*`,
+  `.rf-generation-*`, `.rf-review-panel`, `.rf-resume-score-row*`, their 760px and 520px
+  rules), for the detail task.
  The only change to `app/globals.css` beyond
 the three imports: the element defaults for `input`, `textarea`, `select` and placeholders
 moved into `@layer reset` (see "Theme build"), the body font is `var(--font-family-body)`,
@@ -616,3 +624,65 @@ add entries here as they move layout rules beside components.
 - **The save message's room is 28px tall (`--spacing-7`) and 120px wide**, so the bar does not move at any pointer type (a coarse pointer makes the status line 24px; 20px was reserved). The spec runs under the touch project and compares every edge of both buttons before, during and after a save.
 - **The harness covers every migrated surface:** `form=` `hub`, `account` (settings and danger zone), `resume`, `billing`, `details`, `personalization`, `job`, `filters`, `advanced`; `&slow=1` holds each stubbed save 700ms; `&fail=1` makes each stubbed save (and deletion) fail. `DangerZone`/`AccountSettings` take an optional `deleteAction`, `ResumeSettingsForm` an optional `action`. Billing is the real component; the spec answers its Stripe requests with `page.route`, so nothing leaves the page.
 - **Danger zone, measured:** the confirmation field's border against its card surface is at least 3:1 and the "Danger zone" badge text at least 4.5:1 on its fill, in both modes, computed from the rendered colours. The Delete button was never disabled until the word is typed (the server action is the gate, as before); the spec asserts the action receives `confirm` once.
+
+## Board, list side (Task 6)
+
+- **The frame.** `RolefitBoard` renders `div.board-frame[data-board-shell]` (the shell contract
+  and `tests/visual/runtime-contracts.ts` count `[data-board-shell]`; `.app-shell--board` is
+  gone), then the `Header`, the lifecycle row, the `FilterBar`, the review panel and
+  `div.board-workspace` holding `div.board-list-pane` (the virtualizer's scroll element, via
+  `listScrollRef`) and `div.board-detail-pane` (`tabIndex=-1`, the focus-return target, via
+  `detailRef`). The detail task renders inside `.board-detail-pane` and should keep both refs
+  and the `isNarrow` branches (list or detail at 760px and below, with the Back button in
+  `.board-detail-pane__back`). The full-height frame is CSS now (it was inline and keyed on
+  `isNarrow`), so the server's first paint is right on a phone too.
+- **Job cards are Astryx `SelectableCard`s**: a card over a visually hidden checkbox named
+  "<title>, <company> · <location>, 92% fit" (or "Not yet reviewed"), checked when selected, so
+  tests read `getByRole("checkbox", { checked })`. Clicks on the card's surface select it (a
+  pointer cannot reach the hidden input itself: click the title text). A standalone card
+  toggles, so `onChange` always selects; pressing the selected card keeps it. The root carries
+  `data-job-card` (the board's keys) and `data-arrival` (the live-arrival entrance). The board's
+  own j/k/arrow/Escape keys treat a focused card checkbox as a card, not a field. The Reject
+  button sits inside the card at the end of the chips row (a 44px secondary Button in a slot
+  that is always there, `opacity: 0` until the card is hovered or focused within); Tab goes
+  card, its Reject, next card.
+- **The fit badge** is a span with `fitColor(fit).strong` / `.textOn` inline, the number only
+  (aria-hidden; the card's name carries the fit). Company initials are white on `--logo-N`
+  through a new local token, `--logo-ink` (`palette.logoInk`), with a 3:1 floor in
+  `lib/theme/contrast.test.ts` (the old tiles' colours, unchanged; the lowest is 3.2:1).
+- **Filter menus** are Astryx `DropdownMenu`s with `renderTrigger` (a secondary `Button`, the
+  soft highlight while its filter is on): checkbox rows (`DropdownMenuCheckboxItem`, the menu
+  stays open) for the six facets, a `DropdownMenuRadioGroup` for Match and Sort (closes on
+  choosing). Roles changed with the swap: `listbox`/`option` became `menu`/`menuitemcheckbox`/
+  `menuitemradio`, and a menu is named by its trigger. Each is controlled (`isMenuOpen`), and
+  the board records open and close explicitly (`onMenuOpenChange(name, isOpen)`), not as a
+  toggle: a radio choice closes the menu and then Astryx reports the close, which a toggle
+  would have turned back into an open. The board's document click-outside listener is gone
+  (Astryx light-dismisses). **Theme keys added:** `dropdown-menu-radio` and `dropdown-menu-item`
+  re-point `--color-accent` at the interaction colour (the chosen radio dot and the checkbox
+  indicator's colour came out marigold); the proof page has a "Filter menu" with both row
+  kinds and the marigold sweep opens it.
+- **Pay** is an Astryx `Popover` (a dialog named "Filter by pay range") holding a range
+  `Slider` ($0k to $400k, $10k steps, `valueDisplay="none"`, `formatValue` giving "No minimum",
+  "$120k", "No maximum"). A range slider names its thumbs from Astryx's catalogue ("Minimum
+  value", "Maximum value"); an `InternationalizationProvider` with `overrides` around it keeps
+  the old names, "Minimum pay" and "Maximum pay". The thumbs are `div[role=slider]`, so jsdom
+  tests drive them with keys, not `change` events.
+- **Dialogs** (`ProfileModal`, `InviteModal`) are Astryx `Dialog` + `DialogHeader` (the title
+  is the name and takes focus on open). jsdom needs `stubNativeDialog()`
+  (`components/rolefit/nativeDialogStub.ts`: `showModal`, `close`, `CSS.escape`). **Escape and
+  tooltips:** passing keyboard focus over the header's Close button shows its tooltip, and while
+  a tooltip is up Escape closes the tooltip first (Astryx's rule, WCAG 1.4.13); a second Escape
+  closes the dialog. The résumé form posts `resume_text` (a controlled `TextArea`, `htmlName`)
+  and `resume_pdf` (a native, visually hidden file input labelled by the drop area), as before.
+- **Toasts.** The Rejected / Applied Undo toast and the action errors are `useAppToast()` now
+  (the board's own pills are gone). `useAppToast().info/error` return a dismiss function (a small
+  change to `components/ui/useAppToast.ts`), so a newer Undo takes the previous one down and a
+  failed mark-applied takes down its own Undo. Timing is Astryx's: an Undo toast stays 10s (was
+  5s), an error stays until dismissed (was 5s). The upsell notice stays the board's own floating
+  card, with an always-mounted status region.
+- **The browser guard:** `/ui-gallery/board` (`components/rolefit/BoardHarness.tsx`) renders the
+  production board with forty fixed rows (one very long title), signed in, with stubbed actions;
+  the résumé form's posts land in `[data-testid=posted]`. `tests/theme/board.spec.ts` (run by
+  `npm run test:theme`) answers `/api/jobs/*` with 404 itself.
+

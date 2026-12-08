@@ -6,6 +6,7 @@
 @import "../components/ui/ui.css";
 @import "../components/shell/shell-layout.css";
 @import "../components/rolefit/resume-upload.css";
+@import "../components/rolefit/board-layout.css";
 @import "../components/rolefit/board.css";
 @import "../components/secondary-surfaces.css";
 @import "../components/agent/agent.css";
@@ -504,28 +505,6 @@ body {
   outline: none;
   box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 4px var(--focus-halo);
 }
-
-/* The board-search input is borderless/transparent, so its focus ring belongs on the
-   rounded pill wrapper. Same reasoning as .rf-focusable: the pill's border is inline, so
-   the focus color rides the box-shadow to survive the inline-style specificity. */
-.rf-search:focus-within {
-  box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 4px var(--focus-halo);
-}
-
-/* Live board population (spec 2026-07-16): a match streamed in mid-review pops in and
-   its surface glows before decaying to the resting inline background. from-only
-   keyframes animate toward each card's own computed style, and a CSS animation
-   outranks the button's inline background while it plays — no inline coordination
-   needed. Both animations collapse under the global prefers-reduced-motion override
-   below (motion gone, a sub-frame of glow — effectively appear-in-place). */
-@keyframes rf-card-pop-in {
-  from { opacity: 0; transform: translateY(6px); }
-}
-@keyframes rf-card-arrival-glow {
-  from { background: var(--accent-bg); }
-}
-.rf-job-card--new { animation: rf-card-pop-in .35s ease-out; }
-.rf-job-card--new .rf-job-card__button { animation: rf-card-arrival-glow 2.5s ease-out; }
 
 /* Sonner completion toasts (GenerationToastProvider): the pill itself is styled
    inline via toastOptions to match the board's dark Undo toast; the description

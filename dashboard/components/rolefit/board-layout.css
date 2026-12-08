@@ -1,0 +1,325 @@
+/* The board's list side: the layout Astryx's layout components cannot express (Astryx plan,
+   Task 6; listed under "Surviving CSS" in
+   docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. The
+   breakpoints are the old board.css ones, in CSS so the server's first paint is right at every
+   width. The detail side's rules stay in board.css until its task. */
+
+/* 1. The frame: a full-height column above 760px whose panes scroll inside it; at 760px and
+      below the document scrolls and the panes stack. */
+.board-frame {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--color-background-body);
+  color: var(--color-text-primary);
+}
+
+.board-lifecycle {
+  padding: var(--spacing-2) var(--spacing-5);
+}
+
+.board-workspace {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The list: 400px wide, its own scroll container (the virtualizer's scroll element). */
+/* ui-contract-allow-overflow: the list is full width at 760px and below (section 9) */
+.board-list-pane {
+  flex: 0 0 400px;
+  width: 400px;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--color-background-body);
+  border-inline-end: 1px solid var(--color-border);
+  padding: var(--spacing-3) var(--spacing-2) var(--spacing-6);
+}
+
+.board-detail-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--color-background-surface);
+  outline: none;
+}
+.board-detail-pane__placeholder {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.board-detail-pane__back { padding: var(--spacing-4) var(--spacing-4) 0; }
+
+/* 2. The header's own controls, in the shared AppHeader's slots. The search has a definite
+      width: TopNav sizes its centre slot from its content, so a percentage width collapses. */
+/* ui-contract-allow-overflow: max-width 100% caps it, and it is full width on a phone */
+.board-search {
+  width: 460px;
+  max-width: 100%;
+}
+.board-header__operator { white-space: nowrap; }
+.board-header__health {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-full);
+}
+@media (max-width: 1280px) {
+  .board-header__operator,
+  .board-header__reviewed { display: none; }
+}
+
+/* 3. The filter bar. */
+.board-filters {
+  position: relative;
+  z-index: 15;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--spacing-2) var(--spacing-5);
+  border-block-end: 1px solid var(--color-border);
+  background: var(--color-background-surface);
+}
+.board-filters__strip {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.board-filters__trigger { white-space: nowrap; }
+/* An active filter's trigger sits on the soft highlight (the old active trigger's tint). */
+.board-filters__trigger[data-active] { background: var(--color-accent-muted); }
+.board-filters__group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.board-filters__spacer { flex: 1 1 var(--spacing-4); }
+/* A fixed, right-aligned slot, so the count's digits never move the wrap point (and Sort). */
+.board-filters__count {
+  min-width: 128px;
+  text-align: end;
+  white-space: nowrap;
+}
+/* The collapsed phone summary: hidden above 760px, where the strip always shows. */
+.board-filters__summary { display: none; }
+.board-filters__toggle svg { transition: transform 0.15s ease; }
+.board-filters[data-filters-open] .board-filters__toggle svg { transform: rotate(180deg); }
+
+/* 4. The job list: an 8px gutter around each card (part of the measured row, so the
+      virtualizer's offsets include it). */
+.job-list__row { padding: 0 var(--spacing-2) var(--spacing-2); }
+.job-list__empty { padding: 60px var(--spacing-6); text-align: center; }
+
+/* 5. The job card. */
+.job-card { position: relative; min-width: 0; }
+.job-card__logo {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  color: var(--logo-ink);
+  font-size: var(--text-supporting-size);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.job-card__content { flex: 1; min-width: 0; }
+.job-card__title { flex: 1; min-width: 0; }
+/* The fit badge: the score's own colour (lib/rolefit/fit.ts, inline), a pill like the theme's
+   badges. Unscored, it is the neutral surface with secondary text. */
+.job-card__fit {
+  flex: none;
+  min-width: 36px;
+  padding: 2px var(--spacing-2);
+  border-radius: var(--radius-full);
+  background: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+/* The chips, then (on a signed-in card in the triage view) the Reject slot at the row's end. */
+.job-card__footer {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-block-start: var(--spacing-1);
+}
+.job-card__chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+/* The Reject pill (#14): a 44px secondary button at the end of the chips row, revealed by
+   hovering the card or focusing inside it. Its slot is always there, so revealing it never
+   covers card text, the badge or a chip. Hidden, it takes no pointer events, so an
+   invisible control can't catch taps on touch screens (which never hover; the detail pane's
+   Reject is the touch path); it stays in the tab order, and focusing it reveals it. */
+.job-card__reject {
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.job-card:hover .job-card__reject,
+.job-card:focus-within .job-card__reject {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Live board population (spec 2026-07-16): a match streamed in mid-review pops in and its
+   surface glows before decaying to the card's own background. Both collapse under the
+   global prefers-reduced-motion rule in app/globals.css. */
+@keyframes board-card-pop-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes board-card-arrival-glow {
+  from { background: var(--color-accent-muted); }
+}
+.job-card[data-arrival] { animation: board-card-pop-in 0.35s ease-out, board-card-arrival-glow 2.5s ease-out; }
+
+/* 6. The upsell notice floats bottom-centre over the board. */
+.board-floating {
+  position: fixed;
+  bottom: var(--spacing-6);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.board-upsell {
+  max-width: min(640px, calc(100vw - 2 * var(--spacing-4)));
+  padding: var(--spacing-2) var(--spacing-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+  box-shadow: var(--shadow-high);
+}
+.board-upsell__message { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+
+/* 7. The board's dialogs: the résumé dialog's upload area (a native file input, visually
+      hidden, whose label is the area) and the invite dialog's lists. */
+.profile-upload__input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.profile-upload__area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  height: 184px;
+  border: 1.5px dashed var(--color-border-emphasized);
+  border-radius: var(--radius-container);
+  background: var(--color-background-muted);
+  cursor: pointer;
+}
+.profile-upload__input:focus-visible + .profile-upload__area {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+.profile-upload__icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-muted);
+  color: var(--color-text-accent);
+}
+.profile-upload__name { color: var(--color-text-success); }
+.profile-dialog__advanced { margin-inline-end: auto; }
+.profile-dialog__error { color: var(--color-text-error); }
+.invite-dialog__warn { color: var(--color-text-error); }
+.invite-dialog__results { display: grid; gap: var(--spacing-1); }
+.invite-dialog__minted {
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-accent-muted);
+}
+
+/* 8. The gallery's board stories (VisualBoardState): a framed board, split in two. */
+.board-visual {
+  min-height: 520px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+}
+.board-visual--split { display: grid; grid-template-columns: minmax(280px, 0.42fr) minmax(0, 1fr); }
+.board-visual--split > .board-list-pane {
+  width: auto;
+  padding: var(--spacing-3);
+  background: var(--color-background-muted);
+}
+
+/* 9. Phones (760px and below): the document scrolls, the panes stack full width, the filters
+      collapse behind the summary, and the search takes its own row under the header. */
+@media (max-width: 760px) {
+  .board-frame { height: auto; overflow: visible; }
+  .board-workspace { display: block; width: 100%; overflow: visible; }
+  .board-list-pane,
+  .board-detail-pane {
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+    border-inline-end: 0;
+    padding-inline: var(--spacing-2);
+  }
+  .board-detail-pane { padding-inline: 0; }
+  .board-filters { padding: var(--spacing-2); }
+  .board-filters__summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-2);
+  }
+  /* The strip stays in the DOM, collapsed by default; display:none while closed also takes
+     it out of the tab order and the accessibility tree. */
+  .board-filters__strip { display: none; align-items: stretch; }
+  .board-filters[data-filters-open] .board-filters__strip { display: flex; }
+  .board-filters__item { flex: 1 1 calc(50% - var(--spacing-2)); min-width: 0; }
+  /* The Pay popover wraps its trigger in an inline-flex box of its own: that box fills too. */
+  .board-filters__item > :first-child,
+  .board-filters__item .board-filters__trigger { width: 100%; justify-content: space-between; }
+  /* The segmented controls fill the row and share it equally between their segments. */
+  .board-filters__group { width: 100%; justify-content: space-between; }
+  .board-filters__group > [role="radiogroup"] { flex: 1; min-width: 0; }
+  .board-filters__group [role="radio"] { flex: 1; }
+  .board-filters__spacer,
+  .board-filters__count { display: none; }
+  .job-list__row { padding-inline: 0; }
+  .board-visual--split { grid-template-columns: 1fr; }
+  .board-visual--split > .board-list-pane { border-block-end: 1px solid var(--color-border); }
+  /* The brand and the actions share the first row and the search takes a row of its own
+     below them, as before: TopNav would wrap its regions in source order. This leans on
+     TopNav keeping its regions as direct children; tests/theme/board.spec.ts checks the
+     search sits below the brand at 390px. */
+  .astryx-top-nav > :has(.board-search) { order: 1; flex-basis: 100%; max-width: none; }
+  .board-search { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .job-card__reject,
+  .board-filters__toggle svg { transition-duration: 0.01ms; }
+}

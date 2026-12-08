@@ -92,6 +92,7 @@ export const sunnyTheme = defineTheme({
     "--color-field": pair("field"),
     "--logo-disc": pair("logoDisc"),
     "--logo-centre": pair("logoCentre"),
+    "--logo-ink": pair("logoInk"),
     ...logoTokens,
     "--status-ok": pair("statusOk"),
     "--status-warn": pair("statusWarn"),
@@ -248,6 +249,10 @@ export const sunnyTheme = defineTheme({
     // the accent is re-pointed at the interaction colour inside each control.
     "radio-list": { base: { "--color-accent": interaction, "--color-on-accent": onInteraction } },
     slider: { base: { "--color-accent": interaction, "--color-on-accent": onInteraction } },
+    // A DropdownMenu's radio and checkbox rows (the board's filter menus) paint their
+    // indicators from the accent too (Task 6: the chosen dot came out marigold, and the
+    // checkbox indicator's colour was marigold).
+    "dropdown-menu-radio": { base: { "--color-accent": interaction, "--color-on-accent": onInteraction } },
     "status-dot": { "variant:accent": { backgroundColor: interaction } },
 
     // Short controls: Astryx sizes these below --size-element-*, so they are raised to 44px.
@@ -288,7 +293,7 @@ export const sunnyTheme = defineTheme({
     },
     // A DropdownMenu's rows (the account menu): Astryx draws them at 36px (padding around
     // one label line); raised to 44px.
-    "dropdown-menu-item": { base: { minHeight: "var(--size-element-md)" } },
+    "dropdown-menu-item": { base: { minHeight: "var(--size-element-md)", "--color-accent": interaction, "--color-on-accent": onInteraction } },
     // The menu's height cap is a prop, not a key: components/ui/menuSize.ts says why.
     // The options in a Selector's popover are 30px rows.
     "selector-option-row": { base: { minHeight: "var(--size-element-md)" } },

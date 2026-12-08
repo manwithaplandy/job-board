@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { type ComponentProps } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Header } from "./Header";
 import type { OperatorSignals } from "@/lib/types";
-import { readFileSync } from "node:fs";
 
 afterEach(cleanup);
 
@@ -35,7 +34,7 @@ describe("Header — unreviewed first-run gating", () => {
 
   test("unreviewed>0 and reviewed>0 → link present, href /analytics", () => {
     renderHeader({ operator: op({ unreviewed: 12, reviewed: 3 }) });
-    const link = screen.getByText("12 unreviewed");
+    const link = screen.getByRole("link", { name: "12 unreviewed" });
     expect(link.getAttribute("href")).toBe("/analytics");
   });
 
@@ -86,16 +85,20 @@ describe("Header — narrow collapse", () => {
   });
 });
 
-describe("Header — search target geometry", () => {
-  test("keeps the native search input at least 44px high inside its themed shell", () => {
-    renderHeader({ isNarrow: true });
-    expect(screen.getByRole("searchbox", { name: "Search roles" })).not.toBeNull();
-    expect(readFileSync("components/rolefit/board.css", "utf8")).toMatch(/\.app-header__search input\s*\{[^}]*min-height:\s*var\(--target-size\)/s);
+describe("Header — search and operator link", () => {
+  // Both are 44px through the theme (TextInput, standalone Link); tests/theme/board.spec.ts
+  // measures them in a browser.
+  test("the search is a labelled search box that reports what is typed", () => {
+    const onSearch = vi.fn();
+    renderHeader({ isNarrow: true, onSearch });
+    const box = screen.getByRole("searchbox", { name: "Search roles" });
+    fireEvent.change(box, { target: { value: "staff" } });
+    expect(onSearch).toHaveBeenCalledWith("staff");
   });
 
-  test("gives the operator health link a 44px hit area", () => {
+  test("the operator's unreviewed count is a standalone link to /analytics", () => {
     renderHeader({ operator: op({ unreviewed: 12, reviewed: 3 }) });
-    expect(screen.getByRole("link", { name: "12 unreviewed" })).not.toBeNull();
-    expect(readFileSync("components/rolefit/board.css", "utf8")).toMatch(/\.app-header__operator a\s*\{[^}]*min-height:\s*var\(--target-size\)[^}]*display:\s*inline-flex/s);
+    expect(screen.getByRole("link", { name: "12 unreviewed" }).getAttribute("href")).toBe("/analytics");
+    expect(screen.getByRole("img", { name: "Job Discovery health: ok" })).toBeTruthy();
   });
 });

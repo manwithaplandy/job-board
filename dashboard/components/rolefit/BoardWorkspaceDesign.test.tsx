@@ -5,30 +5,34 @@ import { describe, expect, test } from "vitest";
 const read = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 
 describe("board workspace design contract", () => {
+  // The list side's layout lives in board-layout.css (Astryx tokens, the old breakpoints);
+  // tests/theme/board.spec.ts checks it in a browser at 1440 and 390.
   test("the board exposes stable responsive list and detail regions", () => {
     const source = read("./RolefitBoard.tsx");
-    expect(source).toContain('className="rf-board-workspace"');
-    expect(source).toContain('className="rf-board-list-pane');
-    expect(source).toContain('className="rf-board-detail-pane');
-    expect(source).toContain('className="rf-board-mobile-back"');
+    expect(source).toContain('className="board-workspace"');
+    expect(source).toContain('className="board-list-pane"');
+    expect(source).toContain('className="board-detail-pane"');
+    expect(source).toContain('className="board-detail-pane__back"');
   });
 
-  test("filters expose a compact scroll-safe toolbar and use the shared segmented control", () => {
+  test("filters expose a compact toolbar of Astryx menus with the shared segmented control", () => {
     const source = read("./FilterBar.tsx");
-    expect(source).toContain('className="rf-board-filters"');
-    expect(source).toContain('className="rf-board-filter-strip"');
+    expect(source).toContain('className="board-filters"');
+    expect(source).toContain('className="board-filters__strip"');
     expect(source).toContain("<SegmentedControl");
-    // Category, Match, Location, Source, Industry, Size, Country, Sort — eight radio/checkbox
-    // menus. Pay is now a slider dialog (PayRangeSlider), so it no longer contributes a
-    // filter-option button.
-    expect(source.match(/className="rf-board-filter-option rf-focusable"/g)).toHaveLength(8);
+    // Category, Location, Source, Industry, Size, Country (checkbox menus), Match and Sort
+    // (radio menus); Pay is a popover with the range slider. Every menu fits its rows.
+    expect(source.match(/<FacetMenu /g)).toHaveLength(6);
+    expect(source.match(/<ChoiceMenu/g)).toHaveLength(2);
+    expect(source.match(/menuMaxHeight=\{MENU_MAX_HEIGHT\}/g)).toHaveLength(2);
+    expect(source).toContain("<Popover");
   });
 
-  test("cards expose one selection treatment and semantic status markers", () => {
+  test("cards are selectable cards with one selection treatment", () => {
     const source = read("./JobCard.tsx");
-    expect(source).toContain('data-selected={selected || undefined}');
-    expect(source).toContain('className="rf-job-card__button');
-    expect(source).toContain('className="rf-job-card__score');
+    expect(source).toContain("<SelectableCard");
+    expect(source).toContain("isSelected={selected}");
+    expect(source).toContain("fitColor(job.fit_score ?? 0)");
     expect(source).not.toContain("cardBg");
     expect(source).not.toContain("cardShadow");
   });
@@ -45,11 +49,15 @@ describe("board workspace design contract", () => {
   });
 
   test("board CSS defines narrow full-width modes with no minimum-content overflow", () => {
+    const layout = read("./board-layout.css");
     const css = read("./board.css");
-    expect(css).toMatch(/\.rf-board-workspace\s*\{[^}]*min-width:\s*0/s);
-    expect(css).toMatch(/\.rf-board-list-pane[^}]*min-width:\s*0/s);
-    expect(css).toMatch(/\.rf-board-detail-pane[^}]*min-width:\s*0/s);
-    expect(css).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.rf-board-workspace[^}]*display:\s*block/s);
+    expect(layout).toMatch(/\.board-workspace\s*\{[^}]*min-width:\s*0/s);
+    expect(layout).toMatch(/\.board-list-pane\s*\{[^}]*flex:\s*0 0 400px[^}]*min-width:\s*0[^}]*overflow-y:\s*auto/s);
+    expect(layout).toMatch(/\.board-detail-pane\s*\{[^}]*min-width:\s*0[^}]*overflow-y:\s*auto/s);
+    expect(layout).toMatch(/\.board-frame\s*\{[^}]*height:\s*100vh[^}]*overflow:\s*hidden/s);
+    expect(layout).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.board-frame\s*\{[^}]*height:\s*auto/s);
+    expect(layout).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.board-workspace\s*\{[^}]*display:\s*block/s);
+    expect(layout).toMatch(/@media\s*\(max-width:\s*1280px\)[\s\S]*\.board-header__operator/s);
     expect(css).toMatch(/\.rf-job-detail[^}]*overflow-wrap:\s*anywhere/s);
     expect(css).toMatch(/\.rf-generation-actions\s*\{[^}]*flex-wrap:\s*wrap[^}]*min-width:\s*0/s);
     expect(css).toMatch(/\.rf-resume-score-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*150px\)\s*repeat\(5,\s*44px\)/s);
@@ -72,15 +80,11 @@ describe("board workspace design contract", () => {
     expect(css).toMatch(/\.rf-generation-instructions\s*>\s*\.rf-button[^}]*width:\s*100%/s);
   });
 
-  test("mobile popups use explicit containment anchors and 44px options", () => {
-    const source = read("./FilterBar.tsx");
-    const css = read("./board.css");
-    expect(source).toContain('data-mobile-align={mobileAlign}');
-    expect(source).toContain('mobileAlign="start"');
-    expect(source).toContain('mobileAlign="end"');
-    expect(css).not.toContain(":nth-child(even)");
-    expect(css).toMatch(/data-mobile-align="start"[^}]*left:\s*0[^}]*right:\s*auto/s);
-    expect(css).toMatch(/data-mobile-align="end"[^}]*right:\s*0[^}]*left:\s*auto/s);
-    expect(css).toMatch(/\.rf-board-filter-option\s*\{[^}]*min-height:\s*var\(--target-size\)/s);
+  test("on a phone the filters collapse behind the summary, two triggers a row", () => {
+    const layout = read("./board-layout.css");
+    expect(layout).toMatch(/\.board-filters__summary\s*\{\s*display:\s*none/s);
+    expect(layout).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.board-filters__strip\s*\{\s*display:\s*none/s);
+    expect(layout).toMatch(/\.board-filters\[data-filters-open\]\s*\.board-filters__strip\s*\{\s*display:\s*flex/s);
+    expect(layout).toMatch(/\.board-filters__item\s*\{\s*flex:\s*1 1 calc\(50% - var\(--spacing-2\)\)/s);
   });
 });

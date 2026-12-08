@@ -3,6 +3,10 @@ import { type ComponentProps } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AccountMenu } from "./AccountMenu";
+import { stubNativeDialog } from "./nativeDialogStub";
+
+// The Invite row opens the invite dialog, an Astryx Dialog (a native <dialog>).
+stubNativeDialog();
 
 // AccountMenu now transitively imports the "use server" actions module (via InviteModal),
 // which pulls in next/headers. Stub it so the jsdom render doesn't touch server internals.

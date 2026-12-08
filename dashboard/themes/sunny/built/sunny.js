@@ -246,6 +246,7 @@ export const sunnyTheme = {
     "--color-field": "light-dark(#ffffff, #251839)",
     "--logo-disc": "light-dark(#f5b83d, #f5b83d)",
     "--logo-centre": "light-dark(#2a2100, #2a2100)",
+    "--logo-ink": "light-dark(#ffffff, #ffffff)",
     "--logo-1": "light-dark(#3f6695, #3f6695)",
     "--logo-2": "light-dark(#4f8a7e, #4f8a7e)",
     "--logo-3": "light-dark(#8a6da3, #8a6da3)",
@@ -290,6 +291,7 @@ export const sunnyTheme = {
     "--color-field": "sunny",
     "--logo-disc": "sunny",
     "--logo-centre": "sunny",
+    "--logo-ink": "sunny",
     "--logo-1": "sunny",
     "--logo-2": "sunny",
     "--logo-3": "sunny",
@@ -728,6 +730,12 @@ export const sunnyTheme = {
         "--color-on-accent": "var(--color-on-interaction)"
       }
     },
+    "dropdown-menu-radio": {
+      "base": {
+        "--color-accent": "var(--color-interaction)",
+        "--color-on-accent": "var(--color-on-interaction)"
+      }
+    },
     "status-dot": {
       "variant:accent": {
         "backgroundColor": "var(--color-interaction)"
@@ -763,7 +771,9 @@ export const sunnyTheme = {
     },
     "dropdown-menu-item": {
       "base": {
-        "minHeight": "var(--size-element-md)"
+        "minHeight": "var(--size-element-md)",
+        "--color-accent": "var(--color-interaction)",
+        "--color-on-accent": "var(--color-on-interaction)"
       }
     },
     "selector-option-row": {

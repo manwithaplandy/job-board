@@ -44,7 +44,7 @@ export async function assertRuntimeContracts(page: Page) {
       defaultControls,
       undersized,
       rawSvgCount: rawSvgs.length,
-      shellCount: document.querySelectorAll('[data-testid="app-shell"],.app-shell--board').length,
+      shellCount: document.querySelectorAll('[data-testid="app-shell"],[data-board-shell]').length,
     };
   });
   expect(runtime.scrollWidth, `document overflow: ${JSON.stringify(runtime)}`).toBeLessThanOrEqual(runtime.viewport);

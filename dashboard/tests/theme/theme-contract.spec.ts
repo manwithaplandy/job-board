@@ -650,6 +650,13 @@ test.describe("light mode: marigold is a fill only", () => {
     await expect(page.locator(".astryx-selector-option-row").first()).toBeVisible();
     await page.locator(".astryx-selector-option-row").first().hover();
     found.push(...await marigoldOutsideFills(page, "selector open"));
+    await page.keyboard.press("Escape");
+
+    // The board's filter menus: a checked checkbox row and a chosen radio row (Task 6).
+    await page.getByRole("button", { name: "Filter menu" }).click();
+    await expect(page.getByRole("menuitemradio", { name: "Best match" })).toBeVisible();
+    await page.getByRole("menuitemradio", { name: "Highest pay" }).hover();
+    found.push(...await marigoldOutsideFills(page, "choice menu open"));
 
     expect([...new Set(found)]).toEqual([]);
   });

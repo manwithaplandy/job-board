@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { FilterBar, type FilterBarProps } from "./FilterBar";
 
 // The collapsed mobile summary is CSS-shown only ≤760px, but its state machine (the
@@ -33,7 +33,7 @@ function baseProps(overrides: Partial<FilterBarProps> = {}): FilterBarProps {
     appliedCount: 0,
     rejectedCount: 0,
     onToggleView: noop,
-    onToggleMenu: noop,
+    onMenuOpenChange: noop,
     onToggleCat: noop,
     onToggleLoc: noop,
     onToggleSource: noop,
@@ -58,34 +58,40 @@ afterEach(() => {
 
 describe("FilterBar — collapsed mobile summary", () => {
   test("renders collapsed by default: toggle aria-expanded=false, no data-filters-open", () => {
-    const { container } = render(<FilterBar {...baseProps()} />);
+    render(<FilterBar {...baseProps()} />);
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
-    expect(container.querySelector(".rf-board-filters")?.hasAttribute("data-filters-open")).toBe(false);
+    expect(toggle().closest("[data-filters-open]")).toBeNull();
   });
 
   test("aria-controls points at the strip's id", () => {
-    const { container } = render(<FilterBar {...baseProps()} />);
-    const stripId = container.querySelector(".rf-board-filter-strip")?.id;
+    render(<FilterBar {...baseProps()} />);
+    const stripId = toggle().getAttribute("aria-controls");
     expect(stripId).toBeTruthy();
-    expect(toggle().getAttribute("aria-controls")).toBe(stripId);
+    // The strip it controls holds the filter menus.
+    const strip = document.getElementById(stripId!);
+    expect(strip).not.toBeNull();
+    expect(within(strip!).getByRole("button", { name: /^Category/ })).toBeTruthy();
   });
 
   test("clicking the toggle flips aria-expanded and the container's data-filters-open", () => {
-    const { container } = render(<FilterBar {...baseProps()} />);
-    const el = () => container.querySelector(".rf-board-filters")!;
+    render(<FilterBar {...baseProps()} />);
+    const open = () => toggle().closest("[data-filters-open]") !== null;
 
     fireEvent.click(toggle());
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
-    expect(el().hasAttribute("data-filters-open")).toBe(true);
+    expect(open()).toBe(true);
 
     fireEvent.click(toggle());
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
-    expect(el().hasAttribute("data-filters-open")).toBe(false);
+    expect(open()).toBe(false);
   });
 
   test("the roles count is mirrored in the summary row", () => {
-    const { container } = render(<FilterBar {...baseProps({ visibleCount: 4, totalInView: 6 })} />);
-    expect(container.querySelector(".rf-board-filter-summary__count")?.textContent).toBe("4 of 6 roles");
+    render(<FilterBar {...baseProps({ visibleCount: 4, totalInView: 6 })} />);
+    // Two live counts render (the strip's and the summary's); CSS shows one per width.
+    const counts = screen.getAllByRole("status").filter((node) => node.textContent === "4 of 6 roles");
+    expect(counts).toHaveLength(2);
+    expect(toggle().parentElement?.contains(counts[0]) || toggle().parentElement?.contains(counts[1])).toBe(true);
   });
 });
 

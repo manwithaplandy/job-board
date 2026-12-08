@@ -1,7 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import type { CSSProperties } from "react";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { Slider } from "@astryxdesign/core/Slider";
+import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
 import { PAY_CEIL, PAY_FLOOR, PAY_STEP, fmtPayRange } from "@/lib/rolefit/filter";
 
 // Snap an arbitrary $k value onto the slider grid and clamp it to the reachable range.
@@ -21,13 +27,14 @@ function parsePayInput(raw: string): number | null {
   return snap(k);
 }
 
-// Percentage position of a $k value along the track.
-function pct(k: number): number {
-  return ((k - PAY_FLOOR) / (PAY_CEIL - PAY_FLOOR)) * 100;
-}
-
 const fmtMinField = (v: number) => (v > 0 ? `$${v}k` : "");
 const fmtMaxField = (v: number | null) => (v == null ? "" : `$${v}k`);
+// What a thumb announces: the floor is "No minimum", the ceiling the unbounded "No maximum".
+const fmtThumb = (v: number) => (v <= PAY_FLOOR ? "No minimum" : v >= PAY_CEIL ? "No maximum" : `$${v}k`);
+
+// The range slider's two thumbs keep the names the two native ranges had ("Minimum pay",
+// "Maximum pay"); Astryx names a range's thumbs from its own catalogue, overridden here.
+const THUMB_NAMES = { en: { "@astryx.slider.minimumThumb": "Minimum pay", "@astryx.slider.maximumThumb": "Maximum pay" } };
 
 export interface PayRangeSliderProps {
   min: number;
@@ -37,6 +44,11 @@ export interface PayRangeSliderProps {
   onToggleUndisclosed: (next: boolean) => void;
 }
 
+/**
+ * The Pay filter's body: an Astryx range Slider ($0k to $400k in $10k steps; the ceiling
+ * means "no maximum"), two text fields for exact entry (committed on Enter or blur), and the
+ * undisclosed-pay checkbox. The thumbs move by arrow keys, Page Up/Down and Home/End.
+ */
 export function PayRangeSlider({ min, max, includeUndisclosed, onChange, onToggleUndisclosed }: PayRangeSliderProps) {
   const maxPos = max ?? PAY_CEIL;
 
@@ -52,8 +64,11 @@ export function PayRangeSlider({ min, max, includeUndisclosed, onChange, onToggl
   if (max !== prevMax) { setPrevMax(max); setMaxText(fmtMaxField(max)); }
 
   const emit = (lo: number, hiPos: number) => onChange(lo, hiPos >= PAY_CEIL ? null : hiPos);
-  const onMinRange = (v: number) => emit(Math.min(v, maxPos), maxPos);
-  const onMaxRange = (v: number) => emit(min, Math.max(v, min));
+  const onRange = ([lo, hi]: [number, number]) => {
+    // A moved thumb never crosses the other one (Astryx holds them apart); report only a change.
+    if (lo !== min) emit(Math.min(lo, maxPos), maxPos);
+    else if (hi !== maxPos) emit(min, Math.max(hi, min));
+  };
 
   const commitMinText = () => {
     const parsed = parsePayInput(minText);
@@ -63,82 +78,53 @@ export function PayRangeSlider({ min, max, includeUndisclosed, onChange, onToggl
     const parsed = parsePayInput(maxText);
     emit(min, parsed == null ? PAY_CEIL : Math.max(parsed, min));
   };
-  const onFieldKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, commit: () => void) => {
-    if (e.key === "Enter") { e.preventDefault(); commit(); }
-  };
 
   const summary = fmtPayRange(min, max) ?? "Any pay";
-  const fillStyle = { "--rf-pay-fill-start": `${pct(min)}%`, "--rf-pay-fill-end": `${pct(maxPos)}%` } as CSSProperties;
 
   return (
-    <div
-      className="rf-pay"
-      data-ui-contract-composite="Pay range slider: native range + number inputs keep keyboard/AT support; geometry lives in board.css"
-    >
-      <div className="rf-pay__summary" aria-live="polite">{summary}</div>
-
-      <div className="rf-pay__slider">
-        <div className="rf-pay__track" />
-        <div className="rf-pay__fill" data-ui-contract-geometry="track fill is data-driven from the selected range" style={fillStyle} />
-        <input
-          type="range"
-          className="rf-pay__range rf-focusable"
-          aria-label="Minimum pay"
-          aria-valuetext={min > 0 ? `$${min}k` : "No minimum"}
+    <VStack gap={3}>
+      <Text weight="semibold" aria-live="polite">{summary}</Text>
+      <InternationalizationProvider locale="en" overrides={THUMB_NAMES}>
+        <Slider
+          label="Pay range"
+          isLabelHidden
+          value={[min, maxPos]}
+          onChange={onRange}
           min={PAY_FLOOR}
           max={PAY_CEIL}
           step={PAY_STEP}
-          value={min}
-          onChange={(e) => onMinRange(Number(e.currentTarget.value))}
+          formatValue={fmtThumb}
+          valueDisplay="none"
         />
-        <input
-          type="range"
-          className="rf-pay__range rf-focusable"
-          aria-label="Maximum pay"
-          aria-valuetext={max == null ? "No maximum" : `$${max}k`}
-          min={PAY_FLOOR}
-          max={PAY_CEIL}
-          step={PAY_STEP}
-          value={maxPos}
-          onChange={(e) => onMaxRange(Number(e.currentTarget.value))}
-        />
-      </div>
-
-      <div className="rf-pay__fields">
-        <input
-          type="text"
+      </InternationalizationProvider>
+      <HStack gap={2} vAlign="center">
+        <TextInput
+          label="Minimum pay, in thousands"
+          isLabelHidden
           inputMode="numeric"
-          className="rf-pay__field rf-focusable"
-          aria-label="Minimum pay, in thousands"
           placeholder="$0"
           value={minText}
-          onChange={(e) => setMinText(e.currentTarget.value)}
+          onChange={setMinText}
           onBlur={commitMinText}
-          onKeyDown={(e) => onFieldKeyDown(e, commitMinText)}
+          onEnter={commitMinText}
         />
-        <span className="rf-pay__dash" aria-hidden="true">–</span>
-        <input
-          type="text"
+        <Text color="secondary" aria-hidden="true">–</Text>
+        <TextInput
+          label="Maximum pay, in thousands"
+          isLabelHidden
           inputMode="numeric"
-          className="rf-pay__field rf-focusable"
-          aria-label="Maximum pay, in thousands"
           placeholder="+"
           value={maxText}
-          onChange={(e) => setMaxText(e.currentTarget.value)}
+          onChange={setMaxText}
           onBlur={commitMaxText}
-          onKeyDown={(e) => onFieldKeyDown(e, commitMaxText)}
+          onEnter={commitMaxText}
         />
-      </div>
-
-      <label className="rf-pay__toggle">
-        <input
-          type="checkbox"
-          className="rf-pay__checkbox rf-focusable"
-          checked={includeUndisclosed}
-          onChange={(e) => onToggleUndisclosed(e.currentTarget.checked)}
-        />
-        <span>Include jobs without listed pay</span>
-      </label>
-    </div>
+      </HStack>
+      <CheckboxInput
+        label="Include jobs without listed pay"
+        value={includeUndisclosed}
+        onChange={(checked) => onToggleUndisclosed(checked)}
+      />
+    </VStack>
   );
 }

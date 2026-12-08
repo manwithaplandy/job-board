@@ -62,18 +62,18 @@ function detailProps(state: VisualBoardStateName): Omit<JobDetailProps, "job"> {
 /** Deterministic visual harness around the same board components used by RolefitBoard. */
 export function VisualBoardState({ state }: { state: VisualBoardStateName }) {
   if (state === "filter-empty") {
-    return <div className="rf-board-list-pane rf-visual-production-board"><JobList jobs={[]} selectedId={null} onSelect={noop} onClearFilters={noop} hasUnfilteredJobs viewPoolCount={3} /></div>;
+    return <div className="board-list-pane board-visual"><JobList jobs={[]} selectedId={null} onSelect={noop} onClearFilters={noop} hasUnfilteredJobs viewPoolCount={3} /></div>;
   }
   if (state === "selected" || state === "rejected") {
     return (
-      <div className="rf-visual-board-composition rf-visual-production-board" data-board-story={state}>
-        <div className="rf-board-list-pane">
+      <div className="board-visual board-visual--split" data-board-story={state}>
+        <div className="board-list-pane">
           <JobList jobs={[JOB]} selectedId={JOB.id} onSelect={noop} onClearFilters={noop}
             view={state === "rejected" ? "rejected" : "all"} hasUnfilteredJobs viewPoolCount={1} />
         </div>
-        <div className="rf-board-detail-pane"><JobDetail job={JOB} {...detailProps(state)} /></div>
+        <div className="board-detail-pane"><JobDetail job={JOB} {...detailProps(state)} /></div>
       </div>
     );
   }
-  return <div className="rf-board-detail-pane rf-visual-production-board"><JobDetail job={JOB} {...detailProps(state)} /></div>;
+  return <div className="board-detail-pane board-visual"><JobDetail job={JOB} {...detailProps(state)} /></div>;
 }

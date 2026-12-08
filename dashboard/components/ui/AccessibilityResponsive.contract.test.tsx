@@ -61,7 +61,9 @@ describe("accessibility and responsive acceptance contracts", () => {
     expect(review).toContain("loading={busy}");
     expect(review).toContain('flexWrap: "wrap"');
     expect(upsell).toContain('role="status"');
-    expect(upsell).toContain("<ButtonLink");
+    // Astryx since the board's list side moved (Task 6): a standalone Link and a Button,
+    // both 44px through the theme.
+    expect(upsell).toContain("<Link href=\"/billing\" isStandalone");
     expect(upsell).toContain("<Button");
   });
 

@@ -27,6 +27,12 @@ export const MIGRATED_ROOTS: string[] = [
   // Task 5: the profile section, the account and billing pages and the two model-setting pickers.
   "app/profile", "components/profile", "components/account", "components/billing", "app/billing",
   "components/ModelPicker.tsx", "components/ReasoningEffortSelect.tsx",
+  // Task 6: the board's list side (the frame, header, filter bar, job list and cards, modals). The
+  // detail side (JobDetail and its panels) and board.css's detail rules wait for Task 7.
+  "app/board", "app/page.tsx", "app/ui-gallery/board",
+  ...["RolefitBoard", "Header", "SlimHeader", "FilterBar", "PayRangeSlider", "JobList", "JobCard", "InviteModal", "ProfileModal",
+    "UpsellNotice", "VisualBoardState", "BoardHarness"].map((name) => `components/rolefit/${name}.tsx`),
+  "components/rolefit/board-layout.css",
 ];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names

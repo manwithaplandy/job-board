@@ -104,6 +104,9 @@ afterEach(() => {
   window.history.replaceState({}, "", "/");
 });
 
+// The "N of M roles" counts (the filter strip's and the phone summary's live regions).
+const roleCounts = () => screen.getAllByRole("status", { hidden: true }).map((node) => node.textContent).filter((text) => text?.endsWith(" roles"));
+
 async function renderAndPrepare(status: number, body: Record<string, unknown>) {
   mockFetch({ status, body });
   render(<RolefitBoard {...baseProps} />);
@@ -159,7 +162,7 @@ describe("pay range filter wiring", () => {
   test("a persisted range hides out-of-range jobs and labels the Pay pill", () => {
     stubMatchMedia();
     mockFetch({ status: 200, body: {} }); // benign: no generation is driven here
-    const { container } = render(
+    render(
       <RolefitBoard
         {...baseProps}
         jobs={[job, lowPay]}
@@ -170,7 +173,7 @@ describe("pay range filter wiring", () => {
     // JobList, which renders no card rows in jsdom, and the auto-selected detail pane). It
     // reads `visibleCount of totalInView roles` where visibleCount is the count AFTER the pay
     // filter — so "1 of 2" proves the payMin:100 filter actually dropped the 60–80k job.
-    expect(container.querySelector(".rf-board-result-count")?.textContent).toBe("1 of 2 roles");
+    expect(roleCounts()).toContain("1 of 2 roles");
     // Pay trigger reflects the active lower bound.
     expect(screen.getByRole("button", { name: /Pay.*\$100k\+/ })).toBeTruthy();
   });
@@ -244,7 +247,7 @@ test('history retains a closed saved job independently of discovery and its tota
   fireEvent.click(screen.getByRole('button',{name:'History'}));
   expect(await screen.findByText('Saved Role')).toBeTruthy();
   expect(screen.getByText('Source closed')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button',{name:/Saved Role/}));
+  fireEvent.click(screen.getByRole('checkbox',{name:/Saved Role/}));
   expect(await screen.findByRole('heading',{name:'Saved Role',level:1})).toBeTruthy();
 });
 
@@ -261,27 +264,27 @@ test('selected history page contains only its 500 server rows, including the app
   mockFetch({status:200,body:{}});
   const discovery=Array.from({length:500},(_,i)=>({...job,id:`discovery-${i}`,title:`Discovery role ${i}`}));
   const history=Array.from({length:500},(_,i)=>({...job,id:`history-${i}`,title:`History role ${i}`}));
-  const {container}=render(<RolefitBoard {...baseProps} jobs={discovery} initialHistory={history}
+  render(<RolefitBoard {...baseProps} jobs={discovery} initialHistory={history}
     historyTotal={1000} historyPage={1} initialPackages={[...discovery,...history].map(j=>savedPackage(j.id))}/>);
   fireEvent.click(screen.getByRole('button',{name:'History'}));
-  const titles=()=>[...container.querySelectorAll('.rf-job-card__title')].map(node=>node.textContent);
+  const titles=()=>screen.queryAllByText(/^History role \d+$/).map(node=>node.textContent);
   expect(titles()).toHaveLength(500);
   expect(new Set(titles())).toEqual(new Set(history.map(j=>j.title)));
-  expect(container.querySelector('.rf-board-result-count')?.textContent).toBe('500 of 500 roles');
+  expect(roleCounts()).toContain('500 of 500 roles');
   expect(screen.getByText(/1000 saved jobs · Page 2/)).toBeTruthy();
   fireEvent.click(screen.getByRole('radio',{name:'Applied · 500'}));
   expect(titles()).toHaveLength(500);
   expect(new Set(titles())).toEqual(new Set(history.map(j=>j.title)));
-  expect(container.querySelector('.rf-board-result-count')?.textContent).toBe('500 of 500 roles');
+  expect(roleCounts()).toContain('500 of 500 roles');
 },20000);
 
 test('newly saved application refreshes the selected bounded history page without merging discovery', async () => {
   mockFetch({status:200,body:{}});
-  const {container,rerender}=render(<RolefitBoard {...baseProps} initialHistory={[]} historyTotal={0}/>);
+  const {rerender}=render(<RolefitBoard {...baseProps} initialHistory={[]} historyTotal={0}/>);
   fireEvent.click(await screen.findByRole('button',{name:'Mark as applied'}));
   await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole('button',{name:'History'}));
-  expect(container.querySelectorAll('.rf-job-card__title')).toHaveLength(0);
+  expect(screen.queryAllByText('Staff Engineer')).toHaveLength(0);
   rerender(<RolefitBoard {...baseProps} initialHistory={[job]} historyTotal={1}/>);
-  expect(container.querySelector('.rf-board-result-count')?.textContent).toBe('1 of 1 roles');
+  expect(roleCounts()).toContain('1 of 1 roles');
 });

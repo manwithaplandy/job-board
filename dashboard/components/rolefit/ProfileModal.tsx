@@ -1,9 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
-import { Button } from "@/components/ui/Button";
-import { IconButton } from "@/components/ui/Action";
-import { Icon } from "@/components/ui/Icon";
+import { useRef, useState, useTransition } from "react";
+import { ArrowRight, Check, Upload } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Link } from "@astryxdesign/core/Link";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { VStack } from "@astryxdesign/core/VStack";
 
 export interface ProfileModalProps {
   open: boolean;
@@ -14,8 +21,25 @@ export interface ProfileModalProps {
   saveResume: (fd: FormData) => Promise<void>;
 }
 
-export function ProfileModal({
-  open,
+const CONFIRM_DISCARD = "You have unsaved changes. Close anyway?";
+const UNREADABLE = "Couldn't read that file — paste your résumé text instead.";
+const SAVE = "Save profile";
+const SAVING = "Saving…";
+
+/**
+ * The board's résumé dialog (the header's Résumé / Set up profile action): an Astryx Dialog,
+ * which moves focus in on open, holds it inside, closes on Escape or its Close button, returns
+ * focus to the opener and locks the page's scroll. Signed out it asks the visitor to sign in;
+ * signed in it is a form that posts `resume_text` (pasted, or extracted from an uploaded PDF)
+ * and the PDF itself as `resume_pdf`. Closing with unsaved edits asks first.
+ */
+export function ProfileModal(props: ProfileModalProps) {
+  // Mount gate: the form's state starts fresh on each open (the text from the saved résumé).
+  if (!props.open) return null;
+  return <ProfileDialog {...props} />;
+}
+
+function ProfileDialog({
   isAuthed,
   hasProfile = false,
   resumeText = "",
@@ -23,88 +47,23 @@ export function ProfileModal({
   saveResume,
 }: ProfileModalProps) {
   const [profileTab, setProfileTab] = useState<"paste" | "upload">("paste");
+  const [text, setText] = useState(resumeText);
   const [uploadName, setUploadName] = useState("");
   const [extractStatus, setExtractStatus] = useState<string>("");
   const [isPending, startTransition] = useTransition();
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  // The element the pointer went down on. Overlay-dismiss requires BOTH mousedown and
-  // click to land on the overlay, so a text drag that ends on the backdrop can't dismiss.
-  const mouseDownTargetRef = useRef<EventTarget | null>(null);
   // The (always-mounted) file input, so editing the pasted text can clear a
   // not-yet-saved file selection — otherwise a hidden Upload-tab pick would still
   // submit and silently override the text on save.
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // The paste textarea, so an upload can fill it with the extracted markdown for
-  // the user to review before saving (resume_text is the source of truth).
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Declared before the effects that reference it (the Escape handler) so it's never
-  // read in its temporal dead zone.
   const handleClose = () => {
-    if (isDirty) {
-      if (!window.confirm("You have unsaved changes. Close anyway?")) return;
-    }
+    if (isDirty && !window.confirm(CONFIRM_DISCARD)) return;
     setSaveError(null);
     setIsDirty(false);
     onClose();
   };
-
-  // Save and restore focus
-  useEffect(() => {
-    if (open) {
-      previousFocusRef.current = document.activeElement as HTMLElement;
-      // Focus the dialog after mount
-      const timer = setTimeout(() => {
-        dialogRef.current?.focus();
-      }, 0);
-      return () => clearTimeout(timer);
-    } else {
-      previousFocusRef.current?.focus();
-    }
-  }, [open]);
-
-  // Escape key closes modal
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") handleClose();
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [open, isDirty]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Focus trap — keep Tab within the dialog while it's open.
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
-      const root = dialogRef.current;
-      if (!root) return;
-      const focusables = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.offsetParent !== null);
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || active === root)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [open]);
-
-  if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -121,179 +80,69 @@ export function ProfileModal({
     });
   };
 
+  const onPickFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    setUploadName(file?.name ?? "");
+    setIsDirty(true);
+    if (!file) return;
+    setExtractStatus("Extracting…");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch("/api/resume/extract", { method: "POST", body });
+      if (!res.ok) { setExtractStatus(UNREADABLE); return; }
+      const { markdown } = (await res.json()) as { markdown: string };
+      if (typeof markdown !== "string") { setExtractStatus(UNREADABLE); return; }
+      // Fill the paste box for review. This sets the text directly, not through the
+      // field's own change handler, so it does not clear the just-picked file (kept for archival).
+      setText(markdown);
+      setProfileTab("paste");
+      setExtractStatus("Extracted — review the text, then Save.");
+    } catch {
+      setExtractStatus(UNREADABLE);
+    }
+  };
+
+  const title = hasProfile ? "Résumé" : "Set up profile";
   const pasteActive = profileTab === "paste";
 
-  const tabBg = (active: boolean) => (active ? "var(--bg-surface)" : "transparent");
-  const tabColor = (active: boolean) => (active ? "var(--text-primary)" : "var(--text-secondary)");
-  const tabShadow = (active: boolean) => (active ? "var(--shadow-toggle)" : "none");
-
   return (
-    <div
-      onMouseDown={(e) => { mouseDownTargetRef.current = e.target; }}
-      onClick={(e) => {
-        // Dismiss only when BOTH the mousedown and click landed on the overlay itself.
-        if (e.target === e.currentTarget && mouseDownTargetRef.current === e.currentTarget) {
-          handleClose();
-        }
-      }}
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "var(--overlay-backdrop)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 100,
-        padding: "24px",
-      }}
+    <Dialog
+      isOpen
+      onOpenChange={(next) => { if (!next) handleClose(); }}
+      purpose={isAuthed ? "form" : "info"}
+      width={480}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={hasProfile ? "Résumé" : "Set up profile"}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: "480px",
-          maxWidth: "100%",
-          background: "var(--bg-surface)",
-          borderRadius: "18px",
-          boxShadow: "var(--shadow-modal)",
-          overflow: "hidden",
-          outline: "none",
-        }}
-      >
-        {/* Modal header */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            padding: "18px 20px",
-            borderBottom: "1px solid var(--bg-muted)",
-          }}
-        >
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 800, fontSize: "16px", color: "var(--text-primary)" }}>
-              {hasProfile ? "Résumé" : "Set up profile"}
-            </div>
-            <div
-              style={{
-                fontSize: "12.5px",
-                color: "var(--text-secondary)",
-                marginTop: "2px",
-                fontWeight: 500,
-              }}
-            >
-              Used to tailor résumés. Saved to your account.
-            </div>
-          </div>
-          <IconButton
-            label="Close"
-            icon="close"
-            onClick={handleClose}
-          />
-        </div>
-
-        {/* Modal body */}
+      <VStack gap={4}>
+        <DialogHeader
+          title={title}
+          subtitle="Used to tailor résumés. Saved to your account."
+          onOpenChange={(next) => { if (!next) handleClose(); }}
+        />
         {!isAuthed ? (
-          /* Anon: sign-in prompt */
-          <div style={{ padding: "36px 20px 32px", textAlign: "center" }}>
-            <div
-              style={{
-                fontSize: "14px",
-                color: "var(--text-secondary)",
-                marginBottom: "18px",
-                fontWeight: 500,
-                lineHeight: 1.5,
-              }}
-            >
-              Sign in to save your résumé and get tailored matches.
-            </div>
-            <a
-              href="/login"
-              data-ui-contract-composite="profile sign-in action"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-                fontWeight: 700,
-                fontSize: "13.5px",
-                color: "var(--text-on-accent)",
-                background: "var(--accent)",
-                borderRadius: "10px",
-                padding: "10px 20px",
-                cursor: "pointer",
-                textDecoration: "none",
-                boxShadow: "var(--shadow-accent-md)",
-              }}
-            >
-              Sign in <Icon name="arrow-right" size={16} />
-            </a>
-          </div>
+          <VStack gap={4} hAlign="center" paddingBlock={6}>
+            <Text color="secondary" justify="center">Sign in to save your résumé and get tailored matches.</Text>
+            <Button href="/login" variant="primary" label="Sign in" endContent={<Icon icon={ArrowRight} />} />
+          </VStack>
         ) : (
-          /* Authed: paste/upload form */
           <form onSubmit={handleSubmit}>
-            <div style={{ padding: "18px 20px" }}>
-              {/* Tab switcher */}
-              <div
-                style={{
-                  display: "inline-flex",
-                  background: "var(--bg-muted)",
-                  borderRadius: "10px",
-                  padding: "3px",
-                  width: "100%",
-                }}
-              >
-                <button
-                  type="button"
-                  className="rf-profile-tab rf-focusable"
-                  onClick={() => setProfileTab("paste")}
-                  style={{
-                    flex: 1,
-                    border: "none",
-                    cursor: "pointer",
-                    fontWeight: 700,
-                    fontSize: "13px",
-                    padding: "8px",
-                    borderRadius: "8px",
-                    background: tabBg(pasteActive),
-                    color: tabColor(pasteActive),
-                    boxShadow: tabShadow(pasteActive),
-                  }}
-                >
-                  Paste text
-                </button>
-                <button
-                  type="button"
-                  className="rf-profile-tab rf-focusable"
-                  onClick={() => setProfileTab("upload")}
-                  style={{
-                    flex: 1,
-                    border: "none",
-                    cursor: "pointer",
-                    fontWeight: 700,
-                    fontSize: "13px",
-                    padding: "8px",
-                    borderRadius: "8px",
-                    background: tabBg(!pasteActive),
-                    color: tabColor(!pasteActive),
-                    boxShadow: tabShadow(!pasteActive),
-                  }}
-                >
-                  Upload PDF
-                </button>
-              </div>
+            <VStack gap={4}>
+              <SegmentedControl label="Résumé source" value={profileTab} onChange={(value) => setProfileTab(value as "paste" | "upload")} layout="fill">
+                <SegmentedControlItem value="paste" label="Paste text" />
+                <SegmentedControlItem value="upload" label="Upload PDF" />
+              </SegmentedControl>
 
-              {/* Paste tab — kept mounted so switching to Upload never drops typed text */}
-              <div style={{ display: pasteActive ? "block" : "none" }}>
-                  <textarea
-                    data-ui-contract-composite="profile resume editor"
-                    ref={textareaRef}
-                    className="rf-focusable"
-                    name="resume_text"
-                    defaultValue={resumeText}
-                    onChange={() => {
+              {/* Both panes stay mounted (a plain element hides the other one), so switching
+                  to Upload never drops typed text and a picked file still posts. */}
+              <div hidden={!pasteActive}>
+                <VStack gap={2}>
+                  <TextArea
+                    label="Résumé text"
+                    isLabelHidden
+                    htmlName="resume_text"
+                    value={text}
+                    onChange={(value) => {
+                      setText(value);
                       setIsDirty(true);
                       // Editing the text supersedes a not-yet-saved uploaded file:
                       // clear the (hidden) selection so it can't win on save.
@@ -303,200 +152,75 @@ export function ProfileModal({
                       }
                     }}
                     placeholder="Paste your résumé or a few lines about your experience, skills, and roles…"
-                    style={{
-                      width: "100%",
-                      height: "184px",
-                      marginTop: "14px",
-                      border: "1px solid var(--border)",
-                      borderRadius: "12px",
-                      padding: "13px",
-                      fontSize: "13px",
-                      lineHeight: 1.5,
-                      color: "var(--text-primary)",
-                      resize: "vertical",
-                      boxSizing: "border-box",
-                      fontFamily: "inherit",
-                    }}
+                    rows={8}
                   />
-                  <div
-                    style={{
-                      fontSize: "11.5px",
-                      color: "var(--text-muted)",
-                      marginTop: "8px",
-                      fontWeight: 500,
-                    }}
-                  >
-                    Tip: start with your name on the first line. We&apos;ll detect skills
-                    automatically.
-                  </div>
+                  <Text type="supporting" color="secondary">
+                    Tip: start with your name on the first line. We&apos;ll detect skills automatically.
+                  </Text>
+                </VStack>
               </div>
 
-              {/* Upload tab — kept mounted alongside Paste */}
-              <div style={{ display: pasteActive ? "none" : "block" }}>
-                  <label
-                    htmlFor="rf-file"
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: "9px",
-                      height: "184px",
-                      marginTop: "14px",
-                      border: "1.5px dashed var(--border-strong)",
-                      borderRadius: "12px",
-                      cursor: "pointer",
-                      background: "var(--bg-muted)",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: "42px",
-                        height: "42px",
-                        borderRadius: "11px",
-                        background: "var(--accent-bg)",
-                        color: "var(--accent)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontSize: "20px",
-                      }}
-                    >
-                      ⤒
-                    </div>
-                    <div style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--accent)" }}>
-                      Choose a PDF
-                    </div>
-                    <div style={{ fontSize: "12px", color: "var(--text-secondary)", fontWeight: 500 }}>
-                      PDF — up to 5MB
-                    </div>
-                    {uploadName && (
-                      <div
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "4px",
-                          fontSize: "12.5px",
-                          fontWeight: 700,
-                          color: "var(--success)",
-                          marginTop: "2px",
-                        }}
-                      >
-                        <Icon name="check" size={16} /> {uploadName}
-                      </div>
-                    )}
-                  </label>
+              <div hidden={pasteActive}>
+                <VStack gap={2}>
+                  {/* A native file input (it posts the PDF), visually hidden; its label is the drop area. */}
                   <input
-                    data-ui-contract-composite="profile resume file input"
                     id="rf-file"
                     ref={fileInputRef}
                     type="file"
                     name="resume_pdf"
                     aria-label="Résumé PDF"
-                    className="rf-file-upload__input"
+                    className="profile-upload__input"
+                    data-ui-contract-composite="résumé PDF file input (visually hidden; the drop area is its label)"
                     accept=".pdf,application/pdf"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      setUploadName(file?.name ?? "");
-                      setIsDirty(true);
-                      if (!file) return;
-                      setExtractStatus("Extracting…");
-                      try {
-                        const body = new FormData();
-                        body.append("file", file);
-                        const res = await fetch("/api/resume/extract", { method: "POST", body });
-                        if (!res.ok) { setExtractStatus("Couldn't read that file — paste your résumé text instead."); return; }
-                        const { markdown } = (await res.json()) as { markdown: string };
-                        if (typeof markdown !== "string") {
-                          setExtractStatus("Couldn't read that file — paste your résumé text instead.");
-                          return;
-                        }
-                        // Fill the paste box directly (no dispatched change event) so the paste
-                        // onChange doesn't fire and clear this just-selected file (kept for archival).
-                        if (textareaRef.current) textareaRef.current.value = markdown;
-                        setProfileTab("paste");
-                        setExtractStatus("Extracted — review the text, then Save.");
-                      } catch {
-                        setExtractStatus("Couldn't read that file — paste your résumé text instead.");
-                      }
-                    }}
+                    onChange={onPickFile}
                   />
-                  <div
-                      role="status"
-                      aria-live="polite"
-                      style={{
-                        fontSize: "11.5px",
-                        color: "var(--text-secondary)",
-                        marginTop: "8px",
-                        fontWeight: 500,
-                      }}
-                    >
-                      {extractStatus}
-                    </div>
+                  <label htmlFor="rf-file" className="profile-upload__area">
+                    <span className="profile-upload__icon" aria-hidden="true"><Icon icon={Upload} /></span>
+                    <Text weight="bold" color="accent">Choose a PDF</Text>
+                    <Text type="supporting" color="secondary">PDF — up to 5MB</Text>
+                    {uploadName && (
+                      <HStack gap={1} vAlign="center" className="profile-upload__name">
+                        <Icon icon={Check} size="sm" />
+                        <Text type="supporting" weight="bold" color="inherit">{uploadName}</Text>
+                      </HStack>
+                    )}
+                  </label>
+                  <div role="status" aria-live="polite">
+                    <Text type="supporting" color="secondary">{extractStatus}</Text>
+                  </div>
+                </VStack>
               </div>
-            </div>
 
-            {/* Footer */}
-            <div
-              style={{
-                display: "flex",
-                gap: "10px",
-                alignItems: "center",
-                justifyContent: "flex-end",
-                padding: "0 20px 20px",
-              }}
-            >
-              <a
-                href="/profile"
-                data-ui-contract-composite="profile settings navigation"
-                onClick={(e) => {
-                  // Gate navigation behind the same dirty check as Cancel/Escape/backdrop.
-                  if (isDirty && !window.confirm("You have unsaved changes. Close anyway?")) {
-                    e.preventDefault();
-                  }
-                }}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "4px",
-                  fontSize: "12.5px",
-                  color: "var(--text-secondary)",
-                  fontWeight: 600,
-                  textDecoration: "none",
-                  marginRight: "auto",
-                }}
-              >
-                Advanced settings <Icon name="arrow-right" size={16} />
-              </a>
-              {saveError && (
-                <p role="alert" style={{ margin: 0, fontSize: "12.5px", color: "var(--danger)", fontWeight: 600 }}>
-                  {saveError}
-                </p>
-              )}
-              <Button
-                variant="secondary"
-                onClick={handleClose}
-                style={{ borderRadius: "10px", padding: "10px 16px", fontSize: "13.5px" }}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={isPending}
-                style={{
-                  borderRadius: "10px",
-                  padding: "10px 20px",
-                  fontSize: "13.5px",
-                  boxShadow: "var(--shadow-accent-md)",
-                }}
-              >
-                {isPending ? "Saving…" : "Save profile"}
-              </Button>
-            </div>
+              <HStack gap={3} vAlign="center" wrap="wrap">
+                <span className="profile-dialog__advanced">
+                  <Link
+                    href="/profile"
+                    isStandalone
+                    type="supporting"
+                    onClick={(e: React.MouseEvent) => {
+                      // Gate navigation behind the same dirty check as Cancel/Escape/backdrop.
+                      if (isDirty && !window.confirm(CONFIRM_DISCARD)) e.preventDefault();
+                    }}
+                  >
+                    <HStack as="span" gap={1} vAlign="center">Advanced settings <Icon icon={ArrowRight} size="sm" /></HStack>
+                  </Link>
+                </span>
+                {saveError && (
+                  <Text role="alert" type="supporting" weight="semibold" className="profile-dialog__error">{saveError}</Text>
+                )}
+                <Button variant="secondary" label="Cancel" onClick={handleClose} />
+                <Button
+                  type="submit"
+                  variant="primary"
+                  label={isPending ? SAVING : SAVE}
+                  isLoading={isPending}
+                  width={`${Math.max(SAVE.length, SAVING.length) + 8}ch`}
+                />
+              </HStack>
+            </VStack>
           </form>
         )}
-      </div>
-    </div>
+      </VStack>
+    </Dialog>
   );
 }

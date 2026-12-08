@@ -323,6 +323,7 @@
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
     --logo-centre: light-dark(#2a2100, #2a2100);
+    --logo-ink: light-dark(#ffffff, #ffffff);
     --logo-1: light-dark(#3f6695, #3f6695);
     --logo-2: light-dark(#4f8a7e, #4f8a7e);
     --logo-3: light-dark(#8a6da3, #8a6da3);
@@ -788,6 +789,11 @@
     --color-on-accent: var(--color-on-interaction);
   }
 
+  .astryx-dropdown-menu-radio {
+    --color-accent: var(--color-interaction);
+    --color-on-accent: var(--color-on-interaction);
+  }
+
   .astryx-status-dot[data-variant="accent"] {
     background-color: var(--color-interaction);
   }
@@ -818,6 +824,8 @@
 
   .astryx-dropdown-menu-item {
     min-height: var(--size-element-md);
+    --color-accent: var(--color-interaction);
+    --color-on-accent: var(--color-on-interaction);
   }
 
   .astryx-selector-option-row {
@@ -1195,6 +1203,7 @@
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
     --logo-centre: light-dark(#2a2100, #2a2100);
+    --logo-ink: light-dark(#ffffff, #ffffff);
     --logo-1: light-dark(#3f6695, #3f6695);
     --logo-2: light-dark(#4f8a7e, #4f8a7e);
     --logo-3: light-dark(#8a6da3, #8a6da3);
@@ -1355,6 +1364,7 @@
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
     --logo-centre: light-dark(#2a2100, #2a2100);
+    --logo-ink: light-dark(#ffffff, #ffffff);
     --logo-1: light-dark(#3f6695, #3f6695);
     --logo-2: light-dark(#4f8a7e, #4f8a7e);
     --logo-3: light-dark(#8a6da3, #8a6da3);
@@ -1515,6 +1525,7 @@
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
     --logo-centre: light-dark(#2a2100, #2a2100);
+    --logo-ink: light-dark(#ffffff, #ffffff);
     --logo-1: light-dark(#3f6695, #3f6695);
     --logo-2: light-dark(#4f8a7e, #4f8a7e);
     --logo-3: light-dark(#8a6da3, #8a6da3);
@@ -1676,6 +1687,7 @@
     --color-field: light-dark(#ffffff, #251839);
     --logo-disc: light-dark(#f5b83d, #f5b83d);
     --logo-centre: light-dark(#2a2100, #2a2100);
+    --logo-ink: light-dark(#ffffff, #ffffff);
     --logo-1: light-dark(#3f6695, #3f6695);
     --logo-2: light-dark(#4f8a7e, #4f8a7e);
     --logo-3: light-dark(#8a6da3, #8a6da3);

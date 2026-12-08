@@ -44,6 +44,8 @@ export const palette = {
   logo10: ["#5f8f6a", "#5f8f6a"], logo11: ["#9c6a4a", "#9c6a4a"], logo12: ["#5e7e9e", "#5e7e9e"],
   logo13: ["#8a7d52", "#8a7d52"], logo14: ["#7a6aa0", "#7a6aa0"], logo15: ["#4f8a86", "#4f8a86"],
   logo16: ["#a05f5f", "#a05f5f"],
+  // The initials on a company badge tile (the old --text-on-accent, white in both modes).
+  logoInk: ["#ffffff", "#ffffff"],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type PaletteKey = keyof typeof palette;

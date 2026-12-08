@@ -1,73 +1,33 @@
 "use client";
 
+import { ArrowRight } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
 import type { TierGateNotice } from "@/lib/rolefit/tierGate";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
 
-// Bottom-of-screen tier-gate upsell pill (402 subscribe / 429 monthly allowance /
-// 409 daily review budget). Deliberately mirrors the Undo toast's dark pill + blue
-// action styling — NOT the red error pill — because a gate rejection is an upgrade
-// moment, not a failure. Shared actions preserve the same destinations while keeping
-// focus, pressed, and 44px target behavior consistent with the rest of the app.
+// Bottom-of-screen tier-gate upsell notice (402 subscribe / 429 monthly allowance /
+// 409 daily review budget). A gate rejection is an upgrade moment, not a failure, so it is
+// a floating card (board-layout.css) with the message, a link to /billing and Dismiss, not an
+// error. Only the message is announced.
 export function UpsellNotice({
   notice,
-  marginTop,
   onDismiss,
 }: {
   notice: TierGateNotice;
-  // Keeps the 8px gap from a pill above only when one is showing (mirrors actionError).
-  marginTop: number;
   onDismiss: () => void;
 }) {
   return (
-    <div
-      data-testid="upsell-notice"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: "16px",
-        marginTop,
-        background: "var(--toast-bg)",
-        color: "var(--text-on-accent)",
-        borderRadius: "12px",
-        padding: "11px 18px",
-        boxShadow: "var(--shadow-toast)",
-        fontSize: "13.5px",
-        fontWeight: 600,
-        flexWrap: "wrap",
-        // Unlike the one-word toasts, the message is a sentence or two — cap the pill
-        // and let the text wrap instead of running off narrow viewports.
-        maxWidth: "min(640px, calc(100vw - 32px))",
-      }}
-    >
-      <span role="status" aria-live="polite" style={{ minWidth: 0, overflowWrap: "anywhere", flex: "1 1 240px" }}>{notice.message}</span>
-      <ButtonLink
-        href="/billing"
-        variant="text-link"
-        size="compact"
-        style={{
-          fontWeight: 800,
-          fontSize: "13px",
-          color: "var(--toast-link)",
-          whiteSpace: "nowrap",
-          flexShrink: 0,
-        }}
-      >
-        {notice.cta} <Icon name="arrow-right" size={16} />
-      </ButtonLink>
-      <Button
-        variant="ghost"
-        size="compact"
-        onClick={onDismiss}
-        style={{
-          fontWeight: 800,
-          fontSize: "13px",
-          color: "var(--toast-muted)",
-          flexShrink: 0,
-        }}
-      >
-        Dismiss
-      </Button>
-    </div>
+    <HStack data-testid="upsell-notice" gap={4} vAlign="center" wrap="wrap" className="board-upsell">
+      <span role="status" aria-live="polite" className="board-upsell__message">
+        <Text weight="semibold">{notice.message}</Text>
+      </span>
+      <Link href="/billing" isStandalone weight="bold">
+        <HStack as="span" gap={1} vAlign="center">{notice.cta} <Icon icon={ArrowRight} size="sm" /></HStack>
+      </Link>
+      <Button variant="ghost" label="Dismiss" onClick={onDismiss} />
+    </HStack>
   );
 }

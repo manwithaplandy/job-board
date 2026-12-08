@@ -35,6 +35,13 @@ describe.each([
     expect(contrast(palette.onFocus[m], palette.focus[m])).toBeGreaterThanOrEqual(4.5);
   });
 
+  test("a company badge's initials read on every badge colour", () => {
+    // Decorative (the card names the company), bold, and unchanged from the old tiles: 3:1.
+    for (let i = 1; i <= 16; i++) {
+      expect(contrast(palette.logoInk[m], palette[`logo${i}` as keyof typeof palette][m])).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   test("each status colour reads on its own tint", () => {
     for (const s of ["success", "warning", "error"] as const) {
       expect(contrast(palette[s][m], palette[`${s}Muted`][m])).toBeGreaterThanOrEqual(4.5);

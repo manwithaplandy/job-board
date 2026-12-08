@@ -3,8 +3,12 @@ import { type ComponentProps } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ProfileModal } from "./ProfileModal";
+import { stubNativeDialog } from "./nativeDialogStub";
 
+stubNativeDialog();
 afterEach(cleanup);
+// The Paste / Upload switch is a segmented control (radios); the label's text is its name.
+const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
 
 // Minimal props for an authed, open modal. saveResume is a spy so we can inspect
 // the FormData the form submits.
@@ -38,8 +42,8 @@ describe("ProfileModal (Fix 3: both tab inputs stay mounted)", () => {
   test("typed text survives switching to the Upload tab and back", () => {
     const { textarea } = renderModal();
     fireEvent.change(textarea(), { target: { value: "MY NEW RÉSUMÉ" } });
-    fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
-    fireEvent.click(screen.getByRole("button", { name: "Paste text" }));
+    choose("Upload PDF");
+    choose("Paste text");
     // The textarea was never unmounted, so its value is intact.
     expect(textarea().value).toBe("MY NEW RÉSUMÉ");
   });
@@ -103,7 +107,45 @@ describe("résumé upload accessibility", () => {
   test("provides an explicitly named file control and live extraction status", () => {
     const { fileInput } = renderModal();
     expect(fileInput().getAttribute("aria-label")).toMatch(/résumé pdf/i);
-    fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
-    expect(screen.getByRole("status")).not.toBeNull();
+    choose("Upload PDF");
+    // Its own polite region (Astryx buttons carry their own status regions too).
+    const status = screen.getAllByRole("status").find((node) => node.getAttribute("aria-live") === "polite" && node.closest("[hidden]") === null);
+    expect(status).toBeTruthy();
+  });
+});
+
+describe("ProfileModal is an Astryx dialog that posts the same form", () => {
+  test("posts exactly resume_text and resume_pdf (a real file input), as before", async () => {
+    const { textarea, fileInput, saveResume } = renderModal({ resumeText: "Saved résumé" });
+    expect(textarea().value).toBe("Saved résumé");
+    expect(fileInput().type).toBe("file");
+    // The file input is labelled by the drop area, so it works without JavaScript too.
+    expect(document.querySelector(`label[for="${fileInput().id}"]`)?.textContent).toContain("Choose a PDF");
+    fireEvent.click(screen.getByRole("button", { name: /save profile/i }));
+    await waitFor(() => expect(saveResume).toHaveBeenCalledTimes(1));
+    expect([...saveResume.mock.calls[0][0].keys()].sort()).toEqual(["resume_pdf", "resume_text"]);
+    expect(saveResume.mock.calls[0][0].get("resume_text")).toBe("Saved résumé");
+  });
+
+  test("is named by its title; Close closes it, and asks first when there are unsaved edits", () => {
+    const onClose = vi.fn();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { textarea } = renderModal({ onClose });
+    expect(screen.getByRole("dialog", { name: "Résumé" })).toBeTruthy();
+    fireEvent.change(textarea(), { target: { value: "unsaved" } });
+    fireEvent.click(screen.getByRole("button", { name: /close/i }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: /close/i }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
+  });
+
+  test("signed out, it asks the visitor to sign in", () => {
+    renderModal({ isAuthed: false, hasProfile: false });
+    expect(screen.getByRole("dialog", { name: "Set up profile" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Sign in/ }).getAttribute("href")).toBe("/login");
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });

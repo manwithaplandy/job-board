@@ -33,8 +33,14 @@ import { ProfileModal } from "./ProfileModal";
 import { composeResumeText, legacyCopy } from "./ResumePanel";
 import { DetailErrorBoundary } from "./DetailErrorBoundary";
 import { saveGenerationInstructions } from "@/app/actions/generationInstructions";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
+import { useAppToast, type DismissToast } from "@/components/ui/useAppToast";
 
 // The lazy /api/jobs/[id] payload: the heavy review detail PLUS the opened job's Greenhouse
 // question schema (authed-only; null for anon or a non-Greenhouse job). Questions moved off
@@ -264,13 +270,12 @@ export function RolefitBoard({
     freshTimersRef.current.add(timer);
   }, []);
 
-  const [toast, setToast] = useState<
-    | { kind: "reject"; jobId: string; priorVerdict: string | null }
-    | { kind: "apply"; jobId: string; prior: ApplicationPackage | undefined }
-    | null
-  >(null);
+  // The Rejected / Applied Undo toast (useAppToast). One at a time, as before: a newer action
+  // takes the previous Undo down. `undoToastRef` remembers which job the live toast is for,
+  // so a failed mark-applied can take down its own (now meaningless) Undo.
+  const appToast = useAppToast();
+  const undoToastRef = useRef<{ jobId: string; dismiss: DismissToast } | null>(null);
   const [, startReject] = useTransition();
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Persisted application packages (keyed by job id), seeded from the server load.
   const [packages, setPackages] = useState<Record<string, ApplicationPackage>>(() => {
@@ -365,14 +370,10 @@ export function RolefitBoard({
   const [requestingId, setRequestingId] = useState<string | null>(null);
   const [prepareStatus, setPrepareStatus] = useState<Record<string, PrepareLegStatus>>({});
 
-  // Transient bottom-of-screen error notice for failed actions (mark-applied rollback,
-  // non-destructive re-prepare/regenerate failures) — mirrors the reject toast styling.
-  const [actionError, setActionError] = useState<string | null>(null);
-  const actionErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Tier-gate upsell notice (402 subscribe / 429 monthly allowance): shown in the same
   // bottom stack as the pills above, but styled as an invitation with a /billing CTA —
-  // a gate rejection is not a failure, so it never routes through actionError.
+  // a gate rejection is not a failure, so it never routes through the error toast.
   const [upsell, setUpsell] = useState<TierGateNotice | null>(null);
   const upsellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -385,16 +386,14 @@ export function RolefitBoard({
   // Cleanup timers on unmount
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    if (actionErrorTimerRef.current) clearTimeout(actionErrorTimerRef.current);
     if (upsellTimerRef.current) clearTimeout(upsellTimerRef.current);
   }, []);
 
+  // Failed actions (mark-applied rollback, non-destructive re-prepare/regenerate failures)
+  // are an error toast: announced assertively, up until dismissed.
   const showActionError = useCallback((msg: string) => {
-    setActionError(msg);
-    if (actionErrorTimerRef.current) clearTimeout(actionErrorTimerRef.current);
-    actionErrorTimerRef.current = setTimeout(() => setActionError(null), 5000);
-  }, []);
+    appToast.error(msg);
+  }, [appToast]);
 
   // Save the instruction draft independently of generating (the GenerationInstructions
   // Save button). Declared after showActionError so the deps array can reference it
@@ -434,7 +433,7 @@ export function RolefitBoard({
     }
   }, [coverInstructions, showActionError, router]);
 
-  // Longer-lived than actionError's 5s: the upsell carries a sentence or two plus a CTA
+  // Self-dismissing after 12s: the upsell carries a sentence or two plus a CTA
   // the user may want to click, so give it reading time before it self-dismisses.
   const showUpsell = useCallback((notice: TierGateNotice) => {
     setUpsell(notice);
@@ -454,17 +453,6 @@ export function RolefitBoard({
     if (document.activeElement === document.body) {
       detailRef.current?.focus({ preventScroll: true });
     }
-  }, []);
-
-  // Outside-click closes open dropdown — port of reference componentDidMount doc listener
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (!(e.target as Element).closest("[data-menuroot]")) {
-        setOpenMenu((prev) => (prev !== null ? null : prev));
-      }
-    };
-    document.addEventListener("click", handler);
-    return () => document.removeEventListener("click", handler);
   }, []);
 
   const filterState: BoardFilterState = useMemo(
@@ -630,8 +618,11 @@ export function RolefitBoard({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const el = e.target as HTMLElement | null;
+      // A job card is a SelectableCard: focus sits on its visually hidden checkbox. That is a
+      // card, not a field, so the board's keys work from it as they did from the old card button.
+      const onCard = el?.closest("[data-job-card]") != null && el.tagName === "INPUT";
       const typing =
-        el != null &&
+        el != null && !onCard &&
         (el.tagName === "INPUT" ||
           el.tagName === "TEXTAREA" ||
           el.tagName === "SELECT" ||
@@ -646,12 +637,12 @@ export function RolefitBoard({
         return;
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      // A FilterMenu owns its own Arrow/Home/End/Escape keys (open, roving focus, dismiss).
-      // When the keystroke starts inside one, stay out of its way — otherwise Arrow-to-open
-      // on a trigger ALSO fires board j/k nav on the same press, because this handler's
-      // `openMenu` closure is still the stale pre-open `null` (the menu opens on the state
-      // update this same event schedules). Read the DOM target, not the async state.
-      if (el?.closest("[data-menuroot]")) return;
+      // A menu, its trigger, a popover or dialog, a slider and a segmented control own their
+      // own Arrow/Home/End/Escape keys. When the keystroke starts inside one, stay out of its
+      // way — otherwise Arrow-to-open on a trigger ALSO fires board j/k nav on the same press,
+      // because this handler's `openMenu` closure is still the stale pre-open `null` (the menu
+      // opens on the state update this same event schedules). Read the DOM target, not state.
+      if (el?.closest('[role="menu"], [aria-haspopup], [role="dialog"], dialog, [role="slider"], [role="radiogroup"]')) return;
       // Suppress while a modal / filter menu / inline-correction editor is open so their own
       // keys and focus win — and so nav/deselect can't remount the detail pane out from under
       // an unsaved correction.
@@ -791,8 +782,9 @@ export function RolefitBoard({
     setCountries((prev) =>
       prev.includes(country) ? prev.filter((s) => s !== country) : [...prev, country],
     );
-  const toggleMenu = (name: string) =>
-    setOpenMenu((prev) => (prev === name ? null : name));
+  // Astryx reports each menu opening and closing; closing one that is no longer open is a no-op.
+  const handleMenuOpenChange = (name: string, isOpen: boolean) =>
+    setOpenMenu((prev) => (isOpen ? name : prev === name ? null : prev));
 
   const clearFilters = () => {
     setSearch("");
@@ -856,11 +848,10 @@ export function RolefitBoard({
   //   • rejectedIds — the keyboard-reachable card Reject pill on a non-selected list card (revealed on
   //     :focus-within) or its toast's Undo; un-reject from the Rejected view.
   //   • packages    — un-apply from the detail action row / Applied chip (handleUnapply), and
-  //     the apply toast's Undo (handleUndo's apply branch mutates only packages + toast).
-  //   • toast       — a toast expiring on its 5s timer while its Undo button holds focus.
-  //   • actionError — the error banner's Dismiss (or its own timeout) unmounting that button.
+  //     the apply toast's Undo (undoApply mutates only packages).
   //   • upsell      — the tier-gate pill's Dismiss (or its 12s timeout) unmounting that button.
-  // Watch all five; the helper's activeElement===body guard makes running on every such change
+  // (The Undo and error toasts are Astryx's, which puts focus back itself when one closes.)
+  // Watch all three; the helper's activeElement===body guard makes running on every such change
   // safe. Skip the initial mount so a fresh load isn't disturbed.
   const firstFocusReturnRun = useRef(true);
   useEffect(() => {
@@ -869,15 +860,46 @@ export function RolefitBoard({
       return;
     }
     returnFocusIfStranded();
-  }, [rejectedIds, packages, toast, actionError, upsell, returnFocusIfStranded]);
+  }, [rejectedIds, packages, upsell, returnFocusIfStranded]);
+
+  // Show the one Undo toast, taking down the previous one.
+  const showUndoToast = useCallback((jobId: string, body: string, undo: () => void) => {
+    undoToastRef.current?.dismiss();
+    const dismiss = appToast.info(body, {
+      label: "Undo",
+      onAction: () => {
+        if (undoToastRef.current?.jobId === jobId) undoToastRef.current = null;
+        undo();
+      },
+    });
+    undoToastRef.current = { jobId, dismiss };
+  }, [appToast]);
+  const dismissUndoToastFor = useCallback((jobId: string) => {
+    if (undoToastRef.current?.jobId !== jobId) return;
+    undoToastRef.current.dismiss();
+    undoToastRef.current = null;
+  }, []);
+
+  const undoReject = useCallback((jobId: string, priorVerdict: string | null) => {
+    setRejectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(jobId);
+      return next;
+    });
+    startReject(() => {
+      void unrejectJob(jobId, priorVerdict).catch(() => {
+        // Server still has the rejection — re-hide the card and say so.
+        setRejectedIds((prev) => new Set(prev).add(jobId));
+        showActionError("Couldn’t undo the rejection. Please try again.");
+      });
+    });
+  }, [unrejectJob, showActionError]);
 
   const handleReject = useCallback(async (job: JobRow) => {
     const priorVerdict = job.verdict;
     setRejectedIds((prev) => new Set(prev).add(job.id));
     setSelectedId((prev) => (prev === job.id ? selectionAfterRemoval(visibleIds, job.id) : prev));
-    setToast({ kind: "reject", jobId: job.id, priorVerdict });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 5000);
+    showUndoToast(job.id, "Rejected", () => undoReject(job.id, priorVerdict));
     try {
       await rejectJob(job.id);
     } catch {
@@ -886,10 +908,10 @@ export function RolefitBoard({
         next.delete(job.id);
         return next;
       });
-      setToast(null);
+      dismissUndoToastFor(job.id);
       showActionError("Couldn't save rejection — try again.");
     }
-  }, [rejectJob, showActionError, visibleIds]);
+  }, [rejectJob, showActionError, visibleIds, showUndoToast, dismissUndoToastFor, undoReject]);
 
   // The card Reject pill on a card (#14) hands back only the id; resolve the row from the rejected
   // pool (a superset of `jobs`) and route through handleReject so it shares the same
@@ -899,39 +921,19 @@ export function RolefitBoard({
     if (job) void handleReject(job);
   }, [rejectedPool, handleReject]);
 
-  const handleUndo = useCallback(() => {
-    if (!toast) return;
-    if (toast.kind === "reject") {
-      const { jobId, priorVerdict } = toast;
-      setRejectedIds((prev) => {
-        const next = new Set(prev);
-        next.delete(jobId);
-        return next;
+  const undoApply = useCallback((jobId: string, prior: ApplicationPackage | undefined) => {
+    setPackages((p) => {
+      const next = { ...p };
+      if (prior) next[jobId] = prior;
+      else delete next[jobId];
+      return next;
+    });
+    startApply(() => {
+      void unmarkApplied(jobId).then(() => router.refresh()).catch(() => {
+        showActionError("Couldn’t undo. Please try again.");
       });
-      startReject(() => {
-        void unrejectJob(jobId, priorVerdict).catch(() => {
-          // Server still has the rejection — re-hide the card and say so.
-          setRejectedIds((prev) => new Set(prev).add(jobId));
-          showActionError("Couldn’t undo the rejection. Please try again.");
-        });
-      });
-    } else {
-      const { jobId, prior } = toast;
-      setPackages((p) => {
-        const next = { ...p };
-        if (prior) next[jobId] = prior;
-        else delete next[jobId];
-        return next;
-      });
-      startApply(() => {
-        void unmarkApplied(jobId).then(() => router.refresh()).catch(() => {
-          showActionError("Couldn’t undo. Please try again.");
-        });
-      });
-    }
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast(null);
-  }, [toast, unrejectJob, unmarkApplied, showActionError, router]);
+    });
+  }, [unmarkApplied, showActionError, router]);
 
   // Un-reject from the card/detail (the Rejected view) after the Undo toast has expired.
   // Optimistically un-hides the job, then persists via unrejectJob; rolls back on failure.
@@ -1318,17 +1320,15 @@ export function RolefitBoard({
           else delete next[job.id];
           return next;
         });
-        // Clear the optimistic "Applied" Undo toast for this job — the mark didn't
+        // Take down the optimistic "Applied" Undo toast for this job — the mark didn't
         // persist, so its Undo would fire unmarkApplied on a never-applied job. Leave
-        // any other job's toast intact. The error banner below is the only signal.
-        setToast((t) => (t?.kind === "apply" && t.jobId === job.id ? null : t));
+        // any other job's toast intact. The error toast is the only signal.
+        dismissUndoToastFor(job.id);
         showActionError("Couldn’t mark as applied. Please try again.");
       });
     });
-    setToast({ kind: "apply", jobId: job.id, prior });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 5000);
-  }, [packages, markApplied, showActionError, visibleIds, router]);
+    showUndoToast(job.id, "Applied", () => undoApply(job.id, prior));
+  }, [packages, markApplied, showActionError, visibleIds, router, showUndoToast, dismissUndoToastFor, undoApply]);
 
   // Un-mark applied from the Applied view (no toast — immediate). Deletes a bare
   // marker; reverts a real prepared package to status='prepared'. Rolls back on error.
@@ -1378,21 +1378,22 @@ export function RolefitBoard({
 
   // BOARD_SHELL_COMPOSITE_EXCEPTION: the board must own a viewport-height flex and
   // overflow boundary around its virtualized list/detail panes. It adopts the shared
-  // shell root/header contracts directly rather than nesting AppShell's content wrapper;
-  // the shell contract test keeps this intentional exception explicit.
+  // shell header directly rather than nesting AppShell's content wrapper; the shell
+  // contract test keeps this intentional exception explicit. The frame's geometry (the
+  // full-height column above 760px, the two panes, which one scrolls, the list's 400px)
+  // lives in board-layout.css.
+  const historical = view === "history" || view === "applied";
+  const pageTotal = historical ? historyTotal : discoveryTotal;
+  const pageNumber = historical ? historyPage : discoveryPage;
+  const pageHref = (next: number) => {
+    const params = new URLSearchParams();
+    if (includeOlderLive) params.set("older", "1");
+    if (historical) params.set("view", view);
+    params.set(historical ? "historyPage" : "page", String(next));
+    return `?${params}`;
+  };
   return (
-    <div
-      className="app-shell app-shell--board"
-      data-ui-contract-geometry="board viewport shell geometry"
-      style={{
-        height: isNarrow ? undefined : "100vh",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--bg-page)",
-        color: "var(--text-primary)",
-        overflow: isNarrow ? undefined : "hidden",
-      }}
-    >
+    <div className="board-frame" data-board-shell="" data-board-mode={isNarrow ? (selectedId ? "detail" : "list") : "split"}>
       <Header
         search={search}
         onSearch={setSearch}
@@ -1408,23 +1409,35 @@ export function RolefitBoard({
         // already modal-only.)
         onOpenProfile={() => setProfileOpen(true)}
       />
-      <div className="rf-lifecycle-controls">
-        <label className="rf-lifecycle-older" data-ui-contract-composite="Native labelled checkbox controls explicit older-live navigation"><input type="checkbox" checked={includeOlderLive} onChange={event => {
-          const enabled=event.target.checked; setIncludeOlderLive(enabled);
-          const url=new URL(window.location.href);
-          if (enabled) url.searchParams.set("older","1"); else url.searchParams.delete("older");
-          url.searchParams.delete("page"); router.push(url.pathname+url.search);
-        }} /> Include older live jobs</label>
-        {isAuthed && <Button variant="ghost" aria-pressed={view === "history"} onClick={() => setView(view === "history" ? "all" : "history")}>History</Button>}
-        {(() => {
-          const historical=view === "history" || view === "applied";
-          const total=historical ? historyTotal : discoveryTotal;
-          const page=historical ? historyPage : discoveryPage;
-          const param=historical ? "historyPage" : "page";
-          const href=(next:number) => { const params=new URLSearchParams(); if(includeOlderLive) params.set("older","1"); if(historical) params.set("view",view); params.set(param,String(next)); return `?${params}`; };
-          return total !== undefined ? <span>{total} {historical ? "saved jobs" : "discovery jobs"} · Page {page+1} {page>0 && <ButtonLink variant="text-link" href={href(page-1)}>Previous page</ButtonLink>} {(page+1)*500<total && <ButtonLink variant="text-link" href={href(page+1)}>Next page</ButtonLink>}</span> : null;
-        })()}
-      </div>
+      <HStack gap={4} vAlign="center" wrap="wrap" className="board-lifecycle">
+        <CheckboxInput
+          label="Include older live jobs"
+          value={includeOlderLive}
+          onChange={(enabled) => {
+            setIncludeOlderLive(enabled);
+            const url = new URL(window.location.href);
+            if (enabled) url.searchParams.set("older", "1"); else url.searchParams.delete("older");
+            url.searchParams.delete("page"); router.push(url.pathname + url.search);
+          }}
+        />
+        {isAuthed && (
+          <Button
+            variant="ghost"
+            label="History"
+            aria-pressed={view === "history"}
+            onClick={() => setView(view === "history" ? "all" : "history")}
+          />
+        )}
+        {pageTotal !== undefined && (
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Text type="supporting" color="secondary">
+              {pageTotal} {historical ? "saved jobs" : "discovery jobs"} · Page {pageNumber + 1}
+            </Text>
+            {pageNumber > 0 && <Link href={pageHref(pageNumber - 1)} isStandalone type="supporting">Previous page</Link>}
+            {(pageNumber + 1) * 500 < pageTotal && <Link href={pageHref(pageNumber + 1)} isStandalone type="supporting">Next page</Link>}
+          </HStack>
+        )}
+      </HStack>
       <FilterBar
         totalInView={totalInView}
         facets={facets}
@@ -1446,7 +1459,7 @@ export function RolefitBoard({
         appliedCount={historyJobs.filter(j => appliedSet.has(j.id)).length}
         rejectedCount={rejectedIds.size}
         onToggleView={setView}
-        onToggleMenu={toggleMenu}
+        onMenuOpenChange={handleMenuOpenChange}
         onToggleCat={toggleCat}
         onToggleLoc={toggleLoc}
         onToggleSource={toggleSource}
@@ -1474,12 +1487,12 @@ export function RolefitBoard({
       )}
 
       {/* Split pane — left: job list; right: detail */}
-      <div className="rf-board-workspace" data-mode={isNarrow ? (selectedId ? "detail" : "list") : "split"}>
+      <div className="board-workspace">
         {/* List pane */}
         {(!isNarrow || !selectedId) && (
           <div
             ref={listScrollRef}
-            className="rf-board-list-pane rf-scroll"
+            className="board-list-pane"
           >
             <JobList
               nowIso={nowIso}
@@ -1513,20 +1526,19 @@ export function RolefitBoard({
             // Programmatically focusable (not in the Tab order) so the selection-change
             // effect can return focus here after an auto-advance remount (see above).
             tabIndex={-1}
-            className="rf-board-detail-pane rf-scroll"
+            className="board-detail-pane"
           >
             {selectedJobWithDetail ? (
               <>
                 {isNarrow && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rf-board-mobile-back"
-                    onClick={() => setSelectedId(null)}
-                  >
-                    <Icon name="arrow-left" size={16} /> Back
-                  </Button>
+                  <div className="board-detail-pane__back">
+                    <Button
+                      variant="secondary"
+                      label="Back"
+                      icon={<Icon icon={ArrowLeft} />}
+                      onClick={() => setSelectedId(null)}
+                    />
+                  </div>
                 )}
                 <DetailErrorBoundary key={selectedJobWithDetail.id}>
                   <JobDetail
@@ -1577,131 +1589,20 @@ export function RolefitBoard({
                 </DetailErrorBoundary>
               </>
             ) : (
-              <div
-                data-ui-contract-geometry="empty detail centering geometry"
-                style={{
-                  height: "100%",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "var(--text-secondary)",
-                  fontSize: "14px",
-                  fontWeight: 600,
-                }}
-              >
-                Select a role
+              <div className="board-detail-pane__placeholder">
+                <Text weight="semibold" color="secondary">Select a role</Text>
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Live regions are ALWAYS mounted (empty when idle) so a screen reader observes them
-          before their content changes — a region added to the DOM together with its content
-          is not reliably announced. Only the inner pill toggles. The outer wrapper collapses
-          to 0×0 when all are empty, so it never intercepts pointer events. */}
-      <div
-        data-ui-contract-geometry="fixed live-region stack geometry"
-        style={{
-          position: "fixed",
-          bottom: "24px",
-          left: "50%",
-          transform: "translateX(-50%)",
-          display: "flex",
-          flexDirection: "column",
-          zIndex: 50,
-          alignItems: "center",
-        }}
-      >
-        <div role="status">
-          {toast ? (
-            <div
-              data-ui-contract-geometry="transient toast pill geometry"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "16px",
-                background: "var(--toast-bg)",
-                color: "var(--text-on-accent)",
-                borderRadius: "12px",
-                padding: "11px 18px",
-                boxShadow: "var(--shadow-toast)",
-                fontSize: "13.5px",
-                fontWeight: 600,
-                whiteSpace: "nowrap",
-              }}
-            >
-              <span>{toast.kind === "apply" ? "Applied" : "Rejected"}</span>
-              <button
-                type="button"
-                className="rf-toast-action rf-focusable"
-                data-ui-contract-geometry="toast text action reset"
-                onClick={handleUndo}
-                style={{
-                  fontWeight: 800,
-                  fontSize: "13px",
-                  color: "var(--toast-link)",
-                  background: "transparent",
-                  border: "none",
-                  cursor: "pointer",
-                  padding: 0,
-                }}
-              >
-                Undo
-              </button>
-            </div>
-          ) : null}
-        </div>
-        <div role="status">
-          {upsell ? (
-            <UpsellNotice
-              notice={upsell}
-              marginTop={toast ? 8 : 0}
-              onDismiss={() => setUpsell(null)}
-            />
-          ) : null}
-        </div>
-        <div role="alert">
-          {actionError ? (
-            <div
-              data-ui-contract-geometry="transient error pill geometry"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "16px",
-                // Keep the 8px gap from the pills above only when one is showing.
-                marginTop: toast || upsell ? "8px" : 0,
-                background: "var(--toast-danger-bg)",
-                color: "var(--text-on-accent)",
-                borderRadius: "12px",
-                padding: "11px 18px",
-                boxShadow: "var(--shadow-toast)",
-                fontSize: "13.5px",
-                fontWeight: 600,
-                whiteSpace: "nowrap",
-              }}
-            >
-              <span>{actionError}</span>
-              <button
-                type="button"
-                className="rf-toast-action rf-focusable"
-                data-ui-contract-geometry="toast text action reset"
-                onClick={() => setActionError(null)}
-                style={{
-                  fontWeight: 800,
-                  fontSize: "13px",
-                  color: "var(--toast-danger-link)",
-                  background: "transparent",
-                  border: "none",
-                  cursor: "pointer",
-                  padding: 0,
-                }}
-              >
-                Dismiss
-              </button>
-            </div>
-          ) : null}
-        </div>
+      {/* The upsell's live region is ALWAYS mounted (empty when idle) so a screen reader
+          observes it before its content changes — a region added to the DOM together with its
+          content is not reliably announced. Only the notice inside toggles. The Undo and error
+          messages are Astryx toasts (useAppToast), announced by its own regions. */}
+      <div className="board-floating" role="status">
+        {upsell ? <UpsellNotice notice={upsell} onDismiss={() => setUpsell(null)} /> : null}
       </div>
       <ProfileModal
         open={profileOpen}

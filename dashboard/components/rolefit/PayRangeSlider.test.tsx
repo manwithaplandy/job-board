@@ -30,27 +30,49 @@ describe("PayRangeSlider", () => {
     expect(screen.getByLabelText("Include jobs without listed pay")).toBeTruthy();
   });
 
-  test("dragging the min handle emits the new floor, top stays unbounded", () => {
-    const { onChange } = setup();
-    fireEvent.change(screen.getByLabelText("Minimum pay"), { target: { value: "80" } });
-    expect(onChange).toHaveBeenLastCalledWith(80, null);
+  // The thumbs are Astryx's (div role="slider"); jsdom has no layout to drag in, so they move
+  // by keyboard here, $10k a step (a drag is in tests/theme/board.spec.ts).
+  const thumb = (name: string) => screen.getByRole("slider", { name });
+  const press = (name: string, key: string, times = 1) => {
+    for (let i = 0; i < times; i++) fireEvent.keyDown(thumb(name), { key });
+  };
+
+  test("the thumbs report the range, step and announced values", () => {
+    setup({ min: 80, max: 120 });
+    expect(thumb("Minimum pay").getAttribute("aria-valuenow")).toBe("80");
+    expect(thumb("Maximum pay").getAttribute("aria-valuenow")).toBe("120");
+    expect(thumb("Minimum pay").getAttribute("aria-valuetext")).toBe("$80k");
+    expect(thumb("Minimum pay").getAttribute("aria-valuemin")).toBe("0");
+    expect(thumb("Maximum pay").getAttribute("aria-valuemax")).toBe("400");
   });
 
-  test("dragging the max handle below the ceiling emits a numeric ceiling", () => {
+  test("an unbounded range announces no minimum and no maximum", () => {
+    setup();
+    expect(thumb("Minimum pay").getAttribute("aria-valuetext")).toBe("No minimum");
+    expect(thumb("Maximum pay").getAttribute("aria-valuetext")).toBe("No maximum");
+  });
+
+  test("moving the min handle emits the new floor, top stays unbounded", () => {
+    const { onChange } = setup();
+    press("Minimum pay", "ArrowRight");
+    expect(onChange).toHaveBeenLastCalledWith(10, null);
+  });
+
+  test("moving the max handle below the ceiling emits a numeric ceiling", () => {
     const { onChange } = setup({ min: 80 });
-    fireEvent.change(screen.getByLabelText("Maximum pay"), { target: { value: "120" } });
-    expect(onChange).toHaveBeenLastCalledWith(80, 120);
+    press("Maximum pay", "ArrowLeft");
+    expect(onChange).toHaveBeenLastCalledWith(80, 390);
   });
 
   test("max handle at the ceiling emits null (the '+' state)", () => {
     const { onChange } = setup({ min: 80, max: 200 });
-    fireEvent.change(screen.getByLabelText("Maximum pay"), { target: { value: "400" } });
+    press("Maximum pay", "End");
     expect(onChange).toHaveBeenLastCalledWith(80, null);
   });
 
   test("min handle cannot cross above the max handle", () => {
     const { onChange } = setup({ min: 80, max: 120 });
-    fireEvent.change(screen.getByLabelText("Minimum pay"), { target: { value: "300" } });
+    press("Minimum pay", "End");
     expect(onChange).toHaveBeenLastCalledWith(120, 120);
   });
 

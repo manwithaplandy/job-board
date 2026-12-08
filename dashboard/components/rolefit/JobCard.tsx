@@ -1,18 +1,18 @@
 "use client";
 import React from "react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { SelectableCard } from "@astryxdesign/core/SelectableCard";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { lifecycleLabels } from "@/lib/jobLifecycleState";
 import type { JobRow } from "@/lib/types";
 import { fitColor, initialsOf, fmtPay } from "@/lib/rolefit/fit";
 import { displayEnumLabel } from "@/lib/rolefit/taxonomy";
-import { Chip } from "@/components/ui/Chip";
-import { Button } from "@/components/ui/Button";
 
-// Palette from the reference design's getBaseJobs() logoBg array
-const LOGO_COLORS = [
-  "var(--logo-1)", "var(--logo-2)", "var(--logo-3)", "var(--logo-4)", "var(--logo-5)",
-  "var(--logo-6)", "var(--logo-7)", "var(--logo-8)", "var(--logo-9)", "var(--logo-10)",
-  "var(--logo-11)", "var(--logo-12)", "var(--logo-13)", "var(--logo-14)", "var(--logo-15)", "var(--logo-16)",
-];
+// Palette from the reference design's getBaseJobs() logoBg array (theme-local tokens).
+const LOGO_COLORS = Array.from({ length: 16 }, (_, i) => `var(--logo-${i + 1})`);
 
 function logoColor(name: string): string {
   let h = 0;
@@ -25,20 +25,26 @@ export interface JobCardProps {
   selected: boolean;
   onSelect: (id: string) => void;
   // Hover/focus-revealed "Reject" pill on the card (#14, redesigned 2026-07-17: labeled
-  // pill in a slot the chips row reserves - see board.css). Absent -> not rendered.
+  // pill at the end of the chips row - see board-layout.css). Absent -> not rendered.
   onReject?: (id: string) => void;
   // Live population: TRUE for ~2.6s after this row streamed in mid-review — plays the
-  // pop-in + arrival-glow entrance (app/globals.css .rf-job-card--new).
+  // pop-in + arrival-glow entrance (board-layout.css, [data-arrival]).
   isNew?: boolean;
   nowIso?: string;
 }
 
+/**
+ * One role in the board's list: an Astryx SelectableCard (a card over a visually hidden
+ * checkbox, so Tab reaches each card and Space or Enter selects it). Selecting a card opens it
+ * in the detail pane; pressing the selected card again keeps it selected. The selected card
+ * takes the theme's selection ring (plum in light, lilac in dark). The checkbox's name is the
+ * title, company line and fit ("92% fit", or "Not yet reviewed").
+ */
 export const JobCard = React.memo(function JobCard({ job, selected, onSelect, onReject, isNew, nowIso }: JobCardProps) {
   // A null fit_score means "not yet reviewed" — same gate JobDetail uses (`hasReview`).
   // fitColor(0) bottoms out at the red end of its red→green scale, so an unscored card
-  // would read as a misleading RED. Instead give it the SAME neutral-grey treatment as
-  // JobDetail's "Not yet reviewed" card (var(--bg-muted) fill / var(--border) edge /
-  // var(--text-secondary) text); scored cards keep the fitColor tint exactly as before.
+  // would read as a misleading RED. Instead it takes the muted card and a neutral badge, as
+  // JobDetail's "Not yet reviewed" card does; scored cards keep the fitColor badge.
   const hasReview = job.fit_score != null;
   const c = fitColor(job.fit_score ?? 0);
   const initials = initialsOf(job.company_name);
@@ -49,82 +55,61 @@ export const JobCard = React.memo(function JobCard({ job, selected, onSelect, on
   const remoteLabel = displayEnumLabel(
     job.work_arrangement ?? (job.remote === true ? "remote" : null));
   const companyLine = [job.company_name, job.location].filter(Boolean).join(" · ");
-  const logoBg = logoColor(job.company_name);
-
-  const wrapperClass = [
-    "rf-job-card",
-    isNew && "rf-job-card--new",
-    onReject && "rf-job-card--rejectable",
-  ].filter(Boolean).join(" ");
+  const fitLabel = hasReview ? `${job.fit_score}% fit` : "Not yet reviewed";
+  const chips = [
+    ...lifecycleLabels(job.lifecycle, nowIso ?? new Date().toISOString()),
+    payLabel, remoteLabel, job.role_category,
+  ].filter((chip): chip is string => Boolean(chip));
 
   return (
-    <div className={wrapperClass} data-selected={selected || undefined}>
-      <button
-        type="button"
-        onClick={() => onSelect(job.id)}
-        aria-pressed={selected}
-        data-selected={selected || undefined}
-        className="rf-job-card__button rf-focusable"
-        style={{
-          background: hasReview ? "var(--bg-surface)" : "var(--bg-muted)",
-          borderColor: selected ? "var(--accent)" : "var(--border)",
-        }}
-      >
-        {/* Logo */}
-        <div
-          className="rf-job-card__logo"
-          style={{
-            background: logoBg,
-          }}
-        >
+    <SelectableCard
+      label={[job.title, companyLine, fitLabel].filter(Boolean).join(", ")}
+      isSelected={selected}
+      // A standalone SelectableCard toggles; the board's selection is single and never
+      // cleared by pressing the selected card, so any press selects this card.
+      onChange={() => onSelect(job.id)}
+      variant={hasReview ? "default" : "muted"}
+      padding={3}
+      className="job-card"
+      data-job-card=""
+      data-arrival={isNew ? "" : undefined}
+    >
+      <HStack gap={3} vAlign="start">
+        <span className="job-card__logo" aria-hidden="true" style={{ background: logoColor(job.company_name) }}>
           {initials}
-        </div>
-        {/* Content */}
-        <div className="rf-job-card__content">
-          <div className="rf-job-card__heading">
-            <div
-              className="rf-job-card__title"
-            >
-              {job.title}
-            </div>
-            <div
-              className="rf-job-card__score"
-              aria-label={hasReview ? `${job.fit_score}% fit` : "Not yet reviewed"}
-              style={{
-                background: hasReview ? c.strong : "var(--bg-surface)",
-                color: hasReview ? c.textOn : "var(--text-secondary)",
-              }}
+        </span>
+        <VStack gap={1} className="job-card__content">
+          <HStack gap={2} vAlign="start">
+            <Text as="div" weight="bold" maxLines={1} hasTruncateTooltip={false} className="job-card__title">{job.title}</Text>
+            <span
+              className="job-card__fit"
+              aria-hidden="true"
+              style={hasReview ? { background: c.strong, color: c.textOn } : undefined}
             >
               {job.fit_score ?? "—"}
+            </span>
+          </HStack>
+          <Text type="supporting" color="secondary" maxLines={1} hasTruncateTooltip={false}>{companyLine}</Text>
+          <div className="job-card__footer">
+            <div className="job-card__chips">
+              {chips.map((chip) => <Badge key={chip} label={chip} />)}
             </div>
+            {onReject && (
+              <Button
+                label="Reject"
+                aria-label={`Reject ${job.title}`}
+                variant="secondary"
+                size="sm"
+                className="job-card__reject"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReject(job.id);
+                }}
+              />
+            )}
           </div>
-          <div
-            className="rf-job-card__meta"
-          >
-            {companyLine}
-          </div>
-          <div className="rf-job-card__chips">
-            {lifecycleLabels(job.lifecycle,nowIso ?? new Date().toISOString()).map(label => <Chip key={label}>{label}</Chip>)}
-            {payLabel && <Chip>{payLabel}</Chip>}
-            {remoteLabel && <Chip>{remoteLabel}</Chip>}
-            {job.role_category && <Chip>{job.role_category}</Chip>}
-          </div>
-        </div>
-      </button>
-      {onReject && (
-        <Button
-          variant="secondary"
-          size="sm"
-          aria-label={`Reject ${job.title}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onReject(job.id);
-          }}
-          className="rf-job-card__reject"
-        >
-          Reject
-        </Button>
-      )}
-    </div>
+        </VStack>
+      </HStack>
+    </SelectableCard>
   );
 });

@@ -5,7 +5,7 @@ import type { RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { JobRow } from "@/lib/types";
 import { JobCard } from "./JobCard";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@/components/ui/SystemStates";
 
 export interface JobListProps {
@@ -96,7 +96,7 @@ function VirtualJobList({
   }, [scrollToId, jobs, virtualizer]);
 
   return (
-    <div className="rf-job-list" role="list" style={{ position: "relative", height: virtualizer.getTotalSize() }}>
+    <div role="list" data-ui-contract-geometry="virtual list height is data-driven" style={{ position: "relative", height: virtualizer.getTotalSize() }}>
       {virtualizer.getVirtualItems().map((vi) => {
         const job = jobs[vi.index];
         return (
@@ -105,6 +105,8 @@ function VirtualJobList({
             key={vi.key}
             data-index={vi.index}
             ref={virtualizer.measureElement}
+            className="job-list__row"
+            data-ui-contract-geometry="virtual row offset is data-driven"
             style={{
               position: "absolute",
               top: 0,
@@ -143,8 +145,8 @@ export function JobList({
       // with only a "Back to all roles" escape, hides that their filter is the cause.
       if (viewPoolCount > 0) {
         return (
-          <EmptyState className="rf-board-empty-state" title="No roles match your filters" description="Try removing one or more filters."
-            action={<Button variant="ghost" onClick={onClearFilters}>Clear filters</Button>} />
+          <EmptyState className="job-list__empty" title="No roles match your filters" description="Try removing one or more filters."
+            action={<Button variant="ghost" label="Clear filters" onClick={onClearFilters} />} />
         );
       }
       // Empty bucket (viewPoolCount === 0): it isn't "filtered out", it's genuinely empty.
@@ -156,27 +158,27 @@ export function JobList({
           ? "You haven't marked any roles as applied yet."
           : "You haven't rejected any roles yet.";
       return (
-        <EmptyState className="rf-board-empty-state" title={msg}
-          action={onBackToAll && <Button variant="ghost" onClick={onBackToAll}>Back to all roles</Button>} />
+        <EmptyState className="job-list__empty" title={msg}
+          action={onBackToAll && <Button variant="ghost" label="Back to all roles" onClick={onBackToAll} />} />
       );
     }
     if (!hasUnfilteredJobs) {
       return (
-        <EmptyState className="rf-board-empty-state" title="Your board is being built"
+        <EmptyState className="job-list__empty" title="Your board is being built"
           description="Scored roles land here as they’re reviewed. The card above shows progress or lets you start a review."
-          action={<ButtonLink href="/analytics" variant="ghost">Check pipeline health</ButtonLink>} />
+          action={<Button href="/analytics" variant="ghost" label="Check pipeline health" />} />
       );
     }
     // Jobs exist but every one has been rejected/applied — the "all" pool is empty for a
     // reason filters can't fix, so offer no (no-op) Clear-filters CTA.
     if (viewPoolCount === 0) {
       return (
-        <EmptyState className="rf-board-empty-state" title="All caught up" description="You’ve triaged every role." />
+        <EmptyState className="job-list__empty" title="All caught up" description="You’ve triaged every role." />
       );
     }
     return (
-      <EmptyState className="rf-board-empty-state" title="No roles match your filters" description="Try removing one or more filters."
-        action={<Button variant="ghost" onClick={onClearFilters}>Clear filters</Button>} />
+      <EmptyState className="job-list__empty" title="No roles match your filters" description="Try removing one or more filters."
+        action={<Button variant="ghost" label="Clear filters" onClick={onClearFilters} />} />
     );
   }
 
@@ -198,7 +200,7 @@ export function JobList({
   return (
     <div role="list">
       {jobs.map((job) => (
-        <div role="listitem" key={job.id}>
+        <div role="listitem" key={job.id} className="job-list__row">
           <JobCard
             nowIso={nowIso}
             job={job}

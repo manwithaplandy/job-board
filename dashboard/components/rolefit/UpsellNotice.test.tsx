@@ -11,7 +11,6 @@ describe("UpsellNotice accessibility", () => {
     render(
       <UpsellNotice
         notice={{ message: "Daily review budget used — resumes tomorrow.", cta: "Upgrade to Pro" }}
-        marginTop={0}
         onDismiss={vi.fn()}
       />,
     );

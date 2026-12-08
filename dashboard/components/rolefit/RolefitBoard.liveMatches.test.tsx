@@ -102,13 +102,13 @@ describe("RolefitBoard — live population", () => {
     };
     await flush(4_000); // running-cadence poll delivers the match
     expect(screen.getByText("Staff Engineer")).toBeTruthy();
-    expect(document.querySelector(".rf-job-card--new")).toBeTruthy();
+    expect(document.querySelector("[data-job-card][data-arrival]")).toBeTruthy();
 
     // Quiet next tick so the arrival isn't re-flagged; highlight expires at 2.6s.
     nextResponse = { status: "running", reviewedToday: 1, cursor: "C3", newMatches: [] };
     await flush(2_600);
     expect(screen.getByText("Staff Engineer")).toBeTruthy();
-    expect(document.querySelector(".rf-job-card--new")).toBeNull();
+    expect(document.querySelector("[data-job-card][data-arrival]")).toBeNull();
   });
 
   test("props win: a streamed row whose id is already in props never duplicates or overrides", async () => {

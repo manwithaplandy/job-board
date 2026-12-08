@@ -56,13 +56,16 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // The production profile settings forms with fixed data and a stubbed save action (Astryx plan Task 5),
   // driven by tests/theme/profile-forms.spec.ts: the first edit to each kind of field is kept, saved and reset.
   { id: "profile-forms-harness", path: "/ui-gallery/profile-forms", access: "public", family: "profile", state: "forms-harness", shell: "none", source: "app/ui-gallery/profile-forms/page.tsx", harness: "tests/theme/profile-forms.spec.ts" },
+  // The production board with fixed rows and stubbed actions (Astryx plan Task 6), driven by
+  // tests/theme/board.spec.ts: card selection, the filter menus, the pay slider, the virtualized list, typing.
+  { id: "board-harness", path: "/ui-gallery/board", access: "public", family: "board", state: "harness", shell: "board", source: "app/ui-gallery/board/page.tsx", harness: "tests/theme/board.spec.ts" },
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.
   { id: "agent-surface-replay", path: "/ui-gallery/surface-replay", access: "public", family: "agent", state: "surface-replay", shell: "none", source: "app/ui-gallery/surface-replay/page.tsx", harness: "tests/sandbox/render-smoke.spec.ts" },
   { id: "board-default", path: "/", access: "authenticated", family: "board", state: "default", shell: "board", source: "components/rolefit/RolefitBoard.tsx",
     // Pipeline-health operator strip, the review-now panel and the list/detail workspace
     // all track live pipeline/review state; the role counts sit in fixed-width slots.
-    live: { hide: [".app-header__operator", ".app-shell--board > .rf-board-filters ~ *"], mask: [".rf-board-result-count", ".rf-board-filter-summary__count"] } },
+    live: { hide: [".board-header__operator", "[data-board-shell] > .board-filters ~ *"], mask: [".board-filters__count", ".board-filters__summary-count"] } },
   // The ISR twin of the anon board (proxy rewrites anon GET / here) — same RolefitBoard
   // render as board-default, public access, no operator strip.
   { id: "board-public-isr", path: "/board", access: "public", family: "board", state: "default", shell: "board", source: "app/board/page.tsx" },

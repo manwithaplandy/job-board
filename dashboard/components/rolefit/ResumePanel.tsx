@@ -1,13 +1,20 @@
 "use client";
 
+import { CircleCheck, Copy, Download, RefreshCw, Sparkles } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Link } from "@astryxdesign/core/Link";
+import { Spinner } from "@astryxdesign/core/Spinner";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { renderResumePdf } from "@/lib/rolefit/resumePdf";
 import { downloadPdf } from "@/lib/rolefit/downloadPdf";
 import { composeResumeText } from "@/lib/rolefit/resumeText";
-import { Button } from "@/components/ui/Button";
-import { Panel } from "@/components/ui/Panel";
-import { Icon } from "@/components/ui/Icon";
 import { ResumeScorePanel } from "@/components/rolefit/ResumeScorePanel";
 import { GenerationInstructions } from "./GenerationInstructions";
 
@@ -57,6 +64,25 @@ export interface ResumePanelProps {
   onCancelGeneration?: () => void;
 }
 
+/** A generation panel's title and one-line description. */
+export function PanelCopy({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <VStack gap={0.5}>
+      <Text weight="bold">{title}</Text>
+      {children && <Text type="supporting" color="secondary" weight="medium">{children}</Text>}
+    </VStack>
+  );
+}
+
+/** A copy button whose words flip ("Copy text" ↔ "Copied!") without moving: its width is the longer's. */
+export function CopyTextButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button variant="secondary" label={label} icon={<Icon icon={Copy} />} width={`${"Copy text".length + 7}ch`} onClick={onClick}>
+      <span aria-live="polite">{label}</span>
+    </Button>
+  );
+}
+
 export function ResumePanel({
   job,
   isAuthed,
@@ -92,310 +118,102 @@ export function ResumePanel({
     await downloadPdf(fname, (doc) => renderResumePdf(doc, data), composeResumeText(data));
   };
 
+  const instructionsBox = allowGeneration && (
+    <GenerationInstructions
+      value={instructions}
+      onChange={onInstructionsChange}
+      kind="résumé"
+      onSave={onSaveInstructions}
+      dirty={instructionsDirty}
+      appliedState={instructionsApplied}
+    />
+  );
+
   return (
-    <Panel className="rf-generation-panel" style={{ marginTop: "24px", padding: 0, overflow: "hidden" }}>
+    <Card padding={0} className="generation-panel">
       {/* ── Anon: sign-in prompt ── */}
       {allowGeneration && isAuthed === false && isIdle && (
-        <div
-          className="rf-generation-panel__row"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "16px",
-            padding: "17px 19px",
-            background: "var(--bg-muted)",
-          }}
-        >
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 800, fontSize: "15px", color: "var(--text-primary)" }}>
-              Tailored résumé
-            </div>
-            <div
-              style={{
-                fontSize: "12.5px",
-                color: "var(--text-secondary)",
-                marginTop: "3px",
-                fontWeight: 500,
-              }}
-            >
-              Generate a résumé focused on this exact role, ready to download.
-            </div>
+        <HStack gap={4} vAlign="center" className="generation-row" data-tone="muted">
+          <div className="generation-row__copy">
+            <PanelCopy title="Tailored résumé">Generate a résumé focused on this exact role, ready to download.</PanelCopy>
           </div>
-          <a
-            href="/login"
-            data-ui-contract-composite="resume sign-in action"
-            style={{
-              flex: "0 0 auto",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "8px",
-              fontWeight: 700,
-              fontSize: "14px",
-              color: "var(--text-on-accent)",
-              background: "var(--accent)",
-              border: "none",
-              borderRadius: "11px",
-              padding: "12px 20px",
-              cursor: "pointer",
-              boxShadow: "var(--shadow-accent)",
-              textDecoration: "none",
-            }}
-          >
-            Sign in to tailor a résumé
-          </a>
-        </div>
+          <Button variant="secondary" href="/login" label="Sign in to tailor a résumé" />
+        </HStack>
       )}
 
       {/* ── Idle (authed) ── */}
       {allowGeneration && isAuthed !== false && isIdle && (
-        <div
-          className="rf-generation-panel__row"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "16px",
-            padding: "17px 19px",
-            background: "var(--bg-muted)",
-          }}
-        >
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 800, fontSize: "15px", color: "var(--text-primary)" }}>
-              Tailored résumé
-            </div>
-            <div
-              style={{
-                fontSize: "12.5px",
-                color: "var(--text-secondary)",
-                marginTop: "3px",
-                fontWeight: 500,
-              }}
-            >
-              Generate a résumé focused on this exact role, ready to download.
-            </div>
+        <HStack gap={4} vAlign="center" className="generation-row" data-tone="muted">
+          <div className="generation-row__copy">
+            <PanelCopy title="Tailored résumé">Generate a résumé focused on this exact role, ready to download.</PanelCopy>
             {usingSample && (
-              <div
-                style={{ fontSize: "12px", color: "var(--warning)", marginTop: "7px", fontWeight: 600 }}
-              >
-                Using a sample profile —{" "}
-                <span
-                  onClick={onOpenProfile}
-                  style={{ color: "var(--accent)", cursor: "pointer", textDecoration: "underline" }}
-                >
-                  add yours
-                </span>{" "}
-                for a sharper result.
-              </div>
+              <Text as="p" type="supporting" weight="semibold" className="job-detail__tone" data-tone="warning" color="inherit">
+                Using a sample profile — <Link onClick={onOpenProfile} type="inherit">add yours</Link> for a sharper result.
+              </Text>
             )}
-            {allowGeneration && (<GenerationInstructions
-              value={instructions}
-              onChange={onInstructionsChange}
-              kind="résumé"
-              onSave={onSaveInstructions}
-              dirty={instructionsDirty}
-              appliedState={instructionsApplied}
-            />)}
+            {instructionsBox}
           </div>
-          <Button variant="primary" onClick={onGenerate} disabled={generating} style={{ flex: "0 0 auto" }}>
-            <Icon name="sparkle" size={16} />Generate résumé
-          </Button>
-        </div>
+          <Button variant="secondary" label="Generate résumé" icon={<Icon icon={Sparkles} />} onClick={onGenerate} isDisabled={generating} />
+        </HStack>
       )}
 
       {/* ── Busy ── */}
       {isBusy && (
-        <div
-          className="rf-generation-panel__row"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "15px",
-            padding: "21px 19px",
-            background: "var(--bg-muted)",
-          }}
-        >
-          <div
-            style={{
-              width: "30px",
-              height: "30px",
-              borderRadius: "50%",
-              border: "3px solid var(--accent-border)",
-              borderTopColor: "var(--accent)",
-              animation: "rf-spin .8s linear infinite",
-              flex: "0 0 auto",
-            }}
-          />
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 800, fontSize: "14.5px", color: "var(--text-primary)" }}>
-              Tailoring your résumé to {job.company_name}…
-            </div>
-            <div
-              style={{ fontSize: "12.5px", color: "var(--text-secondary)", marginTop: "3px", fontWeight: 500 }}
-            >
+        <HStack gap={4} vAlign="center" className="generation-row" data-tone="muted">
+          <Spinner size="xl" aria-label="Generating" />
+          <div className="generation-row__copy">
+            <PanelCopy title={`Tailoring your résumé to ${job.company_name}…`}>
               Matching your background against this role&apos;s requirements. Usually about 30 seconds.
-            </div>
+            </PanelCopy>
           </div>
-          {onCancelGeneration && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onCancelGeneration}
-            >
-              Cancel
-            </Button>
-          )}
-        </div>
+          {onCancelGeneration && <Button variant="secondary" size="sm" label="Cancel" onClick={onCancelGeneration} />}
+        </HStack>
       )}
 
       {/* ── Done ── */}
       {isDone && data && (
-        <div style={{ padding: "17px 19px", background: "var(--success-bg)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "9px" }}>
-            <span
-              style={{
-                width: "20px",
-                height: "20px",
-                borderRadius: "6px",
-                background: "var(--success-bg)",
-                color: "var(--success)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "12px",
-                fontWeight: 800,
-              }}
-            >
-              <Icon name="check" size={16} />
-            </span>
-            <div style={{ fontWeight: 800, fontSize: "14.5px", color: "var(--text-primary)" }}>
-              Résumé ready — tailored to {job.company_name}
-            </div>
+        <VStack gap={3} className="generation-row" data-tone="success">
+          <HStack gap={2} vAlign="center">
+            <Icon icon={CircleCheck} color="success" />
+            <Text weight="bold" className="generation-row__copy">Résumé ready — tailored to {job.company_name}</Text>
             {stale && (
-              <span
-                style={{
-                  marginLeft: "auto",
-                  fontSize: "11px",
-                  fontWeight: 700,
-                  color: "var(--warning)",
-                  background: "var(--warning-bg)",
-                  border: "1px solid var(--warning-border)",
-                  borderRadius: "6px",
-                  padding: "3px 8px",
-                }}
-              >
-                {allowGeneration ? "Outdated — regenerate" : "Older profile version"}
+              <span className="generation-row__end">
+                <Badge variant="warning" label={allowGeneration ? "Outdated — regenerate" : "Older profile version"} />
               </span>
             )}
-          </div>
-          <div
-            style={{
-              marginTop: "12px",
-              background: "var(--bg-surface)",
-              border: "1px solid var(--border)",
-              borderRadius: "12px",
-              padding: "15px 16px",
-            }}
-          >
-            <div style={{ fontWeight: 800, fontSize: "15px", color: "var(--text-primary)" }}>{data.name}</div>
-            <div
-              style={{
-                fontSize: "12.5px",
-                color: "var(--text-secondary)",
-                lineHeight: 1.5,
-                marginTop: "6px",
-                display: "-webkit-box",
-                WebkitLineClamp: 3,
-                WebkitBoxOrient: "vertical",
-                overflow: "hidden",
-              }}
-            >
-              {data.summary}
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "11px" }}>
-              {data.skills.map((sk) => (
-                <span
-                  key={sk}
-                  style={{
-                    fontSize: "11px",
-                    fontWeight: 700,
-                    color: "var(--accent)",
-                    background: "var(--accent-bg)",
-                    border: "1px solid var(--accent-border)",
-                    borderRadius: "6px",
-                    padding: "3px 8px",
-                  }}
-                >
-                  {sk}
-                </span>
-              ))}
-            </div>
-          </div>
-          <div className="rf-generation-actions" style={{ marginTop: "13px" }}>
-            <Button
-              type="button"
-              onClick={handleDownload}
-            >
-              <Icon name="download" size={16} />Download PDF
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onCopy}
-            >
-              <Icon name="copy" size={16} />
-              <span aria-live="polite">{copyLabel}</span>
-            </Button>
-            {allowGeneration && (<Button
-              type="button"
-              variant="outline"
-              onClick={onRegenerate}
-              disabled={generating}
-            >
-              <Icon name="refresh" size={16} />Regenerate
-            </Button>)}
-          </div>
-          {allowGeneration && (<GenerationInstructions
-            value={instructions}
-            onChange={onInstructionsChange}
-            kind="résumé"
-            onSave={onSaveInstructions}
-            dirty={instructionsDirty}
-            appliedState={instructionsApplied}
-          />)}
+          </HStack>
+          <VStack gap={2} className="generation-artifact">
+            <Text weight="bold">{data.name}</Text>
+            <Text as="p" type="supporting" color="secondary" className="generation-artifact__summary">{data.summary}</Text>
+            <HStack gap={1.5} wrap="wrap">
+              {data.skills.map((sk) => <Badge key={sk} variant="highlight" label={sk} />)}
+            </HStack>
+          </VStack>
+          <HStack gap={2} vAlign="center" wrap="wrap" className="generation-actions">
+            <Button variant="secondary" label="Download PDF" icon={<Icon icon={Download} />} onClick={handleDownload} />
+            <CopyTextButton label={copyLabel} onClick={onCopy} />
+            {allowGeneration && (
+              <Button variant="secondary" label="Regenerate" icon={<Icon icon={RefreshCw} />} onClick={onRegenerate} isDisabled={generating} />
+            )}
+          </HStack>
+          {instructionsBox}
           {allowGeneration && <ResumeScorePanel job={job} resume={data} isAuthed={isAuthed} />}
-        </div>
+        </VStack>
       )}
 
       {/* ── Error ── */}
       {allowGeneration && isError && (
-        <div
-          className="rf-generation-panel__row"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "16px",
-            padding: "17px 19px",
-            background: "var(--danger-bg)",
-          }}
-        >
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 800, fontSize: "14.5px", color: "var(--danger)" }}>
-              Generation failed
-            </div>
-            {error && (
-              <div
-                style={{ fontSize: "12.5px", color: "var(--text-secondary)", marginTop: "3px", fontWeight: 500 }}
-              >
-                {error}
-              </div>
-            )}
+        <HStack gap={4} vAlign="center" className="generation-row" data-tone="error">
+          <div className="generation-row__copy">
+            <VStack gap={0.5}>
+              <Text weight="bold" color="inherit" className="job-detail__tone" data-tone="error">Generation failed</Text>
+              {error && <Text type="supporting" color="secondary" weight="medium">{error}</Text>}
+            </VStack>
           </div>
-          <Button variant="primary" onClick={onGenerate} disabled={generating} style={{ flex: "0 0 auto" }}>
-            Retry
-          </Button>
-        </div>
+          <Button variant="secondary" label="Retry" onClick={onGenerate} isDisabled={generating} />
+        </HStack>
       )}
-    </Panel>
+    </Card>
   );
 }
 

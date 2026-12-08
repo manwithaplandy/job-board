@@ -5,7 +5,7 @@ import { ApplicationPanel, type ApplicationPanelProps } from "./ApplicationPanel
 import type { JobRow } from "@/lib/types";
 
 // Regression guard: the external "Apply on {ATS}" link is the panel's primary CTA at
-// ALL times — accent fill, never the muted surface/outline treatment. It used to lead
+// ALL times — the main fill, never the muted surface/outline treatment. It used to lead
 // only after Prepare ran, which in dark mode left Apply background-colored (invisible)
 // while the blue Prepare button pulled the eye. Prepare is secondary whenever an apply
 // link exists; it only leads when the job has no usable apply url.
@@ -83,28 +83,35 @@ function renderPanel(overrides: Partial<ApplicationPanelProps> = {}) {
 
 afterEach(() => cleanup());
 
+// The emphasis a button or button-styled link carries: Astryx marks its variant on the root.
+// "primary" is the main fill (marigold / lilac), reserved for the view's main action.
+const variantOf = (el: HTMLElement) => el.getAttribute("data-variant");
+
+test("every other action in the panel is secondary: the one main fill is Apply", () => {
+  renderPanel({ status: "prepared" });
+  const fills = [...document.querySelectorAll<HTMLElement>('[data-variant="primary"]')].map((el) => el.textContent);
+  expect(fills).toEqual(["Apply on Greenhouse"]);
+});
+
 describe("ApplicationPanel CTA hierarchy", () => {
   test("Apply link leads with accent styling even before Prepare runs", () => {
     renderPanel({ status: null });
 
     const apply = screen.getByRole("link", { name: /Apply on/ });
-    const applyStyle = apply.getAttribute("style") ?? "";
-    expect(applyStyle).toContain("background: var(--accent)");
-    expect(applyStyle).not.toContain("var(--bg-surface)");
+    expect(variantOf(apply)).toBe("primary");
 
     const prepare = screen.getByRole("button", { name: /Prefill application/ });
-    expect(prepare.className).toContain("rf-button--secondary");
-    expect(prepare.getAttribute("style")).toBe("flex: 0 0 auto;");
+    expect(variantOf(prepare)).toBe("secondary");
   });
 
   test("Apply link keeps accent styling once prepared", () => {
     renderPanel({ status: "prepared" });
 
     const apply = screen.getByRole("link", { name: /Apply on/ });
-    expect(apply.getAttribute("style") ?? "").toContain("background: var(--accent)");
+    expect(variantOf(apply)).toBe("primary");
 
     const prepare = screen.getByRole("button", { name: /Re-prefill/ });
-    expect(prepare.className).toContain("rf-button--secondary");
+    expect(variantOf(prepare)).toBe("secondary");
   });
 
   test("Prepare leads only when the job has no apply url", () => {
@@ -112,7 +119,7 @@ describe("ApplicationPanel CTA hierarchy", () => {
 
     expect(screen.queryByRole("link", { name: /Apply on/ })).toBeNull();
     const prepare = screen.getByRole("button", { name: /Prefill application/ });
-    expect(prepare.className).toContain("rf-button--primary");
+    expect(variantOf(prepare)).toBe("primary");
   });
 });
 

@@ -1,12 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Grid } from "@astryxdesign/core/Grid";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
+import { Selector } from "@astryxdesign/core/Selector";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import type { CorrectionForm } from "@/lib/rolefit/correction";
-import { saveReviewCorrection } from "@/app/actions/corrections";
-import { Button } from "@/components/ui/Button";
-import { Panel } from "@/components/ui/Panel";
-import { Icon } from "@/components/ui/Icon";
+import { DetailActionsContext } from "./DetailActions";
 import {
   VERDICTS, EXPERIENCE_MATCH, INDUSTRIES, SUBCATEGORIES_BY_INDUSTRY,
   ROLE_CATEGORIES, SENIORITY, WORK_ARRANGEMENT, CONFIDENCE, taxonomyLabel,
@@ -53,6 +64,7 @@ export function ReviewPanel({
   // keyboard nav — nav would remount this pane and silently drop the unsaved correction.
   onEditingChange?: (editing: boolean) => void;
 }) {
+  const { saveReviewCorrection } = use(DetailActionsContext);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<CorrectionForm>(() => initialForm(job));
   const [saving, setSaving] = useState(false);
@@ -93,36 +105,29 @@ export function ReviewPanel({
     }
   }
 
+  // A taxonomy select: "—" (no value, saved as null) then each option by its label; the
+  // token is what is saved.
   const sel = (label: string, k: keyof CorrectionForm, opts: readonly string[]) => (
-    <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>
-      {label}
-      <select
-        data-ui-contract-composite="correction taxonomy select"
-        value={(form[k] as string) ?? ""}
-        onChange={(e) => set(k, (e.target.value || null) as CorrectionForm[typeof k])}
-        style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid var(--border-strong)", fontSize: 13 }}
-      >
-        <option value="">—</option>
-        {opts.map((o) => <option key={o} value={o}>{taxonomyLabel(o)}</option>)}
-      </select>
-    </label>
+    <Selector
+      label={label}
+      value={(form[k] as string | null) ?? ""}
+      onChange={(v) => set(k, (v || null) as CorrectionForm[typeof k])}
+      options={[{ value: "", label: "—" }, ...opts.map((o) => ({ value: o, label: taxonomyLabel(o) }))]}
+    />
   );
 
+  // A 0–100 score: committed when the field is left or Enter is pressed; cleared, it saves null.
   const num = (label: string, k: "skillsScore" | "experienceScore" | "compScore") => (
-    <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>
-      {label}
-      <input
-        data-ui-contract-composite="correction numeric score"
-        type="number" min={0} max={100}
-        value={form[k] ?? ""}
-        onChange={(e) => {
-          const raw = e.target.value;
-          set(k, raw === "" ? null : Math.max(0, Math.min(100, Number(raw))));
-        }}
-        style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid var(--border-strong)", fontSize: 13, width: 90 }}
-      />
-      <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 500 }}>0–100</span>
-    </label>
+    <NumberInput
+      label={label}
+      description="0–100"
+      value={form[k]}
+      onChange={(v) => set(k, v == null ? null : Math.max(0, Math.min(100, v)))}
+      min={0}
+      max={100}
+      hasClear
+      width={140}
+    />
   );
 
   // Sub-score bars
@@ -137,239 +142,109 @@ export function ReviewPanel({
   const skillGaps = job.skill_gaps ?? [];
 
   return (
-    <Panel className="rf-review-panel" style={{ marginTop: "18px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-        <span
-          style={{
-            fontSize: "10px",
-            fontWeight: 800,
-            color: "var(--text-on-accent)",
-            background: "var(--accent)",
-            borderRadius: "6px",
-            padding: "3px 8px",
-            letterSpacing: ".5px",
-          }}
-        >
-          AI
-        </span>
-        <div style={{ fontWeight: 800, fontSize: "15px", color: "var(--text-primary)" }}>Review</div>
-        <div style={{ flex: 1 }} />
-        {job.role_category && (
-          <div style={{ fontSize: "11.5px", color: "var(--text-secondary)", fontWeight: 600 }}>
-            Auto-categorized ·{" "}
-            <span style={{ color: "var(--text-secondary)", fontWeight: 700 }}>{job.role_category}</span>
-          </div>
-        )}
-      </div>
-
-      {isAuthed && (
-        <div style={{ marginTop: 12 }}>
-          {!editing ? (
-            <Button variant="secondary" onClick={() => { setForm(initialForm(job)); setEditing(true); }}
-              style={{ fontSize: "12.5px", color: "var(--accent)", border: "1px solid var(--accent-border)", borderRadius: "9px", padding: "7px 14px" }}>
-              {job.corrected ? "Edit correction" : "Correct job details"}
-            </Button>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12, border: "1px solid var(--border)", borderRadius: 12, padding: 16, marginBottom: 8 }}>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-                {sel("Verdict", "verdict", VERDICTS)}
-                {sel("Experience match", "experienceMatch", EXPERIENCE_MATCH)}
-                {sel("Confidence", "confidence", CONFIDENCE)}
-                {sel("Role category", "roleCategory", ROLE_CATEGORIES)}
-                {sel("Seniority", "seniority", SENIORITY)}
-                {sel("Work arrangement", "workArrangement", WORK_ARRANGEMENT)}
-                {sel("Industry", "industry", INDUSTRIES)}
-                {sel("Subcategory", "industrySubcategory",
-                  form.industry ? (SUBCATEGORIES_BY_INDUSTRY[form.industry] ?? []) : [])}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-                {num("Skills", "skillsScore")}
-                {num("Experience", "experienceScore")}
-                {num("Comp", "compScore")}
-              </div>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>
-                Reasoning
-                <textarea data-ui-contract-composite="correction reasoning" value={form.reasoning ?? ""} rows={3}
-                  onChange={(e) => set("reasoning", e.target.value || null)}
-                  style={{ padding: 8, borderRadius: 8, border: "1px solid var(--border-strong)", fontSize: 13 }} />
-              </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>
-                Note (why corrected)
-                <input data-ui-contract-composite="correction note" value={form.note ?? ""}
-                  onChange={(e) => set("note", e.target.value || null)}
-                  style={{ padding: 8, borderRadius: 8, border: "1px solid var(--border-strong)", fontSize: 13 }} />
-              </label>
-              <div style={{ display: "flex", gap: 10 }}>
-                <Button variant="primary" onClick={onSave} disabled={saving}
-                  style={{ fontSize: "12.5px", border: "1px solid var(--accent)", borderRadius: "9px", padding: "7px 16px", boxShadow: "none" }}>
-                  {saving ? "Saving…" : "Save correction"}
-                </Button>
-                <Button variant="secondary" onClick={() => setEditing(false)} disabled={saving}
-                  style={{ fontSize: "12.5px", border: "1px solid var(--border-strong)", borderRadius: "9px", padding: "7px 16px" }}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
+    <Card className="generation-panel">
+      <VStack gap={4}>
+        <HStack gap={3} vAlign="center" wrap="wrap">
+          <Badge variant="highlight" label="AI" />
+          <Text weight="bold">Review</Text>
+          {job.role_category && (
+            <Text type="supporting" color="secondary" weight="semibold" className="generation-row__end">
+              Auto-categorized · <Text type="inherit" weight="bold">{job.role_category}</Text>
+            </Text>
           )}
-          {/* Live region is ALWAYS mounted (empty when idle) so a screen reader observes it
-              before its content changes — a region added to the DOM together with its content
-              is not reliably announced (mirrors the board toasts). Only the text toggles; the
-              top margin collapses to 0 when empty so an idle region adds no visible gap. */}
-          <div role="status" aria-live="polite" style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: toast ? 6 : 0 }}>
-            {toast}
-          </div>
-        </div>
-      )}
+        </HStack>
 
-      {/* Sub-score bars */}
-      <div style={{ marginTop: "15px" }}>
-        {subScores.map((r) =>
-          r.value !== null ? (
-            <div
-              key={r.label}
-              style={{ display: "flex", alignItems: "center", gap: "13px", marginTop: "9px" }}
-            >
-              <div
-                style={{
-                  width: "128px",
-                  fontSize: "12.5px",
-                  fontWeight: 600,
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {r.label}
-              </div>
-              <div
-                style={{
-                  flex: 1,
-                  height: "8px",
-                  background: "var(--bg-muted)",
-                  borderRadius: "5px",
-                  overflow: "hidden",
-                }}
-              >
-                <div
-                  style={{
-                    height: "100%",
-                    width: `${r.value}%`,
-                    background: "var(--accent)",
-                    borderRadius: "5px",
-                  }}
-                />
-              </div>
-              <div
-                style={{
-                  width: "38px",
-                  textAlign: "right",
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  color: "var(--accent)",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {r.value}%
-              </div>
+        {isAuthed && (
+          <VStack gap={2}>
+            {!editing ? (
+              <HStack>
+                <Button variant="secondary" label={job.corrected ? "Edit correction" : "Correct job details"} onClick={() => { setForm(initialForm(job)); setEditing(true); }} />
+              </HStack>
+            ) : (
+              <Card padding={4}>
+                <VStack gap={4}>
+                  <Grid columns={{ minWidth: 180, repeat: "fill" }} gap={3}>
+                    {sel("Verdict", "verdict", VERDICTS)}
+                    {sel("Experience match", "experienceMatch", EXPERIENCE_MATCH)}
+                    {sel("Confidence", "confidence", CONFIDENCE)}
+                    {sel("Role category", "roleCategory", ROLE_CATEGORIES)}
+                    {sel("Seniority", "seniority", SENIORITY)}
+                    {sel("Work arrangement", "workArrangement", WORK_ARRANGEMENT)}
+                    {sel("Industry", "industry", INDUSTRIES)}
+                    {sel("Subcategory", "industrySubcategory",
+                      form.industry ? (SUBCATEGORIES_BY_INDUSTRY[form.industry] ?? []) : [])}
+                  </Grid>
+                  <HStack gap={3} wrap="wrap">
+                    {num("Skills", "skillsScore")}
+                    {num("Experience", "experienceScore")}
+                    {num("Comp", "compScore")}
+                  </HStack>
+                  <TextArea label="Reasoning" value={form.reasoning ?? ""} rows={3} onChange={(v) => set("reasoning", v || null)} />
+                  <TextInput label="Note (why corrected)" value={form.note ?? ""} onChange={(v) => set("note", v || null)} />
+                  <HStack gap={3} wrap="wrap">
+                    <Button
+                      variant="secondary"
+                      label={saving ? "Saving…" : "Save correction"}
+                      width={`${"Save correction".length + 6}ch`}
+                      onClick={onSave}
+                      isLoading={saving}
+                    />
+                    <Button variant="secondary" label="Cancel" onClick={() => setEditing(false)} isDisabled={saving} />
+                  </HStack>
+                </VStack>
+              </Card>
+            )}
+            {/* Live region is ALWAYS mounted (empty when idle) so a screen reader observes it
+                before its content changes — a region added to the DOM together with its content
+                is not reliably announced (mirrors the board toasts). Only the text toggles. */}
+            <div role="status" aria-live="polite">
+              {toast && <Text type="supporting" color="secondary">{toast}</Text>}
             </div>
-          ) : null,
+          </VStack>
         )}
-      </div>
 
-      {job.reasoning && (
-        <p
-          style={{
-            fontSize: "14px",
-            lineHeight: 1.62,
-            color: "var(--text-primary)",
-            margin: "17px 0 0",
-            fontWeight: 500,
-          }}
-        >
-          {job.reasoning}
-        </p>
-      )}
-
-      {/* Red flags + skill gaps */}
-      {(redFlags.length > 0 || skillGaps.length > 0) && (
-        <div
-          style={{ display: "flex", gap: "24px", marginTop: "18px", flexWrap: "wrap" }}
-        >
-          {redFlags.length > 0 && (
-            <div style={{ flex: 1, minWidth: "230px" }}>
-              <div
-                style={{
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  color: "var(--danger)",
-                  letterSpacing: ".3px",
-                  textTransform: "uppercase",
-                }}
-              >
-                Red flags
-              </div>
-              {redFlags.map((flag) => (
-                <div
-                  key={flag}
-                  style={{
-                    display: "flex",
-                    gap: "9px",
-                    alignItems: "flex-start",
-                    marginTop: "8px",
-                  }}
-                >
-                  <span
-                    style={{
-                      color: "var(--danger)",
-                      fontSize: "11px",
-                      lineHeight: 1.5,
-                      flex: "0 0 auto",
-                    }}
-                  >
-                    <Icon name="warning" size={16} />
-                  </span>
-                  <span
-                    style={{ fontSize: "13px", color: "var(--text-primary)", lineHeight: 1.5, fontWeight: 500 }}
-                  >
-                    {flag}
-                  </span>
+        {/* Sub-score bars: each a progress bar named by its label, with its percentage beside it. */}
+        <VStack gap={2}>
+          {subScores.map((r) =>
+            r.value !== null ? (
+              <HStack key={r.label} gap={3} vAlign="center">
+                <Text type="supporting" color="secondary" weight="semibold" className="job-detail__subscore-label" aria-hidden="true">{r.label}</Text>
+                <div className="job-detail__subscore-bar">
+                  <ProgressBar label={r.label} isLabelHidden value={r.value} />
                 </div>
-              ))}
-            </div>
+                <Text type="supporting" weight="bold" className="job-detail__subscore-value" aria-hidden="true">{r.value}%</Text>
+              </HStack>
+            ) : null,
           )}
-          {skillGaps.length > 0 && (
-            <div style={{ flex: 1, minWidth: "230px" }}>
-              <div
-                style={{
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  color: "var(--warning)",
-                  letterSpacing: ".3px",
-                  textTransform: "uppercase",
-                }}
-              >
-                Skill gaps
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "7px", marginTop: "10px" }}>
-                {skillGaps.map((gap) => (
-                  <span
-                    key={gap}
-                    style={{
-                      fontSize: "12px",
-                      fontWeight: 700,
-                      color: "var(--warning)",
-                      background: "var(--warning-bg)",
-                      border: "1px solid var(--warning-border)",
-                      borderRadius: "7px",
-                      padding: "3px 10px",
-                    }}
-                  >
-                    {gap}
-                  </span>
+        </VStack>
+
+        {job.reasoning && <Text as="p" type="large">{job.reasoning}</Text>}
+
+        {/* Red flags (error tone) + skill gaps (warning tone), each under its own words. */}
+        {(redFlags.length > 0 || skillGaps.length > 0) && (
+          <HStack gap={6} wrap="wrap" className="job-detail__flags">
+            {redFlags.length > 0 && (
+              <VStack gap={2}>
+                <Text type="supporting" weight="bold" color="inherit" className="job-detail__tone job-detail__caps" data-tone="error">Red flags</Text>
+                {redFlags.map((flag) => (
+                  <HStack key={flag} gap={2} vAlign="start">
+                    <span className="job-detail__tone" data-tone="error"><Icon icon={TriangleAlert} size="sm" /></span>
+                    <Text type="supporting">{flag}</Text>
+                  </HStack>
                 ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </Panel>
+              </VStack>
+            )}
+            {skillGaps.length > 0 && (
+              <VStack gap={2}>
+                <Text type="supporting" weight="bold" color="inherit" className="job-detail__tone job-detail__caps" data-tone="warning">Skill gaps</Text>
+                <HStack gap={1.5} wrap="wrap">
+                  {skillGaps.map((gap) => <Badge key={gap} variant="warning" label={gap} />)}
+                </HStack>
+              </VStack>
+            )}
+          </HStack>
+        )}
+      </VStack>
+    </Card>
   );
 }

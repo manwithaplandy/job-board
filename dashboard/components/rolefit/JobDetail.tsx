@@ -1,7 +1,17 @@
 "use client";
-import { lifecycleLabels } from "@/lib/jobLifecycleState";
 
 import { useState } from "react";
+import { ArrowRight, Check, ChevronDown, ChevronUp, TriangleAlert } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { lifecycleLabels } from "@/lib/jobLifecycleState";
 import type { ApplicationPackage, JobReviewDetail, JobRow } from "@/lib/types";
 import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import type { TailoredCoverLetter } from "@/lib/rolefit/coverLetterSchema";
@@ -13,9 +23,6 @@ import { displayEnumLabel } from "@/lib/rolefit/taxonomy";
 import { applyUrl as normalizeApplyUrl } from "@/lib/rolefit/applyUrl";
 import { ApplicationPanel } from "./ApplicationPanel";
 import { ReviewPanel } from "./ReviewPanel";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Chip } from "@/components/ui/Chip";
-import { Icon } from "@/components/ui/Icon";
 import { ErrorState, LoadingState } from "@/components/ui/SystemStates";
 
 // Generic "Apply" link → the job's ATS posting. Opens a new tab; rel guards the
@@ -23,30 +30,29 @@ import { ErrorState, LoadingState } from "@/components/ui/SystemStates";
 // Application panel); reviewed roles apply via "Apply on {provider}" in the panel.
 function ApplyButton({ url }: { url: string }) {
   return (
-    <ButtonLink
+    <Button
       href={url}
       target="_blank"
       rel="noopener noreferrer"
       variant="primary"
-      size="sm"
-    >
-      Apply
-      <Icon name="arrow-right" size={16} />
-    </ButtonLink>
+      label="Apply"
+      endContent={<Icon icon={ArrowRight} />}
+    />
   );
 }
 
-// Palette from reference getBaseJobs() — same as JobCard
-const LOGO_COLORS = [
-  "var(--logo-1)", "var(--logo-2)", "var(--logo-3)", "var(--logo-4)", "var(--logo-5)",
-  "var(--logo-6)", "var(--logo-7)", "var(--logo-8)", "var(--logo-9)", "var(--logo-10)",
-  "var(--logo-11)", "var(--logo-12)", "var(--logo-13)", "var(--logo-14)", "var(--logo-15)", "var(--logo-16)",
-];
+// Palette from the reference design's getBaseJobs() logoBg array (theme-local tokens), as JobCard.
+const LOGO_COLORS = Array.from({ length: 16 }, (_, i) => `var(--logo-${i + 1})`);
 
 function logoColor(name: string): string {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = ((h * 31) + name.charCodeAt(i)) >>> 0;
   return LOGO_COLORS[h % LOGO_COLORS.length];
+}
+
+/** A section title inside the pane (not a heading, as before). */
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <Text weight="bold" type="supporting">{children}</Text>;
 }
 
 export interface JobDetailProps {
@@ -202,147 +208,37 @@ export function JobDetail({
   const fullJD = currentDescription ?? job.description;
   const [showJD, setShowJD] = useState(false);
 
+  const showActions = applied || (hasReview && (job.human_override || isRejected || (isAuthed && job.verdict === "approve")));
+
   return (
-    <div className="rf-job-detail" style={{ maxWidth: "880px", margin: "0 auto", padding: "30px 36px 70px" }}>
+    <VStack gap={6} className="job-detail">
 
-      {/* ── HEADER ── */}
-      <div style={{ display: "flex", gap: "18px", alignItems: "flex-start" }}>
-        {/* Logo */}
-        <div
-          style={{
-            flex: "0 0 54px",
-            height: "54px",
-            borderRadius: "13px",
-            background: logoBg,
-            color: "var(--text-on-accent)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontWeight: 800,
-            fontSize: "20px",
-            letterSpacing: ".4px",
-          }}
-        >
+      {/* ── HEADER: company disc, title and facts, fit ring ── */}
+      <HStack gap={4} vAlign="start" className="job-detail__header">
+        <span className="job-detail__logo" aria-hidden="true" style={{ background: logoBg }}>
           {initials}
-        </div>
+        </span>
 
-        {/* Title + meta */}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <h1
-            style={{
-              margin: 0,
-              fontSize: "24px",
-              fontWeight: 800,
-              letterSpacing: "-.4px",
-              color: "var(--text-primary)",
-              lineHeight: 1.15,
-            }}
-          >
-            {job.title}
-          </h1>
-          <div
-            style={{ fontSize: "14px", color: "var(--text-secondary)", marginTop: "5px", fontWeight: 600 }}
-          >
-            {metaLine}
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "7px", marginTop: "13px" }}>
-            {job.role_category && (
-              <span
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  fontSize: "11.5px",
-                  fontWeight: 700,
-                  color: "var(--text-primary)",
-                  background: "var(--bg-muted)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "7px",
-                  padding: "4px 10px",
-                }}
-              >
-                {job.role_category}
-              </span>
-            )}
-            {seniorityLabel && (
-              <span
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  fontSize: "11.5px",
-                  fontWeight: 700,
-                  color: "var(--text-primary)",
-                  background: "var(--bg-muted)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "7px",
-                  padding: "4px 10px",
-                }}
-              >
-                {seniorityLabel}
-              </span>
-            )}
-            {job.headcount && (
-              <span
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  fontSize: "11.5px",
-                  fontWeight: 700,
-                  color: "var(--text-primary)",
-                  background: "var(--bg-muted)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "7px",
-                  padding: "4px 10px",
-                }}
-              >
-                {job.headcount} people
-              </span>
-            )}
-            {payLabel && (
-              <span
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  fontSize: "11.5px",
-                  fontWeight: 700,
-                  color: "var(--text-primary)",
-                  background: "var(--bg-muted)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "7px",
-                  padding: "4px 10px",
-                }}
-              >
-                {payLabel}
-              </span>
-            )}
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                fontSize: "11.5px",
-                fontWeight: 700,
-                color: "var(--text-secondary)",
-                borderRadius: "7px",
-                padding: "4px 2px",
-              }}
-            >
+        <VStack gap={1} className="job-detail__title">
+          <Heading level={1}>{job.title}</Heading>
+          <Text color="secondary" weight="semibold">{metaLine}</Text>
+          <HStack gap={2} wrap="wrap" vAlign="center" className="job-detail__facts">
+            {job.role_category && <Badge label={job.role_category} />}
+            {seniorityLabel && <Badge label={seniorityLabel} />}
+            {job.headcount && <Badge label={`${job.headcount} people`} />}
+            {payLabel && <Badge label={payLabel} />}
+            <Text type="supporting" color="secondary" weight="semibold">
               {postedText}
-              {lifecycleLabels(job.lifecycle,nowIso).map(label => <span key={label}> · {label}</span>)}
-            </span>
-          </div>
-        </div>
+              {lifecycleLabels(job.lifecycle, nowIso).map((label) => <span key={label}> · {label}</span>)}
+            </Text>
+          </HStack>
+        </VStack>
 
-        {/* Fit ring — only when reviewed */}
+        {/* Fit ring — only when reviewed. The arc is the score's own colour (lib/rolefit/fit.ts). */}
         {hasReview && (
-          <div
-            style={{
-              flex: "0 0 auto",
-              position: "relative",
-              width: "88px",
-              height: "88px",
-            }}
-          >
-            <svg data-fit-score-ring="review fit score" width="88" height="88" viewBox="0 0 88 88">
-              <circle cx="44" cy="44" r="34" fill="none" stroke="var(--bg-muted)" strokeWidth="9" />
+          <div className="job-detail__ring">
+            <svg data-fit-score-ring="review fit score" width="88" height="88" viewBox="0 0 88 88" aria-hidden="true">
+              <circle cx="44" cy="44" r="34" fill="none" stroke="var(--color-background-muted)" strokeWidth="9" />
               <circle
                 cx="44"
                 cy="44"
@@ -356,161 +252,46 @@ export function JobDetail({
                 transform="rotate(-90 44 44)"
               />
             </svg>
-            <div
-              style={{
-                position: "absolute",
-                inset: 0,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: "23px",
-                  fontWeight: 800,
-                  color: "var(--text-primary)",
-                  lineHeight: 1,
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {job.fit_score ?? "—"}
-              </div>
-              <div
-                style={{
-                  fontSize: "9px",
-                  fontWeight: 700,
-                  letterSpacing: "1.2px",
-                  color: "var(--text-secondary)",
-                  marginTop: "3px",
-                }}
-              >
-                FIT
-              </div>
+            <div className="job-detail__ring-label">
+              <span className="job-detail__ring-score">{job.fit_score ?? "—"}</span>
+              <span className="job-detail__ring-caption">FIT</span>
             </div>
           </div>
         )}
-      </div>
+      </HStack>
 
       {/* Persisted applied status is readable even without a scored review. */}
-      {(applied || (hasReview && (job.human_override || isRejected || (isAuthed && job.verdict === "approve")))) && (
-        <div
-          className="rf-job-detail__actions"
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            alignItems: "center",
-            gap: "10px",
-            marginTop: "16px",
-          }}
-        >
-          {(job.human_override || isRejected) && (
-            <Chip
-              color="var(--danger)"
-              bg="var(--danger-bg)"
-              border="var(--danger-border)"
-              style={{ fontSize: "11.5px", fontWeight: 700, borderRadius: "20px", padding: "4px 11px" }}
-            >
-              Rejected · you
-            </Chip>
-          )}
+      {showActions && (
+        <HStack gap={3} vAlign="center" hAlign="end" wrap="wrap" className="job-detail__actions">
+          {(job.human_override || isRejected) && <Badge variant="error" label="Rejected · you" />}
           {isAuthed && isRejected && onUnreject && (
-            <Button
-              variant="secondary"
-              onClick={() => onUnreject(job)}
-              style={{
-                fontSize: "12.5px",
-                color: "var(--success)",
-                border: "1px solid var(--success-border)",
-                borderRadius: "9px",
-                padding: "7px 16px",
-              }}
-            >
-              Un-reject
-            </Button>
+            <Button variant="secondary" label="Un-reject" onClick={() => onUnreject(job)} />
           )}
           {applied && (
-            <Chip
-              color="var(--success)"
-              bg="var(--success-bg)"
-              border="var(--success-border)"
-              style={{ gap: "8px", fontSize: "11.5px", fontWeight: 700, borderRadius: "20px", padding: "4px 11px" }}
-            >
-              <Icon name="check" size={16} /> Applied · you
-              {onUnapply && (
-                <Button
-                  variant="ghost"
-                  onClick={() => onUnapply(job)}
-                  style={{
-                    fontWeight: 800,
-                    fontSize: "11px",
-                    color: "var(--success)",
-                    padding: 0,
-                    textDecoration: "underline",
-                  }}
-                >
-                  Undo
-                </Button>
-              )}
-            </Chip>
+            <HStack as="span" gap={1} vAlign="center">
+              <Badge variant="success" icon={<Icon icon={Check} size="sm" />} label="Applied · you" />
+              {onUnapply && <Button variant="ghost" size="sm" label="Undo" onClick={() => onUnapply(job)} />}
+            </HStack>
           )}
           {isAuthed && job.verdict === "approve" && !applied && !isRejected && (
-            <Button
-              variant="secondary"
-              onClick={() => onReject?.(job)}
-              style={{
-                fontSize: "12.5px",
-                color: "var(--danger)",
-                border: "1px solid var(--danger-border)",
-                borderRadius: "9px",
-                padding: "7px 16px",
-              }}
-            >
-              Reject
-            </Button>
+            <Button variant="destructive" label="Reject" onClick={() => onReject?.(job)} />
           )}
           {/* Withheld while session-rejected so one click can't create the invalid
               applied+rejected state the board's reject gating guards against. */}
           {isAuthed && job.verdict === "approve" && !applied && !isRejected && (
-            <Button
-              variant="secondary"
-              onClick={() => onMarkApplied(job)}
-              style={{
-                fontSize: "12.5px",
-                color: "var(--success)",
-                border: "1px solid var(--success-border)",
-                borderRadius: "9px",
-                padding: "7px 16px",
-              }}
-            >
-              <Icon name="check" size={16} /> Mark as applied
-            </Button>
+            <Button variant="secondary" label="Mark as applied" icon={<Icon icon={Check} />} onClick={() => onMarkApplied(job)} />
           )}
-        </div>
+        </HStack>
       )}
 
       {/* ── NOT YET REVIEWED branch ── */}
       {!hasReview && (
-        <div
-          style={{
-            marginTop: "24px",
-            border: "1px solid var(--border)",
-            borderRadius: "16px",
-            padding: "24px 20px",
-            background: "var(--bg-muted)",
-            textAlign: "center",
-          }}
-        >
-          <div style={{ fontSize: "14px", fontWeight: 700, color: "var(--text-secondary)" }}>
-            Not yet reviewed
-          </div>
-          <div
-            style={{ fontSize: "13px", color: "var(--text-muted)", marginTop: "6px", fontWeight: 500 }}
-          >
-            AI analysis for this role is pending.
-          </div>
-        </div>
+        <Card variant="muted" padding={5}>
+          <VStack gap={1} hAlign="center">
+            <Text weight="bold" color="secondary">Not yet reviewed</Text>
+            <Text type="supporting" color="secondary" weight="medium">AI analysis for this role is pending.</Text>
+          </VStack>
+        </Card>
       )}
 
       {/* ── REVIEWED content ── */}
@@ -518,123 +299,47 @@ export function JobDetail({
         <>
           <ReviewPanel job={job} isAuthed={isAuthed} onCorrected={onCorrected} onEditingChange={onCorrectionEditingChange} />
 
-          {/* ── Requirements ── */}
+          {/* ── Requirements: met (check) or not (warning), each in words ── */}
           {reqs.length > 0 && (
-            <div style={{ marginTop: "24px" }}>
-              <div
-                style={{
-                  fontSize: "13px",
-                  fontWeight: 800,
-                  color: "var(--text-primary)",
-                  letterSpacing: "-.2px",
-                }}
-              >
-                What they&apos;re looking for
-              </div>
-              <div
-                style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "9px" }}
-              >
+            <VStack gap={3}>
+              <SectionTitle>What they&apos;re looking for</SectionTitle>
+              <VStack gap={2}>
                 {reqs.map((req) => (
-                  <div key={req.text} style={{ display: "flex", gap: "11px", alignItems: "center" }}>
-                    <span
-                      style={{
-                        flex: "0 0 auto",
-                        width: "21px",
-                        height: "21px",
-                        borderRadius: "6px",
-                        background: req.met ? "var(--success-bg)" : "var(--warning-bg)",
-                        color: req.met ? "var(--success)" : "var(--warning)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontSize: "11px",
-                        fontWeight: 800,
-                      }}
-                    >
-                      <Icon name={req.met ? "check" : "warning"} size={16} />
+                  <HStack key={req.text} gap={3} vAlign="center">
+                    <span className="job-detail__mark" data-tone={req.met ? "success" : "warning"}>
+                      <Icon icon={req.met ? Check : TriangleAlert} size="sm" label={req.met ? "Met" : "Not met"} />
                     </span>
-                    <span
-                      style={{ fontSize: "13.5px", color: "var(--text-primary)", fontWeight: 500 }}
-                    >
-                      {req.text}
-                    </span>
-                  </div>
+                    <Text weight="medium">{req.text}</Text>
+                  </HStack>
                 ))}
-              </div>
-            </div>
+              </VStack>
+            </VStack>
           )}
 
-          {/* ── Benefits ── */}
+          {/* ── Benefits (positive notes: success) ── */}
           {benefits.length > 0 && (
-            <div style={{ marginTop: "24px" }}>
-              <div
-                style={{
-                  fontSize: "13px",
-                  fontWeight: 800,
-                  color: "var(--text-primary)",
-                  letterSpacing: "-.2px",
-                }}
-              >
-                Benefits
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "12px" }}>
-                {benefits.map((b) => (
-                  <span
-                    key={b}
-                    style={{
-                      fontSize: "12px",
-                      fontWeight: 700,
-                      color: "var(--success)",
-                      background: "var(--success-bg)",
-                      border: "1px solid var(--success-border)",
-                      borderRadius: "8px",
-                      padding: "5px 11px",
-                    }}
-                  >
-                    {b}
-                  </span>
-                ))}
-              </div>
-            </div>
+            <VStack gap={3}>
+              <SectionTitle>Benefits</SectionTitle>
+              <HStack gap={2} wrap="wrap">
+                {benefits.map((b) => <Badge key={b} variant="success" label={b} />)}
+              </HStack>
+            </VStack>
           )}
 
           {/* ── About ── */}
           {job.about && (
-            <div
-              style={{ marginTop: "24px", borderTop: "1px solid var(--bg-muted)", paddingTop: "20px" }}
-            >
-              <div
-                style={{
-                  fontSize: "13px",
-                  fontWeight: 800,
-                  color: "var(--text-primary)",
-                  letterSpacing: "-.2px",
-                }}
-              >
-                About {job.company_name}
-              </div>
-              <p
-                style={{
-                  fontSize: "13.5px",
-                  lineHeight: 1.6,
-                  color: "var(--text-secondary)",
-                  margin: "10px 0 0",
-                  fontWeight: 500,
-                }}
-              >
-                {job.about}
-              </p>
-            </div>
+            <VStack gap={2} className="job-detail__rule">
+              <SectionTitle>About {job.company_name}</SectionTitle>
+              <Text as="p" color="secondary" weight="medium">{job.about}</Text>
+            </VStack>
           )}
 
           {/* Detail-fetch loading shimmer */}
-          {detailState?.status === "loading" && (
-            <LoadingState className="rf-job-detail-system-state" label="Loading full job details" />
-          )}
+          {detailState?.status === "loading" && <LoadingState label="Loading full job details" />}
           {/* Detail-fetch error */}
           {detailState?.status === "error" && (
-            <ErrorState className="rf-job-detail-system-state" title="Couldn’t load full job details" description="The summary is still available. Try loading the full description again."
-              action={onRetryDetail && <Button variant="ghost" onClick={onRetryDetail}>Retry</Button>} />
+            <ErrorState title="Couldn’t load full job details" description="The summary is still available. Try loading the full description again."
+              action={onRetryDetail && <Button variant="ghost" label="Retry" onClick={onRetryDetail} />} />
           )}
 
         </>
@@ -691,80 +396,54 @@ export function JobDetail({
       )}
 
       {pkg?.descriptionSnapshot && pkg.descriptionSnapshot !== fullJD && pkg.descriptionSnapshot !== (descriptionIsSaved ? job.description : null) && (
-        <details style={{marginTop:"20px"}}>
-          <summary>Saved application description</summary>
-          <p style={{whiteSpace:"pre-wrap"}}>{pkg.descriptionSnapshot}</p>
+        <details>
+          <summary className="job-detail__summary"><Text weight="semibold">Saved application description</Text></summary>
+          <Text as="p" className="job-detail__prose">{pkg.descriptionSnapshot}</Text>
         </details>
       )}
 
       {(pkg?.prefilledAnswers != null || !hasReview) && currentQuestions && (
-        <details style={{marginTop:"20px"}}>
-          <summary>Current application questions</summary>
-          {pkg?.prefilledAnswers != null && <p>{pkg.questionsSnapshot ? "Saved answers above use the questions captured with your application." : "The historical question schema is unavailable. Saved answers are retained without borrowing the current questions."}</p>}
-          <ul>{currentQuestions.questions.map((question, index) => <li key={`${index}:${question.label}`}>{question.label}</li>)}</ul>
+        <details>
+          <summary className="job-detail__summary"><Text weight="semibold">Current application questions</Text></summary>
+          <VStack gap={2}>
+            {pkg?.prefilledAnswers != null && <Text as="p">{pkg.questionsSnapshot ? "Saved answers above use the questions captured with your application." : "The historical question schema is unavailable. Saved answers are retained without borrowing the current questions."}</Text>}
+            <List listStyle="disc" edge="flush" density="compact">
+              {currentQuestions.questions.map((question, index) => <ListItem key={`${index}:${question.label}`} label={question.label} />)}
+            </List>
+          </VStack>
         </details>
       )}
 
       {/* Full description and an Apply fallback for roles without an application
           panel. Retained unscored packages already have the panel's Apply link. */}
       {(fullJD || (!hasApplication && applyUrl)) && (
-        <div
-          style={{ marginTop: "24px", borderTop: "1px solid var(--bg-muted)", paddingTop: "20px" }}
-        >
+        <VStack gap={4} hAlign="start" className="job-detail__rule">
           {fullJD && (
             <>
               <Button
-                type="button"
-                variant="outline"
-                size="sm"
+                variant="secondary"
+                label={showJD ? "Hide full job description" : "Show full job description"}
+                endContent={<Icon icon={showJD ? ChevronUp : ChevronDown} />}
+                aria-expanded={showJD}
                 onClick={() => setShowJD((v) => !v)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "7px",
-                  fontWeight: 700,
-                  fontSize: "13px",
-                  color: "var(--accent)",
-                  background: "var(--bg-surface)",
-                  border: "1px solid var(--accent-border)",
-                  borderRadius: "9px",
-                  padding: "8px 16px",
-                  cursor: "pointer",
-                }}
-              >
-                {showJD ? "Hide full job description" : "Show full job description"}
-                <Icon name={showJD ? "chevron-up" : "chevron-down"} size={16} />
-              </Button>
+              />
               {showJD && (
-                <div
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    fontSize: "13.5px",
-                    lineHeight: 1.6,
-                    color: "var(--text-secondary)",
-                    marginTop: "16px",
-                    fontWeight: 500,
-                  }}
-                >
+                <Text as="div" color="secondary" weight="medium" className="job-detail__prose">
                   {currentDescription && <p>Current job description</p>}
                   {fullJD}
-                </div>
+                </Text>
               )}
             </>
           )}
           {descriptionIsSaved && job.description && job.description !== fullJD && (
-            <details style={{marginTop:"16px"}}>
-              <summary>Saved review description</summary>
-              <p style={{whiteSpace:"pre-wrap"}}>{job.description}</p>
+            <details>
+              <summary className="job-detail__summary"><Text weight="semibold">Saved review description</Text></summary>
+              <Text as="p" className="job-detail__prose">{job.description}</Text>
             </details>
           )}
-          {!hasApplication && applyUrl && (
-            <div style={{ marginTop: "18px" }}>
-              <ApplyButton url={applyUrl} />
-            </div>
-          )}
-        </div>
+          {!hasApplication && applyUrl && <ApplyButton url={applyUrl} />}
+        </VStack>
       )}
-    </div>
+    </VStack>
   );
 }

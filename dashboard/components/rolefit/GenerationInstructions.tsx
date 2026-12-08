@@ -1,9 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { Check, TriangleAlert } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { VStack } from "@astryxdesign/core/VStack";
 import { INSTRUCTIONS_MAX_LENGTH } from "@/lib/rolefit/generationInstructions";
-import { Icon } from "@/components/ui/Icon";
-import { Button } from "@/components/ui/Button";
 
 export interface GenerationInstructionsProps {
   /** Current instructions text ("" = none). */
@@ -19,9 +25,13 @@ export interface GenerationInstructionsProps {
   appliedState?: "none" | "applied" | "pending";
 }
 
-// Per-job "Generation instructions" expander. The text rides the NEXT generate/regenerate;
-// Save persists it independently (survives reload). The applied badge compares the box
-// against the instructions the current artifact was generated with.
+const SAVING = "Saving…";
+
+// Per-job "Generation instructions" disclosure (an Astryx Collapsible: its whole header row is
+// the 44px trigger). The text rides the NEXT generate/regenerate; Save persists it
+// independently (survives reload). The applied note compares the box against the instructions
+// the current artifact was generated with. Closed, the box is not rendered at all (a collapsed
+// region must be truly hidden, and the typed text lives in the board's state, not the field).
 export function GenerationInstructions({
   value,
   onChange,
@@ -41,7 +51,7 @@ export function GenerationInstructions({
       await onSave();
       setJustSaved(true);
     } catch {
-      // The parent surfaces its own error toast; just don't show the "✓ Saved"
+      // The parent surfaces its own error toast; just don't show the "Saved"
       // confirmation and don't let the rejection escape as an unhandled promise.
     } finally {
       setSaving(false);
@@ -54,69 +64,68 @@ export function GenerationInstructions({
   };
 
   return (
-    <div className="rf-generation-instructions" style={{ marginTop: "10px" }}>
-      <Button
-        type="button"
-        variant="outline"
-        size="compact"
-        onClick={() => setOpen((v) => !v)}
-        style={{
-          display: "inline-flex", alignItems: "center", gap: "6px",
-          fontWeight: 700, fontSize: "12px", color: "var(--text-secondary)",
-          background: "var(--bg-surface)", border: "1px solid var(--border)",
-          borderRadius: "8px", padding: "6px 11px", cursor: "pointer",
-        }}
-      >
-        <Icon name={open ? "chevron-down" : "chevron-right"} size={16} />
-        Generation instructions
-        {!open && value.trim() && (
-          <span style={{ color: "var(--accent)", fontWeight: 800 }}>·</span>
-        )}
-      </Button>
+    <Collapsible
+      className="generation-instructions"
+      isOpen={open}
+      onOpenChange={setOpen}
+      chevronPosition="start"
+      trigger={
+        <HStack as="span" gap={1} vAlign="center">
+          <Text weight="semibold" type="supporting">Generation instructions</Text>
+          {/* Closed with text in it: a dot after the title, as before. */}
+          {!open && value.trim() && <Text weight="bold" color="accent" type="supporting">·</Text>}
+        </HStack>
+      }
+    >
       {open && (
-        <>
-          <textarea
-            data-ui-contract-composite="generation instruction editor"
+        <VStack gap={2}>
+          <TextArea
+            label={`Generation instructions for the ${kind}`}
+            isLabelHidden
             value={value}
-            onChange={(e) => handleChange(e.target.value)}
-            maxLength={INSTRUCTIONS_MAX_LENGTH}
+            onChange={(v) => handleChange(v)}
+            htmlMaxLength={INSTRUCTIONS_MAX_LENGTH}
             rows={3}
             placeholder={`Optional — what the ${kind} should focus on or avoid. Applies on the next generate.`}
-            style={{
-              width: "100%", marginTop: "8px", padding: "8px 10px", fontSize: "12.5px",
-              lineHeight: 1.5, border: "1px solid var(--border)", borderRadius: "9px",
-              resize: "vertical", boxSizing: "border-box", fontFamily: "inherit",
-            }}
           />
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "8px", minHeight: "26px" }}>
+          <HStack gap={3} vAlign="center" wrap="wrap">
             {onSave && (
               <Button
-                type="button"
-                size="compact"
+                variant="secondary"
+                size="sm"
+                label={saving ? SAVING : "Save"}
+                width={`${SAVING.length + 6}ch`}
                 onClick={handleSave}
-                disabled={!dirty || saving}
-              >
-                {saving ? "Saving…" : "Save"}
-              </Button>
+                isLoading={saving}
+                isDisabled={!dirty && !saving}
+              />
             )}
-            {onSave && justSaved && !dirty && (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", fontWeight: 700, color: "var(--success)" }} aria-live="polite">
-                <Icon name="check" size={16} /> Saved
+            {/* Always mounted, so "Saved" is announced when it appears. */}
+            {onSave && (
+              <span role="status" aria-live="polite">
+                {justSaved && !dirty && (
+                  <HStack as="span" gap={1} vAlign="center" className="job-detail__tone" data-tone="success">
+                    <Icon icon={Check} size="sm" />
+                    <Text weight="bold" type="supporting" color="inherit">Saved</Text>
+                  </HStack>
+                )}
               </span>
             )}
             {appliedState === "applied" && (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", fontWeight: 600, color: "var(--text-secondary)", marginLeft: "auto" }}>
-                <Icon name="check" size={16} /> Applied to current {kind}
-              </span>
+              <HStack as="span" gap={1} vAlign="center" className="generation-instructions__note">
+                <Icon icon={Check} size="sm" color="secondary" />
+                <Text type="supporting" color="secondary" weight="semibold">Applied to current {kind}</Text>
+              </HStack>
             )}
             {appliedState === "pending" && (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", fontWeight: 700, color: "var(--accent)", marginLeft: "auto" }}>
-                <Icon name="warning" size={16} /> Not yet applied — Regenerate to apply
-              </span>
+              <HStack as="span" gap={1} vAlign="center" className="generation-instructions__note job-detail__tone" data-tone="warning">
+                <Icon icon={TriangleAlert} size="sm" />
+                <Text type="supporting" weight="bold" color="inherit">Not yet applied — Regenerate to apply</Text>
+              </HStack>
             )}
-          </div>
-        </>
+          </HStack>
+        </VStack>
       )}
-    </div>
+    </Collapsible>
   );
 }

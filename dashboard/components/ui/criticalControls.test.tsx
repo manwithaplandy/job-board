@@ -59,7 +59,7 @@ describe("critical control regressions", () => {
 
   test("résumé copy uses the shared icon rather than a bespoke inline SVG", () => {
     const contents = productCode("components/rolefit/ResumePanel.tsx");
-    expect(contents).toContain('<Icon name="copy"');
+    expect(contents).toContain("icon={<Icon icon={Copy} />}");
     expect(contents).not.toMatch(/<svg\b/);
   });
 

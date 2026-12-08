@@ -17,22 +17,15 @@ export const MIGRATED_ROOTS: string[] = [
   // listed: its old Tabs, SegmentedControl and TabList stay until Task 13.
   "components/shell", "components/generation", "components/ui/SystemStates.tsx", "components/ui/SubmitButton.tsx",
   "components/ui/useAppToast.ts", "components/ui/menuSize.ts", "components/SupportLink.tsx",
-  // Pulled forward from Task 6 (fix round 1): the account menu is part of every header.
-  "components/rolefit/AccountMenu.tsx",
   // Task 4: the entry and reading pages.
   "app/login", "app/signup", "app/reset-password", "app/onboarding", "app/privacy", "app/terms", "app/feedback",
   "components/feedback", "components/OnboardingForm.tsx", "components/LocationPicker.tsx", "components/ui/FormFields.tsx",
-  // Task 4, fix round 1: pulled forward from the board surface; both onboarding and the profile résumé page use it.
-  "components/rolefit/ResumeUploadField.tsx",
   // Task 5: the profile section, the account and billing pages and the two model-setting pickers.
   "app/profile", "components/profile", "components/account", "components/billing", "app/billing",
   "components/ModelPicker.tsx", "components/ReasoningEffortSelect.tsx",
-  // Task 6: the board's list side (the frame, header, filter bar, job list and cards, modals). The
-  // detail side (JobDetail and its panels) and board.css's detail rules wait for Task 7.
-  "app/board", "app/page.tsx", "app/ui-gallery/board",
-  ...["RolefitBoard", "Header", "SlimHeader", "FilterBar", "PayRangeSlider", "JobList", "JobCard", "InviteModal", "ProfileModal",
-    "UpsellNotice", "VisualBoardState", "BoardHarness"].map((name) => `components/rolefit/${name}.tsx`),
-  "components/rolefit/board-layout.css",
+  // Task 6: the board's list side; Task 7: the detail side, and with it the whole of components/rolefit
+  // (which already held AccountMenu, from Task 6 fix round 1, and ResumeUploadField, from Task 4).
+  "app/board", "app/page.tsx", "app/ui-gallery/board", "components/rolefit",
   // Task 6, fix round 1: the copy button in the board's invite dialog (also on /admin/invites).
   "components/admin/CopyButton.tsx",
   // Task 6, fix round 2: the range slider shared by the pay filter and the theme proof page.

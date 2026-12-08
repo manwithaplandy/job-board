@@ -75,6 +75,9 @@ const baseProps: Omit<JobDetailProps, "job"> = {
 
 afterEach(() => cleanup());
 
+// A button that cannot be pressed: natively disabled, or announced as unavailable (aria-disabled).
+const unavailable = (el: HTMLElement) => (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true";
+
 describe("JobDetail seniority pill", () => {
   test('seniority "unknown" renders no literal "unknown" pill', () => {
     render(<JobDetail job={makeJob({ seniority: "unknown" })} {...baseProps} />);
@@ -142,14 +145,14 @@ describe("JobDetail — generation-instructions applied/dirty derivation", () =>
     renderCover("Mention the launch", "Mention the launch");
     expect(screen.getByText(/Applied to current cover letter/)).toBeTruthy();
     expect(screen.queryByText(/Not yet applied/)).toBeNull();
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(unavailable(screen.getByRole("button", { name: "Save" }))).toBe(true);
   });
 
   test('box diverges from generated-with → "Not yet applied", Save enabled (dirty)', () => {
     renderCover("Emphasize scale instead", "Mention the launch");
     expect(screen.getByText(/Not yet applied — Regenerate to apply/)).toBeTruthy();
     expect(screen.queryByText(/Applied to current cover letter/)).toBeNull();
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(unavailable(screen.getByRole("button", { name: "Save" }))).toBe(false);
   });
 });
 
@@ -181,3 +184,69 @@ for (const status of ["prepared","applied"] as const) {
     expect(screen.queryByRole("button",{name:/Generation instructions/})).toBeNull();
   });
 }
+
+// The detail pane's own actions: each keeps what it does (the board owns the optimistic
+// update, the Undo toast and the rollback; the pane only calls back with the job).
+describe("JobDetail — actions", () => {
+  const reviewed = makeJob({ fit_score: 88, verdict: "approve", skills_score: 90, experience_score: 85, comp_score: 70 });
+
+  test("Reject and Mark as applied call back with the job", () => {
+    const onReject = vi.fn();
+    const onMarkApplied = vi.fn();
+    render(<JobDetail {...baseProps} job={reviewed} isAuthed onReject={onReject} onMarkApplied={onMarkApplied} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(onReject).toHaveBeenCalledWith(reviewed);
+    fireEvent.click(screen.getByRole("button", { name: /Mark as applied/ }));
+    expect(onMarkApplied).toHaveBeenCalledWith(reviewed);
+  });
+
+  test("a rejected role says so in words and offers Un-reject, not Reject or Mark as applied", () => {
+    const onUnreject = vi.fn();
+    render(<JobDetail {...baseProps} job={reviewed} isAuthed isRejected onUnreject={onUnreject} onReject={vi.fn()} />);
+    expect(screen.getByText("Rejected · you")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Mark as applied/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Un-reject" }));
+    expect(onUnreject).toHaveBeenCalledWith(reviewed);
+  });
+
+  test("an applied role says so in words and its Undo un-applies", () => {
+    const onUnapply = vi.fn();
+    const pkg = { jobId: "job-1", status: "applied", resume: null, coverLetter: null, prefilledAnswers: null, applyUrl: null,
+      profileVersion: null, resumeInstructions: null, coverLetterInstructions: null, resumeInstructionsDraft: null,
+      coverLetterInstructionsDraft: null, coverLetterEditedText: null, preparedAt: baseProps.nowIso, appliedAt: baseProps.nowIso } as ApplicationPackage;
+    render(<JobDetail {...baseProps} job={reviewed} isAuthed pkg={pkg} onUnapply={onUnapply} />);
+    expect(screen.getAllByText(/Applied · you/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(onUnapply).toHaveBeenCalledWith(reviewed);
+    expect(screen.queryByRole("button", { name: /Mark as applied/ })).toBeNull();
+  });
+
+  test("the fit ring keeps its SVG and its score, and the sub-scores their labels and percentages", () => {
+    const { container } = render(<JobDetail {...baseProps} job={reviewed} />);
+    expect(container.querySelector("svg[data-fit-score-ring]")).not.toBeNull();
+    expect(screen.getByText("88")).toBeTruthy();
+    expect(screen.getByText("FIT")).toBeTruthy();
+    expect(screen.getAllByText("Skills match").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("90%").length).toBeGreaterThan(0);
+    expect(screen.getByRole("progressbar", { name: "Skills match" }).getAttribute("aria-valuenow")).toBe("90");
+  });
+
+  test("the detail-fetch error offers Retry", () => {
+    const onRetryDetail = vi.fn();
+    render(<JobDetail {...baseProps} job={reviewed} detailState={{ status: "error" }} onRetryDetail={onRetryDetail} />);
+    expect(screen.getByText("Couldn’t load full job details")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetryDetail).toHaveBeenCalledOnce();
+  });
+
+  test("the full job description is a toggle", () => {
+    render(<JobDetail {...baseProps} job={makeJob({ description: "Build the platform." })} />);
+    const toggle = screen.getByRole("button", { name: /Show full job description/ });
+    expect(screen.queryByText("Build the platform.")).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText("Build the platform.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Hide full job description/ }));
+    expect(screen.queryByText("Build the platform.")).toBeNull();
+  });
+});

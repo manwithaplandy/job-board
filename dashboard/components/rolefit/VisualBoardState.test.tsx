@@ -8,10 +8,11 @@ afterEach(cleanup);
 
 describe("production-backed visual board stories", () => {
   test("generation story renders the production busy state and cancellation action", () => {
-    const { container } = render(<VisualBoardState state="generation" />);
+    render(<VisualBoardState state="generation" />);
 
     expect(screen.getByText(/Tailoring your résumé to Acme Systems/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
-    expect(container.querySelector(".rf-generation-panel__row")).toBeTruthy();
+    // The busy row's spinner, named for what it waits on.
+    expect(screen.getAllByLabelText("Generating").length).toBeGreaterThan(0);
   });
 });

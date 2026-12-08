@@ -53,6 +53,9 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   ["typeahead-selected", ".astryx-typeahead >> button"],
   // The disclosure's trigger is the whole header row.
   ["collapsible", "button"],
+  // A number field (Task 7: the board's correction scores) and its clear button (20px in Astryx).
+  ["number-input", ".astryx-number-input"],
+  ["number-input", "button"],
   // A checkbox or switch toggles from its 24px box and its label: the label is the target.
   ["checkbox", ".astryx-checkbox-input >> .astryx-checkbox-label"],
   ["switch", ".astryx-switch-label"],

@@ -489,9 +489,16 @@ outlived it:
   and pen alike). It reads Astryx's travel geometry (`100cqi - 20px`, THUMB_SIZE 20): if a later
   Astryx changes how thumbs travel, the board and theme specs' drag tests fail. No Astryx prop or
   theme key could do it: the split depends on both thumbs' positions.
-- `components/rolefit/board.css`: only the detail side's rules remain (`.rf-job-detail*`,
-  `.rf-generation-*`, `.rf-review-panel`, `.rf-resume-score-row*`, their 760px and 520px
-  rules), for the detail task.
+- `components/rolefit/board.css`: deleted in Task 7.
+- `components/rolefit/job-detail.css` (Astryx tokens only, Task 7; under `components/rolefit` in
+  `MIGRATED_ROOTS`): the detail pane's column (880px, centred, `overflow-wrap: anywhere`, 30/36/70px
+  padding, 20/16/48px at 760px and below), the header wrapping and the action row starting at the
+  left at 760px and below, the company disc and the fit ring's centre label, the generation rows'
+  tints (muted / success / error), the generated artifact's surface box (a 260px scroll for the
+  letter), the résumé score's grid (`minmax(0,150px) repeat(5,44px)`, five equal columns under its
+  label at 520px and below) with the pressed score on the soft highlight and the interaction ring,
+  the generation rows and action rows stacking full width at 520px and below, the review-now card's
+  gutter, and the native `<summary>` rows at 44px. Breakpoints in CSS, as before.
  The only change to `app/globals.css` beyond
 the three imports: the element defaults for `input`, `textarea`, `select` and placeholders
 moved into `@layer reset` (see "Theme build"), the body font is `var(--font-family-body)`,
@@ -750,3 +757,57 @@ add entries here as they move layout rules beside components.
   centre and drag at 40, 20, 12, 8 and 4px apart and at 0 (proof page, 0 to 1000 in single steps, mouse
   and finger; pay popover, $10k steps of about 6px, so the nearest reachable separations, mouse).
 
+
+## Board, detail side (Task 7)
+
+- **The whole of `components/rolefit` is in `MIGRATED_ROOTS`** (the individual file entries,
+  `AccountMenu.tsx` and `ResumeUploadField.tsx` included, are gone). `board.css` is deleted;
+  `job-detail.css` (Surviving CSS) is imported from `app/globals.css` in its place.
+- **One main fill in the detail pane:** "Apply on {ATS}" (an Astryx primary `Button` with `href`,
+  `target="_blank"`); "Prefill application" is primary only when the job has no apply url (as
+  before), and the not-yet-reviewed fallback "Apply" is primary. Everything else that was primary
+  before (Generate résumé / cover letter, Download PDF, Retry, Save, Save edit, Save score, Save
+  correction, the two Sign in links) is secondary now. "Reject" is `destructive`. Unit test:
+  `ApplicationPanel.test.tsx` reads `data-variant`; browser: the board spec compares every button's
+  background with `--color-accent` in four states.
+- **Sub-scores** are Astryx `ProgressBar`s (`label` = "Skills match" etc., `isLabelHidden`), between
+  a visible label and percentage that are `aria-hidden` (the bar's name and `aria-valuenow` carry
+  both). The bar paints in the interaction colour (the theme's `progress-bar-fill` key).
+- **Generation instructions** is an Astryx `Collapsible` (controlled; its trigger is the full-width
+  44px header row; `chevronPosition="start"`). The old title was a button, not a heading, so it
+  stays a button. Closed, the content is not rendered at all (the text lives in the board's
+  state), so nothing hidden stays focusable. The textarea's name is now
+  "Generation instructions for the résumé / cover letter" (a label is required; hidden). "Saved" is
+  in an always-mounted `role="status"`. The Application questions panel is a `Collapsible` too.
+- **Saving buttons keep their width:** Save / Save edit / Save score / Save correction / Prefill /
+  Review my board now take `width` in `ch` from their longer label and `isLoading` while the action
+  runs (the label still reads "Saving…", "Prefilling… ~60s", "Starting…"). Copy buttons
+  ("Copy text" / "Copied!") likewise, with the flipped words in a polite live region.
+- **The corrections form:** taxonomy selects are Astryx `Selector`s (`"—"` is the option `""`,
+  saved as `null`, as before); scores are `NumberInput`s (0–100, `description="0–100"`,
+  `hasClear`: clearing commits `null`, which the old field allowed). A NumberInput commits on blur
+  or Enter, not per key; an out-of-range number is now refused with Astryx's entry error rather
+  than clamped as typed (the value still clamps to 0–100 in `onChange`). Posted object unchanged
+  (`ReviewPanel.test.tsx`, and the board spec types into it).
+- **Theme key added:** `input-clear-button` (a field's 20px clear button) is a 44px square pulled
+  back into the field's padding (`marginBlock: calc((44px - 20px) / -2)`), so the field stays 44px.
+  On the proof page as `number-input`; the theme spec measures the field and its clear button.
+- **Status messages are announced:** the cover-letter editor's and résumé score's save results and
+  the instruction "Saved" are now in `role="status"` regions (before, the editor's and the score's
+  were plain text). Wording unchanged.
+- **Actions context:** `DetailActionsContext` (`components/rolefit/DetailActions.ts`) holds the four
+  server actions the detail pane's own forms call (correction, cover-letter save and reset, résumé
+  score), defaulting to the real ones. Unit tests still `vi.mock` the action modules.
+- **The browser guard:** `/ui-gallery/board/detail?state=idle|generating|done|failed|partial`
+  (`&fail=1`: Generate ends failed) renders the production `JobDetail` with fixed data (a very long
+  title, company name and unbroken token), signed in, stub actions recording into
+  `[data-testid=posted]`. `tests/theme/board.spec.ts` covers: selection shows the fit ring (arc =
+  the card badge's colour) and three named progress bars; Reject in the detail pane then Undo at
+  1440 and 390 with focus never on `<body>`; Back at 390; the instructions disclosure (whole row,
+  hidden when closed, out of the tab order, real typing kept and posted, "Saved" announced); the
+  cover-letter editor with real typing, `insertText` and Backspace; the corrections form; each
+  generation state; one main fill; no overflow at 1440/390; every control 44×44 (touch project
+  too).
+- **jsdom notes:** an Astryx `Selector`'s options for every selector on the page are in the
+  document; scope to the popup via the trigger's `aria-controls`. `NumberInput` commits on
+  `blur`: `fireEvent.focus` / `change` / `blur`.

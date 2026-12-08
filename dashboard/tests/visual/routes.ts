@@ -59,6 +59,9 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // The production board with fixed rows and stubbed actions (Astryx plan Task 6), driven by
   // tests/theme/board.spec.ts: card selection, the filter menus, the pay slider, the virtualized list, typing.
   { id: "board-harness", path: "/ui-gallery/board", access: "public", family: "board", state: "harness", shell: "board", source: "app/ui-gallery/board/page.tsx", harness: "tests/theme/board.spec.ts" },
+  // The production job detail with fixed data and stubbed actions (Astryx plan Task 7), driven by
+  // tests/theme/board.spec.ts: real typing in its forms, each generation panel's states, 44px controls.
+  { id: "board-detail-harness", path: "/ui-gallery/board/detail", access: "public", family: "board", state: "detail-harness", shell: "none", source: "app/ui-gallery/board/detail/page.tsx", harness: "tests/theme/board.spec.ts" },
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.
   { id: "agent-surface-replay", path: "/ui-gallery/surface-replay", access: "public", family: "agent", state: "surface-replay", shell: "none", source: "app/ui-gallery/surface-replay/page.tsx", harness: "tests/sandbox/render-smoke.spec.ts" },

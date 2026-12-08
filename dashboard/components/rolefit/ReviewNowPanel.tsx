@@ -3,8 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JobRow } from "@/lib/types";
 import { tierGateNotice, type TierGateNotice } from "@/lib/rolefit/tierGate";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { ArrowRight } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Link } from "@astryxdesign/core/Link";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 
 // First-run "your board is being built" affordance (spec F core / T6). Two shapes:
 //   • FULL card — shown on an empty board (firstRun) with the Review-now CTA.
@@ -17,25 +24,10 @@ import { Icon } from "@/components/ui/Icon";
 
 type Status = "pending" | "running" | "done" | "failed" | null;
 
-const cardStyle: React.CSSProperties = {
-  margin: "12px 16px 0",
-  background: "var(--bg-surface)",
-  border: "1px solid var(--border)",
-  borderRadius: "12px",
-  padding: "14px 18px",
-  display: "flex",
-  alignItems: "center",
-  flexWrap: "wrap",
-  gap: "14px",
-};
+// The card: a surface card in the board's gutter (job-detail.css: .review-now) holding a
+// status dot, the copy and (when idle) the action, wrapping on a narrow board.
 
-const dot = (color: string): React.CSSProperties => ({
-  width: "9px",
-  height: "9px",
-  borderRadius: "50%",
-  background: color,
-  flexShrink: 0,
-});
+const STARTING = "Starting…";
 
 export interface ReviewNowPanelProps {
   // The board has zero jobs but unreviewed roles are waiting — show the full
@@ -170,19 +162,19 @@ export function ReviewNowPanel({ firstRun = false, onSettled, onNewMatches }: Re
   // COMPACT progress strip while a request runs — stays mounted regardless of job count.
   if (active && !matchingPaused) {
     return (
-      <div style={cardStyle} data-testid="review-progress" role="status" aria-live="polite">
-        <span style={dot("var(--chart-amber)")} aria-hidden="true" />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--text-primary)" }}>
-            Reviewing your board…
-          </div>
-          <div style={{ fontSize: "12px", color: "var(--text-secondary)", marginTop: "2px" }}>
-            {reviewedToday != null
-              ? `${reviewedToday.toLocaleString()} role${reviewedToday === 1 ? "" : "s"} scored so far — new matches appear here as they're scored.`
-              : "This runs in the background — new matches appear here as they're scored."}
-          </div>
-        </div>
-      </div>
+      <Card padding={0} className="review-now" data-testid="review-progress" role="status" aria-live="polite">
+        <HStack gap={3} vAlign="center" wrap="wrap" className="review-now__row">
+          <span aria-hidden="true"><StatusDot variant="warning" label="Reviewing" /></span>
+          <VStack gap={0.5} className="generation-row__copy">
+            <Text weight="bold" type="supporting">Reviewing your board…</Text>
+            <Text type="supporting" color="secondary">
+              {reviewedToday != null
+                ? `${reviewedToday.toLocaleString()} role${reviewedToday === 1 ? "" : "s"} scored so far — new matches appear here as they're scored.`
+                : "This runs in the background — new matches appear here as they're scored."}
+            </Text>
+          </VStack>
+        </HStack>
+      </Card>
     );
   }
 
@@ -190,42 +182,43 @@ export function ReviewNowPanel({ firstRun = false, onSettled, onNewMatches }: Re
   // A populated board with no active request shows nothing (the board carries the roles).
   if (!firstRun && !matchingPaused) return null;
 
+  const actionLabel = busy ? STARTING : matchingPaused ? "Resume matching" : "Review my board now";
   return (
-    <div style={cardStyle}>
-      <span style={dot(status === "failed" ? "var(--danger)" : "var(--accent)")} aria-hidden="true" />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--text-primary)" }}>
-          {matchingPaused ? "Matching paused after 7 days of inactivity" : "Your board is being built"}
-        </div>
-        <div style={{ fontSize: "12px", color: "var(--text-secondary)", marginTop: "2px" }}>
-          {matchingPaused
-            ? "Your existing matches are saved. Resume matching to queue a fresh review of open roles against your profile."
-            : status === "failed"
-            ? "The last review didn't finish. You can start another below."
-            : "Run an AI review now to score the open roles against your profile, or wait for the next scheduled pass."}
-          {remaining != null && <> · <span role="status" aria-live="polite">{remaining.toLocaleString()} reviews left in today&apos;s budget.</span></>}
-        </div>
-        {error && <div role="alert" style={{ fontSize: "12px", color: "var(--danger)", marginTop: "4px" }}>{error}</div>}
-        {gate && (
-          <div style={{ fontSize: "12px", color: "var(--text-primary)", marginTop: "4px" }}>
-            <span role="status" aria-live="polite">{gate.message}</span>{" "}
-            <ButtonLink href="/billing" variant="text-link" size="compact" style={{ gap: "4px", fontWeight: 700 }}>
-              {gate.cta} <Icon name="arrow-right" size={16} />
-            </ButtonLink>
-          </div>
-        )}
-      </div>
-      <Button
-        onClick={request}
-        loading={busy}
-        loadingLabel="Starting review"
-        size="compact"
-        style={{
-          flexShrink: 0,
-        }}
-      >
-        {busy ? "Starting…" : matchingPaused ? "Resume matching" : "Review my board now"}
-      </Button>
-    </div>
+    <Card padding={0} className="review-now">
+      <HStack gap={3} vAlign="center" wrap="wrap" className="review-now__row">
+        <span aria-hidden="true"><StatusDot variant={status === "failed" ? "error" : "accent"} label={status === "failed" ? "Failed" : "Ready"} /></span>
+        <VStack gap={0.5} className="generation-row__copy">
+          <Text weight="bold" type="supporting">
+            {matchingPaused ? "Matching paused after 7 days of inactivity" : "Your board is being built"}
+          </Text>
+          <Text type="supporting" color="secondary">
+            {matchingPaused
+              ? "Your existing matches are saved. Resume matching to queue a fresh review of open roles against your profile."
+              : status === "failed"
+              ? "The last review didn't finish. You can start another below."
+              : "Run an AI review now to score the open roles against your profile, or wait for the next scheduled pass."}
+            {remaining != null && <> · <span role="status" aria-live="polite">{remaining.toLocaleString()} reviews left in today&apos;s budget.</span></>}
+          </Text>
+          {error && <div role="alert"><Text type="supporting" color="inherit" className="job-detail__tone" data-tone="error">{error}</Text></div>}
+          {gate && (
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <span role="status" aria-live="polite"><Text type="supporting">{gate.message}</Text></span>
+              <Link href="/billing" isStandalone weight="bold">
+                <HStack as="span" gap={1} vAlign="center">{gate.cta} <Icon icon={ArrowRight} size="sm" /></HStack>
+              </Link>
+            </HStack>
+          )}
+        </VStack>
+        <Button
+          variant="primary"
+          label={busy ? "Starting review" : actionLabel}
+          width={`${"Review my board now".length + 6}ch`}
+          onClick={request}
+          isLoading={busy}
+        >
+          {actionLabel}
+        </Button>
+      </HStack>
+    </Card>
   );
 }

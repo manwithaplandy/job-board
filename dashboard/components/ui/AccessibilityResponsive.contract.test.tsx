@@ -57,9 +57,12 @@ describe("accessibility and responsive acceptance contracts", () => {
     const review = read("components/rolefit/ReviewNowPanel.tsx");
     const upsell = read("components/rolefit/UpsellNotice.tsx");
 
+    // Astryx since the board's detail side moved (Task 7): a Button busy while the request
+    // starts, in a row that wraps, and the billing CTA a standalone Link (44px through the theme).
     expect(review).toContain("<Button");
-    expect(review).toContain("loading={busy}");
-    expect(review).toContain('flexWrap: "wrap"');
+    expect(review).toContain("isLoading={busy}");
+    expect(review).toContain('wrap="wrap"');
+    expect(review).toContain("<Link href=\"/billing\" isStandalone");
     expect(upsell).toContain('role="status"');
     // Astryx since the board's list side moved (Task 6): a standalone Link and a Button,
     // both 44px through the theme.
@@ -71,7 +74,9 @@ describe("accessibility and responsive acceptance contracts", () => {
     const css = read("components/ui/ui.css");
     const detail = read("components/rolefit/JobDetail.tsx");
 
-    expect(detail).toMatch(/variant="ghost"[\s\S]*?>\s*Undo\s*<\/Button>/);
+    // The applied chip's Undo: an Astryx ghost Button (44px through the theme's size tokens;
+    // tests/theme/board.spec.ts measures every control in the detail pane).
+    expect(detail).toMatch(/<Button variant="ghost"[^>]*label="Undo"/);
     expect(css).toMatch(/\.rf-button\s*\{[^}]*min-width:\s*var\(--target-size\)[^}]*min-height:\s*var\(--target-size\)/s);
   });
 

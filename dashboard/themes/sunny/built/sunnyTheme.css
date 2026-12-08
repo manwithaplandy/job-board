@@ -915,6 +915,12 @@
     min-height: var(--size-element-md);
   }
 
+  .astryx-input-clear-button {
+    min-width: var(--size-element-md);
+    min-height: var(--size-element-md);
+    margin-block: calc((var(--size-element-md) - 20px) / -2);
+  }
+
   .astryx-token {
     border-radius: var(--radius-full);
     height: var(--size-element-md);

@@ -8,6 +8,9 @@ import { GenerationInstructions } from "@/components/rolefit/GenerationInstructi
 // Clean up after each test (cf. JobCard.test.tsx).
 afterEach(cleanup);
 
+// A button that cannot be pressed: natively disabled, or announced as unavailable (aria-disabled).
+const unavailable = (el: HTMLElement) => (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true";
+
 describe("GenerationInstructions", () => {
   test("collapsed by default; expanding reveals the textarea with the seeded value", () => {
     render(<GenerationInstructions value="Focus on infra" onChange={() => {}} kind="résumé" />);
@@ -29,11 +32,11 @@ describe("GenerationInstructions", () => {
       <GenerationInstructions value="Focus" onChange={() => {}} kind="résumé" onSave={async () => {}} dirty={false} />,
     );
     fireEvent.click(screen.getByRole("button", { name: /generation instructions/i }));
-    expect((screen.getByRole("button", { name: /^save$/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect(unavailable(screen.getByRole("button", { name: /^save$/i }))).toBe(true);
     rerender(
       <GenerationInstructions value="Focus more" onChange={() => {}} kind="résumé" onSave={async () => {}} dirty={true} />,
     );
-    expect((screen.getByRole("button", { name: /^save$/i }) as HTMLButtonElement).disabled).toBe(false);
+    expect(unavailable(screen.getByRole("button", { name: /^save$/i }))).toBe(false);
   });
 
   test("clicking Save invokes onSave and then shows a Saved confirmation", async () => {
@@ -87,11 +90,11 @@ describe("GenerationInstructions", () => {
     fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
     // Await the rejection settling: the label returns from "Saving…" to "Save"
     // only after the catch/finally re-render, so findByRole doubles as the wait.
-    const saveButton = (await screen.findByRole("button", { name: /^save$/i })) as HTMLButtonElement;
+    const saveButton = (await screen.findByRole("button", { name: /^save$/i }));
     expect(onSave).toHaveBeenCalledOnce();
     expect(screen.queryByText(/^saved$/i)).toBeNull();
     // button re-enabled (still dirty, no longer saving)
-    expect(saveButton.disabled).toBe(false);
+    expect(unavailable(saveButton)).toBe(false);
   });
 
   test("renders no Save button when onSave is absent", () => {

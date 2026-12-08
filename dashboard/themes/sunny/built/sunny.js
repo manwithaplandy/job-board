@@ -876,6 +876,13 @@ export const sunnyTheme = {
         "minHeight": "var(--size-element-md)"
       }
     },
+    "input-clear-button": {
+      "base": {
+        "minWidth": "var(--size-element-md)",
+        "minHeight": "var(--size-element-md)",
+        "marginBlock": "calc((var(--size-element-md) - 20px) / -2)"
+      }
+    },
     "token": {
       "base": {
         "borderRadius": "var(--radius-full)",

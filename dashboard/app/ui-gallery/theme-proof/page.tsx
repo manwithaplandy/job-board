@@ -17,6 +17,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import { Markdown } from "@astryxdesign/core/Markdown";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Popover } from "@astryxdesign/core/Popover";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
@@ -91,6 +92,7 @@ export default function ThemeProofPage() {
   const [arrangement, setArrangement] = useState("hybrid");
   const [salary, setSalary] = useState(60);
   const [band, setBand] = useState<[number, number]>([200, 800]);
+  const [score, setScore] = useState<number | null>(72);
   const [where, setWhere] = useState("all");
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -144,6 +146,8 @@ export default function ThemeProofPage() {
             {/* A chosen value: the Typeahead shows it as a token whose label is a button. The app never turns on the
                 Typeahead's own clear button (ModelPicker draws its own 44px IconButton), so none is drawn here. */}
             <Typeahead<SearchableItem> data-proof="typeahead-selected" label="Chosen value" searchSource={LOCATION_SOURCE} value={{ id: "london", label: "London" }} onChange={() => {}} hasClear={false} debounceMs={0} />
+            {/* A number with a value and its clear button (the board's correction scores). */}
+            <div data-proof="number-input"><NumberInput label="Score" description="0–100" value={score} onChange={(v) => setScore(v)} min={0} max={100} hasClear width={140} /></div>
             <div data-proof="collapsible"><Collapsible defaultIsOpen={false} trigger="More options"><Text as="p">Hidden until opened.</Text></Collapsible></div>
             <RadioList data-proof="radio-list" label="Arrangement" value={arrangement} onChange={setArrangement}>
               <RadioListItem value="remote" label="Remote" />

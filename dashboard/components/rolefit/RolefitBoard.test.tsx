@@ -215,9 +215,12 @@ test("current posting is visible separately from saved review JD and saved packa
   expect(await screen.findByText("Current employer JD")).toBeTruthy();
   expect(await screen.findByText("Saved review description")).toBeTruthy();
   expect(await screen.findByText("Saved review JD")).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", {name:/Application questions/}));
+  const questionsToggle=await screen.findByRole("button", {name:/Application questions/});
+  fireEvent.click(questionsToggle);
   const answer=await screen.findByText("Saved answer");
-  const savedPanel=answer.closest(".rf-generation-panel");
+  // The saved-answers panel: the smallest element holding both its toggle and the answer.
+  let savedPanel: HTMLElement | null=answer;
+  while (savedPanel && !savedPanel.contains(questionsToggle)) savedPanel=savedPanel.parentElement;
   if (!(savedPanel instanceof HTMLElement)) throw new Error("saved answer panel missing");
   expect(within(savedPanel).queryByText("Current Q")).toBeNull();
   expect(await screen.findByText("Saved application JD")).toBeTruthy();

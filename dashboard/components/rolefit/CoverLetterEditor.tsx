@@ -1,10 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { use, useState } from "react";
+import { Pencil } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
-import { saveCoverLetterEdit, deleteCoverLetterEdit } from "@/app/actions/coverLetterEdits";
-import { Icon } from "@/components/ui/Icon";
-import { Button } from "@/components/ui/Button";
+import { DetailActionsContext } from "./DetailActions";
 
 export interface CoverLetterEditorProps {
   job: JobRow;
@@ -17,10 +23,22 @@ export interface CoverLetterEditorProps {
   onReset: (jobId: string) => void;
 }
 
+const SAVING = "Saving…";
+
+/** The save or reset result, in an always-mounted status region so it is announced. */
+function StatusLine({ status }: { status: null | { ok: boolean; text: string } }) {
+  return (
+    <span role="status" aria-live="polite" className="job-detail__tone" data-tone={status ? (status.ok ? "success" : "error") : undefined}>
+      {status && <Text type="supporting" weight="semibold" color="inherit">{status.text}</Text>}
+    </span>
+  );
+}
+
 // Plain-text single-window editor for the generated cover letter (spec: we never
 // reconstruct the structured TailoredCoverLetter from edited text). Mirrors
 // ResumeScorePanel's save/UI conventions: DB-first server action, sync status note.
 export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved, onReset }: CoverLetterEditorProps) {
+  const { saveCoverLetterEdit, deleteCoverLetterEdit } = use(DetailActionsContext);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(letterText);
   const [comment, setComment] = useState("");
@@ -59,72 +77,53 @@ export function CoverLetterEditor({ job, letterText, hasEdit, isAuthed, onSaved,
     }
   };
 
+  // One actions row for both modes, so the status region stays mounted (and its message is
+  // announced) when a save closes the editor.
   return (
-    <div style={{ marginTop: "13px", borderTop: "1px dashed var(--border)", paddingTop: "13px" }}>
-      {!open ? (
-        <div className="rf-generation-actions">
-          <Button type="button" variant="outline" size="compact" onClick={() => { setText(letterText); setOpen(true); }}>
-            <Icon name="edit" size={16} /> Edit letter
-          </Button>
-          {hasEdit && (
-            <Button type="button" variant="outline" size="compact" onClick={onResetClick} disabled={busy}>
-              Reset to generated
-            </Button>
-          )}
-          {status && (
-            <span style={{ fontSize: "12px", fontWeight: 600, color: status.ok ? "var(--success)" : "var(--danger)" }}>
-              {status.text}
-            </span>
-          )}
-        </div>
-      ) : (
-        <div>
-          <div style={{ fontWeight: 800, fontSize: "13px", color: "var(--text-primary)" }}>
-            Edit cover letter
-          </div>
-          <textarea
-            data-ui-contract-composite="cover letter editor"
-            aria-label="Edited cover letter"
+    <VStack gap={2} className="generation-subsection">
+      {open && (
+        <>
+          <Text weight="bold" type="supporting">Edit cover letter</Text>
+          <TextArea
+            label="Edited cover letter"
+            isLabelHidden
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(v) => setText(v)}
             rows={14}
-            maxLength={20000}
-            style={{
-              width: "100%", marginTop: "9px", padding: "10px 12px", fontSize: "13px",
-              lineHeight: 1.6, border: "1px solid var(--border)", borderRadius: "9px",
-              resize: "vertical", boxSizing: "border-box", fontFamily: "inherit",
-            }}
+            htmlMaxLength={20000}
           />
-          <input
-            data-ui-contract-composite="cover letter edit comment"
-            aria-label="Edit comment"
+          <TextInput
+            label="Edit comment"
+            isLabelHidden
             value={comment}
-            onChange={(e) => setComment(e.target.value)}
+            onChange={(v) => setComment(v)}
             placeholder="Why this edit? (optional — travels with the golden item)"
-            style={{
-              width: "100%", marginTop: "8px", padding: "8px 10px", fontSize: "12.5px",
-              border: "1px solid var(--border)", borderRadius: "9px", boxSizing: "border-box",
-            }}
           />
-          <div className="rf-generation-actions" style={{ marginTop: "10px" }}>
-            <Button
-              type="button"
-              onClick={onSave}
-              disabled={busy || !text.trim()}
-            >
-              {busy ? "Saving…" : "Save edit"}
-            </Button>
-            <Button type="button" variant="outline" onClick={() => { setOpen(false); setStatus(null); }}>
-              Cancel
-            </Button>
-            {status && (
-              <span style={{ fontSize: "12px", fontWeight: 600, color: status.ok ? "var(--success)" : "var(--danger)" }}>
-                {status.text}
-              </span>
-            )}
-          </div>
-        </div>
+        </>
       )}
-    </div>
+      <HStack gap={2} vAlign="center" wrap="wrap" className="generation-actions">
+        {open ? (
+          <>
+            <Button
+              variant="secondary"
+              label={busy ? SAVING : "Save edit"}
+              width={`${Math.max(SAVING.length, "Save edit".length) + 6}ch`}
+              onClick={onSave}
+              isLoading={busy}
+              isDisabled={!busy && !text.trim()}
+            />
+            <Button variant="secondary" label="Cancel" onClick={() => { setOpen(false); setStatus(null); }} />
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" size="sm" label="Edit letter" icon={<Icon icon={Pencil} />} onClick={() => { setText(letterText); setOpen(true); }} />
+            {hasEdit && (
+              <Button variant="secondary" size="sm" label="Reset to generated" onClick={onResetClick} isDisabled={busy} />
+            )}
+          </>
+        )}
+        <StatusLine status={status} />
+      </HStack>
+    </VStack>
   );
 }

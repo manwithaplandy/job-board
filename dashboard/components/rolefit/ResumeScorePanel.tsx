@@ -1,13 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { use, useState } from "react";
+import { Check, Star, X } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
 import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { resumeChecks } from "@/lib/rolefit/resumeChecks";
 import { resumeOverall } from "@/lib/rolefit/resumeScore";
-import { saveResumeScore } from "@/app/actions/resumeScores";
-import { Icon } from "@/components/ui/Icon";
-import { Button } from "@/components/ui/Button";
+import { DetailActionsContext } from "./DetailActions";
 
 export interface ResumeScorePanelProps {
   job: JobRow;
@@ -16,8 +22,10 @@ export interface ResumeScorePanelProps {
 }
 
 const DIMS = [1, 2, 3, 4, 5];
+const SAVING = "Saving…";
 
 export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProps) {
+  const { saveResumeScore } = use(DetailActionsContext);
   const [open, setOpen] = useState(false);
   const [grounding, setGrounding] = useState<number | null>(null);
   const [jd, setJd] = useState<number | null>(null);
@@ -48,113 +56,59 @@ export function ResumeScorePanel({ job, resume, isAuthed }: ResumeScorePanelProp
     }
   };
 
+  // A 1–5 scale: its label and five 44px toggle buttons (the chosen one pressed), grouped
+  // under the label so "4" is announced as part of "JD relevance".
   const scale = (value: number | null, set: (n: number) => void, label: string) => (
-    <div className="rf-resume-score-row">
-      <span className="rf-resume-score-row__label">{label}</span>
+    <div className="resume-score-row" role="group" aria-label={label}>
+      <Text type="supporting" weight="bold" className="resume-score-row__label">{label}</Text>
       {DIMS.map((n) => (
-        <Button
-          key={n}
-          type="button"
-          variant={value === n ? "secondary" : "outline"}
-          size="compact"
-          aria-pressed={value === n}
-          onClick={() => set(n)}
-          style={{
-            width: "44px", padding: 0,
-            border: value === n ? "2px solid var(--accent)" : "1px solid var(--border)",
-            background: value === n ? "var(--accent-bg)" : "var(--bg-surface)",
-            color: value === n ? "var(--accent-hover)" : "var(--text-secondary)",
-          }}
-        >
-          {n}
-        </Button>
+        <Button key={n} variant="secondary" size="sm" label={String(n)} aria-pressed={value === n} onClick={() => set(n)} />
       ))}
     </div>
   );
 
   return (
-    <div style={{ marginTop: "13px", borderTop: "1px dashed var(--border)", paddingTop: "13px" }}>
+    <div className="generation-subsection">
       {!open ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="compact"
-          onClick={() => setOpen(true)}
-          style={{
-            display: "inline-flex", alignItems: "center", gap: "6px",
-            fontWeight: 700, fontSize: "12.5px", color: "var(--text-secondary)", background: "var(--bg-surface)",
-            border: "1px solid var(--border)", borderRadius: "9px", padding: "8px 13px", cursor: "pointer",
-          }}
-        >
-          <Icon name="star" size={16} /> Score résumé
-        </Button>
+        <Button variant="secondary" size="sm" label="Score résumé" icon={<Icon icon={Star} />} onClick={() => setOpen(true)} />
       ) : (
-        <div>
-          <div style={{ fontWeight: 800, fontSize: "13px", color: "var(--text-primary)" }}>
-            Score this résumé (1–5)
-          </div>
+        <VStack gap={2}>
+          <Text weight="bold" type="supporting">Score this résumé (1–5)</Text>
 
-          {/* Mechanical checks — guide the human score. */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "9px" }}>
+          {/* Mechanical checks guide the human score; each says pass or fail in its icon and words. */}
+          <HStack gap={1.5} wrap="wrap">
             {checks.map((c) => (
-              <span
-                key={c.id}
-                title={c.detail ?? c.label}
-                style={{
-                  display: "inline-flex", alignItems: "center", gap: "4px",
-                  fontSize: "11px", fontWeight: 700, borderRadius: "6px", padding: "3px 8px",
-                  color: c.pass ? "var(--success)" : "var(--danger)",
-                  background: c.pass ? "var(--success-bg)" : "var(--danger-bg)",
-                  border: `1px solid ${c.pass ? "var(--success-border)" : "var(--danger-border)"}`,
-                }}
-              >
-                <Icon name={c.pass ? "check" : "close"} size={16} /> {c.label}
+              <span key={c.id} title={c.detail ?? c.label}>
+                <Badge variant={c.pass ? "success" : "error"} icon={<Icon icon={c.pass ? Check : X} size="sm" />} label={c.label} />
               </span>
             ))}
-          </div>
+          </HStack>
 
           {scale(grounding, setGrounding, "Grounding (truthful)")}
           {scale(jd, setJd, "JD relevance")}
           {grounding !== null && jd !== null && (
-            <div style={{ fontSize: "12px", color: "var(--text-secondary)", marginTop: "8px", fontWeight: 600 }}>
+            <Text type="supporting" color="secondary" weight="semibold">
               Overall: {resumeOverall(grounding, jd)} (grounding-weighted 0.7/0.3)
-            </div>
+            </Text>
           )}
 
-          <textarea
-            data-ui-contract-composite="resume evaluator comment"
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="Comment (optional)…"
-            rows={2}
-            style={{
-              width: "100%", marginTop: "9px", padding: "8px 10px", fontSize: "12.5px",
-              border: "1px solid var(--border)", borderRadius: "9px", resize: "vertical", boxSizing: "border-box",
-            }}
-          />
+          <TextArea label="Comment" isLabelHidden value={comment} onChange={(v) => setComment(v)} placeholder="Comment (optional)…" rows={2} />
 
-          <div className="rf-generation-actions" style={{ marginTop: "10px" }}>
+          <HStack gap={2} vAlign="center" wrap="wrap" className="generation-actions">
             <Button
-              type="button"
+              variant="secondary"
+              label={saving ? SAVING : "Save score"}
+              width={`${Math.max(SAVING.length, "Save score".length) + 6}ch`}
               onClick={onSave}
-              disabled={!canSave}
-            >
-              {saving ? "Saving…" : "Save score"}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => { setOpen(false); setStatus(null); }}
-            >
-              Cancel
-            </Button>
-            {status && (
-              <span style={{ fontSize: "12px", fontWeight: 600, color: status.ok ? "var(--success)" : "var(--danger)" }}>
-                {status.text}
-              </span>
-            )}
-          </div>
-        </div>
+              isLoading={saving}
+              isDisabled={!saving && !canSave}
+            />
+            <Button variant="secondary" label="Cancel" onClick={() => { setOpen(false); setStatus(null); }} />
+            <span role="status" aria-live="polite" className="job-detail__tone" data-tone={status ? (status.ok ? "success" : "error") : undefined}>
+              {status && <Text type="supporting" weight="semibold" color="inherit">{status.text}</Text>}
+            </span>
+          </HStack>
+        </VStack>
       )}
     </div>
   );

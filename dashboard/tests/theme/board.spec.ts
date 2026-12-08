@@ -832,3 +832,291 @@ test("a press on a pay thumb takes that thumb at any separation, and coincident 
     expect(Math.sign(after[moved] - before[moved]), `coincident, dragging ${dx > 0 ? "right" : "left"}`).toBe(Math.sign(dx));
   }
 });
+
+// ---- The detail side (Astryx plan, Task 7) ----
+// On the board harness (selection, Reject and Undo, Back on a phone) and on the detail harness,
+// /ui-gallery/board/detail (components/rolefit/DetailHarness.tsx): the production JobDetail with
+// fixed data and stub actions that record what they received in [data-testid=posted].
+
+const DETAIL = "/ui-gallery/board/detail";
+const pane = (page: Page) => page.getByTestId("detail-harness");
+const posted = async (page: Page) => JSON.parse((await page.getByTestId("posted").textContent()) ?? "[]") as Array<Record<string, unknown>>;
+const lastPosted = async (page: Page, action: string) => (await posted(page)).filter((entry) => entry.action === action).at(-1);
+
+async function openDetail(page: Page, state = "idle", viewport = { width: 1440, height: 900 }, extra = "") {
+  await page.setViewportSize(viewport);
+  await page.goto(`${DETAIL}?state=${state}${extra}`, { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+/** The résumé panel's or the cover-letter panel's "Generation instructions" disclosure trigger. */
+const instructionsTrigger = (page: Page, which: "résumé" | "cover letter") =>
+  page.getByRole("button", { name: /Generation instructions/ }).nth(which === "résumé" ? 0 : 1);
+const instructionsBox = (page: Page, which: "résumé" | "cover letter") => page.getByPlaceholder(`what the ${which} should focus on`, { exact: false });
+
+/** Picks an option in the select named `name`: a native select, or a combobox and its popup. */
+async function choose(page: Page, name: RegExp, option: string) {
+  const control = page.getByRole("combobox", { name });
+  if (await control.evaluate((el) => el.tagName === "SELECT")) {
+    await control.selectOption({ label: option });
+    return;
+  }
+  await control.click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+  await expect(control).toContainText(option);
+}
+
+/** The interactive elements a user can reach in a container, visible ones only. */
+async function controlsIn(container: Locator) {
+  const all = container.locator('button, a[href], input:not([type="hidden"]), textarea, select, [role="combobox"], [role="checkbox"], [role="radio"]');
+  const out: Locator[] = [];
+  for (let i = 0; i < (await all.count()); i++) {
+    const el = all.nth(i);
+    if (!(await el.isVisible())) continue;
+    // A visually hidden native control is reached through its own visible box or label.
+    if (await el.evaluate((node) => (node as HTMLElement).offsetWidth <= 1 || getComputedStyle(node).opacity === "0")) continue;
+    out.push(el);
+  }
+  return out;
+}
+
+async function expect44(controls: Locator[]) {
+  for (const control of controls) {
+    const name = await control.evaluate((node) => node.getAttribute("aria-label") || node.textContent?.trim() || node.getAttribute("placeholder") || node.tagName);
+    // A field's box is the control a press lands on (an input can be one line tall inside it);
+    // a button inside a field (a clear button) is measured on its own.
+    const b = await control.evaluate((node) => {
+      const isField = node.matches("input, textarea, [role=combobox]");
+      const field = (isField && node.closest(".astryx-text-input, .astryx-text-area, .astryx-number-input, .astryx-selector")) || node;
+      const r = field.getBoundingClientRect();
+      return { width: r.width, height: r.height };
+    });
+    expect(b.height, `${name} height`).toBeGreaterThanOrEqual(44);
+    expect(b.width, `${name} width`).toBeGreaterThanOrEqual(44);
+  }
+}
+
+test.describe("the detail pane on the board", () => {
+  test("selecting a job shows its detail with the fit ring and the sub-score bars", async ({ page }) => {
+    await open(page);
+    await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
+    const ring = page.locator("svg[data-fit-score-ring]");
+    await expect(ring).toBeVisible();
+    // The ring's arc is the score's own colour, as the card's fit badge is.
+    const arc = await ring.locator("circle").nth(1).getAttribute("stroke");
+    const badge = await card(page, "Build Tools Lead 2").locator('[aria-hidden="true"]').filter({ hasText: /^94$/ }).evaluate((el) => (el as HTMLElement).style.background);
+    expect(arc).toBe(badge);
+    for (const label of ["Skills match", "Experience level", "Comp & seniority"]) {
+      const bar = page.getByRole("progressbar", { name: label });
+      await expect(bar).toBeVisible();
+      await expect(bar).toHaveAttribute("aria-valuenow", "80");
+    }
+  });
+
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    test(`at ${viewport.width}px, Reject from the detail pane then Undo restores the role, with focus on a real element at each step`, async ({ page }) => {
+      await open(page, viewport);
+      await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
+      const reject = page.getByRole("button", { name: "Reject", exact: true });
+      const b = await box(reject);
+      expect(b.height).toBeGreaterThanOrEqual(44);
+      await reject.click();
+      // The board moves on to the next role and shows the Undo toast.
+      await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Principal Software Engineer, Developer Platform Infrastructure and Internal Tooling for Distributed Build Systems 3", level: 1 })).toBeVisible();
+      await expect.poll(() => focusIsOnBody(page)).toBe(false);
+      const undo = rejectedToast(page).getByRole("button", { name: "Undo" });
+      await expect(undo).toBeVisible();
+      await undo.click();
+      await expect(rejectedToast(page)).toHaveCount(0);
+      await page.waitForTimeout(300);
+      expect(await focusIsOnBody(page)).toBe(false);
+      if (viewport.width === PHONE.width) {
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        await expect.poll(() => focusIsOnBody(page)).toBe(false);
+      }
+      await expect(card(page, "Build Tools Lead 2")).toBeVisible();
+      await expect(roleCount(page)).toHaveText(`${TOTAL} of ${TOTAL} roles`);
+    });
+  }
+
+  test("at 390px, a role opens in the single pane and Back returns to the list with focus on a real element", { tag: "@size" }, async ({ page }) => {
+    await open(page, PHONE);
+    await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
+    await expect(page.locator("[data-job-card]")).toHaveCount(0);
+    const back = page.getByRole("button", { name: "Back", exact: true });
+    expect((await box(back)).height).toBeGreaterThanOrEqual(44);
+    await back.click();
+    await expect(card(page, "Build Tools Lead 2")).toBeVisible();
+    await expect.poll(() => focusIsOnBody(page)).toBe(false);
+    expect(await page.evaluate(() => document.activeElement?.closest("[data-job-card], .board-list-pane") != null)).toBe(true);
+  });
+});
+
+test.describe("the detail pane's forms", () => {
+  test("the generation instructions disclosure toggles from its whole header row, hides its content when closed and keeps typed text", async ({ page }) => {
+    await openDetail(page, "idle");
+    const trigger = instructionsTrigger(page, "résumé");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(instructionsBox(page, "résumé")).toBeHidden();
+    await trigger.scrollIntoViewIfNeeded();
+    const t = await box(trigger);
+    expect(t.height).toBeGreaterThanOrEqual(44);
+    // The row's far end toggles it, not only the words.
+    await page.mouse.click(t.x + t.width - 4, t.y + t.height / 2);
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const field = instructionsBox(page, "résumé");
+    await expect(field).toBeVisible();
+    await field.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("Lead with Bazel, then the CI fleet.");
+    await expect(field).toHaveValue("Lead with Bazel, then the CI fleet.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(async () => (await lastPosted(page, "saveResumeInstructions"))?.value).toBe("Lead with Bazel, then the CI fleet.");
+    await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+    // Closed: hidden, out of the tab order; reopened: the text is still there.
+    await page.mouse.click(t.x + 4, t.y + t.height / 2);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(instructionsBox(page, "résumé")).toBeHidden();
+    await trigger.focus();
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.getAttribute("placeholder") ?? "")).not.toContain("résumé should focus");
+    await trigger.click();
+    await expect(instructionsBox(page, "résumé")).toHaveValue("Lead with Bazel, then the CI fleet.");
+  });
+
+  test("typing in the cover-letter editor with real key presses keeps every character, and saving posts the typed text", async ({ page }) => {
+    await openDetail(page, "done");
+    await page.getByRole("button", { name: /Edit letter/ }).click();
+    const editor = page.getByLabel("Edited cover letter");
+    await editor.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("Dear team,\n\nI move fast and keep every keystroke.", { delay: 0 });
+    await page.keyboard.insertText(" Pasted line.");
+    await page.keyboard.type(" Typo");
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Backspace");
+    const expected = "Dear team,\n\nI move fast and keep every keystroke. Pasted line.";
+    await expect(editor).toHaveValue(expected);
+    await page.getByLabel("Edit comment").click();
+    await page.keyboard.type("Tighter");
+    const save = page.getByRole("button", { name: /Save edit/ });
+    const before = await box(save);
+    await save.click();
+    await expect.poll(async () => (await lastPosted(page, "saveCoverLetterEdit"))?.editedText).toBe(expected);
+    expect((await lastPosted(page, "saveCoverLetterEdit"))?.comment).toBe("Tighter");
+    // The edit shows, marked Edited, and the save is announced.
+    await expect(pane(page).getByText("I move fast and keep every keystroke. Pasted line.")).toBeVisible();
+    await expect(pane(page).getByText("Edited", { exact: true })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Edit saved." })).toBeVisible();
+    expect(before.height).toBeGreaterThanOrEqual(44);
+  });
+
+  test("the corrections form posts the chosen values", async ({ page }) => {
+    await openDetail(page, "idle");
+    await page.getByRole("button", { name: "Correct job details" }).click();
+    await choose(page, /^Verdict/, "Deny");
+    await choose(page, /^Seniority/, "Staff");
+    const skills = page.getByRole("textbox", { name: /^Skills/ }).or(page.getByRole("spinbutton", { name: /^Skills/ }));
+    await skills.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("55");
+    await page.keyboard.press("Tab");
+    await page.getByLabel(/^Note/).click();
+    await page.keyboard.type("Seniority was off");
+    await page.getByRole("button", { name: "Save correction" }).click();
+    await expect.poll(async () => ((await lastPosted(page, "saveReviewCorrection"))?.form as Record<string, unknown> | undefined)?.verdict).toBe("deny");
+    const form = (await lastPosted(page, "saveReviewCorrection"))!.form as Record<string, unknown>;
+    expect(form).toMatchObject({ verdict: "deny", seniority: "staff", skillsScore: 55, experienceScore: 88, compScore: 71, note: "Seniority was off", industry: "industrial_hardware" });
+    await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+  });
+
+  test("each generation panel shows its generating, done and failed states", async ({ page }) => {
+    await openDetail(page, "generating");
+    await expect(page.getByText(/^Tailoring your résumé to /)).toBeVisible();
+    await expect(page.getByText(/^Drafting your cover letter for /)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(2);
+
+    await openDetail(page, "done");
+    await expect(page.getByText(/^Résumé ready — tailored to /)).toBeVisible();
+    await expect(page.getByText(/^Cover letter ready — tailored to /)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Download PDF/ })).toHaveCount(2);
+    await expect(page.getByRole("button", { name: /Regenerate/ })).toHaveCount(2);
+
+    await openDetail(page, "failed");
+    await expect(page.getByText("Generation failed")).toBeVisible();
+    await expect(page.getByText("The model timed out. Nothing was charged.")).toBeVisible();
+    await expect(page.getByText("Cover letter failed")).toBeVisible();
+    await expect(page.getByText("The model returned an empty letter.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(2);
+
+    await openDetail(page, "partial");
+    await expect(page.getByText("Some parts couldn't be prefilled")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry cover letter" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry application answers" })).toBeVisible();
+
+    // Idle → generating → done, and with &fail=1 → failed, driven by the harness.
+    await openDetail(page, "idle");
+    await page.getByRole("button", { name: /Generate résumé/ }).click();
+    await expect(page.getByText(/^Tailoring your résumé to /)).toBeVisible();
+    await expect(page.getByText(/^Résumé ready — tailored to /)).toBeVisible();
+    await openDetail(page, "idle", undefined, "&fail=1");
+    await page.getByRole("button", { name: /Generate cover letter/ }).click();
+    await expect(page.getByText("Cover letter failed")).toBeVisible();
+  });
+
+  test("the detail pane's one main-fill button is the application action", async ({ page }) => {
+    for (const state of ["idle", "done", "failed", "partial"]) {
+      await openDetail(page, state);
+      const fills = await pane(page).evaluate((root) => {
+        const probe = document.createElement("div");
+        probe.style.background = "var(--color-accent)";
+        root.appendChild(probe);
+        const accent = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return [...root.querySelectorAll<HTMLElement>("button, a[href]")]
+          .filter((el) => getComputedStyle(el).backgroundColor === accent)
+          .map((el) => el.textContent?.trim());
+      });
+      expect(fills, state).toEqual(["Apply on Greenhouse"]);
+    }
+  });
+});
+
+for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+  test.describe(`the detail pane at ${viewport.width}px`, () => {
+    const tag = viewport.width === PHONE.width ? { tag: "@size" } : {};
+    test("nothing overflows: long titles, company names, descriptions and generated text wrap inside the pane", tag, async ({ page }) => {
+      for (const state of ["idle", "generating", "done", "failed", "partial"]) {
+        await openDetail(page, state, viewport);
+        await page.getByRole("button", { name: /Show full job description/ }).click();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow, state).toBeLessThanOrEqual(0);
+        const inside = await pane(page).evaluate((root) => {
+          const edge = root.getBoundingClientRect().right + 0.5;
+          return [...root.querySelectorAll<HTMLElement>("*")].filter((el) => el.getBoundingClientRect().right > edge && el.offsetWidth > 0).map((el) => el.tagName + ":" + (el.textContent ?? "").slice(0, 30));
+        });
+        expect(inside, state).toEqual([]);
+      }
+    });
+
+    test("every interactive element in the pane is at least 44x44", tag, async ({ page }) => {
+      for (const state of ["idle", "done", "failed", "partial"]) {
+        await openDetail(page, state, viewport);
+        await expect44(await controlsIn(pane(page)));
+      }
+      // With every disclosure and form open.
+      await openDetail(page, "done", viewport);
+      for (const trigger of await page.getByRole("button", { name: /Generation instructions/ }).all()) await trigger.click();
+      await page.getByRole("button", { name: /Application questions/ }).click();
+      await page.getByRole("button", { name: /Edit letter/ }).click();
+      await page.getByRole("button", { name: /Score résumé/ }).click();
+      await page.getByRole("button", { name: "Correct job details" }).click();
+      await page.getByRole("button", { name: /Show full job description/ }).click();
+      await expect44(await controlsIn(pane(page)));
+    });
+  });
+}

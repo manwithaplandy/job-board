@@ -82,14 +82,16 @@ describe("JobPreferencesForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove London" }));
     fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
 
-    const error = await screen.findByText("Pick at least one location.", { selector: ".field-error" });
+    await screen.findAllByText("Pick at least one location.");
     const combobox = screen.getByRole("combobox");
     const summaryLink = screen.getByRole("link", { name: "Pick at least one location." });
     await waitFor(() => expect(document.activeElement).toBe(combobox));
     expect(summaryLink.getAttribute("href")).toBe(`#${combobox.id}`);
     expect(combobox.getAttribute("aria-invalid")).toBe("true");
-    expect(combobox.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
-    expect(error.id).not.toBe("");
+    // The field's own message (not the summary link) describes the combobox.
+    const described = (combobox.getAttribute("aria-describedby") ?? "").split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    expect(described).toContain("Pick at least one location.");
   });
 
   test("updates interpretation preview from live values and keeps save/reset baselines synchronized", async () => {

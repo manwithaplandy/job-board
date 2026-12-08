@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { VStack } from "@astryxdesign/core/VStack";
 import { redirect } from "next/navigation";
 import { ResumeSettingsForm } from "@/components/profile/ResumeSettingsForm";
+import { ProfilePage } from "@/components/profile/ProfilePage";
 import { BackLink, PageHeader } from "@/components/ui/Navigation";
 import { requireUserId } from "@/lib/auth";
 import { getProfile } from "@/lib/queries";
@@ -14,10 +16,12 @@ export default async function ResumePage() {
   if (!profile) redirect("/onboarding");
 
   return (
-    <main className="profile-detail profile-page-stack">
-      <BackLink href="/profile">Back to profile</BackLink>
-      <PageHeader title="Résumé & Experience" description="Keep the reviewed experience source Rolefit uses for matching and application writing up to date." />
+    <ProfilePage width="form">
+      <VStack gap={4} align="start">
+        <BackLink href="/profile">Back to profile</BackLink>
+        <PageHeader title="Résumé & Experience" description="Keep the reviewed experience source Rolefit uses for matching and application writing up to date." />
+      </VStack>
       <ResumeSettingsForm profile={profile} />
-    </main>
+    </ProfilePage>
   );
 }

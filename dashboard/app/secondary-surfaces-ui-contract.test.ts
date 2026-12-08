@@ -34,7 +34,7 @@ describe("secondary surface design-system contract", () => {
   });
 
   test("billing uses shared cards, status badges, and 44px action primitives", () => {
-    const files = [source("app/billing/page.tsx"), source("components/billing/BillingActions.tsx")].join("\n");
+    const files = [source("app/billing/page.tsx"), source("components/billing/BillingOverview.tsx"), source("components/billing/BillingActions.tsx")].join("\n");
     expect(files).toContain("<PageHeader");
     expect(files).toContain("<Card");
     expect(files).toContain("<Badge");

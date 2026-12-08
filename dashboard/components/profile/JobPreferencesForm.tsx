@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { Text } from "@astryxdesign/core/Text";
 import { saveJobPreferences } from "@/app/actions/profileSettings";
 import { LocationPicker } from "@/components/LocationPicker";
-import { ButtonLink } from "@/components/ui/Button";
 import type { ProfileRow } from "@/lib/types";
 import { Field } from "./Field";
+import { FormSection } from "./FormSection";
 import { SectionFormShell, useSectionField } from "./SectionFormShell";
 
 type LocationOption = { location: string; count: number };
@@ -21,20 +23,16 @@ function PreferredLocationsField({
 }) {
   const name = "preferred_locations";
   const id = "location-picker-preferred_locations";
-  const { error, errorId, invalid } = useSectionField(name, id);
+  const { error } = useSectionField(name, id);
   return (
-    <div className="rf-field settings-field">
-      <LocationPicker
-        id={id}
-        name={name}
-        options={locations}
-        defaultValue={defaultValue}
-        ariaInvalid={invalid}
-        ariaDescribedBy={error ? errorId : undefined}
-        onSelectionChange={onChange}
-      />
-      {error ? <p id={errorId} className="field-error">{error}</p> : null}
-    </div>
+    <LocationPicker
+      id={id}
+      name={name}
+      options={locations}
+      defaultValue={defaultValue}
+      error={error}
+      onSelectionChange={onChange}
+    />
   );
 }
 
@@ -61,39 +59,38 @@ export function JobPreferencesForm({
       onSaved={(values) => setPreview(previewFrom(values))}
       onReset={(values) => { setPreview(previewFrom(values)); setPickerKey((value) => value + 1); }}
     >
-      <section className="rf-card rf-card--lg profile-form-section" aria-labelledby="preferred-locations-heading">
-        <h2 id="preferred-locations-heading">Where you want to work</h2>
+      <FormSection id="preferred-locations-heading" title="Where you want to work">
         <PreferredLocationsField key={pickerKey} locations={locations} defaultValue={preview.locations} onChange={(next) => setPreview((current) => ({ ...current, locations: next }))} />
-      </section>
+      </FormSection>
 
-      <section className="rf-card rf-card--lg profile-form-section" aria-labelledby="looking-for-heading">
-        <h2 id="looking-for-heading">What you&apos;re looking for</h2>
-        <p>Your must-haves and deal-breakers now live in What I&apos;m looking for, which every review uses.</p>
-        <ButtonLink href="/looking-for" variant="secondary">Edit what you&apos;re looking for</ButtonLink>
-      </section>
+      <FormSection id="looking-for-heading" title="What you're looking for">
+        <Text as="p" color="secondary">Your must-haves and deal-breakers now live in What I&apos;m looking for, which every review uses.</Text>
+        <div>
+          <Button href="/looking-for" variant="secondary" label="Edit what you're looking for" />
+        </div>
+      </FormSection>
 
-      <section className="rf-card rf-card--lg profile-form-section" aria-labelledby="companies-heading">
-        <h2 id="companies-heading">Companies and industries</h2>
+      <FormSection id="companies-heading" title="Companies and industries">
         <Field
           id="company_instructions"
           name="company_instructions"
           label="Companies and industries"
           description="Preferences about companies or industries — now applied while evaluating each job, not as a separate company screen."
-        >
-          <textarea rows={5} defaultValue={profile.company_instructions ?? ""} onChange={(event) => setPreview((current) => ({ ...current, companyInstructions: event.target.value }))} />
-        </Field>
-      </section>
+          rows={5}
+          defaultValue={profile.company_instructions ?? ""}
+          onChange={(value) => setPreview((current) => ({ ...current, companyInstructions: value }))}
+        />
+      </FormSection>
 
-      <section className="rf-card rf-card--lg profile-form-section profile-preview-card" aria-labelledby="rolefit-preview-heading">
-        <h2 id="rolefit-preview-heading">Rolefit will</h2>
-        <p>Rolefit will use your locations and written guidance when reviewing jobs.</p>
+      <FormSection id="rolefit-preview-heading" title="Rolefit will" variant="muted">
+        <Text as="p" color="secondary">Rolefit will use your locations and written guidance when reviewing jobs.</Text>
         {preview.locations.length > 0 && (
-          <p>Current locations: {preview.locations.join(", ")}</p>
+          <Text as="p">Current locations: {preview.locations.join(", ")}</Text>
         )}
         {preview.companyInstructions && (
-          <p>Current company guidance: {preview.companyInstructions}</p>
+          <Text as="p">Current company guidance: {preview.companyInstructions}</Text>
         )}
-      </section>
+      </FormSection>
     </SectionFormShell>
   );
 }

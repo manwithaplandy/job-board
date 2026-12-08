@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import axe from "axe-core";
-import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { SectionSaveState } from "@/lib/profileSettingsState";
@@ -14,6 +13,12 @@ vi.mock("next/navigation", () => ({ usePathname: () => pathname, useRouter: () =
 
 const idleAction = async (): Promise<SectionSaveState> => ({ status: "idle" });
 
+/** Astryx buttons are announced as unavailable (aria-disabled) rather than natively disabled, so focus stays on them. */
+const isDisabled = (button: HTMLElement) => (button as HTMLButtonElement).disabled || button.getAttribute("aria-disabled") === "true";
+
+/** The form's error summary: the alert that holds the links (Astryx also keeps a body-level alert region for field errors). */
+const summaryAlert = () => screen.getAllByRole("alert").find((alert) => alert.querySelector("a")) as HTMLElement;
+
 beforeEach(() => {
   pathname = "/profile/job-preferences";
   vi.restoreAllMocks();
@@ -24,15 +29,13 @@ describe("shared settings primitives", () => {
   test("is pristine initially, becomes dirty from input, and has no serious accessibility violations", async () => {
     const { container } = render(
       <SectionFormShell action={idleAction} submitLabel="Save preferences">
-        <Field id="instructions" name="instructions" label="Priorities" description="Used for matching">
-          <textarea defaultValue="" />
-        </Field>
+        <Field id="instructions" name="instructions" label="Priorities" description="Used for matching" rows={3} />
       </SectionFormShell>,
     );
 
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save preferences" }).disabled).toBe(true);
+    expect(isDisabled(screen.getByRole<HTMLButtonElement>("button", { name: "Save preferences" }))).toBe(true);
     fireEvent.input(screen.getByLabelText("Priorities"), { target: { value: "backend" } });
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save preferences" }).disabled).toBe(false);
+    expect(isDisabled(screen.getByRole<HTMLButtonElement>("button", { name: "Save preferences" }))).toBe(false);
     const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(results.violations.filter((violation) => violation.impact === "critical" || violation.impact === "serious")).toEqual([]);
   });
@@ -41,19 +44,19 @@ describe("shared settings primitives", () => {
     render(
       <SectionFormShell action={idleAction} submitLabel="Save">
         <input type="hidden" name="token" defaultValue="one" />
-        <Field id="resume" name="resume" label="Résumé"><input type="file" /></Field>
+        <input type="file" name="resume" aria-label="Résumé" />
       </SectionFormShell>,
     );
     const save = screen.getByRole("button", { name: "Save" });
     const hidden = document.querySelector<HTMLInputElement>('input[name="token"]')!;
     hidden.value = "two";
     fireEvent.change(hidden);
-    expect((save as HTMLButtonElement).disabled).toBe(false);
+    expect(isDisabled((save as HTMLButtonElement))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect((save as HTMLButtonElement).disabled).toBe(true);
+    expect(isDisabled((save as HTMLButtonElement))).toBe(true);
     const file = new File(["resume"], "resume.pdf", { type: "application/pdf" });
     fireEvent.change(screen.getByLabelText("Résumé"), { target: { files: [file] } });
-    expect((save as HTMLButtonElement).disabled).toBe(false);
+    expect(isDisabled((save as HTMLButtonElement))).toBe(false);
   });
 
   test("links field errors from the summary and focuses the first invalid field", async () => {
@@ -64,7 +67,7 @@ describe("shared settings primitives", () => {
     });
     render(
       <SectionFormShell action={action} submitLabel="Save">
-        <Field id="instructions" name="instructions" label="Priorities"><textarea defaultValue="" /></Field>
+        <Field id="instructions" name="instructions" label="Priorities" rows={3} />
       </SectionFormShell>,
     );
     fireEvent.input(screen.getByLabelText("Priorities"), { target: { value: " " } });
@@ -73,21 +76,23 @@ describe("shared settings primitives", () => {
     const field = await screen.findByLabelText("Priorities");
     await waitFor(() => expect(document.activeElement).toBe(field));
     expect(field.getAttribute("aria-invalid")).toBe("true");
-    expect(field.getAttribute("aria-describedby")).toContain("instructions-error");
-    expect(screen.getByRole("alert").querySelector('a[href="#instructions"]')).not.toBeNull();
+    // The field's own message describes it.
+    const described = (field.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    expect(described).toContain("Priorities are required.");
+    expect(summaryAlert().querySelector('a[href="#instructions"]')).not.toBeNull();
   });
 
   test("announces success and establishes the submitted values as pristine", async () => {
     const action = async (): Promise<SectionSaveState> => ({ status: "success", savedAt: "2026-07-09T12:00:00Z" });
     render(
       <SectionFormShell action={action} submitLabel="Save">
-        <Field id="name" name="name" label="Name"><input defaultValue="Andrew" /></Field>
+        <Field id="name" name="name" label="Name" defaultValue="Andrew" />
       </SectionFormShell>,
     );
     fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Andy" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Changes saved")).not.toBeNull();
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true));
+    await waitFor(() => expect(isDisabled(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }))).toBe(true));
   });
 
   test("keeps edits made while a save is pending dirty after that save succeeds", async () => {
@@ -95,7 +100,7 @@ describe("shared settings primitives", () => {
     const action = () => new Promise<SectionSaveState>((done) => { resolve = done; });
     render(
       <SectionFormShell action={action} submitLabel="Save">
-        <Field id="name" name="name" label="Name"><input defaultValue="Andrew" /></Field>
+        <Field id="name" name="name" label="Name" defaultValue="Andrew" />
       </SectionFormShell>,
     );
     const input = screen.getByLabelText<HTMLInputElement>("Name");
@@ -105,14 +110,14 @@ describe("shared settings primitives", () => {
     fireEvent.input(input, { target: { value: "Andrea" } });
     await act(async () => resolve({ status: "success", savedAt: "2026-07-10T12:00:00Z" }));
     await waitFor(() => expect(screen.queryByText("Changes saved")).toBeNull());
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(false);
+    expect(isDisabled(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }))).toBe(false);
   });
 
   test("Cancel after a save restores the last saved values", async () => {
     const action = async (): Promise<SectionSaveState> => ({ status: "success", savedAt: "2026-07-10T12:00:00Z" });
     render(
       <SectionFormShell action={action} submitLabel="Save">
-        <Field id="name" name="name" label="Name"><input defaultValue="Andrew" /></Field>
+        <Field id="name" name="name" label="Name" defaultValue="Andrew" />
       </SectionFormShell>,
     );
     const input = screen.getByLabelText<HTMLInputElement>("Name");
@@ -122,20 +127,20 @@ describe("shared settings primitives", () => {
     fireEvent.input(input, { target: { value: "Andrea" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(input.value).toBe("Andy");
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    expect(isDisabled(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }))).toBe(true);
   });
 
   test("Cancel resets uncontrolled values and clears dirtiness", () => {
     render(
       <SectionFormShell action={idleAction} submitLabel="Save">
-        <Field id="name" name="name" label="Name"><input defaultValue="Andrew" /></Field>
+        <Field id="name" name="name" label="Name" defaultValue="Andrew" />
       </SectionFormShell>,
     );
     const input = screen.getByLabelText<HTMLInputElement>("Name");
     fireEvent.input(input, { target: { value: "Andy" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(input.value).toBe("Andrew");
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    expect(isDisabled(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }))).toBe(true);
   });
 
   test("reports restored and successfully submitted baselines to controlled consumers", async () => {
@@ -144,7 +149,7 @@ describe("shared settings primitives", () => {
     const action = async (): Promise<SectionSaveState> => ({ status: "success", savedAt: "2026-07-10T12:00:00Z" });
     render(
       <SectionFormShell action={action} submitLabel="Save" onReset={onReset} onSaved={onSaved}>
-        <Field id="name" name="name" label="Name"><input defaultValue="Andrew" /></Field>
+        <Field id="name" name="name" label="Name" defaultValue="Andrew" />
       </SectionFormShell>,
     );
     const input = screen.getByLabelText<HTMLInputElement>("Name");
@@ -164,7 +169,7 @@ describe("shared settings primitives", () => {
     render(
       <>
         <SectionFormShell action={idleAction} submitLabel="Save">
-          <Field id="name" name="name" label="Name"><input defaultValue="Andrew" /></Field>
+          <Field id="name" name="name" label="Name" defaultValue="Andrew" />
         </SectionFormShell>
         <a href="/profile/resume">Résumé</a>
         <a href="https://example.com">External</a>
@@ -189,7 +194,7 @@ describe("shared settings primitives", () => {
     render(
       <>
         <SettingsNav />
-        <SettingsSectionCard title="Job preferences" status="Incomplete" summary="Tell us what fits" explanation="Used for matching." href="/profile/job-preferences" actionLabel="Review preferences" priority="primary" />
+        <SettingsSectionCard title="Job preferences" status="Incomplete" summary="Tell us what fits" explanation="Used for matching." href="/profile/job-preferences" actionLabel="Review preferences" />
       </>,
     );
     expect(screen.getByRole("navigation", { name: "Profile settings" })).not.toBeNull();
@@ -207,44 +212,15 @@ describe("shared settings primitives", () => {
     });
     render(
       <SectionFormShell action={action} submitLabel="Save">
-        <Field id="account-full-name" name="full_name" label="Full name"><input defaultValue="" /></Field>
+        <Field id="account-full-name" name="full_name" label="Full name" defaultValue="" />
       </SectionFormShell>,
     );
     const field = screen.getByLabelText("Full name");
     fireEvent.input(field, { target: { value: " " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    const summary = await screen.findByRole("alert");
+    await screen.findAllByRole("alert");
+    const summary = summaryAlert();
     await waitFor(() => expect(document.activeElement).toBe(field));
     expect(summary.querySelector('a[href="#account-full-name"]')).not.toBeNull();
-  });
-
-  test("uses stable classes backed by 44px minimum targets at every viewport", () => {
-    render(
-      <>
-        <SettingsNav />
-        <SettingsSectionCard title="Account" status="Ready" summary="Manage it" explanation="Account settings." href="/profile/account" actionLabel="Open account" />
-        <SectionFormShell action={idleAction} submitLabel="Save"><input name="value" defaultValue="" /></SectionFormShell>
-      </>,
-    );
-    // The section links are Astryx tabs, 44px through the theme (tests/theme measures them).
-    expect(screen.getByRole("navigation", { name: "Profile settings" }).querySelector("a")?.classList.contains("astryx-tab")).toBe(true);
-    expect(screen.getByRole("link", { name: "Open account" }).className).toContain("settings-card-action");
-    expect(screen.getByRole("button", { name: "Save" }).className).toContain("section-save");
-    const css = readFileSync("app/profile/profile-settings.css", "utf8");
-    const globalCss = readFileSync("app/globals.css", "utf8");
-    expect(css).toMatch(/\.settings-nav-link[^}]*min-height:\s*var\(--target-size\)/s);
-    expect(globalCss).toMatch(/--target-size:\s*44px/);
-    expect(css).toMatch(/\.profile-detail\s*\{[^}]*font-size:\s*var\(--font-size-body\)/s);
-    expect(globalCss).toMatch(/--font-size-heading:\s*32px/);
-    expect(globalCss).toMatch(/--font-size-body:\s*16px/);
-    expect(globalCss).toMatch(/--font-size-help:\s*14px/);
-    expect(css).toMatch(/@media \(max-width: 720px\)[\s\S]*\.settings-card-grid, \.field-grid\s*\{[^}]*grid-template-columns:\s*1fr/s);
-    expect(css).toMatch(/\.profile-detail \.rf-picker-(?:label|input|option)[^{]*\{[^}]*font-size:\s*var\(--font-size-body\)/s);
-    expect(css).toMatch(/\.profile-detail \.rf-picker-(?:help|chip)[^{]*,[\s\S]*font-size:\s*var\(--font-size-help\)/s);
-    expect(globalCss).toMatch(/\.rf-picker-clear\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/s);
-    expect(css).toMatch(/\.profile-detail \.resume-upload-filename,[\s\S]*\.settings-help-text\s*\{[^}]*font-size:\s*var\(--font-size-help\)/s);
-    expect(css).not.toMatch(/^\.rf-picker-label, \.rf-picker-input/m);
-    expect(css.indexOf(".profile-detail .rf-picker-label")).toBeLessThan(css.indexOf(".settings-nav"));
-    expect(screen.getByRole("button", { name: "Save" }).classList).toContain("rf-button");
   });
 });

@@ -24,6 +24,9 @@ export const MIGRATED_ROOTS: string[] = [
   "components/feedback", "components/OnboardingForm.tsx", "components/LocationPicker.tsx", "components/ui/FormFields.tsx",
   // Task 4, fix round 1: pulled forward from the board surface; both onboarding and the profile résumé page use it.
   "components/rolefit/ResumeUploadField.tsx",
+  // Task 5: the profile section, the account and billing pages and the two model-setting pickers.
+  "app/profile", "components/profile", "components/account", "components/billing", "app/billing",
+  "components/ModelPicker.tsx", "components/ReasoningEffortSelect.tsx",
 ];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names
@@ -58,15 +61,15 @@ const SOURCE_ROOTS = ["app", "components"];
 const CONTROL_ICON = /[←→▲▼△▽▾▿⌄⌃×✕✗✓✔⚠★☆]/g;
 const RAW_THEME = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(|\b(?:color|background(?:-color)?|border(?:-color)?|fill|stroke)\s*:\s*(?:["'`])?(?:white|black|red|blue|green|gray|grey|orange|yellow|purple)(?:["'`])?/gi;
 const GEOMETRY_PROPERTIES = new Set(["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "padding", "paddingInline", "paddingBlock", "margin", "marginTop", "marginRight", "marginBottom", "marginLeft", "gap", "rowGap", "columnGap", "borderRadius", "gridTemplateColumns"]);
-const COMPOSITE_CLASSES = ["rf-control", "rf-picker-input", "rf-board-filter-trigger", "rf-board-filter-option", "rf-job-card__button", "rf-picker-option", "rf-profile-tab", "rf-toast-action", "rf-account-trigger", "rf-header-search"];
-const ACTION_CLASSES = ["rf-button", "rf-back-link", "rf-entry-link", "rf-reading-content", "rf-picker-option", "rf-secondary-link", "rf-tabs__item", "rf-profile-error-link", "rf-support-link", "settings-card-action"];
+const COMPOSITE_CLASSES = ["rf-control", "rf-board-filter-trigger", "rf-board-filter-option", "rf-job-card__button", "rf-profile-tab", "rf-toast-action", "rf-account-trigger", "rf-header-search"];
+const ACTION_CLASSES = ["rf-button", "rf-back-link", "rf-entry-link", "rf-reading-content", "rf-secondary-link", "rf-tabs__item", "rf-support-link"];
 // Component-scoped legacy geometry exceptions. Unlike the former file allowlist,
 // these apply only inside the named render function; unrelated/new components in
 // the same file are audited. Each is an established board/data-viz composite whose
 // numeric geometry is data-driven or pending migration to shared CSS.
 const GEOMETRY_SCOPES = new Set([
   "app/admin/invites/page.tsx:AdminInvitesPage", "app/admin/invites/page.tsx:Row", "app/admin/tenants/page.tsx:AdminTenantsPage", "app/admin/tenants/page.tsx:Row",
-  "components/LocationPicker.tsx:LocationPicker", "components/LocationPicker.tsx:module", "components/ModelPicker.tsx:ModelPicker", "components/ModelPicker.tsx:module", "components/ReasoningEffortSelect.tsx:ReasoningEffortSelect",
+  "components/LocationPicker.tsx:LocationPicker", "components/LocationPicker.tsx:module",
   "components/analytics/BreakdownsSection.tsx:Group", "components/analytics/Chart.tsx:HBarCard", "components/analytics/Chart.tsx:LegendList", "components/analytics/Chart.tsx:StateCard", "components/analytics/Chart.tsx:module", "components/analytics/FunnelSection.tsx:FunnelSection", "components/analytics/FunnelSection.tsx:Panel", "components/analytics/FunnelSection.tsx:Row", "components/analytics/HealthCards.tsx:Card", "components/analytics/HealthCards.tsx:HealthCards", "components/analytics/HealthCards.tsx:StatGrid", "components/analytics/HealthCards.tsx:module", "components/analytics/InfoTip.tsx:InfoTip", "components/analytics/KpiStrip.tsx:Delta", "components/analytics/PipelineDashboard.tsx:SectionHeading", "components/analytics/TrendCharts.tsx:TrendCharts",
   "components/companies/CompanyList.tsx:CompanyList", "components/rolefit/AccountMenu.tsx:AccountMenu", "components/rolefit/ApplicationPanel.tsx:ApplicationPanel", "components/rolefit/ApplicationPanel.tsx:module", "components/rolefit/CoverLetterEditor.tsx:CoverLetterEditor", "components/rolefit/FilterBar.tsx:module", "components/rolefit/GenerationInstructions.tsx:GenerationInstructions", "components/rolefit/JobDetail.tsx:JobDetail", "components/rolefit/JobDetail.tsx:module", "components/rolefit/JobList.tsx:module", "components/rolefit/ProfileModal.tsx:ProfileModal", "components/rolefit/ResumePanel.tsx:ResumePanel", "components/rolefit/ResumePanel.tsx:module", "components/rolefit/ResumeScorePanel.tsx:ResumeScorePanel", "components/rolefit/ResumeScorePanel.tsx:module", "components/rolefit/ResumeUploadField.tsx:ResumeUploadField", "components/rolefit/ReviewNowPanel.tsx:ReviewNowPanel", "components/rolefit/ReviewPanel.tsx:ReviewPanel", "components/rolefit/ReviewPanel.tsx:module", "components/rolefit/ReviewPanel.tsx:num", "components/rolefit/ReviewPanel.tsx:sel", "components/rolefit/UpsellNotice.tsx:UpsellNotice",
   "components/analytics/Chart.tsx:SimpleTableCard", "components/rolefit/FilterBar.tsx:FilterBar", "components/rolefit/FilterBar.tsx:FilterMenu", "components/rolefit/JobList.tsx:VirtualJobList", "components/rolefit/ResumeScorePanel.tsx:scale",

@@ -199,7 +199,9 @@ describe("profile route composition", () => {
       ["Cover letter model", profile.model_cover],
     ] as const;
     for (const [label, sentinel] of expectedSelections) {
-      expect(screen.getByRole<HTMLInputElement>("combobox", { name: label }).value).toBe(sentinel);
+      // The saved id is the field's visible value and the hidden field the form posts.
+      expect(screen.getByRole("combobox", { name: label })).toBeTruthy();
+      expect(screen.getByRole("button", { name: new RegExp(sentinel) })).toBeTruthy();
       expect(document.querySelector<HTMLInputElement>(`input[type="hidden"][value="${sentinel}"]`)?.value).toBe(sentinel);
     }
     expect(document.body.textContent).not.toContain(profile.model_stage1);

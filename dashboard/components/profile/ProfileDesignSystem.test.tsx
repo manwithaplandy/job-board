@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { SectionSaveState } from "@/lib/profileSettingsState";
 import { DangerZone } from "@/components/account/DangerZone";
@@ -35,13 +35,10 @@ describe("profile design-system convergence", () => {
       "app/profile/application-personalization/page.tsx",
       "app/profile/job-preferences/page.tsx",
       "app/profile/resume/page.tsx",
-    ]) {
-      expect(source(file), file).toContain("<PageHeader");
-      expect(source(file), file).not.toContain("profile-detail-header");
-    }
+    ]) expect(source(file), file).toContain("<PageHeader");
   });
 
-  test("profile settings use shared cards, controls, actions, and no inline presentation", () => {
+  test("profile settings carry no inline presentation", () => {
     for (const file of [
       "components/profile/AccountSettings.tsx",
       "components/profile/AdvancedAiForm.tsx",
@@ -53,47 +50,34 @@ describe("profile design-system convergence", () => {
       "components/profile/SettingsSectionCard.tsx",
       "components/account/DangerZone.tsx",
       "components/theme/AppearanceToggle.tsx",
-    ]) {
-      expect(source(file), file).not.toMatch(/\sstyle=\{/);
-    }
-    expect(source("components/profile/SettingsSectionCard.tsx")).toContain("<Card");
-    expect(source("components/profile/SettingsSectionCard.tsx")).toContain("<Badge");
-    expect(source("components/profile/SettingsSectionCard.tsx")).toContain("<ButtonLink");
-    expect(source("components/account/DangerZone.tsx")).toContain("<TextField");
-    expect(source("components/account/DangerZone.tsx")).toContain("<ButtonLink");
-    expect(source("components/theme/AppearanceToggle.tsx")).toContain("<SegmentedControl");
+    ]) expect(source(file), file).not.toMatch(/\sstyle=\{/);
   });
 
-  test("field adapter and form shell expose the shared typography, control, card, error, and action roles", async () => {
+  test("the field adapter and the form shell label the control, summarise errors with a link, and name the action group", async () => {
     const action = async (): Promise<SectionSaveState> => ({
       status: "error",
       message: "Please fix the highlighted fields.",
       fieldErrors: { name: "Enter a name." },
     });
-    const { container } = render(
+    render(
       <SectionFormShell action={action} submitLabel="Save details">
-        <section className="profile-form-section" aria-labelledby="identity-heading">
+        <section aria-labelledby="identity-heading">
           <h2 id="identity-heading">Identity</h2>
-          <Field id="name" name="name" label="Name" description="Shown on applications">
-            <input defaultValue="" />
-          </Field>
+          <Field id="name" name="name" label="Name" description="Shown on applications" defaultValue="" />
         </section>
       </SectionFormShell>,
     );
-    const field = screen.getByLabelText("Name");
-    expect(field.classList).toContain("rf-control");
-    expect(field.closest(".rf-field")).not.toBeNull();
-    expect(container.querySelector("form")?.classList).toContain("profile-section-form");
-    expect(container.querySelector(".profile-form-section")).not.toBeNull();
+    const field = screen.getByLabelText(/^Name/);
+    expect(screen.getByText("Shown on applications")).not.toBeNull();
     fireEvent.input(field, { target: { value: " " } });
     fireEvent.click(screen.getByRole("button", { name: "Save details" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.classList).toContain("profile-error-summary");
-    expect(alert.querySelector("a")?.classList).toContain("rf-focusable");
-    expect(screen.getByRole("group", { name: "Form actions" }).classList).toContain("profile-action-bar");
+    expect(within(alert).getByText("Please fix the highlighted fields.")).not.toBeNull();
+    expect(within(alert).getByRole("link", { name: "Enter a name." }).getAttribute("href")).toBe(`#${field.id}`);
+    expect(screen.getByRole("group", { name: "Form actions" })).not.toBeNull();
   });
 
-  test("overview, appearance, export, and destructive actions render shared contracts", () => {
+  test("overview, appearance, export, and destructive actions render their controls", () => {
     render(
       <>
         <SettingsSectionCard title="Résumé" status="Ready" summary="Current" explanation="Used for matching." href="/profile/resume" actionLabel="Review résumé" />
@@ -101,58 +85,15 @@ describe("profile design-system convergence", () => {
         <DangerZone />
       </>,
     );
-    expect(screen.getByRole("article").classList).toContain("rf-card");
-    expect(screen.getByText("Ready").classList).toContain("rf-badge");
-    expect(screen.getByRole("link", { name: "Review résumé" }).classList).toContain("rf-button");
+    const card = screen.getByRole("article");
+    expect(within(card).getByRole("heading", { level: 2, name: "Résumé" })).not.toBeNull();
+    expect(within(card).getByText("Ready")).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Review résumé" }).getAttribute("href")).toBe("/profile/resume");
     // The appearance toggle is Astryx's SegmentedControl (Astryx plan Task 2).
-    expect(screen.getByRole("radiogroup", { name: "Theme" }).classList).toContain("astryx-segmented-control");
-    expect(screen.getByRole("link", { name: "Export my data" }).classList).toContain("rf-button");
-    expect(screen.getByRole("textbox", { name: /confirm account deletion/i }).classList).toContain("rf-control");
-    expect(screen.getByRole("button", { name: "Delete account" }).classList).toContain("rf-button--destructive");
-  });
-
-  test("profile CSS defines token-based page rhythm and a single-column mobile contract", () => {
-    const css = source("app/profile/profile-settings.css");
-    const uiCss = source("components/ui/ui.css");
-    expect(css).toContain(".profile-page-stack");
-    expect(css).toContain(".profile-form-section");
-    expect(css).toContain(".profile-action-bar");
-    expect(css).not.toContain(".profile-detail :is(p, li, dt, dd, button, input, textarea, select)");
-    expect(css).toMatch(/\.profile-detail\s+:is\(input, textarea, select\)[^{]*\{[^}]*font-size:\s*var\(--font-size-body\)/s);
-    expect(css).toMatch(/\.settings-help-text[^}]*font-size:\s*var\(--font-size-help\)/s);
-    expect(uiCss).toMatch(/\.rf-button[^}]*font-size:\s*var\(--font-size-control\)/s);
-    expect(uiCss).toMatch(/\.rf-button--sm[^}]*font-size:\s*var\(--font-size-caption\)/s);
-    expect(css).toMatch(/@media \(max-width: 720px\)[\s\S]*\.settings-card-grid[^}]*grid-template-columns:\s*1fr/);
-    expect(css).not.toMatch(/padding:\s*22px/);
-    expect(css).not.toMatch(/border-radius:\s*16px/);
-  });
-
-  test("profile form surfaces inherit shared Card geometry rather than duplicating it", () => {
-    for (const file of [
-      "components/profile/AdvancedAiForm.tsx",
-      "components/profile/ApplicationDetailsForm.tsx",
-      "components/profile/ApplicationPersonalizationForm.tsx",
-      "components/profile/JobPreferencesForm.tsx",
-      "components/profile/ResumeSettingsForm.tsx",
-    ]) {
-      const contents = source(file);
-      for (const match of contents.matchAll(/className="([^"]*profile-form-section[^"]*)"/g)) {
-        expect(match[1], `${file}: ${match[1]}`).toContain("rf-card");
-        expect(match[1], `${file}: ${match[1]}`).toContain("rf-card--lg");
-      }
-    }
-    const css = source("app/profile/profile-settings.css");
-    const sectionRule = css.match(/\.profile-form-section\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(sectionRule).not.toMatch(/(?:padding|border|border-radius|background|box-shadow)\s*:/);
-  });
-
-  test("demographics disclosure uses the internal icon and shared focus contract", () => {
-    const component = source("components/profile/ApplicationDetailsForm.tsx");
-    const css = source("app/profile/profile-settings.css");
-    expect(component).toContain('className="optional-disclosure__summary rf-focusable"');
-    expect(component).toContain('<Icon name="chevron-down"');
-    expect(css).toMatch(/\.optional-disclosure__summary\s*\{[^}]*list-style:\s*none/s);
-    expect(css).toContain(".optional-disclosure__summary::-webkit-details-marker");
-    expect(css).toMatch(/\.optional-disclosure\[open\] \.optional-disclosure__icon[^}]*transform:\s*rotate\(180deg\)/s);
+    const theme = screen.getByRole("radiogroup", { name: "Theme" });
+    for (const name of ["System", "Light", "Dark"]) expect(within(theme).getByRole("radio", { name })).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Export my data" }).getAttribute("href")).toBe("/api/account/export");
+    expect(screen.getByRole("textbox", { name: /confirm account deletion/i })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Delete account" }).getAttribute("type")).toBe("submit");
   });
 });

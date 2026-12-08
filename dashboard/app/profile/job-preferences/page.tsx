@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
+import { VStack } from "@astryxdesign/core/VStack";
 import { unstable_cache } from "next/cache";
 import { redirect } from "next/navigation";
 import { CompanyFiltersForm } from "@/components/profile/CompanyFiltersForm";
 import { JobPreferencesForm } from "@/components/profile/JobPreferencesForm";
+import { ProfilePage } from "@/components/profile/ProfilePage";
 import { BackLink, PageHeader } from "@/components/ui/Navigation";
 import { requireUserId } from "@/lib/auth";
 import { getDistinctLocations, getProfile } from "@/lib/queries";
@@ -25,11 +27,13 @@ export default async function JobPreferencesPage() {
   if (!profile) redirect("/onboarding");
 
   return (
-    <main className="profile-detail profile-page-stack">
-      <BackLink href="/profile">Back to profile</BackLink>
-      <PageHeader title="Job Preferences" description="Choose where to search and describe what Rolefit should prioritize or avoid." />
+    <ProfilePage width="form">
+      <VStack gap={4} align="start">
+        <BackLink href="/profile">Back to profile</BackLink>
+        <PageHeader title="Job Preferences" description="Choose where to search and describe what Rolefit should prioritize or avoid." />
+      </VStack>
       <JobPreferencesForm profile={profile} locations={locations} />
       <CompanyFiltersForm profile={profile} />
-    </main>
+    </ProfilePage>
   );
 }

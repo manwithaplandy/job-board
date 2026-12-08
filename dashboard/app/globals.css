@@ -527,31 +527,6 @@ body {
 .rf-job-card--new { animation: rf-card-pop-in .35s ease-out; }
 .rf-job-card--new .rf-job-card__button { animation: rf-card-arrival-glow 2.5s ease-out; }
 
-/* ModelPicker / LocationPicker menus: pseudo-states inline styles can't express
-   (option/clear hover), preserved through the Tailwind removal — same rationale as
-   .rf-focusable above. Base bg/color live here too so the :hover
-   rule isn't shadowed by an inline value and survives preflight removal. The picker
-   inputs' placeholder color now comes from the global input::placeholder rule above. */
-.rf-picker-option { background: transparent; }
-.rf-picker-option:hover { background: var(--accent-bg); }
-.rf-picker-label, .rf-picker-input, .rf-picker-listbox { font-size: 13px; }
-/* The compact 13px picker type would otherwise render a ~39px combobox (onboarding);
-   hold it to the shared control height so it meets the 44px target contract. */
-.rf-picker-input { min-height: var(--control-height); }
-.rf-picker-chip { font-size: 12px; }
-.rf-picker-help { font-size: 11.5px; }
-.resume-upload-filename { font-size: 12.5px; }
-.resume-upload-status { font-size: inherit; }
-.rf-picker-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  color: var(--accent);
-}
-.rf-picker-clear:hover { color: var(--accent-hover); }
-
 /* Sonner completion toasts (GenerationToastProvider): the pill itself is styled
    inline via toastOptions to match the board's dark Undo toast; the description
    line needs a rule here because sonner's default muted gray is unreadable on

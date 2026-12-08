@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import type { ProfileRow } from "@/lib/types";
 import { ApplicationDetailsForm } from "./ApplicationDetailsForm";
@@ -31,29 +31,23 @@ const profile = {
 
 describe("ApplicationDetailsForm", () => {
   test("renders current application fields in semantic sections", () => {
-    const { container } = render(<ApplicationDetailsForm profile={profile} />);
+    render(<ApplicationDetailsForm profile={profile} />);
 
     for (const name of [
       "Contact information",
       "Links",
       "Work eligibility",
       "Common screening answers",
-      "Voluntary demographic information",
     ]) {
       expect(screen.getByRole("heading", { name })).not.toBeNull();
     }
 
-    const demographics = container.querySelector("details");
-    expect(demographics).not.toBeNull();
-    expect(demographics?.open).toBe(false);
-    const summary = demographics?.querySelector("summary");
-    expect(summary?.classList).toContain("rf-focusable");
-    expect(summary?.querySelector(".optional-disclosure__icon.rf-icon")).not.toBeNull();
-    demographics!.open = true;
-    expect(demographics?.open).toBe(true);
-    expect(demographics?.textContent).toContain(
-      "These answers are optional and are not used to rank jobs.",
-    );
+    // The demographic section is a disclosure, closed until opened, whose fields stay in the form.
+    const disclosure = screen.getByRole("button", { name: "Voluntary demographic information" });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("These answers are optional and are not used to rank jobs.")).not.toBeNull();
 
     expect(screen.getByLabelText(/^Full name/).getAttribute("autocomplete")).toBe("name");
     expect(screen.getByLabelText("Home location").getAttribute("autocomplete")).toBe("address-level2");

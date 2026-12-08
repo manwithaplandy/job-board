@@ -31,7 +31,7 @@ describe("AdvancedAiForm", () => {
       "Company review model",
       "Résumé reasoning effort",
       "Cover letter reasoning effort",
-    ]) expect(screen.getByLabelText(label)).not.toBeNull();
+    ]) expect(screen.getByRole("combobox", { name: label })).not.toBeNull();
   });
 
   test("presents Stage 1 as read-only and avoids internal gate terminology", () => {

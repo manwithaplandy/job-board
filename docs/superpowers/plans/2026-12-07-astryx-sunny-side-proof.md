@@ -461,6 +461,13 @@ outlived it:
   input carries `data-ui-contract-composite` (the scanner's per-node mechanism) for `raw-control`.
 - `components/agent/agent.css`: `.agent-page-frame` below 900px with no workspace open
   (the agent page's conditional fill; see "Composition" above).
+- `components/profile/profile-layout.css` (Astryx tokens only, Task 5): the profile page's padding
+  (32 / 20 / 64px, tighter below 720px; the shell moved the old `.profile-settings-page` padding
+  away), the two-column `.profile-grid` (one column below 720px), and the sticky save bar
+  (`.profile-action-bar`, static below 720px, its buttons stacked save-above-cancel). Astryx layout
+  components have no breakpoints, so these stay as rules the server's first paint follows.
+- `components/billing/billing-layout.css` (Task 5): the billing page padding and the two-plan grid,
+  at the old 560px / 700px breakpoints.
 - `app/globals.css`: `.sr-only`, still used by the old primitives and unmigrated screens.
 - `components/rolefit/board.css`: the board header's own controls (`.app-header__search`,
   `__operator`, `__health`, `__reviewed-badge`, `__auth-actions`), and `.app-shell--board`'s
@@ -529,3 +536,44 @@ add entries here as they move layout rules beside components.
   rules in `components/ui/ui.css` are dead (Task 13). `tests/visual/runtime-contracts.ts` exempts links
   inside `.astryx-text`, `.astryx-markdown`, `p`, `li`, `td`, `th` from the 44px check (was
   `.reading-prose`, `.rf-entry-consent`).
+
+## Profile, account and billing (Task 5)
+
+- **`SectionFormShell` is the profile forms' one save pattern.** Astryx fields are controlled, so
+  the shell now offers `useSectionValue(initial, fromBaseline, name)` (a control whose value lives in
+  state: it returns to the last saved values when the form is cancelled, and tells the form to
+  re-check "dirty" once a new value is on the page) and a context with `resetVersion`,
+  `baselineValues` and `notifyChange`. Used by `Field`, `TriStateField`, the company-filter
+  checkboxes, `ModelPicker` and `ReasoningEffortSelect`; outside a shell they are plain controls.
+  This also fixes `ModelPicker` showing a stale selection after Cancel.
+- **Save and Cancel are announced as unavailable (aria-disabled), not natively disabled**, so focus
+  stays on them after a save. Tests read `aria-disabled`. Because an aria-disabled submit button no
+  longer blocks implicit submission, the form's `onSubmit` refuses to run while pristine or saving.
+- **Status messages:** "Changes saved" is a `role="status"` region that is always present; "Saving…"
+  is the save button's label; the error summary is the shared `Alert` (a `role="alert"` Banner holding
+  the message, the links to each field and the upgrade button). Field errors are Astryx `status`
+  messages (announced through the body-level alert region); tests that look for "the summary" pick the
+  alert that contains a link.
+- **Astryx `CheckboxInput` can only post "on".** The company filters need `getAll(name)` to be the
+  ticked values, so each box takes `htmlName={name}` and a ref callback sets the DOM `value` to the
+  option's value. The FormData test pins it. (`CheckboxList` posts nothing.)
+- **`ModelPicker` is an Astryx `Typeahead`.** The saved id shows as the field's value (a token, so
+  `combobox.value` is empty: tests read the token and the hidden field); the clear action is our own
+  `IconButton` "Clear model (use default)" (Typeahead's own reads "Clear selection"), shown while
+  something is selected, and focus goes to the field after it. The result-count announcement is
+  Astryx's own wording now; "No matching models" is kept. Enter in an open list never submits the form.
+- **`ReasoningEffortSelect` is an Astryx `Selector`** (`""` is a real option value and posts `""`).
+  Options that need Pro are `disabled` and say "(Pro)"; a stored Pro level is clamped to Low as before.
+- **Theme-checked outside jsdom:** none added. Everything measured at 44px came from existing theme
+  keys (Selector, CheckboxInput, Button, standalone Link, Typeahead). The collapsible's trigger
+  (demographic section) was not measured in a browser.
+- **A file download is not a routed link.** `DangerZone`'s export Button renders a plain anchor
+  (`as={PlainAnchor}`) so Next's `Link` neither prefetches nor soft-navigates to `/api/account/export`.
+- **`LocationPicker` gained an optional `error` prop** (message under the field, announced, marks it
+  invalid); `JobPreferencesForm` uses it instead of its own paragraph.
+- **`BillingOverview`** is the billing page's content, extracted so it can be rendered with sample data
+  (and tested); the page keeps the data loading and `AppShell`.
+- Left for Task 13: `.rf-billing-*`, `.rf-secondary-page/-wrap/-stack/-header` and `.rf-action-error`
+  in `components/secondary-surfaces.css` (billing no longer uses them; admin and others do). The
+  `.rf-picker-*` and `.resume-upload-*` rules in `app/globals.css` are deleted.
+

@@ -1,0 +1,26 @@
+/* The profile section's surviving layout (Astryx plan, Task 5; listed under "Surviving CSS"
+   in docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. The
+   Astryx layout components have no breakpoints, and these four rules change at the 720px
+   the old stylesheet used, so they stay as rules the server's first paint already follows.
+
+   1. The page's padding: 32px above, 20px at the sides, 64px below; tighter on a phone. */
+.profile-page { padding: var(--spacing-8) var(--spacing-5) 64px; }
+
+/* 2. Two columns of cards or fields, one column on a phone. */
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-4);
+}
+
+/* 3. The save bar stays in reach at the foot of a long form; on a phone it is part of the
+      page, its buttons stack (save above cancel) and fill the width. */
+.profile-action-bar { position: sticky; bottom: var(--spacing-3); z-index: 2; }
+
+@media (max-width: 720px) {
+  .profile-page { padding: var(--spacing-5) var(--spacing-4) calc(var(--spacing-8) + env(safe-area-inset-bottom)); }
+  .profile-grid { grid-template-columns: 1fr; }
+  .profile-action-bar { position: static; }
+  .profile-actions { flex-direction: column-reverse; align-items: stretch; }
+  .profile-actions > * { text-align: center; }
+}

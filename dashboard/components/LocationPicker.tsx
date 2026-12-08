@@ -20,7 +20,7 @@ const MAX_RESULTS = 50;
 // jobs closed. The picks are submitted as a JSON string array in a hidden field: JSON, not
 // CSV, because locations contain commas.
 export function LocationPicker({
-  name, options, defaultValue, id, ariaInvalid, ariaDescribedBy,
+  name, options, defaultValue, id, ariaInvalid, ariaDescribedBy, error,
   // The picker owns its own visible label, the combobox's accessible name. Locations are
   // mandatory everywhere the picker is used (onboarding + /profile both reject an empty
   // selection), hence the default copy.
@@ -33,6 +33,8 @@ export function LocationPicker({
   id?: string;
   ariaInvalid?: boolean;
   ariaDescribedBy?: string;
+  /** The field's error, shown (and announced) under the field; it also marks the field invalid. */
+  error?: string;
   label?: string;
   onSelectionChange?: (selected: string[]) => void;
 }) {
@@ -95,7 +97,7 @@ export function LocationPicker({
         maxMenuItems={MAX_RESULTS}
         debounceMs={0}
         emptySearchText="No matching locations"
-        status={ariaInvalid ? { type: "error" } : undefined}
+        status={error ? { type: "error", message: error } : ariaInvalid ? { type: "error" } : undefined}
         aria-describedby={ariaDescribedBy}
         renderItem={(item) => (
           <HStack justify="between" align="center" gap={3} width="100%">

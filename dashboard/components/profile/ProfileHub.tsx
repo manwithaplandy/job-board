@@ -1,6 +1,10 @@
-import Link from "next/link";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
 import { PageHeader } from "@/components/ui/Navigation";
 import type { ProfileReadiness } from "@/lib/profileReadiness";
+import { ProfilePage } from "./ProfilePage";
 import { SettingsSectionCard } from "./SettingsSectionCard";
 
 interface ProfileHubProps {
@@ -9,17 +13,19 @@ interface ProfileHubProps {
 
 export function ProfileHub({ readiness }: ProfileHubProps) {
   return (
-    <main className="profile-hub profile-page-stack">
+    <ProfilePage width="standard">
       <PageHeader
         title="Profile"
         description="Your profile controls job matching and prepares reusable application information."
       />
-      <div className="profile-readiness" role="status" aria-label="Profile readiness">
-        <p className="profile-readiness-overall">{readiness.overall}</p>
-        <p>{readiness.readyCount} of {readiness.totalCore} core sections ready</p>
-      </div>
+      <Card variant="muted">
+        <HStack role="status" aria-label="Profile readiness" justify="between" align="center" gap={4} wrap="wrap">
+          <Text as="p" weight="bold">{readiness.overall}</Text>
+          <Text as="p" color="secondary">{readiness.readyCount} of {readiness.totalCore} core sections ready</Text>
+        </HStack>
+      </Card>
 
-      <div className="settings-card-grid">
+      <div className="profile-grid">
         <SettingsSectionCard
           title="Job Preferences"
           status={readiness.jobPreferences.status}
@@ -27,7 +33,6 @@ export function ProfileHub({ readiness }: ProfileHubProps) {
           explanation="Rolefit uses these preferences to find and prioritize matching jobs."
           href="/profile/job-preferences"
           actionLabel="Review preferences"
-          priority="primary"
         />
         <SettingsSectionCard
           title="Résumé & Experience"
@@ -36,7 +41,6 @@ export function ProfileHub({ readiness }: ProfileHubProps) {
           explanation="Your résumé supports job matching and tailored application materials."
           href="/profile/resume"
           actionLabel="Review résumé"
-          priority="primary"
         />
         <SettingsSectionCard
           title="Application Details"
@@ -45,7 +49,6 @@ export function ProfileHub({ readiness }: ProfileHubProps) {
           explanation="Saved details make application preparation faster and more consistent."
           href="/profile/application-details"
           actionLabel="Review details"
-          priority="primary"
         />
         <SettingsSectionCard
           title="Application Personalization"
@@ -54,16 +57,15 @@ export function ProfileHub({ readiness }: ProfileHubProps) {
           explanation="Writing preferences guide generated résumés and cover letters."
           href="/profile/application-personalization"
           actionLabel="Review personalization"
-          priority="primary"
         />
       </div>
 
-      <nav className="settings-nav" aria-label="Secondary settings">
-        <Link className="settings-nav-link" href="/profile/account#appearance">Appearance</Link>
-        <Link className="settings-nav-link" href="/billing">Plan &amp; billing</Link>
-        <Link className="settings-nav-link" href="/profile/advanced">Advanced AI settings</Link>
-        <Link className="settings-nav-link" href="/profile/account">Account</Link>
-      </nav>
-    </main>
+      <HStack as="nav" aria-label="Secondary settings" gap={4} wrap="wrap">
+        <Link href="/profile/account#appearance" isStandalone>Appearance</Link>
+        <Link href="/billing" isStandalone>Plan &amp; billing</Link>
+        <Link href="/profile/advanced" isStandalone>Advanced AI settings</Link>
+        <Link href="/profile/account" isStandalone>Account</Link>
+      </HStack>
+    </ProfilePage>
   );
 }

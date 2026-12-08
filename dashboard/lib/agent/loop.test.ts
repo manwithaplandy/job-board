@@ -128,6 +128,7 @@ import { TurnInProgressError, chargeStep, finishRun, saveMessages, startRun } fr
 import type { AgentThread } from "@/lib/agent/threads";
 import {
   APPROVAL_DENIED_REASON,
+  CUT_OFF_TOOL_CALL_TEXT,
   markRetiredViewTools,
   markViewMessages,
   MALFORMED_TOOL_CALL_TEXT,
@@ -191,6 +192,21 @@ function textStep(deltas: string[], dollars: number): LanguageModelV4StreamPart[
     { type: "text-end", id: "t1" },
     { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage, providerMetadata: billed(dollars) },
   ];
+}
+
+/** A step the provider cut off at the output limit while the model was still writing a tool call's input. */
+function cutOffToolStep(callId: string, dollars: number): LanguageModelV4StreamPart[] {
+  return [
+    { type: "stream-start", warnings: [] },
+    { type: "tool-input-start", id: callId, toolName: "edit_workspace" },
+    { type: "tool-input-delta", id: callId, delta: '{"ops":[{"op":"add_tab","tabId":"t","label":"Tailoring","elements":[{"type":"CodeView","id":"v","title":"T","html":"<p>long' },
+    { type: "finish", finishReason: { unified: "length", raw: "length" }, usage, providerMetadata: billed(dollars) },
+  ];
+}
+
+/** A step the provider cut off at the output limit in the middle of its text. */
+function cutOffTextStep(deltas: string[], dollars: number): LanguageModelV4StreamPart[] {
+  return [...textStep(deltas, dollars).slice(0, -1), { type: "finish", finishReason: { unified: "length", raw: "length" }, usage, providerMetadata: billed(dollars) }];
 }
 
 /** A model that plays `steps` in order (the last one repeats), each chunk `delayMs` apart. */
@@ -421,6 +437,45 @@ describe("streamAgentTurn: failure handling and input rules", () => {
     expect(model.doStreamCalls).toHaveLength(1);
     expect(finishRun).toHaveBeenCalledWith(USER, RUN, { status: "failed", error: "charge_failed" });
     expect(lastAssistantSave()[3]).toBe("failed");
+  });
+
+  // Found in production (2026-12-07): a code view too long for one step was cut off at the output
+  // limit inside its edit_workspace call. The SDK ends such a turn there (no tool call, no text), and
+  // it was stored as a finished reply: no answer, no workspace change, no error.
+  test("a step cut off at the output limit inside a tool call fails the turn with output_limit, and the browser gets the code", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    warn.mockClear();
+    const model = scripted([toolStep("c1", 0.0012), cutOffToolStep("c2", 0.08)]);
+    const res = await streamAgentTurn({ userId: USER, email: "pat@example.com", thread, input: message("hi"), model });
+    const body = await res.text();
+    await Promise.all(h.afterTasks);
+    expect(model.doStreamCalls).toHaveLength(2);
+    expect(finishRun).toHaveBeenCalledWith(USER, RUN, { status: "failed", error: "output_limit" });
+    expect(lastAssistantSave()[3]).toBe("failed");
+    expect(body).toContain('"errorText":"output_limit"');
+    // Both steps are charged: the cut-off one cost its whole output.
+    expect(vi.mocked(chargeStep).mock.calls.map(([, , s]) => s.costMicros)).toEqual([1200, 80_000]);
+    expect(warn.mock.calls.map((c) => c.join(" ")).some((line) => line.includes("output limit"))).toBe(true);
+  });
+
+  test("a reply cut off at the output limit in its text keeps the text and fails the turn with output_limit", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await streamAgentTurn({ userId: USER, email: "pat@example.com", thread, input: message("hi"), model: scripted([cutOffTextStep(["Half an ", "answer"], 0.04)]) });
+    const body = await res.text();
+    await Promise.all(h.afterTasks);
+    expect(finishRun).toHaveBeenCalledWith(USER, RUN, { status: "failed", error: "output_limit" });
+    const [, , [saved], status] = lastAssistantSave();
+    expect(status).toBe("failed");
+    expect(textOf(saved)).toBe("Half an answer");
+    expect(body).toContain('"errorText":"output_limit"');
+  });
+
+  test("a turn that ends on its own sends no error to the browser", async () => {
+    const res = await streamAgentTurn({ userId: USER, email: "pat@example.com", thread, input: message("hi"), model: scripted([textStep(["ok"], 0.0008)]) });
+    const body = await res.text();
+    await Promise.all(h.afterTasks);
+    expect(body).not.toContain("errorText");
+    expect(finishRun).toHaveBeenCalledWith(USER, RUN, { status: "done" });
   });
 
   test("the wall clock aborts a slow turn", async () => {
@@ -941,22 +996,31 @@ describe("streamAgentTurn: the thread's variant (plan Task 2.8)", () => {
     };
   }
 
-  test("Spec 09: turns with present_visual enabled (or variant 3) get 8000 output tokens; variant 1 without variant3Enabled gets 4000", async () => {
-    const outputFor = async (variant: 1 | 3, variant3Enabled: boolean) => {
-      const model = scripted([textStep(["ok"], 0.0001)]);
-      const res = await streamAgentTurn({ userId: USER, email: null, thread: { ...thread, variant }, input: message("hi"), model, variant3Enabled });
-      await drain(res);
-      await Promise.all(h.afterTasks);
-      return model.doStreamCalls[0].maxOutputTokens;
-    };
-    expect(await outputFor(3, true)).toBe(8000);
-    expect(await outputFor(1, true)).toBe(8000);
-    expect(await outputFor(1, false)).toBe(4000);
+  const outputFor = async (variant: 1 | 3, variant3Enabled: boolean, evalOutputLimit?: boolean) => {
+    const model = scripted([textStep(["ok"], 0.0001)]);
+    const res = await streamAgentTurn({ userId: USER, email: null, thread: { ...thread, variant }, input: message("hi"), model, variant3Enabled, evalOutputLimit });
+    await drain(res);
+    await Promise.all(h.afterTasks);
+    return model.doStreamCalls[0].maxOutputTokens;
+  };
+
+  test("a user's turn gets 50,000 output tokens a step, whatever the variant and whether code views are on", async () => {
+    expect(AGENT_LIMITS.turnMaxOutputTokens).toBe(50_000);
+    expect(await outputFor(3, true)).toBe(50_000);
+    expect(await outputFor(1, true)).toBe(50_000);
+    expect(await outputFor(1, false)).toBe(50_000);
+    expect(await outputFor(3, false)).toBe(50_000);
   });
 
-  test("PR 7 polish: a variant 3 thread with variant 3 switched off sends 4000 output tokens (it presents as variant 1)", async () => {
+  test("Spec 09: an eval run's turn keeps 8000 output tokens with code views on (or variant 3), and 4000 for variant 1 without them", async () => {
+    expect(await outputFor(3, true, true)).toBe(8000);
+    expect(await outputFor(1, true, true)).toBe(8000);
+    expect(await outputFor(1, false, true)).toBe(4000);
+  });
+
+  test("PR 7 polish: a variant 3 thread with variant 3 switched off presents as variant 1 (an eval run's turn sends 4000 output tokens)", async () => {
     const model = scripted([textStep(["ok"], 0.0001)]);
-    const res = await streamAgentTurn({ userId: USER, email: null, thread: { ...thread, variant: 3 }, input: message("hi"), model, variant3Enabled: false });
+    const res = await streamAgentTurn({ userId: USER, email: null, thread: { ...thread, variant: 3 }, input: message("hi"), model, variant3Enabled: false, evalOutputLimit: true });
     await drain(res);
     await Promise.all(h.afterTasks);
     expect(model.doStreamCalls[0].maxOutputTokens).toBe(4000);
@@ -1623,6 +1687,32 @@ describe("markRetiredViewTools", () => {
     const [marked] = markRetiredViewTools([assistant([...parts, jobPart("ok")])], TOOLS);
     expect(marked.parts.slice(0, 4)).toEqual(parts.map(() => ({ type: "text", text: MALFORMED_TOOL_CALL_TEXT })));
     expect(marked.parts[4]).toMatchObject({ type: "tool-get_job", toolCallId: "ok" });
+  });
+
+  // Found in production (2026-12-07): after a turn cut off inside its edit_workspace call, the user
+  // asked "what happened?" and the model, shown nothing of the attempt, repeated it and was cut off again.
+  test("a call cut off before it was complete is sent as the cut-off line, so the next turn knows the attempt was made", async () => {
+    expect(CUT_OFF_TOOL_CALL_TEXT).toBe("[An earlier tool call was cut off before it was complete and was not carried out. If it was long, make it shorter.]");
+    const cut = part({ type: "tool-edit_workspace", toolCallId: "cut", state: "input-streaming", input: { ops: [{ op: "add_tab", elements: [{ type: "CodeView", html: "[omitted]" }] }] } });
+    const [marked] = markRetiredViewTools([assistant([jobPart("ok"), cut])], TOOLS);
+    expect(marked.parts[0]).toMatchObject({ type: "tool-get_job", toolCallId: "ok" });
+    expect(marked.parts[1]).toEqual({ type: "text", text: CUT_OFF_TOOL_CALL_TEXT });
+    // A call with no input at all yet, and one of a retired view tool, keep their own lines.
+    expect(markRetiredViewTools([assistant([part({ type: "tool-get_job", toolCallId: "n", state: "input-streaming" })])], TOOLS)[0].parts[0]).toEqual({ type: "text", text: CUT_OFF_TOOL_CALL_TEXT });
+    expect(markRetiredViewTools([assistant([part({ type: "tool-present", toolCallId: "p", state: "input-streaming", input: {} })])], TOOLS)[0].parts[0]).toEqual({ type: "text", text: RETIRED_VIEW_UNFINISHED_TEXT });
+
+    vi.mocked(loadMessages).mockResolvedValue([
+      { id: "u-1", role: "user", parts: [{ type: "text", text: "tailor it" }], metadata: { status: "complete" } },
+      { ...assistant([{ type: "step-start" }, cut]), metadata: { status: "failed" } },
+    ]);
+    const model = scripted([textStep(["ok"], 0.0005)]);
+    await turn(model, message("what happened?", "u-2"));
+    const prompt = JSON.stringify(model.doStreamCalls[0].prompt);
+    expect(prompt).toContain(JSON.stringify(CUT_OFF_TOOL_CALL_TEXT).slice(1, -1));
+    for (const m of model.doStreamCalls[0].prompt) {
+      if (typeof m.content === "string") continue;
+      for (const c of m.content) expect(c.type === "tool-call" || c.type === "tool-result").toBe(false);
+    }
   });
 
   test("malformed calls of edit_workspace and a read tool reach the model as text over two turns, with the same prefix", async () => {

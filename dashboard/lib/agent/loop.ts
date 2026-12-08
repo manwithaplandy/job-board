@@ -51,7 +51,7 @@ import {
 import { catalogNow } from "@/lib/catalogClock";
 import { flushLangfuseTraces } from "@/lib/observability";
 import { loadAppSettings } from "@/lib/appSettings";
-import { AGENT_LIMITS, AGENT_MODEL_DEFAULT, outputTokensFor, type Variant } from "@/lib/agent/config";
+import { AGENT_LIMITS, AGENT_MODEL_DEFAULT, OUTPUT_LIMIT_CODE, evalStepOutputTokens, type Variant } from "@/lib/agent/config";
 import { presentVariant } from "@/lib/agent/variants";
 import { AGENT_DOCUMENTS_MAX, AGENT_TEXT_MAX, isViewMessageId } from "@/lib/agent/request";
 import { stepCostMicros } from "@/lib/agent/budget";
@@ -130,6 +130,8 @@ export function turnOutcome(o: {
   modelError: boolean;
   /** The model error's reason code (modelErrorCode: model_error or model_error:<status>), when one was read. */
   modelErrorCode?: string | null;
+  /** The provider cut the turn's last step off at its output limit (finish reason `length`). */
+  cutOff?: boolean;
 }): {
   run: { status: FinalStatus; error?: string };
   message: MessageStatus;
@@ -141,6 +143,9 @@ export function turnOutcome(o: {
     const code = o.modelErrorCode && /^model_error(?::\d{3})?$/.test(o.modelErrorCode) ? o.modelErrorCode : "model_error";
     return { run: { status: "failed", error: code }, message: "failed" };
   }
+  // A cut-off last step is not an answer: inside a tool call nothing ran and no text followed, and in
+  // text the reply stops mid-sentence. The SDK ends the turn there, so it is closed as failed.
+  if (o.cutOff) return { run: { status: "failed", error: OUTPUT_LIMIT_CODE }, message: "failed" };
   return { run: { status: "done" }, message: "complete" };
 }
 
@@ -275,6 +280,14 @@ export const UNAVAILABLE_TOOL_TEXT = "[An earlier step called a tool that is not
  */
 export const MALFORMED_TOOL_CALL_TEXT = "[An earlier tool call was malformed and was not carried out.]";
 
+/**
+ * A stored call that was still being written when its turn ended (state `input-streaming`): the step
+ * was cut off at its output limit, or the turn was stopped. The SDK drops such a part from the
+ * prompt, so the next turn saw nothing of the attempt and made the same over-long call again
+ * (production, 2026-12-07). Sent as this line instead, the model knows what happened and can say so.
+ */
+export const CUT_OFF_TOOL_CALL_TEXT = "[An earlier tool call was cut off before it was complete and was not carried out. If it was long, make it shorter.]";
+
 export const RETIRED_VIEW_TOOLS: ReadonlySet<string> = new Set(["present", "present_visual"]);
 
 // A retired view call's input, read only for its title.
@@ -298,15 +311,17 @@ function replayText(part: UIMessage["parts"][number], replayable: ReadonlySet<st
     return RETIRED_VIEW_TEXT(title);
   }
   if (!replayable.has(name)) return UNAVAILABLE_TOOL_TEXT;
+  if (part.state === "input-streaming") return CUT_OFF_TOOL_CALL_TEXT;
   // convertToModelMessages sends a stored input as it is (a string stays a string), so this is checked here.
   return isPlainObject(part.input) ? null : MALFORMED_TOOL_CALL_TEXT;
 }
 
 /**
  * Copies of the messages in which every stored present and present_visual part, in any state,
- * every part of a tool not in `replayable` (the tools a turn of this thread can be given), and
- * every tool part whose input is not a plain object, is a text part in the same place
- * (RETIRED_VIEW_TEXT, RETIRED_VIEW_UNFINISHED_TEXT, UNAVAILABLE_TOOL_TEXT, MALFORMED_TOOL_CALL_TEXT). Every other message and part is returned as it is, by identity.
+ * every part of a tool not in `replayable` (the tools a turn of this thread can be given), every
+ * call cut off while it was being written, and every tool part whose input is not a plain object,
+ * is a text part in the same place (RETIRED_VIEW_TEXT, RETIRED_VIEW_UNFINISHED_TEXT,
+ * UNAVAILABLE_TOOL_TEXT, CUT_OFF_TOOL_CALL_TEXT, MALFORMED_TOOL_CALL_TEXT). Every other message and part is returned as it is, by identity.
  * Model-facing only: nothing stored changes, and the chat still draws the stored parts. Depends
  * only on the history and the set, so two turns over the same history send the same bytes.
  */
@@ -494,6 +509,11 @@ type TurnArgs = {
    * and reads a failed read or a malformed value as off (PR J4 review I2).
    */
   variant3Enabled?: boolean;
+  /**
+   * The live eval harness only: each step's output limit is evalStepOutputTokens (what the eval
+   * pass budgets are sized against) instead of AGENT_LIMITS.turnMaxOutputTokens.
+   */
+  evalOutputLimit?: boolean;
 };
 
 /**
@@ -637,6 +657,8 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
   // The first model error's details (status, provider message): its reason code goes on
   // the run and to the browser.
   let modelFailure: ModelErrorDetails | null = null;
+  // The turn's last step was cut off at its output limit (persistTurn reads it from the steps).
+  let cutOff = false;
   const noteFailure = (error: unknown, where: string) => {
     const details = describeModelError(error);
     // A later error with a status (the API call inside a NoOutputGeneratedError) refines one without.
@@ -722,6 +744,10 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
     return createUIMessageStreamResponse({ stream: errorOnlyStream() });
   }
 
+  // One limit for every step of a user's turn (config.ts): room for the largest code view document
+  // in one call. An eval run keeps the limits its budget is sized against.
+  const maxOutputTokens = a.evalOutputLimit === true ? evalStepOutputTokens(ctx.variant, variant3Enabled) : AGENT_LIMITS.turnMaxOutputTokens;
+
   // Everything from here to the return runs with the run open. A synchronous throw
   // (streamText, a UI stream) closes the run and the placeholder instead of leaving
   // them live until the stale-turn rule (PR C batch 3 review M3). Persistence starts
@@ -741,8 +767,7 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
       // charge, the wall clock), so no further step starts even before the abort lands.
       // The third: the turn ends at an ask_user call, whose answers come next turn.
       stopWhen: [isStepCount(AGENT_LIMITS.maxSteps), () => stopReason !== null, hasToolCall("ask_user")],
-      // Spec 09 S3.1: allow 8000 output tokens whenever code views are on (a code view's document is in the call).
-      maxOutputTokens: variant3Enabled || ctx.variant === 3 ? AGENT_LIMITS.maxOutputTokensV3 : outputTokensFor(ctx.variant),
+      maxOutputTokens,
       abortSignal: controller.signal,
       telemetry: { functionId: "agent-turn" },
       onEnd: async () => {
@@ -783,18 +808,20 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
     });
 
     const response = createUIMessageStreamResponse({
-      stream: toUIMessageStream({
-        stream: result.stream,
-        originalMessages,
-        generateMessageId: () => assistantId,
-        // A provider error reaches the browser only as its fixed reason code
-        // (model_error:<status>), never the provider's text; the browser maps the code to
-        // its own sentence (AgentChat). Anything else keeps the fixed line.
-        onError: (error) => {
-          const details = describeModelError(error);
-          return details.status === null ? STREAM_ERROR_TEXT : modelErrorCode(details);
-        },
-      }),
+      stream: withOutputLimitError(
+        toUIMessageStream({
+          stream: result.stream,
+          originalMessages,
+          generateMessageId: () => assistantId,
+          // A provider error reaches the browser only as its fixed reason code
+          // (model_error:<status>), never the provider's text; the browser maps the code to
+          // its own sentence (AgentChat). Anything else keeps the fixed line.
+          onError: (error) => {
+            const details = describeModelError(error);
+            return details.status === null ? STREAM_ERROR_TEXT : modelErrorCode(details);
+          },
+        }),
+      ),
     });
 
     const persisting = persistTurn({
@@ -804,7 +831,11 @@ async function runTurn(a: TurnArgs, variant: Variant, variant3Enabled: boolean):
       placeholder,
       steps: result.steps,
       persistStream,
-      outcome: () => turnOutcome({ stopReason, modelError, modelErrorCode: failureCode() }),
+      outcome: () => turnOutcome({ stopReason, modelError, modelErrorCode: failureCode(), cutOff }),
+      noteCutOff: () => {
+        cutOff = true;
+        console.warn(`agent: the turn's last step was cut off at the output limit (${maxOutputTokens} tokens); the turn is closed failed`);
+      },
       noteModelError: (error?: unknown, where?: string) => {
         modelError = true;
         if (error !== undefined && where !== undefined) noteFailure(error, where);
@@ -845,6 +876,23 @@ function errorOnlyStream(): ReadableStream<UIMessageChunk> {
   });
 }
 
+/**
+ * `stream` with the fixed output-limit code as an error chunk before the finish chunk of a turn whose
+ * last step was cut off (finish reason `length`). The browser's stream carries no other sign of it:
+ * the turn simply ends, with an unfinished tool call or half a reply. With the error the page marks
+ * the reply failed and offers Retry, as for a provider error.
+ */
+export function withOutputLimitError(stream: ReadableStream<UIMessageChunk>): ReadableStream<UIMessageChunk> {
+  return stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      transform(chunk, controller) {
+        if (chunk.type === "finish" && chunk.finishReason === "length") controller.enqueue({ type: "error", errorText: OUTPUT_LIMIT_CODE });
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+}
+
 async function finalAssistantMessage(stream: ReadableStream<UIMessageChunk>, placeholder: AgentUIMessage): Promise<AgentUIMessage> {
   let last: UIMessage = placeholder;
   for await (const m of readUIMessageStream({ stream, message: structuredClone(placeholder), onError: () => {} })) last = m;
@@ -861,6 +909,8 @@ async function persistTurn(p: {
   outcome: () => ReturnType<typeof turnOutcome>;
   /** Marks the turn failed; with an error, also logs and keeps its details (noteFailure). */
   noteModelError: (error?: unknown, where?: string) => void;
+  /** Marks the turn cut off at the output limit. */
+  noteCutOff: () => void;
   charges: Promise<void>[];
   timer: ReturnType<typeof setTimeout>;
 }): Promise<void> {
@@ -868,7 +918,9 @@ async function persistTurn(p: {
   try {
     try {
       const steps = await p.steps;
-      if (steps.at(-1)?.finishReason === "error") p.noteModelError();
+      const last = steps.at(-1)?.finishReason;
+      if (last === "error") p.noteModelError();
+      else if (last === "length") p.noteCutOff();
     } catch (e) {
       // Usually AI_NoOutputGeneratedError, whose cause can be the provider's API error.
       p.noteModelError(e, "the turn ended without its steps");

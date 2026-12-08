@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { contrast } from "../../lib/theme/contrast";
 
 // The production profile settings forms, rendered by /ui-gallery/profile-forms with fixed data
 // and a stubbed save action that writes what it received into the page (Astryx plan Task 5).
@@ -173,32 +174,232 @@ for (const { form, submit, fields } of FORMS) {
 }
 
 test.describe("the save bar while a save is in flight", () => {
-  test("Save keeps its width and Cancel its place, and a double click on Save does not reach Cancel", async ({ page }) => {
+  test("Save and Cancel do not move or resize, before, during and after a save, and a double click does not reach Cancel", { tag: "@size" }, async ({ page }) => {
     await page.goto(`${URL("details")}&slow=1`, { waitUntil: "networkidle" });
     await typeInto(page, field(page, /^Full name/), "Grace Hopper");
     const saveButton = save(page, "Save details");
     const cancelButton = page.getByRole("button", { name: "Cancel", exact: true });
     await expect.poll(() => enabled(page, "Save details")).toBe(true);
-    const before = { save: (await saveButton.boundingBox())!, cancel: (await cancelButton.boundingBox())! };
+    const boxes = async (saveName: string) => ({ save: (await page.getByRole("button", { name: saveName, exact: true }).boundingBox())!, cancel: (await cancelButton.boundingBox())! });
+    // On a phone the bar sits at the foot of the page: bring it into the viewport first, so the
+    // clicks below land on it and the boxes are read in one scroll position.
+    await saveButton.scrollIntoViewIfNeeded();
+    const before = await boxes("Save details");
 
     // Two clicks at the same point, as a double click does, with the save in flight between them.
     const x = before.save.x + before.save.width / 2;
     const y = before.save.y + before.save.height / 2;
     await page.mouse.click(x, y);
     await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
-    const during = { save: (await page.getByRole("button", { name: "Saving…" }).boundingBox())!, cancel: (await cancelButton.boundingBox())! };
+    const during = await boxes("Saving…");
     await page.mouse.click(x, y);
-
-    expect(during.save.width).toBeCloseTo(before.save.width, 0);
-    expect(during.save.x).toBeCloseTo(before.save.x, 0);
-    expect(during.cancel.x).toBeCloseTo(before.cancel.x, 0);
     await expect(page.getByText("Changes saved")).toBeVisible();
-    // After the save the bar still has not moved, the second click did not cancel, and one save was made.
-    const after = { save: (await saveButton.boundingBox())!, cancel: (await cancelButton.boundingBox())! };
-    expect(after.save.x).toBeCloseTo(before.save.x, 0);
-    expect(after.cancel.x).toBeCloseTo(before.cancel.x, 0);
+    const after = await boxes("Save details");
+
+    // Every edge of both buttons, at every pointer type (the touch project runs this too).
+    for (const [when, now] of [["during", during], ["after", after]] as const) {
+      for (const button of ["save", "cancel"] as const) {
+        for (const edge of ["x", "y", "width", "height"] as const) {
+          expect(now[button][edge], `${button} ${edge} ${when} the save`).toBeCloseTo(before[button][edge], 0);
+        }
+      }
+    }
     await expect(field(page, /^Full name/)).toHaveValue("Grace Hopper");
     expect(await posted(page)).toHaveLength(1);
+    expect(await saveButton.count()).toBe(1);
+  });
+});
+
+test.describe("the demographics section", () => {
+  const toggle = (page: Page) => page.getByRole("button", { name: "Voluntary demographic information" });
+  const ids = ["eeo_gender", "eeo_race", "eeo_veteran", "eeo_disability"];
+  /** Tab from the top of the page to the end, collecting the id of every field focus lands on. */
+  async function tabbed(page: Page) {
+    await page.locator("body").focus();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const reached = new Set<string>();
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press("Tab");
+      reached.add(await page.evaluate(() => document.activeElement?.id ?? ""));
+    }
+    return ids.filter((id) => reached.has(id));
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto(URL("details"), { waitUntil: "networkidle" });
+  });
+
+  test("collapsed, the fields have no box, cannot be focused and are not reached with Tab", async ({ page }) => {
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+    for (const id of ids) {
+      await expect(page.locator(`#${id}`)).toBeHidden();
+      expect(await page.locator(`#${id}`).boundingBox(), id).toBeNull();
+    }
+    expect(await page.evaluate(() => { document.getElementById("eeo_gender")!.focus(); return document.activeElement?.id; })).not.toBe("eeo_gender");
+    expect(await tabbed(page)).toEqual([]);
+  });
+
+  test("expanded, the fields are visible and Tab reaches them", async ({ page }) => {
+    await toggle(page).click();
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
+    for (const id of ids) await expect(page.locator(`#${id}`)).toBeVisible();
+    expect(await tabbed(page)).toEqual(ids);
+  });
+
+  test("the saved payload includes the four fields collapsed, and what was typed when expanded", async ({ page }) => {
+    await typeInto(page, field(page, /^Phone/), "123");
+    await save(page, "Save details").click();
+    await expect(page.getByText("Changes saved")).toBeVisible();
+    const [collapsed] = await posted(page);
+    expect(Object.fromEntries(ids.map((id) => [id, collapsed[id]]))).toEqual({ eeo_gender: [""], eeo_race: [""], eeo_veteran: [""], eeo_disability: [""] });
+
+    await toggle(page).click();
+    await typeInto(page, field(page, "Gender"), "Woman");
+    await save(page, "Save details").click();
+    await expect.poll(async () => (await posted(page)).length).toBe(2);
+    expect((await posted(page))[1].eeo_gender).toEqual(["Woman"]);
+    // Collapsed again, the typed answer is still posted.
+    await toggle(page).click();
+    await typeInto(page, field(page, /^Phone/), "456");
+    await save(page, "Save details").click();
+    await expect.poll(async () => (await posted(page)).length).toBe(3);
+    expect((await posted(page))[2].eeo_gender).toEqual(["Woman"]);
+  });
+
+  test("the whole header row toggles it, down to its four corners", async ({ page }) => {
+    const heading = page.getByRole("heading", { level: 2, name: "Voluntary demographic information" });
+    await heading.scrollIntoViewIfNeeded();
+    const row = (await heading.boundingBox())!;
+    expect(row.height).toBeGreaterThanOrEqual(44);
+    const inset = 4;
+    const corners = [[inset, inset], [row.width - inset, inset], [inset, row.height - inset], [row.width - inset, row.height - inset]];
+    let open = false;
+    for (const [dx, dy] of corners) {
+      await page.mouse.click(row.x + dx, row.y + dy);
+      open = !open;
+      await expect(toggle(page), `a click ${dx.toFixed(0)},${dy.toFixed(0)} into the row`).toHaveAttribute("aria-expanded", String(open));
+    }
+  });
+});
+
+/** An rgb()/rgba() string as #rrggbb. */
+const hexOf = (rgb: string) => `#${rgb.match(/\d+(\.\d+)?/g)!.slice(0, 3).map((v) => Math.round(Number(v)).toString(16).padStart(2, "0")).join("")}`;
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`the danger zone, ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme });
+    const confirm = (page: Page) => page.getByRole("textbox", { name: /confirm account deletion/i });
+
+    test("the confirmation field's boundary is 3:1 against its surface; the label's text is 4.5:1 on its fill", async ({ page }) => {
+      await page.goto(URL("account"), { waitUntil: "networkidle" });
+      const colours = await confirm(page).evaluate((input) => {
+        const box = input.closest(".astryx-text-input") as HTMLElement;
+        // The surface the field sits on: the nearest opaque background around its box.
+        let surface: HTMLElement | null = box.parentElement;
+        while (surface && /rgba?\(\d+, \d+, \d+, 0\)|transparent/.test(getComputedStyle(surface).backgroundColor)) surface = surface.parentElement;
+        const badge = [...document.querySelectorAll(".astryx-badge")].find((b) => b.textContent === "Danger zone") as HTMLElement;
+        return {
+          border: getComputedStyle(box).borderTopColor,
+          surface: getComputedStyle(surface!).backgroundColor,
+          badgeText: getComputedStyle(badge).color,
+          badgeFill: getComputedStyle(badge).backgroundColor,
+        };
+      });
+      expect(contrast(hexOf(colours.border), hexOf(colours.surface)), `field border ${colours.border} on ${colours.surface}`).toBeGreaterThanOrEqual(3);
+      expect(contrast(hexOf(colours.badgeText), hexOf(colours.badgeFill)), `label ${colours.badgeText} on ${colours.badgeFill}`).toBeGreaterThanOrEqual(4.5);
+    });
+
+    test("typing the confirmation word and pressing Delete sends `confirm` once", async ({ page }) => {
+      await page.goto(`${URL("account")}&slow=1`, { waitUntil: "networkidle" });
+      expect(await posted(page)).toEqual([]);
+      await confirm(page).click();
+      await page.keyboard.type("DELETE");
+      await page.getByRole("button", { name: "Delete account" }).click();
+      // A second press while the first is in flight sends nothing more.
+      const box = (await page.getByRole("button", { name: "Deleting…" }).boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect.poll(async () => (await posted(page)).length).toBe(1);
+      expect(await posted(page)).toEqual([{ confirm: ["DELETE"] }]);
+    });
+
+    test("a refused deletion is announced and keeps what was typed", async ({ page }) => {
+      await page.goto(`${URL("account")}&fail=1`, { waitUntil: "networkidle" });
+      await confirm(page).click();
+      await page.keyboard.type("nope");
+      await page.getByRole("button", { name: "Delete account" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: "Type DELETE (or your email) to confirm." })).toHaveCount(1);
+      await expect(confirm(page)).toHaveValue("nope");
+      await expect(confirm(page)).toHaveAttribute("aria-invalid", "true");
+    });
+  });
+}
+
+test.describe("a failed save", () => {
+  for (const [form, label, submit] of [["details", /^Full name/, "Save details"], ["resume", null, "Save résumé"]] as const) {
+    test(`${form}: shows an announced error and keeps the user's input`, async ({ page }) => {
+      await page.goto(`${URL(form)}&fail=1`, { waitUntil: "networkidle" });
+      if (label) {
+        await typeInto(page, field(page, label), "Kept text");
+      } else {
+        await page.getByRole("button", { name: /review extracted text/i }).click();
+        await typeInto(page, page.getByRole("textbox", { name: "Reviewed résumé text" }), "Kept text");
+      }
+      await save(page, submit).click();
+      await expect(page.getByRole("alert").filter({ hasText: "Changes were not saved. Please try again." })).toHaveCount(1);
+      const input = label ? field(page, label) : page.getByRole("textbox", { name: "Reviewed résumé text" });
+      await expect(input).toHaveValue("Kept text");
+      // Nothing was marked saved, and the user can try again.
+      await expect(page.getByText("Changes saved")).toHaveCount(0);
+      expect(await enabled(page, submit)).toBe(true);
+    });
+  }
+});
+
+test.describe("the billing buttons", () => {
+  /** Stubs the Stripe routes: every request is counted, held 600ms, and answered with a local URL. */
+  async function stub(page: Page, status = 200, body: unknown = { url: `${URL("hub")}` }) {
+    const calls: { path: string; method: string; body: string | null }[] = [];
+    await page.route("**/api/stripe/**", async (route) => {
+      const request = route.request();
+      calls.push({ path: new globalThis.URL(request.url()).pathname, method: request.method(), body: request.postData() });
+      await new Promise((done) => setTimeout(done, 600));
+      await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    });
+    return calls;
+  }
+  const press = async (page: Page, name: string) => {
+    const box = (await page.getByRole("button", { name }).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    return box;
+  };
+
+  test("Subscribe posts the plan to the checkout route once, however often it is pressed, and follows the URL", async ({ page }) => {
+    await page.goto(URL("billing"), { waitUntil: "networkidle" });
+    const calls = await stub(page);
+    const box = await press(page, "Subscribe to Pro");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForURL(/form=hub/);
+    expect(calls).toEqual([{ path: "/api/stripe/checkout", method: "POST", body: JSON.stringify({ plan: "pro" }) }]);
+  });
+
+  test("Manage billing posts to the portal route once, with no body, and follows the URL", async ({ page }) => {
+    await page.goto(URL("billing"), { waitUntil: "networkidle" });
+    const calls = await stub(page);
+    const box = await press(page, "Manage billing");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForURL(/form=hub/);
+    expect(calls).toEqual([{ path: "/api/stripe/portal", method: "POST", body: null }]);
+  });
+
+  test("a refused request is announced and the button can be pressed again", async ({ page }) => {
+    await page.goto(URL("billing"), { waitUntil: "networkidle" });
+    const calls = await stub(page, 500, { error: "Checkout is unavailable." });
+    await press(page, "Subscribe to Pro");
+    await expect(page.getByRole("alert").filter({ hasText: "Checkout is unavailable." })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Subscribe to Pro" })).toBeVisible();
+    await press(page, "Subscribe to Pro");
+    await expect.poll(() => calls.length).toBe(2);
   });
 });
 

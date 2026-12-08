@@ -10,13 +10,18 @@ import { ApplicationDetailsForm } from "./ApplicationDetailsForm";
 import { ApplicationPersonalizationForm } from "./ApplicationPersonalizationForm";
 import { CompanyFiltersForm } from "./CompanyFiltersForm";
 import { ProfileHub } from "./ProfileHub";
+import { AccountSettings } from "./AccountSettings";
+import { ResumeSettingsForm } from "./ResumeSettingsForm";
+import { BillingOverview } from "@/components/billing/BillingOverview";
+import type { DeleteAccountState } from "@/app/actions/account";
+import { ENTITLEMENTS, PLAN_PRICE_USD } from "@/lib/entitlements";
 import { JobPreferencesForm } from "./JobPreferencesForm";
 import "./profile-layout.css";
 
 // The production settings forms with fixed data and a stubbed save action that writes what it
 // received into the page, for tests/theme/profile-forms.spec.ts (a browser spec: a first edit
 // thrown away by the shell's dirty tracking is invisible to jsdom).
-export type ProfileFormName = "hub" | "details" | "personalization" | "job" | "filters" | "advanced";
+export type ProfileFormName = "hub" | "account" | "resume" | "billing" | "details" | "personalization" | "job" | "filters" | "advanced";
 
 const profile = {
   user_id: "u", resume_text: "Experienced engineer", resume_file_path: null, instructions: "", model_stage1: null,
@@ -37,15 +42,22 @@ const models: ORModel[] = [
   { id: "openai/gpt-5.5", name: "GPT-5.5", pricing: { prompt: "", completion: "" } },
 ];
 
-/** `slow` holds each save for 700ms, so a test can act while one is in flight. */
-export function ProfileFormsHarness({ form, slow = false }: { form: ProfileFormName; slow?: boolean }) {
+/** `slow` holds each save for 700ms, so a test can act while one is in flight; `fail` makes every stubbed save fail. */
+export function ProfileFormsHarness({ form, slow = false, fail = false }: { form: ProfileFormName; slow?: boolean; fail?: boolean }) {
   const [posted, setPosted] = useState<Array<Record<string, string[]>>>([]);
   const action = async (_previous: SectionSaveState, data: FormData): Promise<SectionSaveState> => {
     if (slow) await new Promise((done) => setTimeout(done, 700));
     const entries: Record<string, string[]> = {};
     for (const [key, value] of data.entries()) (entries[key] ??= []).push(typeof value === "string" ? value : value.name);
     setPosted((all) => [...all, entries]);
+    if (fail) return { status: "error", message: "Changes were not saved. Please try again.", fieldErrors: {} };
     return { status: "success", savedAt: "2026-07-10T12:00:00Z" };
+  };
+  // The account deletion stub records what it received and never deletes anything.
+  const deleteAction = async (_previous: DeleteAccountState, data: FormData): Promise<DeleteAccountState> => {
+    if (slow) await new Promise((done) => setTimeout(done, 700));
+    setPosted((all) => [...all, { confirm: [String(data.get("confirm"))] }]);
+    return fail ? { error: "Type DELETE (or your email) to confirm." } : null;
   };
   return (
     <div className="profile-page">
@@ -54,6 +66,15 @@ export function ProfileFormsHarness({ form, slow = false }: { form: ProfileFormN
         jobPreferences: { status: "Ready", summary: "2 locations" }, resume: { status: "Ready", summary: "Résumé updated" },
         applicationDetails: { status: "Needs attention", summary: "Name needed" }, personalization: { status: "Optional", summary: "Added" },
       }} />}
+      {form === "account" && <AccountSettings deleteAction={deleteAction} />}
+      {form === "resume" && <ResumeSettingsForm profile={profile} action={action} />}
+      {form === "billing" && (
+        <BillingOverview
+          plan="standard"
+          tierConfig={{ entitlements: ENTITLEMENTS, prices: PLAN_PRICE_USD }}
+          sub={{ user_id: "u", stripe_customer_id: "cus_1", stripe_subscription_id: "sub_1", plan: "standard", status: "active", current_period_end: new Date("2026-08-01T00:00:00Z"), cancel_at_period_end: false }}
+        />
+      )}
       {form === "details" && <ApplicationDetailsForm profile={profile} action={action} />}
       {form === "personalization" && <ApplicationPersonalizationForm profile={profile} action={action} />}
       {form === "job" && <JobPreferencesForm profile={profile} locations={[{ location: "London", count: 4 }, { location: "Paris", count: 2 }, { location: "Berlin", count: 1 }]} action={action} />}

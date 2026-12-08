@@ -11,9 +11,9 @@ import { saveResumeSettings } from "@/app/actions/profileSettings";
 import type { ProfileRow } from "@/lib/types";
 import { ResumeUploadField } from "@/components/rolefit/ResumeUploadField";
 import { FormSection } from "./FormSection";
-import { SectionFormShell } from "./SectionFormShell";
+import { SectionFormShell, type SectionAction } from "./SectionFormShell";
 
-export function ResumeSettingsForm({ profile }: { profile: ProfileRow }) {
+export function ResumeSettingsForm({ profile, action = saveResumeSettings }: { profile: ProfileRow; action?: SectionAction }) {
   const initialText = profile.resume_text ?? "";
   const [resumeText, setResumeText] = useState(initialText);
   const [savedResumeText, setSavedResumeText] = useState(initialText);
@@ -23,7 +23,7 @@ export function ResumeSettingsForm({ profile }: { profile: ProfileRow }) {
 
   return (
     <SectionFormShell
-      action={saveResumeSettings}
+      action={action}
       submitLabel="Save résumé"
       onReset={(values) => {
         const restored = values.get("resume_text");

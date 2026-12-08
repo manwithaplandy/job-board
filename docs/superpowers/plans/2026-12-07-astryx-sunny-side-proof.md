@@ -608,3 +608,11 @@ add entries here as they move layout rules beside components.
 - **`aria-current="page"` on the current profile tab is not possible**: Astryx's `Tab` writes
   `aria-current="true"` after spreading caller props, by design (see the Task 3 note). Left as is.
 
+
+### Task 5, fix round 2
+
+- **`hidden` on an Astryx layout component does nothing.** A stack's class sets `display: flex`, which beats the browser's `[hidden]` rule, so `<VStack hidden>` stayed visible and focusable. The demographics fields are now inside a plain `<div hidden>` (a plain element is hidden by the browser; the inputs inside still post, as the old collapsed `<details>` did). The one use in `app/profile`, `app/billing` and the profile, account and billing components was that one; no global rule was added. **Never put `hidden` on a Stack, Card or other Astryx layout component; wrap the content in a plain element.**
+- **The disclosure's whole header row is its hit area.** The Button is a pill, so a press in the row's corners hit the heading behind it; the toggle handler is on the h2 (a click on the button bubbles to it), and the spec presses 4px in from each corner.
+- **The save message's room is 28px tall (`--spacing-7`) and 120px wide**, so the bar does not move at any pointer type (a coarse pointer makes the status line 24px; 20px was reserved). The spec runs under the touch project and compares every edge of both buttons before, during and after a save.
+- **The harness covers every migrated surface:** `form=` `hub`, `account` (settings and danger zone), `resume`, `billing`, `details`, `personalization`, `job`, `filters`, `advanced`; `&slow=1` holds each stubbed save 700ms; `&fail=1` makes each stubbed save (and deletion) fail. `DangerZone`/`AccountSettings` take an optional `deleteAction`, `ResumeSettingsForm` an optional `action`. Billing is the real component; the spec answers its Stripe requests with `page.route`, so nothing leaves the page.
+- **Danger zone, measured:** the confirmation field's border against its card surface is at least 3:1 and the "Danger zone" badge text at least 4.5:1 on its fill, in both modes, computed from the rendered colours. The Delete button was never disabled until the word is typed (the server action is the gate, as before); the spec asserts the action receives `confirm` once.

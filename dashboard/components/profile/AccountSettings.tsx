@@ -3,10 +3,10 @@ import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { DangerZone } from "@/components/account/DangerZone";
+import { DangerZone, type DeleteAction } from "@/components/account/DangerZone";
 import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
 
-export function AccountSettings() {
+export function AccountSettings({ deleteAction }: { deleteAction?: DeleteAction }) {
   return (
     <VStack gap={6}>
       <Card role="region" aria-labelledby="plan-billing-heading">
@@ -37,7 +37,7 @@ export function AccountSettings() {
       </Card>
 
       <section role="region" aria-label="Danger zone">
-        <DangerZone />
+        <DangerZone deleteAction={deleteAction} />
       </section>
     </VStack>
   );

@@ -28,8 +28,10 @@ function DeleteAccountButton() {
 // A plain card: the red variant tinted the surface the confirmation field sits on and its
 // boundary fell to 2.3:1 (a field's boundary needs 3:1). The danger is said in the error
 // badge, as the old label said it in the danger colour, and by the destructive button.
-export function DangerZone() {
-  const [state, action] = useActionState<DeleteAccountState, FormData>(deleteMyAccount, null);
+export type DeleteAction = (previous: DeleteAccountState, formData: FormData) => Promise<DeleteAccountState>;
+
+export function DangerZone({ deleteAction = deleteMyAccount }: { deleteAction?: DeleteAction }) {
+  const [state, action] = useActionState<DeleteAccountState, FormData>(deleteAction, null);
   const [confirm, setConfirm] = useState("");
   return (
     <Card>

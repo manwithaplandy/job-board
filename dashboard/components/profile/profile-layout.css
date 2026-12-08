@@ -19,7 +19,7 @@
 
 /* The save message's room is reserved (the old stylesheet held 104px), so the buttons do not
    move when "Changes saved" appears. */
-.profile-save-status { min-width: 120px; }
+.profile-save-status { min-width: 120px; min-height: var(--spacing-7); align-items: center; }
 
 /* 4. The readiness line is a row, a column on a phone. */
 .profile-readiness { flex-wrap: nowrap; }
@@ -31,5 +31,5 @@
   .profile-action-bar { position: static; }
   .profile-actions { flex-direction: column-reverse; align-items: stretch; }
   .profile-actions > * { text-align: center; }
-  .profile-save-status { min-width: 0; min-height: var(--spacing-5); justify-content: center; }
+  .profile-save-status { min-width: 0; justify-content: center; }
 }

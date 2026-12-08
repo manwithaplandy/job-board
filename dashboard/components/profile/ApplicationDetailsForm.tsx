@@ -28,14 +28,16 @@ function DemographicsSection({ profile }: { profile: ProfileRow }) {
   return (
     <Card>
       <VStack gap={4}>
-        <Heading level={2}>
+        {/* The click handler is on the heading, so the whole row toggles: the button is a pill,
+            and a press in its corners lands on the heading behind it. A click on the button
+            (or Enter or Space on it) bubbles here, so the button needs no handler of its own. */}
+        <Heading level={2} display="block" onClick={() => setOpen((value) => !value)}>
           <Button
             variant="ghost"
             width="100%"
             label="Voluntary demographic information"
             aria-expanded={open}
             aria-controls="demographic-fields"
-            onClick={() => setOpen((value) => !value)}
           >
             <HStack justify="between" align="center" width="100%" gap={3}>
               <Text as="span" type="large" weight="semibold">Voluntary demographic information</Text>
@@ -43,15 +45,19 @@ function DemographicsSection({ profile }: { profile: ProfileRow }) {
             </HStack>
           </Button>
         </Heading>
-        <VStack gap={4} id="demographic-fields" hidden={!open}>
-          <Text as="p" color="secondary">These answers are optional and are not used to rank jobs.</Text>
-          <div className="profile-grid">
-            <Field id="eeo_gender" name="eeo_gender" label="Gender" defaultValue={profile.eeo_gender ?? ""} />
-            <Field id="eeo_race" name="eeo_race" label="Race or ethnicity" defaultValue={profile.eeo_race ?? ""} />
-            <Field id="eeo_veteran" name="eeo_veteran" label="Veteran status" defaultValue={profile.eeo_veteran ?? ""} />
-            <Field id="eeo_disability" name="eeo_disability" label="Disability status" defaultValue={profile.eeo_disability ?? ""} />
-          </div>
-        </VStack>
+        {/* A plain element: an Astryx stack's own `display: flex` beats the browser's [hidden]
+            rule, so `hidden` on a VStack left the fields showing and focusable. */}
+        <div id="demographic-fields" hidden={!open}>
+          <VStack gap={4}>
+            <Text as="p" color="secondary">These answers are optional and are not used to rank jobs.</Text>
+            <div className="profile-grid">
+              <Field id="eeo_gender" name="eeo_gender" label="Gender" defaultValue={profile.eeo_gender ?? ""} />
+              <Field id="eeo_race" name="eeo_race" label="Race or ethnicity" defaultValue={profile.eeo_race ?? ""} />
+              <Field id="eeo_veteran" name="eeo_veteran" label="Veteran status" defaultValue={profile.eeo_veteran ?? ""} />
+              <Field id="eeo_disability" name="eeo_disability" label="Disability status" defaultValue={profile.eeo_disability ?? ""} />
+            </div>
+          </VStack>
+        </div>
       </VStack>
     </Card>
   );

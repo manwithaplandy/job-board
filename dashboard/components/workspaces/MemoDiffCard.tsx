@@ -1,14 +1,25 @@
+"use client";
+
 import { useId, type ReactNode } from "react";
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Divider } from "@astryxdesign/core/Divider";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { RowActions } from "@/components/workspaces/WorkspaceParts";
 import { diffMemo } from "@/lib/workspaces/memoCompile";
 import { MEMO_SECTIONS } from "@/lib/workspaces/memoSchema";
 import type { MemoDoc, MemoProposal } from "@/lib/workspaces/types";
+import "./workspace-layout.css";
 
 const LABELS = Object.fromEntries(MEMO_SECTIONS.map(({ key, label }) => [key, label])) as Record<keyof MemoDoc, string>;
 
-function Text({ value }: { value: string }) {
-  return value.trim() === "" ? <p className="rf-ws-memo-diff__empty">(empty)</p> : <p className="rf-ws-memo-diff__text">{value}</p>;
+function MemoText({ value }: { value: string }) {
+  return value.trim() === ""
+    ? <Text as="p" color="secondary"><em>(empty)</em></Text>
+    : <Text as="p" className="workspace-plain-text">{value}</Text>;
 }
 
 /**
@@ -41,57 +52,58 @@ export function MemoDiffCard({
   // From useId, not the proposal id: the agent page can show one proposal in two surfaces.
   const titleId = useId();
   return (
-    <article className="rf-ws-memo-diff" aria-labelledby={titleId}>
-      <div className="rf-ws-memo-diff__head">
-        <p id={titleId} className="rf-ws-memo-diff__title">
-          Proposed change to what you&apos;re looking for
-        </p>
-        <Badge tone="accent">{proposal.source === "background" ? "Suggested by the agent" : "From your conversation"}</Badge>
-      </div>
-      {proposal.rationale && <p className="rf-ws-memo-diff__rationale">{proposal.rationale}</p>}
-      {changes.length === 0 ? (
-        <p className="rf-ws-memo-diff__empty">This proposal matches your current memo.</p>
-      ) : (
-        changes.map((change) => (
-          <section key={change.section} className="rf-ws-memo-diff__section">
-            <h3 className="rf-ws-memo-diff__label">{LABELS[change.section]}</h3>
-            <div className="rf-ws-memo-diff__pair">
-              <div>
-                <p className="rf-ws-memo-diff__caption">Before</p>
-                <Text value={change.before} />
-              </div>
-              <div>
-                <p className="rf-ws-memo-diff__caption">After</p>
-                <Text value={change.after} />
-              </div>
-            </div>
-          </section>
-        ))
-      )}
-      {outdated && (
-        <p className="rf-ws-memo-diff__note" role="note">
-          This was proposed against an older version of your memo, so it can no longer be approved.
-        </p>
-      )}
-      <div className="rf-ws-row__actions">
-        {actions ?? (
-          <>
-            {!outdated && (
+    <article aria-labelledby={titleId} data-workspace-proposal>
+      <Card padding={4} variant="default">
+        <VStack gap={3}>
+          <HStack justify="between" align="center" wrap="wrap" gap={2}>
+            <Text as="p" id={titleId} weight="bold">
+              Proposed change to what you&apos;re looking for
+            </Text>
+            <Badge variant="highlight" label={proposal.source === "background" ? "Suggested by the agent" : "From your conversation"} />
+          </HStack>
+          {proposal.rationale && <Text as="p" color="secondary" className="workspace-plain-text">{proposal.rationale}</Text>}
+          {changes.length === 0 ? (
+            <Text as="p" color="secondary"><em>This proposal matches your current memo.</em></Text>
+          ) : (
+            changes.map((change) => (
+              <VStack as="section" key={change.section} gap={3}>
+                <Divider />
+                <Text as="h3" weight="semibold">{LABELS[change.section]}</Text>
+                <div className="workspace-diff-pair">
+                  <VStack gap={1}>
+                    <Text as="p" type="supporting" weight="semibold">Before</Text>
+                    <MemoText value={change.before} />
+                  </VStack>
+                  <VStack gap={1}>
+                    <Text as="p" type="supporting" weight="semibold">After</Text>
+                    <MemoText value={change.after} />
+                  </VStack>
+                </div>
+              </VStack>
+            ))
+          )}
+          {outdated && (
+            <p role="note" className="workspace-warning-text">
+              <Text type="supporting" color="inherit">
+                This was proposed against an older version of your memo, so it can no longer be approved.
+              </Text>
+            </p>
+          )}
+          <RowActions>
+            {actions ?? (
               <>
-                <Button size="sm" disabled={pending} onClick={onApprove}>
-                  Approve
-                </Button>
-                <Button variant="outline" size="sm" disabled={pending} onClick={onEdit}>
-                  Edit
-                </Button>
+                {!outdated && (
+                  <>
+                    <Button variant="secondary" label="Approve" isDisabled={pending} onClick={onApprove} />
+                    <Button variant="secondary" label="Edit" isDisabled={pending} onClick={onEdit} />
+                  </>
+                )}
+                <Button variant="ghost" label="Decline" isDisabled={pending} onClick={onDecline} />
               </>
             )}
-            <Button variant="ghost" size="sm" disabled={pending} onClick={onDecline}>
-              Decline
-            </Button>
-          </>
-        )}
-      </div>
+          </RowActions>
+        </VStack>
+      </Card>
     </article>
   );
 }

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "@astryxdesign/core/Link";
 import { safeHttpUrl } from "@/lib/rolefit/applyUrl";
 
 /**
@@ -10,8 +11,10 @@ export function JobLink({ url, id, children }: { url: string; id?: string; child
   const href = safeHttpUrl(url);
   if (href === null) return <span id={id}>{children}</span>;
   return (
-    <a id={id} className="rf-secondary-link" href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
+    <span id={id}>
+      <Link href={href} target="_blank" rel="noopener noreferrer" isStandalone weight="semibold">
+        {children}
+      </Link>
+    </span>
   );
 }

@@ -1,11 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { StackItem } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { ArmedButton, useFocusReplacement } from "@/components/rolefit/detailControls";
 import { AgentMarker } from "@/components/workspaces/AgentMarker";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
+import { FactList, MetaLine, RowActions, RowCard } from "@/components/workspaces/WorkspaceParts";
 import { skipReasonLabel, STAGE_LABELS } from "@/lib/workspaces/labels";
 import type { ShortlistRow, ShortlistState, Stage } from "@/lib/workspaces/types";
 
@@ -26,7 +33,8 @@ export function ageLabel(days: number): string {
 /**
  * One shortlist row: the posting link (from the database, never model text), the brief
  * why and risk, the skip reason, the agent marker, a compare checkbox, and one-tap
- * triage. Every text field renders as plain text.
+ * triage. Every text field renders as plain text. `onActed` runs as an action on this row
+ * starts, so the board can keep focus on the row when the refresh moves it.
  */
 export function ShortlistRowCard({
   row,
@@ -36,6 +44,7 @@ export function ShortlistRowCard({
   onSet,
   stage = null,
   onStartPreparing,
+  onActed,
   pending,
 }: {
   row: ShortlistRow;
@@ -47,90 +56,109 @@ export function ShortlistRowCard({
   stage?: Stage | null;
   /** Adds the job to the tracker at preparing (offered on Shortlisted and Later rows). */
   onStartPreparing?: () => void;
+  /** Called as an action on this row starts (Undo, Skip, a triage press). */
+  onActed?: () => void;
   pending: boolean;
 }) {
   const canTrack = row.state === "shortlisted" || row.state === "later";
   const [picking, setPicking] = useState(false);
+  // The Skip button and its picker replace each other; so do the picker and the actions row.
+  const { arm: armSkip, takeFocus: skipTakesFocus } = useFocusReplacement();
   const titleId = `ws-row-${row.jobId.replace(/[^\w-]/g, "-")}`;
   const fit = fitLabel(row.fitScore);
   const reason = row.state === "skipped" ? skipReasonLabel(row.reasonCode) : null;
+  const acted = (run: () => void) => () => {
+    onActed?.();
+    run();
+  };
   return (
-    <article className="rf-ws-row" aria-labelledby={titleId}>
-      <div className="rf-ws-row__head">
-        <label
-          className="rf-ws-check"
-          data-ui-contract-composite="native checkbox keeps keyboard/AT support; layout lives in shared CSS"
-        >
-          <input type="checkbox" checked={checked} onChange={(event) => onCheck(event.currentTarget.checked)} />
-          <span className="sr-only">Compare {row.job.title}</span>
-        </label>
-        <div className="rf-ws-row__title">
-          <JobLink id={titleId} url={row.job.url}>
-            {row.job.title}
-          </JobLink>
-          <p className="rf-ws-row__meta">
-            {row.job.company}
-            {row.job.location ? ` · ${row.job.location}` : ""}
-            {` · ${ageLabel(row.job.ageDays)}`}
-          </p>
-        </div>
-        <div className="rf-ws-row__badges">
-          {fit && <Badge tone="accent">{fit}</Badge>}
-          {row.job.closed && <Badge tone="warning">Closed</Badge>}
-        </div>
-      </div>
+    <RowCard titleId={titleId} rowId={row.jobId}>
+      <HStack gap={3} align="start">
+        <CheckboxInput
+          label={`Compare ${row.job.title}`}
+          isLabelHidden
+          value={checked}
+          onChange={(on) => onCheck(on)}
+        />
+        <StackItem size="fill">
+          <VStack gap={1} className="workspace-plain-text">
+            <JobLink id={titleId} url={row.job.url}>
+              {row.job.title}
+            </JobLink>
+            <MetaLine>
+              {row.job.company}
+              {row.job.location ? ` · ${row.job.location}` : ""}
+              {` · ${ageLabel(row.job.ageDays)}`}
+            </MetaLine>
+          </VStack>
+        </StackItem>
+        <HStack gap={2} wrap="wrap" justify="end">
+          {fit && <Badge variant="highlight" label={fit} />}
+          {row.job.closed && <Badge variant="warning" label="Closed" />}
+        </HStack>
+      </HStack>
       {(row.briefWhy || row.briefRisk) && (
-        <dl className="rf-ws-row__brief">
-          {row.briefWhy && (
-            <div>
-              <dt>Why</dt>
-              <dd>{row.briefWhy}</dd>
-            </div>
-          )}
-          {row.briefRisk && (
-            <div>
-              <dt>Risk</dt>
-              <dd>{row.briefRisk}</dd>
-            </div>
-          )}
-        </dl>
+        <FactList
+          facts={[
+            ...(row.briefWhy ? [{ label: "Why", value: row.briefWhy }] : []),
+            ...(row.briefRisk ? [{ label: "Risk", value: row.briefRisk }] : []),
+          ]}
+        />
       )}
       {(reason || (row.setBy === "agent" && actionId !== null)) && (
-        <div className="rf-ws-row__status">
-          {reason && <Badge tone="neutral">{reason}</Badge>}
-          {reason && row.reasonText && <span className="rf-ws-row__reason-text">{row.reasonText}</span>}
-          {row.setBy === "agent" && actionId !== null && <AgentMarker actionId={actionId} />}
-        </div>
+        <HStack gap={2} align="center" wrap="wrap">
+          {reason && <Badge label={reason} />}
+          {reason && row.reasonText && (
+            <Text type="supporting" className="workspace-plain-text">{row.reasonText}</Text>
+          )}
+          {row.setBy === "agent" && actionId !== null && <AgentMarker actionId={actionId} onUndone={onActed} />}
+        </HStack>
       )}
       {picking ? (
         <SkipReasonPicker
           disabled={pending}
-          onCancel={() => setPicking(false)}
+          autoFocus
+          onCancel={() => {
+            armSkip();
+            setPicking(false);
+          }}
           onPick={(code, text) => {
             setPicking(false);
+            onActed?.();
             onSet("skipped", code, text);
           }}
         />
       ) : (
-        <div className="rf-ws-row__actions">
+        <RowActions>
           {TRIAGE.filter((t) => t.state !== row.state).map((t) => (
-            <Button key={t.state} variant="outline" size="sm" disabled={pending} onClick={() => onSet(t.state)}>
-              {t.label}
-            </Button>
+            <ArmedButton
+              key={t.state}
+              variant="secondary"
+              label={t.label}
+              isDisabled={pending}
+              onClick={acted(() => onSet(t.state))}
+            />
           ))}
           {row.state !== "skipped" && (
-            <Button variant="ghost" size="sm" disabled={pending} onClick={() => setPicking(true)}>
-              Skip
-            </Button>
+            <Button
+              ref={skipTakesFocus}
+              variant="ghost"
+              label="Skip"
+              isDisabled={pending}
+              onClick={() => setPicking(true)}
+            />
           )}
-          {canTrack && stage !== null && <Badge tone="neutral">{`Tracker: ${STAGE_LABELS[stage]}`}</Badge>}
+          {canTrack && stage !== null && <Badge label={`Tracker: ${STAGE_LABELS[stage]}`} />}
           {canTrack && stage === null && onStartPreparing && (
-            <Button variant="primary" size="sm" disabled={pending} onClick={onStartPreparing}>
-              Start preparing
-            </Button>
+            <ArmedButton
+              variant="secondary"
+              label="Start preparing"
+              isDisabled={pending}
+              onClick={acted(onStartPreparing)}
+            />
           )}
-        </div>
+        </RowActions>
       )}
-    </article>
+    </RowCard>
   );
 }

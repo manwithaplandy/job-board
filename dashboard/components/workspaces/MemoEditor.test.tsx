@@ -39,13 +39,21 @@ function proposal(over: Partial<MemoProposal> = {}): MemoProposal {
   };
 }
 
+let now = 0; // never reset: the last press is remembered across tests
+const unavailable = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
+
 beforeEach(() => {
+  // A press within 400ms of another on Approve or Decline is taken for a double tap (ArmedButton).
+  vi.spyOn(performance, "now").mockImplementation(() => (now += 1000));
   for (const fn of [actions.saveMemoAction, actions.resolveProposalAction, actions.restoreMemoAction]) {
     fn.mockReset().mockResolvedValue({ ok: true, version: 4 });
   }
   actions.refresh.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("the diff card shows only changed sections with before and after", () => {
   render(<MemoDiffCard proposal={proposal()} current={doc({ compensation: "Market rate" })} onApprove={vi.fn()} onEdit={vi.fn()} onDecline={vi.fn()} />);
@@ -74,7 +82,7 @@ test("Approve and Decline on the page send the proposal's decision", async () =>
   render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [proposal()] }} versions={[]} />);
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(actions.resolveProposalAction).toHaveBeenCalledWith(proposal().id, "approve"));
-  await waitFor(() => expect((screen.getByRole("button", { name: "Decline" }) as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(unavailable(screen.getByRole("button", { name: "Decline" }))).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Decline" }));
   await waitFor(() => expect(actions.resolveProposalAction).toHaveBeenCalledWith(proposal().id, "decline"));
   expect(actions.refresh).toHaveBeenCalled();
@@ -99,8 +107,7 @@ test("Edit opens the proposed text in the editor and Approve then sends the edit
 test("saving the memo sends the edited doc; a refusal is shown and nothing refreshes", async () => {
   actions.saveMemoAction.mockResolvedValueOnce({ ok: false, message: "That memo is 12 characters too long." });
   render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [] }} versions={[]} />);
-  const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-  expect(save.disabled).toBe(true);
+  expect(unavailable(screen.getByRole("button", { name: "Save" }))).toBe(true);
   fireEvent.change(screen.getByLabelText("Must-haves"), { target: { value: "Go or Rust" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(actions.saveMemoAction).toHaveBeenCalledWith(doc({ mustHaves: "Go or Rust" })));
@@ -112,7 +119,7 @@ test("after a refresh brings a newer memo version, an untouched editor shows it"
   const { rerender } = render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [] }} versions={[]} />);
   rerender(<MemoEditor memo={{ version: 4, doc: doc({ role: "Staff engineer" }), pending: [] }} versions={[]} />);
   expect((screen.getByLabelText(/Role and seniority/) as HTMLTextAreaElement).value).toBe("Staff engineer");
-  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(unavailable(screen.getByRole("button", { name: "Save" }))).toBe(true);
 });
 
 test("a newer memo version does not throw away the user's unsaved edits", () => {
@@ -128,7 +135,7 @@ test("a memo whose compiled text runs over the cap cannot be saved", () => {
     fireEvent.change(screen.getByLabelText(label), { target: { value: "x".repeat(1800) } });
   }
   expect(screen.getByText(/characters too long/)).toBeTruthy();
-  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(unavailable(screen.getByRole("button", { name: "Save" }))).toBe(true);
 });
 
 test("old instructions cut to fit are flagged before the first save", () => {
@@ -199,4 +206,65 @@ test("locations and company exclusions are edited through their existing actions
   // saveJobPreferences and saveCompanyFilters stay their only writers.
   const memoActions = readFileSync("app/actions/memo.ts", "utf8");
   expect(memoActions).not.toMatch(/preferred_locations|company_exclusions|profileSettings/);
+});
+
+test("the save result is announced in a status region with its wording unchanged", async () => {
+  render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [] }} versions={[]} />);
+  fireEvent.change(screen.getByLabelText("Must-haves"), { target: { value: "Go or Rust" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === "Saved as version 4.")).toBe(true));
+});
+
+test("a failed save says so in an alert and keeps what was typed", async () => {
+  actions.saveMemoAction.mockRejectedValue(new Error("nope"));
+  render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [] }} versions={[]} />);
+  fireEvent.change(screen.getByLabelText("Must-haves"), { target: { value: "Go or Rust" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent === "That change could not be saved. Try again.")).toBe(true));
+  expect((screen.getByLabelText("Must-haves") as HTMLTextAreaElement).value).toBe("Go or Rust");
+  expect(actions.refresh).not.toHaveBeenCalled();
+});
+
+test("a double press on Save saves once", async () => {
+  render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [] }} versions={[]} />);
+  fireEvent.change(screen.getByLabelText("Must-haves"), { target: { value: "Go or Rust" } });
+  const save = screen.getByRole("button", { name: "Save" });
+  fireEvent.click(save);
+  fireEvent.click(save);
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  expect(actions.saveMemoAction).toHaveBeenCalledTimes(1);
+});
+
+test("a double press on Approve resolves the proposal once", async () => {
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [proposal()] }} versions={[]} />);
+  const approve = screen.getByRole("button", { name: "Approve" });
+  fireEvent.click(approve);
+  fireEvent.click(approve);
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  expect(actions.resolveProposalAction).toHaveBeenCalledTimes(1);
+});
+
+test("Cancel edit goes back to Save and puts focus on it, not on <body>", async () => {
+  render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [proposal()] }} versions={[]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Save" })));
+  expect((screen.getByLabelText(/Role and seniority/) as HTMLTextAreaElement).value).toBe("Senior backend engineer");
+});
+
+test("when a proposal is resolved its card goes and focus moves to the editor, not to <body>", async () => {
+  const view = render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [proposal()] }} versions={[]} />);
+  screen.getByRole("button", { name: "Approve" }).focus();
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  view.rerender(<MemoEditor memo={{ version: 4, doc: proposal().proposedDoc, pending: [] }} versions={[]} />);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(/Role and seniority/)));
+});
+
+test("the proposal card, the editor and the versions are named regions of the page", () => {
+  render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [proposal()] }} versions={[]} />);
+  expect(screen.getByRole("region", { name: /Proposed changes/ })).toBeTruthy();
+  expect(screen.getByRole("region", { name: /Your memo/ })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Versions" })).toBeTruthy();
 });

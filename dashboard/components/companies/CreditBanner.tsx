@@ -1,9 +1,11 @@
 "use client";
 
 import { useTransition } from "react";
+import { Button } from "@astryxdesign/core/Button";
 import type { DiscoveryStateRow } from "@/lib/types";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { Announce } from "@/components/rolefit/detailControls";
+import { Alert } from "@/components/ui/SystemStates";
+import "./companies-layout.css";
 
 export function CreditBanner({
   state, refresh, canRefresh,
@@ -11,23 +13,26 @@ export function CreditBanner({
   const [pending, start] = useTransition();
   if (!state.halted_no_credits) return null;
   return (
-    <div className="rf-credit-banner" role="status">
-      <Icon name="warning" size={18} />
-      <span>Company classification paused — OpenRouter out of credits.
+    <div data-company-credit>
+      <Alert
+        tone="warning"
+        // Only admins may unhalt the SHARED discovery pipeline (the server action gates
+        // this too); non-admins just see the informational paused notice.
+        action={canRefresh ? (
+          <span className="company-credit__action">
+            <Button
+              variant="secondary"
+              label="Refresh"
+              isLoading={pending}
+              onClick={() => start(async () => { await refresh(); })}
+            />
+            <Announce>{pending ? "Refreshing" : ""}</Announce>
+          </span>
+        ) : undefined}
+      >
+        Company classification paused — OpenRouter out of credits.
         {state.backlog > 0 ? ` ${state.backlog.toLocaleString()} companies awaiting classification.` : ""}
-      </span>
-      {/* Only admins may unhalt the SHARED discovery pipeline (the server action gates
-          this too); non-admins just see the informational paused notice. */}
-      {canRefresh && (
-        <Button
-          variant="primary"
-          onClick={() => start(async () => { await refresh(); })}
-          disabled={pending}
-          size="sm"
-        >
-          {pending ? "Refreshing…" : "Refresh"}
-        </Button>
-      )}
+      </Alert>
     </div>
   );
 }

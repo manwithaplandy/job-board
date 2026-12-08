@@ -1,13 +1,18 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@astryxdesign/core/Button";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { VStack } from "@astryxdesign/core/VStack";
 import { resolveProposalAction, restoreMemoAction, saveMemoAction, type MemoActionResult } from "@/app/actions/memo";
-import { Button } from "@/components/ui/Button";
-import { TextArea } from "@/components/ui/FormControls";
+import { Announce, useFocusReplacement } from "@/components/rolefit/detailControls";
 import { Alert } from "@/components/ui/SystemStates";
 import { MemoDiffCard } from "@/components/workspaces/MemoDiffCard";
 import { MemoVersions } from "@/components/workspaces/MemoVersions";
+import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
+import { RowActions, SectionTitle } from "@/components/workspaces/WorkspaceParts";
+import { useRestoreFocus } from "@/components/workspaces/useRestoreFocus";
 import { COMPILED_MEMO_MAX, compiledMemoOverflow } from "@/lib/workspaces/memoCompile";
 import { MEMO_SECTION_MAX, MEMO_SECTIONS } from "@/lib/workspaces/memoSchema";
 import type { MemoDoc, MemoProposal, MemoVersion } from "@/lib/workspaces/types";
@@ -39,10 +44,19 @@ function sameDoc(a: MemoDoc, b: MemoDoc): boolean {
  */
 export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions: MemoVersion[] }) {
   const router = useRouter();
+  const actions = useWorkspaceActions();
+  const saveMemo = actions.saveMemo ?? saveMemoAction;
+  const resolveProposal = actions.resolveProposal ?? resolveProposalAction;
+  const restoreMemo = actions.restoreMemo ?? restoreMemoAction;
   const [pending, startTransition] = useTransition();
   const [draft, setDraft] = useState<MemoDoc>(memo.doc);
   const [editing, setEditing] = useState<MemoProposal | null>(null);
   const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  const inFlight = useRef(false);
+  // The proposal buttons go when a proposal is resolved, and Cancel edit goes when the edit ends:
+  // focus goes to the next proposal or the first field, and to Save, rather than to <body>.
+  const rememberFocus = useRestoreFocus(memo);
+  const { arm: armSave, takeFocus: saveTakesFocus } = useFocusReplacement();
   // When a refresh brings a newer version (an approval or save elsewhere), an editor the
   // user has not touched follows it; unsaved edits are kept for the user to decide.
   const [seen, setSeen] = useState<{ version: number; doc: MemoDoc }>({ version: memo.version, doc: memo.doc });
@@ -55,7 +69,10 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
   const overflow = compiledMemoOverflow(draft);
   const dirty = !sameDoc(draft, memo.doc);
 
-  const run = (work: () => Promise<MemoActionResult>, done: (version: number) => string, after?: () => void) =>
+  const run = (work: () => Promise<MemoActionResult>, done: (version: number) => string, after?: () => void) => {
+    // One change at a time: a second press while one is in flight does nothing.
+    if (inFlight.current) return;
+    inFlight.current = true;
     startTransition(async () => {
       setMessage(null);
       try {
@@ -69,46 +86,60 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
         router.refresh();
       } catch {
         setMessage({ tone: "danger", text: "That change could not be saved. Try again." });
+      } finally {
+        inFlight.current = false;
       }
     });
+  };
 
-  const approve = (p: MemoProposal) =>
-    run(() => resolveProposalAction(p.id, "approve"), (v) => `Approved. Your memo is now version ${v}.`, () => setDraft(p.proposedDoc));
-  const decline = (p: MemoProposal) =>
-    run(() => resolveProposalAction(p.id, "decline"), () => "Declined. Your memo did not change.", () => {
+  // A resolved proposal's card goes: focus to the next proposal's first button, else the first field.
+  const afterProposal = () => rememberFocus(null, "[data-workspace-proposal] button, [data-workspace-first-field]");
+  const approve = (p: MemoProposal) => {
+    afterProposal();
+    run(() => resolveProposal(p.id, "approve"), (v) => `Approved. Your memo is now version ${v}.`, () => setDraft(p.proposedDoc));
+  };
+  const decline = (p: MemoProposal) => {
+    afterProposal();
+    run(() => resolveProposal(p.id, "decline"), () => "Declined. Your memo did not change.", () => {
       if (editing?.id === p.id) {
         setEditing(null);
         setDraft(memo.doc);
       }
     });
+  };
   const startEdit = (p: MemoProposal) => {
     setMessage(null);
     setEditing(p);
     setDraft(p.proposedDoc);
   };
   const cancelEdit = () => {
+    armSave();
     setEditing(null);
     setDraft(memo.doc);
   };
-  const approveEdited = (p: MemoProposal) =>
-    run(() => resolveProposalAction(p.id, "approve", draft), (v) => `Approved with your edits. Your memo is now version ${v}.`, () => setEditing(null));
-  const save = () => run(() => saveMemoAction(draft), (v) => `Saved as version ${v}.`);
+  const approveEdited = (p: MemoProposal) => {
+    afterProposal();
+    // Armed right before the state change that swaps "Approve with edits" for Save.
+    run(() => resolveProposal(p.id, "approve", draft), (v) => `Approved with your edits. Your memo is now version ${v}.`, () => {
+      armSave();
+      setEditing(null);
+    });
+  };
+  const save = () => run(() => saveMemo(draft), (v) => `Saved as version ${v}.`);
   const restore = (version: number) =>
-    run(() => restoreMemoAction(version), (v) => `Restored version ${version} as version ${v}.`, () => {
+    run(() => restoreMemo(version), (v) => `Restored version ${version} as version ${v}.`, () => {
       const found = versions.find((x) => x.version === version);
       if (found) setDraft(found.doc);
       setEditing(null);
     });
 
   return (
-    <div className="rf-ws-board">
+    <VStack gap={6} data-workspace-board>
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
       {memo.pending.length > 0 && (
-        <section className="rf-ws-section" aria-labelledby="ws-memo-proposals">
-          <h2 id="ws-memo-proposals" className="rf-ws-section__title">
-            Proposed changes <span className="rf-ws-section__count">{memo.pending.length}</span>
-          </h2>
-          <div className="rf-ws-list">
+        <VStack as="section" gap={3} aria-labelledby="ws-memo-proposals">
+          <SectionTitle id="ws-memo-proposals" count={memo.pending.length}>Proposed changes</SectionTitle>
+          <VStack gap={3}>
             {memo.pending.map((p) => (
               <MemoDiffCard
                 key={p.id}
@@ -121,14 +152,13 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
                 onDecline={() => decline(p)}
               />
             ))}
-          </div>
-        </section>
+          </VStack>
+        </VStack>
       )}
-      <section className="rf-ws-section" aria-labelledby="ws-memo-editor">
-        <h2 id="ws-memo-editor" className="rf-ws-section__title">
-          Your memo{" "}
-          <span className="rf-ws-section__count">{memo.version > 0 ? `Version ${memo.version}` : "Not saved yet"}</span>
-        </h2>
+      <VStack as="section" gap={3} aria-labelledby="ws-memo-editor">
+        <SectionTitle id="ws-memo-editor" count={memo.version > 0 ? `Version ${memo.version}` : "Not saved yet"}>
+          Your memo
+        </SectionTitle>
         {memo.legacyTruncated && memo.legacyLength !== undefined && (
           <Alert tone="warning">
             Your earlier instructions were {memo.legacyLength.toLocaleString("en-US")} characters, more than &quot;Anything
@@ -141,20 +171,18 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
             You are editing the agent&apos;s proposal. Approving saves your edited text as a new version.
           </Alert>
         )}
-        <div className="rf-ws-memo">
-          {MEMO_SECTIONS.map(({ key, label }) => (
+        <div className="workspace-memo-grid">
+          {MEMO_SECTIONS.map(({ key, label }, index) => (
             <TextArea
               key={key}
               label={label}
               description={SECTION_HINTS[key]}
               rows={3}
-              maxLength={MEMO_SECTION_MAX}
+              htmlMaxLength={MEMO_SECTION_MAX}
               value={draft[key]}
-              disabled={pending}
-              onChange={(e) => {
-                const value = e.currentTarget.value;
-                setDraft((d) => ({ ...d, [key]: value }));
-              }}
+              isDisabled={pending}
+              onChange={(value) => setDraft((d) => ({ ...d, [key]: value }))}
+              data-workspace-first-field={index === 0 ? "" : undefined}
             />
           ))}
         </div>
@@ -164,34 +192,32 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
             limit is {COMPILED_MEMO_MAX.toLocaleString("en-US")}). Shorten a section to save it.
           </Alert>
         )}
-        <div className="rf-ws-row__actions">
+        <RowActions>
           {editing ? (
             <>
-              <Button disabled={pending || overflow > 0} onClick={() => approveEdited(editing)}>
-                Approve with edits
-              </Button>
-              <Button variant="ghost" disabled={pending} onClick={cancelEdit}>
-                Cancel edit
-              </Button>
+              <Button variant="primary" label="Approve with edits" isDisabled={pending || overflow > 0} onClick={() => approveEdited(editing)} />
+              <Button variant="ghost" label="Cancel edit" isDisabled={pending} onClick={cancelEdit} />
             </>
           ) : (
             <>
-              <Button disabled={pending || overflow > 0 || !dirty} onClick={save}>
-                Save
-              </Button>
-              <Button variant="ghost" disabled={pending || sameDoc(draft, base)} onClick={() => setDraft(base)}>
-                Discard changes
-              </Button>
+              <Button
+                ref={saveTakesFocus}
+                variant="primary"
+                label="Save"
+                isDisabled={pending || overflow > 0 || !dirty}
+                isLoading={pending}
+                onClick={save}
+              />
+              <Button variant="ghost" label="Discard changes" isDisabled={pending || sameDoc(draft, base)} onClick={() => setDraft(base)} />
             </>
           )}
-        </div>
-      </section>
-      <section className="rf-ws-section" aria-labelledby="ws-memo-versions">
-        <h2 id="ws-memo-versions" className="rf-ws-section__title">
-          Versions
-        </h2>
+          <Announce>{pending ? "Saving" : ""}</Announce>
+        </RowActions>
+      </VStack>
+      <VStack as="section" gap={3} aria-labelledby="ws-memo-versions">
+        <SectionTitle id="ws-memo-versions">Versions</SectionTitle>
         <MemoVersions versions={versions} currentVersion={memo.version} pending={pending} onRestore={restore} />
-      </section>
-    </div>
+      </VStack>
+    </VStack>
   );
 }

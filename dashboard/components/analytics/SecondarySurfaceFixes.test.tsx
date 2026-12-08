@@ -17,8 +17,8 @@ describe("analytics compact surface fixes", () => {
   });
   test("gives secondary navigation links a 44px-high hit area", () => {
     const css = readFileSync("components/secondary-surfaces.css", "utf8");
-    const companies = readFileSync("app/companies/page.tsx", "utf8");
-    expect(companies).toContain('className="rf-secondary-link"');
+    const companies = readFileSync("components/companies/CompaniesView.tsx", "utf8");
+    expect(companies).toContain('<Link href="/profile">Edit preferences</Link>');
     expect(css).toMatch(/\.rf-secondary-link\s*\{[^}]*min-height:\s*var\(--target-size\)[^}]*display:\s*inline-flex/s);
   });
   test("uses token-backed inline spacing for the KPI trend icon", () => {

@@ -19,14 +19,15 @@ describe("secondary surface design-system contract", () => {
   test("companies use shared headers, cards, fields, tabs, badges, and actions", () => {
     const files = [
       source("app/companies/page.tsx"),
+      source("components/companies/CompaniesView.tsx"),
       source("components/companies/CompanyList.tsx"),
       source("components/companies/CompanyCard.tsx"),
       source("components/companies/CreditBanner.tsx"),
     ].join("\n");
     expect(files).toContain("<PageHeader");
     expect(files).toContain("<Card");
-    expect(files).toContain("<TextField");
-    expect(files).toContain("<Tabs");
+    expect(files).toContain("<TextInput");
+    expect(files).toContain("<TabList");
     expect(files).toContain("<Badge");
     expect(files).toContain("<Button");
     expect(files).not.toMatch(/<button\b/);

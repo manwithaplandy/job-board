@@ -1,5 +1,12 @@
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Panel";
+"use client";
+
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { DetailDisclosure } from "@/components/rolefit/detailControls";
+import { EmptyLine, FactList } from "@/components/workspaces/WorkspaceParts";
 import { MEMO_SECTIONS } from "@/lib/workspaces/memoSchema";
 import type { MemoVersion } from "@/lib/workspaces/types";
 
@@ -25,37 +32,29 @@ export function MemoVersions({
   pending: boolean;
   onRestore: (version: number) => void;
 }) {
-  if (versions.length === 0) return <p className="rf-ws-section__empty">No saved versions yet.</p>;
+  if (versions.length === 0) return <EmptyLine>No saved versions yet.</EmptyLine>;
   return (
-    <ol className="rf-ws-versions" aria-label="Versions">
+    <VStack as="ol" gap={3} aria-label="Versions" className="workspace-list-plain">
       {versions.map((v) => (
-        <li key={v.version} className="rf-ws-versions__item">
-          <div className="rf-ws-versions__head">
-            <span className="rf-ws-versions__title">Version {v.version}</span>
-            <span className="rf-ws-history__meta">
+        <VStack as="li" key={v.version} gap={2} className="workspace-versions__item">
+          <HStack align="center" wrap="wrap" gap={3}>
+            <Text weight="semibold">Version {v.version}</Text>
+            <Text type="supporting">
               {WHO[v.changedBy]} · <time dateTime={v.createdAt}>{v.createdAt.slice(0, 10)}</time>
-            </span>
+            </Text>
             {v.version === currentVersion ? (
-              <Badge tone="success">Current</Badge>
+              <Badge variant="success" label="Current" />
             ) : (
-              <Button variant="outline" size="sm" disabled={pending} onClick={() => onRestore(v.version)}>
-                Restore
-              </Button>
+              <Button variant="secondary" label="Restore" isDisabled={pending} onClick={() => onRestore(v.version)} />
             )}
-          </div>
-          <details className="rf-ws-disclosure">
-            <summary className="rf-ws-disclosure__summary">Show text</summary>
-            <dl className="rf-ws-row__brief">
-              {MEMO_SECTIONS.filter(({ key }) => v.doc[key].trim() !== "").map(({ key, label }) => (
-                <div key={key}>
-                  <dt>{label}</dt>
-                  <dd>{v.doc[key]}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
-        </li>
+          </HStack>
+          <DetailDisclosure title="Show text">
+            <FactList
+              facts={MEMO_SECTIONS.filter(({ key }) => v.doc[key].trim() !== "").map(({ key, label }) => ({ label, value: v.doc[key] }))}
+            />
+          </DetailDisclosure>
+        </VStack>
       ))}
-    </ol>
+    </VStack>
   );
 }

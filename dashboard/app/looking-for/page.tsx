@@ -7,10 +7,10 @@ import { getMemo, listMemoVersions } from "@/lib/workspaces/memo";
 import { emptyMemoDoc } from "@/lib/workspaces/memoSchema";
 import { AppShell } from "@/components/shell/AppShell";
 import { AppHeader } from "@/components/shell/AppHeader";
-import { PageHeader } from "@/components/ui/Navigation";
+import { VStack } from "@astryxdesign/core/VStack";
+import { SectionTitle, WorkspaceScreen } from "@/components/workspaces/WorkspaceParts";
 import { MemoEditor } from "@/components/workspaces/MemoEditor";
 import { MemoStructured } from "@/components/workspaces/MemoStructured";
-import { ActivityPanel } from "@/components/workspaces/ActivityPanel";
 import { readActivity } from "@/lib/workspaces/activity";
 
 export const dynamic = "force-dynamic";
@@ -36,24 +36,13 @@ export default async function LookingForPage() {
 
   return (
     <AppShell header={<AppHeader current="looking-for" email={email} isAdmin={isAdmin(claims)} />}>
-      <main className="rf-secondary-page">
-        <div className="rf-secondary-wrap rf-secondary-wrap--wide rf-secondary-stack">
-          <PageHeader
-            title="What I'm looking for"
-            description="Your search memo guides every review. The agent can propose changes; nothing changes until you approve."
-          />
-          <div className="rf-workspace-live">
-            <MemoEditor memo={memo ?? { version: 0, doc: emptyMemoDoc(), pending: [] }} versions={versions} />
-            <section className="rf-ws-section" aria-labelledby="ws-memo-structured">
-              <h2 id="ws-memo-structured" className="rf-ws-section__title">
-                Locations and company filters
-              </h2>
-              <MemoStructured locations={profile.preferred_locations} exclusions={profile.company_exclusions} />
-            </section>
-          </div>
-          <ActivityPanel items={activity} />
-        </div>
-      </main>
+      <WorkspaceScreen page="looking-for" activity={activity}>
+        <MemoEditor memo={memo ?? { version: 0, doc: emptyMemoDoc(), pending: [] }} versions={versions} />
+        <VStack as="section" gap={3} aria-labelledby="ws-memo-structured">
+          <SectionTitle id="ws-memo-structured">Locations and company filters</SectionTitle>
+          <MemoStructured locations={profile.preferred_locations} exclusions={profile.company_exclusions} />
+        </VStack>
+      </WorkspaceScreen>
     </AppShell>
   );
 }

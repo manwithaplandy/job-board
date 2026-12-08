@@ -62,6 +62,10 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // The production job detail with fixed data and stubbed actions (Astryx plan Task 7), driven by
   // tests/theme/board.spec.ts: real typing in its forms, each generation panel's states, 44px controls.
   { id: "board-detail-harness", path: "/ui-gallery/board/detail", access: "public", family: "board", state: "detail-harness", shell: "none", source: "app/ui-gallery/board/detail/page.tsx", harness: "tests/theme/board.spec.ts" },
+  // The production workspace and companies pages' bodies in the app shell, with fixed sample data and stubbed
+  // actions (Astryx plan Task 8), driven by tests/theme/workspaces.spec.ts: each row action, the memo's typing,
+  // status changes, failure and Undo, no overflow at 390px, every control 44px, every chip 4.5:1.
+  { id: "workspaces-harness", path: "/ui-gallery/workspaces", access: "public", family: "workspaces", state: "harness", shell: "none", source: "app/ui-gallery/workspaces/page.tsx", harness: "tests/theme/workspaces.spec.ts" },
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.
   { id: "agent-surface-replay", path: "/ui-gallery/surface-replay", access: "public", family: "agent", state: "surface-replay", shell: "none", source: "app/ui-gallery/surface-replay/page.tsx", harness: "tests/sandbox/render-smoke.spec.ts" },
@@ -75,7 +79,7 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   { id: "companies-default", path: "/companies", access: "authenticated", family: "companies", state: "default", shell: "app", source: "app/companies/page.tsx",
     // The credit banner follows the shared discovery pipeline; the 200-card corpus list
     // (tens of thousands of px) and its count line change as companies are classified.
-    live: { hide: [".rf-credit-banner", ".rf-company-toolbar ~ *"], mask: [".rf-company-tabs"] } },
+    live: { hide: ["[data-company-credit]", "[data-company-toolbar] ~ *"], mask: ["[data-company-tabs]"] } },
   { id: "analytics-default", path: "/analytics", access: "authenticated", family: "analytics", state: "default", shell: "app", source: "app/analytics/page.tsx",
     // KPI deltas and the summary sentence appear/wrap with the data; every section below
     // the section nav is live aggregates (covered by the analytics data-viz fixture).
@@ -84,13 +88,13 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // Workspace pages (plan Tasks 1.5 to 1.11) render the user's own rows from the
   // production database below a fixed page header; the gallery fixtures cover the bodies.
   { id: "shortlist-default", path: "/shortlist", access: "authenticated", family: "workspaces", state: "default", shell: "app", source: "app/shortlist/page.tsx",
-    live: { hide: [".rf-workspace-live"], mask: [] } },
+    live: { hide: ["[data-workspace-live]"], mask: [] } },
   { id: "applications-default", path: "/applications", access: "authenticated", family: "workspaces", state: "applications", shell: "app", source: "app/applications/page.tsx",
-    live: { hide: [".rf-workspace-live"], mask: [] } },
+    live: { hide: ["[data-workspace-live]"], mask: [] } },
   { id: "looking-for-default", path: "/looking-for", access: "authenticated", family: "workspaces", state: "looking-for", shell: "app", source: "app/looking-for/page.tsx",
-    live: { hide: [".rf-workspace-live"], mask: [] } },
+    live: { hide: ["[data-workspace-live]"], mask: [] } },
   { id: "documents-default", path: "/documents", access: "authenticated", family: "workspaces", state: "documents", shell: "app", source: "app/documents/page.tsx",
-    live: { hide: [".rf-workspace-live"], mask: [] } },
+    live: { hide: ["[data-workspace-live]"], mask: [] } },
   { id: "feedback-default", path: "/feedback", access: "authenticated", family: "feedback", state: "default", shell: "app", source: "app/feedback/page.tsx" },
   { id: "billing-default", path: "/billing", access: "authenticated", family: "billing", state: "default", shell: "app", source: "app/billing/page.tsx" },
   { id: "profile-hub", path: "/profile", access: "authenticated", family: "profile", state: "default", shell: "app", source: "app/profile/layout.tsx" },

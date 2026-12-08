@@ -51,14 +51,23 @@ const props = () => ({
   generated: [generated("a"), generated("b", { outdated: true, cover: false })],
 });
 
+let now = 0; // never reset: the last press is remembered across tests
+/** The native file input behind the "Add a file" control (the other match is the button that opens it). */
+const fileInput = () => screen.getAllByLabelText("Add a file").find((e): e is HTMLInputElement => (e as HTMLInputElement).type === "file")!;
+
 beforeEach(() => {
+  // A press within 400ms of another on a confirmation's buttons is taken for a double tap (ArmedButton).
+  vi.spyOn(performance, "now").mockImplementation(() => (now += 1000));
   for (const fn of [actions.deleteDocumentAction, actions.useAsResumeAction, actions.restoreResumeVersionAction]) {
     fn.mockReset().mockResolvedValue({ ok: true });
   }
   actions.refresh.mockReset();
   vi.unstubAllGlobals();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("an upload with extraction 'empty' says the file had no readable text and cannot be used as the résumé", () => {
   render(<DocumentsPage {...props()} />);
@@ -140,7 +149,7 @@ test("uploading posts the chosen file to the upload route and refreshes", async 
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ document: doc("x", "notes.md", "ok") }), { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
   render(<DocumentsPage {...props()} />);
-  const input = screen.getByLabelText("Add a file") as HTMLInputElement;
+  const input = fileInput();
   const file = new File(["hello"], "notes.md", { type: "text/markdown" });
   fireEvent.change(input, { target: { files: [file] } });
   fireEvent.click(screen.getByRole("button", { name: "Upload" }));
@@ -154,7 +163,7 @@ test("uploading posts the chosen file to the upload route and refreshes", async 
 test("a refused upload shows the reason", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "type_mismatch" }), { status: 415 })));
   render(<DocumentsPage {...props()} />);
-  fireEvent.change(screen.getByLabelText("Add a file"), { target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] } });
+  fireEvent.change(fileInput(), { target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] } });
   fireEvent.click(screen.getByRole("button", { name: "Upload" }));
   expect(await screen.findByText("That file's contents do not match its type.")).toBeTruthy();
 });
@@ -165,4 +174,64 @@ test("app/documents/page.tsx imports no mutation helper", () => {
   for (const line of imports) {
     expect(line).not.toMatch(/deleteDocument|createDocument|setResumeFromDocument|restoreResumeVersion|withUserMutation|@\/app\/actions\//);
   }
+});
+
+test("a confirmation opens with focus on its Cancel, and Cancel puts focus back on the button that asked", async () => {
+  render(<DocumentsPage {...props()} />);
+  const ok = screen.getByRole("article", { name: "cv.pdf" });
+  within(ok).getByRole("button", { name: "Delete" }).focus();
+  fireEvent.click(within(ok).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(document.activeElement).toBe(within(ok).getByRole("button", { name: "Cancel" })));
+  fireEvent.click(within(ok).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(within(ok).getByRole("button", { name: "Delete" })));
+  expect(actions.deleteDocumentAction).not.toHaveBeenCalled();
+});
+
+test("a double press on Delete permanently deletes once", async () => {
+  render(<DocumentsPage {...props()} />);
+  const empty = screen.getByRole("article", { name: "scan.pdf" });
+  fireEvent.click(within(empty).getByRole("button", { name: "Delete" }));
+  // Both presses on the confirmation read the same instant: the second is a double tap's second tap.
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  const confirm = within(empty).getByRole("button", { name: "Delete permanently" });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  expect(actions.deleteDocumentAction).toHaveBeenCalledTimes(1);
+  expect(actions.deleteDocumentAction).toHaveBeenCalledWith(DOC_EMPTY);
+});
+
+test("a failed delete says so in an alert and closes the confirmation", async () => {
+  actions.deleteDocumentAction.mockRejectedValue(new Error("nope"));
+  render(<DocumentsPage {...props()} />);
+  const empty = screen.getByRole("article", { name: "scan.pdf" });
+  fireEvent.click(within(empty).getByRole("button", { name: "Delete" }));
+  fireEvent.click(within(empty).getByRole("button", { name: "Delete permanently" }));
+  await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent === "That change could not be saved. Try again.")).toBe(true));
+  expect(actions.refresh).not.toHaveBeenCalled();
+  expect(within(empty).getByRole("button", { name: "Delete" })).toBeTruthy();
+});
+
+test("a success message is announced in a status region", async () => {
+  render(<DocumentsPage {...props()} />);
+  const ok = screen.getByRole("article", { name: "cv.pdf" });
+  fireEvent.click(within(ok).getByRole("button", { name: "Use as résumé" }));
+  fireEvent.click(within(ok).getByRole("button", { name: "Replace résumé" }));
+  await waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === "cv.pdf is now your résumé.")).toBe(true));
+});
+
+test("Upload is unavailable until a file is chosen, and the résumé text opens on demand", () => {
+  render(<DocumentsPage {...props()} />);
+  expect(screen.getByRole("button", { name: "Upload" }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryByText("Current résumé text")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show résumé text" }));
+  expect(screen.getByText("Current résumé text")).toBeTruthy();
+});
+
+test("the generated documents list names each job's résumé and cover letter in words", () => {
+  render(<DocumentsPage {...props()} />);
+  const rows = within(screen.getByRole("list", { name: "Generated documents" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].textContent).toContain("Résumé");
+  expect(rows[0].textContent).toContain("Cover letter");
 });

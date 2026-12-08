@@ -30,6 +30,9 @@ export const MIGRATED_ROOTS: string[] = [
   "components/admin/CopyButton.tsx",
   // Task 6, fix round 2: the range slider shared by the pay filter and the theme proof page.
   "components/ui/RangeSlider.tsx", "components/ui/range-slider.css",
+  // Task 8: the four workspace pages and the companies page, and the harness that drives them.
+  "components/workspaces", "components/companies", "app/shortlist", "app/applications", "app/documents", "app/looking-for", "app/companies",
+  "app/ui-gallery/workspaces",
 ];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names

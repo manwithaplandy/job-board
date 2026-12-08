@@ -57,7 +57,7 @@ describe("entry and system-state design contracts", () => {
   it("standardizes the complete board and secondary exceptional-state inventory", () => {
     expect(read("components/rolefit/JobList.tsx")).toContain("<EmptyState");
     expect(read("components/companies/CompanyList.tsx")).toContain("<EmptyState");
-    expect(read("app/companies/page.tsx")).toContain("<EmptyState");
+    expect(read("components/companies/CompaniesView.tsx")).toContain("<EmptyState");
     expect(read("components/analytics/PipelineDashboard.tsx")).toContain("<Alert");
     for (const adminPage of ["app/admin/invites/page.tsx", "app/admin/tenants/page.tsx"]) {
       const source = read(adminPage);

@@ -40,6 +40,9 @@ test("the activity panel lists agent and unattended actions newest first and Und
   ]);
 
   render(<ActivityPanel items={items} />);
+  // Collapsed at the page's foot: its rows are not on the page until the title is pressed.
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Agent activity (2)" }));
   const rows = screen.getAllByRole("listitem");
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getByText("Engineer at Acme")).toBeTruthy();
@@ -50,20 +53,28 @@ test("the activity panel lists agent and unattended actions newest first and Und
   await waitFor(() => expect(actions.undoAgentAction).toHaveBeenCalledWith(9));
   await waitFor(() => expect(within(rows[0]).getByText("Undone")).toBeTruthy());
   expect(router.refresh).toHaveBeenCalled();
+  // The Undo button became the chip: focus goes to it rather than to <body>.
+  await waitFor(() => expect(rows[0].contains(document.activeElement)).toBe(true));
 });
 
 test("an undo refusal shows its fixed line and keeps the row", async () => {
   actions.undoAgentAction.mockResolvedValue({ ok: false, reason: "changed_since" });
   const item: ActivityItem = { id: 3, label: "Moved a job on your shortlist", subject: null, unattended: false, undone: false, createdAt: "2026-11-25T10:00:00.000Z" };
   render(<ActivityPanel items={[item]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Agent activity (1)" }));
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(await screen.findByText("This changed since")).toBeTruthy();
+  // The refusal is in a status region (announced); the row and its Undo stay.
+  expect(screen.getAllByRole("status").some((r) => r.textContent === "This changed since")).toBe(true);
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 test("a failed read and an empty log each show a fixed line, collapsed by default", () => {
-  const { container, rerender } = render(<ActivityPanel items={null} />);
-  expect(container.querySelector("details")?.hasAttribute("open")).toBe(false);
+  const { rerender } = render(<ActivityPanel items={null} />);
+  const toggle = screen.getByRole("button", { name: "Agent activity" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Activity could not be loaded. Reload the page to try again.")).toBeNull();
+  fireEvent.click(toggle);
   expect(screen.getByText("Activity could not be loaded. Reload the page to try again.")).toBeTruthy();
   rerender(<ActivityPanel items={[]} />);
   expect(screen.getByText("The agent has not changed anything yet.")).toBeTruthy();

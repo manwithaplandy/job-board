@@ -1,13 +1,21 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { refreshSuggestedAction, setShortlistStateAction } from "@/app/actions/shortlist";
 import { setStageAction } from "@/app/actions/tracker";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { Announce } from "@/components/rolefit/detailControls";
 import { Alert, EmptyState } from "@/components/ui/SystemStates";
 import { BrowseAll, type BrowseFilters, type BrowseRow } from "@/components/workspaces/BrowseAll";
+import { HeadingDisclosure } from "@/components/workspaces/HeadingDisclosure";
 import { ShortlistRowCard } from "@/components/workspaces/ShortlistRowCard";
+import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
+import { EmptyLine, SectionTitle } from "@/components/workspaces/WorkspaceParts";
+import { useRestoreFocus } from "@/components/workspaces/useRestoreFocus";
 import type { ShortlistRow, ShortlistState, Stage } from "@/lib/workspaces/types";
 
 export type { BrowseFilters, BrowseRow };
@@ -45,11 +53,20 @@ export function ShortlistBoard({
   skippedOpen?: boolean;
 }) {
   const router = useRouter();
+  const actions = useWorkspaceActions();
+  const setShortlistState = actions.setShortlistState ?? setShortlistStateAction;
+  const refreshSuggested = actions.refreshSuggested ?? refreshSuggestedAction;
+  const setStage = actions.setStage ?? setStageAction;
   const [pending, startTransition] = useTransition();
   const [checked, setChecked] = useState<string[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const remember = useRestoreFocus(rows);
 
-  const run = (work: () => Promise<unknown>, failure: string) =>
+  const run = (work: () => Promise<unknown>, failure: string) => {
+    // One action at a time: a second press while one is in flight does nothing.
+    if (inFlight.current) return;
+    inFlight.current = true;
     startTransition(async () => {
       setFailed(null);
       try {
@@ -57,19 +74,29 @@ export function ShortlistBoard({
         router.refresh();
       } catch {
         setFailed(failure);
+      } finally {
+        inFlight.current = false;
       }
     });
-  const setState = (jobId: string, state: ShortlistState, reasonCode?: string, reasonText?: string) =>
+  };
+  const setState = (jobId: string, state: ShortlistState, reasonCode?: string, reasonText?: string) => {
+    // A row that goes to the collapsed Skipped section is not on screen: focus goes to its heading.
+    remember(jobId, state === "skipped" ? '[data-workspace-disclosure="Skipped"]' : undefined);
     run(
       () =>
         reasonCode === undefined
-          ? setShortlistStateAction(jobId, state)
-          : setShortlistStateAction(jobId, state, reasonCode, reasonText),
+          ? setShortlistState(jobId, state)
+          : setShortlistState(jobId, state, reasonCode, reasonText),
       "That change could not be saved. Try again.",
     );
-  const refresh = () => run(() => refreshSuggestedAction(), "Suggestions could not be refreshed. Try again.");
+  };
+  const refresh = () => {
+    // The button goes once suggestions arrive: focus goes to the first of them.
+    remember(null, '[data-workspace-section="suggested"] [data-workspace-row]');
+    run(() => refreshSuggested(), "Suggestions could not be refreshed. Try again.");
+  };
   const startPreparing = (jobId: string) =>
-    run(() => setStageAction(jobId, "preparing"), "That job could not be added to your applications. Try again.");
+    run(() => setStage(jobId, "preparing"), "That job could not be added to your applications. Try again.");
   const toggle = (jobId: string, on: boolean) =>
     setChecked((current) => (on ? [...current.filter((id) => id !== jobId), jobId] : current.filter((id) => id !== jobId)));
 
@@ -78,7 +105,7 @@ export function ShortlistBoard({
     checked.length === 2 ? `/agent?compare=${checked.map((id) => encodeURIComponent(id)).join(",")}` : null;
 
   const renderRows = (list: ShortlistRow[]) => (
-    <div className="rf-ws-list">
+    <VStack gap={3}>
       {list.map((row) => (
         <ShortlistRowCard
           key={row.jobId}
@@ -89,65 +116,57 @@ export function ShortlistBoard({
           onSet={(state, code, text) => setState(row.jobId, state, code, text)}
           stage={stages[row.jobId] ?? null}
           onStartPreparing={() => startPreparing(row.jobId)}
+          onActed={() => remember(row.jobId)}
           pending={pending}
         />
       ))}
-    </div>
+    </VStack>
   );
 
   return (
-    <div className="rf-ws-board">
-      <div className="rf-ws-toolbar">
+    <VStack gap={6} data-workspace-board>
+      <HStack gap={3} align="center" wrap="wrap">
         {compareHref ? (
-          <ButtonLink href={compareHref} variant="primary">
-            Compare
-          </ButtonLink>
+          <Button variant="primary" href={compareHref} label="Compare" />
         ) : (
-          <Button disabled>Compare</Button>
+          <Button variant="secondary" isDisabled label="Compare" />
         )}
-        <span className="rf-ws-toolbar__hint">Check two rows to compare them with the agent.</span>
-      </div>
+        <Text type="supporting">Check two rows to compare them with the agent.</Text>
+      </HStack>
       {failed && <Alert tone="danger">{failed}</Alert>}
       {rows.length === 0 && (
         <EmptyState
           title="Nothing on your shortlist yet"
           description="Ask the agent to find roles that fit, or refresh suggestions from your finished reviews."
-          action={<ButtonLink href="/agent">Ask the agent</ButtonLink>}
+          action={<Button variant="primary" href="/agent" label="Ask the agent" />}
         />
       )}
       {SECTIONS.map((section) => {
         const list = byState(section.state);
-        const heading = (
-          <h2 className="rf-ws-section__title">
-            {section.title} <span className="rf-ws-section__count">{list.length}</span>
-          </h2>
-        );
         if (section.state === "skipped") {
           return (
-            <section key={section.state} className="rf-ws-section">
-              <details className="rf-ws-disclosure" open={skippedOpen || undefined}>
-                <summary className="rf-ws-disclosure__summary">{heading}</summary>
-                {list.length === 0 ? <p className="rf-ws-section__empty">{section.empty}</p> : renderRows(list)}
-              </details>
-            </section>
+            <VStack as="section" key={section.state} gap={3}>
+              <HeadingDisclosure title={section.title} count={list.length} defaultOpen={skippedOpen}>
+                {list.length === 0 ? <EmptyLine>{section.empty}</EmptyLine> : renderRows(list)}
+              </HeadingDisclosure>
+            </VStack>
           );
         }
         return (
-          <section key={section.state} className="rf-ws-section">
-            {heading}
+          <VStack as="section" key={section.state} gap={3} data-workspace-section={section.state}>
+            <SectionTitle count={list.length}>{section.title}</SectionTitle>
             {section.state === "suggested" && list.length === 0 && (
-              <div className="rf-ws-section__refresh">
-                <Button variant="outline" onClick={refresh} disabled={pending}>
-                  Refresh suggestions
-                </Button>
-              </div>
+              <HStack gap={2} wrap="wrap">
+                <Button variant="secondary" label="Refresh suggestions" onClick={refresh} isLoading={pending} />
+                <Announce>{pending ? "Refreshing suggestions" : ""}</Announce>
+              </HStack>
             )}
-            {list.length === 0 ? <p className="rf-ws-section__empty">{section.empty}</p> : renderRows(list)}
-          </section>
+            {list.length === 0 ? <EmptyLine>{section.empty}</EmptyLine> : renderRows(list)}
+          </VStack>
         );
       })}
-      <section className="rf-ws-section">
-        <h2 className="rf-ws-section__title">Browse all</h2>
+      <VStack as="section" gap={3}>
+        <SectionTitle>Browse all</SectionTitle>
         <BrowseAll
           rows={browse}
           filters={filters}
@@ -155,7 +174,7 @@ export function ShortlistBoard({
           pending={pending}
           onShortlist={(jobId) => setState(jobId, "shortlisted")}
         />
-      </section>
-    </div>
+      </VStack>
+    </VStack>
   );
 }

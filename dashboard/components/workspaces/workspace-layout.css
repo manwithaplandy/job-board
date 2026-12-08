@@ -1,0 +1,105 @@
+/* The workspace pages' surviving layout (Astryx plan, Task 8; listed under "Surviving CSS" in
+   docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. Astryx
+   layout components have no breakpoints, so the rules that change with the width (the page
+   padding at 560px; the three-column forms, the memo grid and the before/after pair at 760px)
+   stay as rules the server's first paint already follows, at the old stylesheet's widths. */
+
+/* 1. The page's padding: 32px above, 20px at the sides, 64px below; tighter on a phone. */
+.workspace-page { padding: var(--spacing-8) var(--spacing-5) 64px; }
+@media (max-width: 560px) {
+  .workspace-page { padding: var(--spacing-5) var(--spacing-4) 48px; }
+}
+
+/* 2. Browse all's filter form: three fields and the button on one row, one column at 760px. */
+.workspace-browse-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--spacing-3);
+}
+
+/* 3. A tracked application's controls (move, note, next step): three columns, one at 760px. */
+.workspace-tracker-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-4);
+  align-items: end;
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--spacing-3);
+}
+.workspace-tracker-controls > * { min-width: 0; align-content: end; }
+
+/* 4. The memo's seven sections: two columns, one at 760px; and a proposal's before / after pair. */
+.workspace-memo-grid,
+.workspace-diff-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+.workspace-memo-grid > *,
+.workspace-diff-pair > * { min-width: 0; }
+.workspace-diff-pair { gap: var(--spacing-3); }
+
+@media (max-width: 760px) {
+  .workspace-browse-filters,
+  .workspace-tracker-controls,
+  .workspace-memo-grid,
+  .workspace-diff-pair { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 5. Text a row prints as the user wrote it: line breaks kept, long words broken. */
+.workspace-plain-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 6. A row's status line under its title: the old warning tone for a refused undo, the text of
+      a stored reason and the like. */
+.workspace-warning-text { color: var(--color-text-warning); }
+
+/* 7. A long résumé text scrolls inside its own box rather than stretching the page. */
+.workspace-scroll-text { max-height: 24rem; overflow: auto; }
+
+/* 8. A row taken to by keyboard after an action moved it (focus goes to the row itself): the
+      theme's focus ring, not the browser's. */
+.workspace-row:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* 9. A confirmation under a row: a bar in the warning colour at its start. */
+.workspace-confirm {
+  border-inline-start: 3px solid var(--color-border-warning);
+  padding-inline-start: var(--spacing-3);
+}
+
+/* 10. A history's rail: the stage moves and notes of one application, oldest first. */
+.workspace-history {
+  margin: 0;
+  padding: 0 0 0 var(--spacing-3);
+  list-style: none;
+  border-inline-start: 2px solid var(--color-border);
+}
+
+/* 11. The activity panel's rows: a hairline between them. */
+.workspace-activity { border-top: 1px solid var(--color-border); padding-top: var(--spacing-4); }
+.workspace-activity__list { margin: 0; padding: 0; list-style: none; min-width: 0; }
+.workspace-activity__row { border-bottom: 1px solid var(--color-border); padding-bottom: var(--spacing-2); }
+
+/* 12. The skip picker under a row: a hairline above its question, note and reasons. */
+.workspace-skip { border-top: 1px solid var(--color-border); padding-top: var(--spacing-3); min-width: 0; }
+
+/* 13. Lists the page draws itself (versions, earlier résumés): no bullets or indent, and a
+       hairline under each entry. */
+.workspace-list-plain { margin: 0; padding: 0; list-style: none; }
+.workspace-versions__item { border-bottom: 1px solid var(--color-border); padding-bottom: var(--spacing-3); min-width: 0; }
+
+/* 14. The upload row: the file field takes the room there is, from 320px. */
+.workspace-upload-field { flex: 1 1 320px; min-width: 0; }
+
+/* A scrolling text box takes the theme's focus ring when it is reached by keyboard. */
+.workspace-scroll-text:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* 15. A heading disclosure's button reads from the start of its row, not the middle. */
+.workspace-disclosure-button, .workspace-disclosure-button > * { justify-content: flex-start; }

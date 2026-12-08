@@ -377,7 +377,7 @@ describe("memo and profile", () => {
 
   test("the same proposal shown twice gets two distinct heading ids", () => {
     const { container } = renderBlocks([{ type: "MemoDiff", proposalId: PROPOSAL_ID }, { type: "MemoDiff", proposalId: PROPOSAL_ID }], gathered(), rows);
-    const ids = [...container.querySelectorAll("article.rf-ws-memo-diff")].map((a) => a.getAttribute("aria-labelledby")!);
+    const ids = [...container.querySelectorAll("article[aria-labelledby]")].map((a) => a.getAttribute("aria-labelledby")!);
     expect(ids).toHaveLength(2);
     expect(ids[0]).not.toBe(ids[1]);
     for (const id of ids) expect(container.querySelectorAll(`[id="${id}"]`)).toHaveLength(1);

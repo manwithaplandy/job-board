@@ -51,14 +51,21 @@ function row(jobId: string, over: Partial<ShortlistRow> = {}): ShortlistRow {
 
 const NO_FILTERS = { verdict: null, minFit: null, remote: false } as const;
 
+// A press within 400ms of another on a row's action buttons is taken for a double tap and ignored
+// (ArmedButton); these tests press one after another, so the clock moves a second per reading.
+let now = 0; // never reset: the last press is remembered across tests
 beforeEach(() => {
+  vi.spyOn(performance, "now").mockImplementation(() => (now += 1000));
   actions.setShortlistStateAction.mockReset().mockResolvedValue(undefined);
   actions.refreshSuggestedAction.mockReset().mockResolvedValue(3);
   actions.undoAgentAction.mockReset().mockResolvedValue({ ok: true });
   actions.setStageAction.mockReset().mockResolvedValue(undefined);
   actions.refresh.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("Shortlisted and Later rows offer Start preparing, which adds the job to the tracker", async () => {
   render(
@@ -128,6 +135,8 @@ test("triage buttons are one tap and need no chat", async () => {
   expect(within(card).getByRole("button", { name: "Skip" })).toBeTruthy();
   fireEvent.click(within(card).getByRole("button", { name: "Shortlist" }));
   await waitFor(() => expect(actions.setShortlistStateAction).toHaveBeenCalledWith("gh:acme:1", "shortlisted"));
+  // One change at a time: the next press counts once the first has been saved and the page refreshed.
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalledTimes(1));
   fireEvent.click(within(card).getByRole("button", { name: "Later" }));
   await waitFor(() => expect(actions.setShortlistStateAction).toHaveBeenCalledWith("gh:acme:1", "later"));
 });
@@ -152,6 +161,9 @@ test("an agent-skipped row shows the reason, the marker and Undo", async () => {
     [row("gh:acme:2", { state: "skipped", setBy: "agent", reasonCode: "red_flag", reasonText: "Unpaid trial week" })],
     { "gh:acme:2": 42 },
   );
+  // Skipped starts closed: its rows are not on the page until the section is opened.
+  expect(screen.queryByRole("article", { name: "Title gh:acme:2" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Skipped/ }));
   const card = screen.getByRole("article", { name: "Title gh:acme:2" });
   expect(within(card).getByText("Red flag")).toBeTruthy();
   expect(within(card).getByText("Unpaid trial week")).toBeTruthy();
@@ -176,11 +188,12 @@ test("a row the user set shows no agent marker", () => {
 
 test("Compare is enabled only with exactly two rows checked", () => {
   renderBoard([row("gh:acme:1"), row("gh:acme:2"), row("gh:acme:3")]);
-  const compareButton = () => screen.queryByRole("button", { name: "Compare" }) as HTMLButtonElement | null;
+  const compareButton = () => screen.queryByRole("button", { name: "Compare" });
   const compareLink = () => screen.queryByRole("link", { name: "Compare" }) as HTMLAnchorElement | null;
-  expect(compareButton()?.disabled).toBe(true);
+  const unavailable = (element: HTMLElement | null) => element?.getAttribute("aria-disabled") === "true";
+  expect(unavailable(compareButton())).toBe(true);
   fireEvent.click(screen.getByRole("checkbox", { name: "Compare Title gh:acme:1" }));
-  expect(compareButton()?.disabled).toBe(true);
+  expect(unavailable(compareButton())).toBe(true);
   fireEvent.click(screen.getByRole("checkbox", { name: "Compare Title gh:acme:3" }));
   expect(compareButton()).toBeNull();
   expect(compareLink()?.getAttribute("href")).toBe(
@@ -188,7 +201,7 @@ test("Compare is enabled only with exactly two rows checked", () => {
   );
   fireEvent.click(screen.getByRole("checkbox", { name: "Compare Title gh:acme:2" }));
   expect(compareLink()).toBeNull();
-  expect(compareButton()?.disabled).toBe(true);
+  expect(unavailable(compareButton())).toBe(true);
 });
 
 test("posting link href equals job.url from the row", () => {
@@ -275,4 +288,85 @@ test("app/shortlist/page.tsx does not import fillSuggested or any mutation helpe
     expect(line).not.toMatch(/fillSuggested|@\/lib\/workspaces\/suggested|setShortlistState\b|undoAction|withUserMutation|withUserPayloadMutation|@\/app\/actions\//);
   }
   expect(source).not.toMatch(/fillSuggested\s*\(/);
+});
+
+test("a double press on a triage button changes the row once", async () => {
+  // Both presses read the same instant: the second is a double tap's second tap, and is ignored.
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  renderBoard([row("gh:acme:1")]);
+  const card = screen.getByRole("article", { name: "Title gh:acme:1" });
+  fireEvent.click(within(card).getByRole("button", { name: "Shortlist" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Later" }));
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  expect(actions.setShortlistStateAction).toHaveBeenCalledTimes(1);
+  expect(actions.setShortlistStateAction).toHaveBeenCalledWith("gh:acme:1", "shortlisted");
+});
+
+test("a failed change says so in an alert and leaves the row where it was", async () => {
+  actions.setShortlistStateAction.mockRejectedValue(new Error("nope"));
+  renderBoard([row("gh:acme:1")]);
+  const card = screen.getByRole("article", { name: "Title gh:acme:1" });
+  within(card).getByRole("button", { name: "Shortlist" }).focus();
+  fireEvent.click(within(card).getByRole("button", { name: "Shortlist" }));
+  await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent === "That change could not be saved. Try again.")).toBe(true));
+  expect(actions.refresh).not.toHaveBeenCalled();
+  // The button is still there and still has focus: nothing was removed.
+  expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Shortlist" }));
+});
+
+test("Skip opens the picker with focus on its note, and Cancel puts focus back on Skip", async () => {
+  renderBoard([row("gh:acme:1")]);
+  const card = screen.getByRole("article", { name: "Title gh:acme:1" });
+  fireEvent.click(within(card).getByRole("button", { name: "Skip" }));
+  const note = within(card).getByRole("textbox", { name: /Note/ });
+  expect(document.activeElement).toBe(note);
+  fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Skip" })));
+  expect(actions.setShortlistStateAction).not.toHaveBeenCalled();
+});
+
+test("when a refresh moves the row the pressed button was on, focus goes to the row, not to <body>", async () => {
+  const before = row("gh:acme:1");
+  const view = render(<ShortlistBoard rows={[before]} markers={{}} browse={[]} filters={NO_FILTERS} browseError={false} />);
+  within(screen.getByRole("article", { name: "Title gh:acme:1" })).getByRole("button", { name: "Shortlist" }).focus();
+  fireEvent.click(screen.getByRole("button", { name: "Shortlist" }));
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  // The refresh brings the row back as Shortlisted, which has no Shortlist button.
+  view.rerender(<ShortlistBoard rows={[{ ...before, state: "shortlisted" }]} markers={{}} browse={[]} filters={NO_FILTERS} browseError={false} />);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("article", { name: "Title gh:acme:1" })));
+});
+
+test("a row moved into the closed Skipped section sends focus to that section's heading", async () => {
+  const before = row("gh:acme:1");
+  const view = render(<ShortlistBoard rows={[before]} markers={{}} browse={[]} filters={NO_FILTERS} browseError={false} />);
+  const card = screen.getByRole("article", { name: "Title gh:acme:1" });
+  fireEvent.click(within(card).getByRole("button", { name: "Skip" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Pay" }));
+  await waitFor(() => expect(actions.setShortlistStateAction).toHaveBeenCalledWith("gh:acme:1", "skipped", "pay", undefined));
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  view.rerender(<ShortlistBoard rows={[{ ...before, state: "skipped", reasonCode: "pay", setBy: "user" }]} markers={{}} browse={[]} filters={NO_FILTERS} browseError={false} />);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Skipped/ })));
+});
+
+test("Skipped is a heading holding the button that opens it, and a closed section renders none of its rows", () => {
+  renderBoard([row("gh:acme:1", { state: "skipped", setBy: "user", reasonCode: "pay" })]);
+  const heading = screen.getByRole("heading", { level: 2, name: /^Skipped/ });
+  const toggle = within(heading).getByRole("button");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("article", { name: "Title gh:acme:1" })).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("article", { name: "Title gh:acme:1" })).toBeTruthy();
+});
+
+test("Add to shortlist and Refresh suggestions go through their actions with no extra arguments", async () => {
+  render(
+    <ShortlistBoard rows={[]} markers={{}} filters={NO_FILTERS} browseError={false}
+      browse={[{ jobId: "gh:acme:9", title: "Data Engineer", company: "Initech", url: "https://jobs.example.com/9", fitScore: 70, pay: null, ageDays: 3 }]} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh suggestions" }));
+  await waitFor(() => expect(actions.refreshSuggestedAction).toHaveBeenCalledWith());
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Add to shortlist" }));
+  await waitFor(() => expect(actions.setShortlistStateAction).toHaveBeenCalledWith("gh:acme:9", "shortlisted"));
 });

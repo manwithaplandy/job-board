@@ -10,9 +10,8 @@ import { listShortlist } from "@/lib/workspaces/shortlist";
 import { fmtPay } from "@/lib/rolefit/fit";
 import { AppShell } from "@/components/shell/AppShell";
 import { AppHeader } from "@/components/shell/AppHeader";
-import { PageHeader } from "@/components/ui/Navigation";
+import { WorkspaceScreen } from "@/components/workspaces/WorkspaceParts";
 import { ShortlistBoard, type BrowseFilters, type BrowseRow } from "@/components/workspaces/ShortlistBoard";
-import { ActivityPanel } from "@/components/workspaces/ActivityPanel";
 import { readActivity } from "@/lib/workspaces/activity";
 
 export const dynamic = "force-dynamic";
@@ -98,25 +97,16 @@ export default async function ShortlistPage({
 
   return (
     <AppShell header={<AppHeader current="shortlist" email={email} isAdmin={isAdmin(claims)} />}>
-      <main className="rf-secondary-page">
-        <div className="rf-secondary-wrap rf-secondary-wrap--wide rf-secondary-stack">
-          <PageHeader
-            title="Shortlist"
-            description="Triage your reviewed jobs: shortlist, save for later, or skip with a reason."
-          />
-          <div className="rf-workspace-live">
-            <ShortlistBoard
-              rows={rows}
-              markers={markers}
-              stages={stages}
-              browse={browse ?? []}
-              filters={filters}
-              browseError={browse === null}
-            />
-          </div>
-          <ActivityPanel items={activity} />
-        </div>
-      </main>
+      <WorkspaceScreen page="shortlist" activity={activity}>
+        <ShortlistBoard
+          rows={rows}
+          markers={markers}
+          stages={stages}
+          browse={browse ?? []}
+          filters={filters}
+          browseError={browse === null}
+        />
+      </WorkspaceScreen>
     </AppShell>
   );
 }

@@ -6,12 +6,10 @@ import { getCompaniesBrowse, getCompanyOverrideCounts, getDiscoveryState }
   from "@/lib/queries";
 import { INDUSTRY_LABELS } from "@/lib/companyMeta";
 import { setCompanyOverride, refreshCompanyDiscoveryStatus } from "@/app/actions/companies";
-import { CompanyList } from "@/components/companies/CompanyList";
+import { CompaniesView } from "@/components/companies/CompaniesView";
 import { SlimHeader } from "@/components/rolefit/SlimHeader";
 import { AppShell } from "@/components/shell/AppShell";
 import type { CompanyBrowseRow, DiscoveryStateRow } from "@/lib/types";
-import { PageHeader } from "@/components/ui/Navigation";
-import { EmptyState } from "@/components/ui/SystemStates";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Companies · Rolefit" };
@@ -55,48 +53,13 @@ export default async function CompaniesPage({
     getDiscoveryState(userId),
   ]);
 
-  // Empty corpus (fresh DB, nothing classified/ingested yet): show an explanatory empty
-  // state instead of empty tabs. Admins get a direct link to launch a classification job.
-  const hasAnyCompanies = counts.all > 0;
-
   return (
     <AppShell header={<SlimHeader current="companies" />}>
-      <main className="rf-secondary-page">
-        <div className="rf-secondary-wrap">
-          <PageHeader className="rf-secondary-header" title="Companies" description={<>
-            Every company in the corpus, with your own include/exclude overrides. Override any
-            company — it sticks and re-scopes your board.{" "}
-            <a href="/profile" className="rf-secondary-link">
-              Edit preferences
-            </a>
-          </>} />
-          {hasAnyCompanies ? (
-            <CompanyList
-              companies={companies} counts={counts} state={state}
-              activeBucket={bucket} industry={industry} query={search}
-              override={setCompanyOverride} refresh={refreshCompanyDiscoveryStatus} canRefresh={admin}
-            />
-          ) : (
-            <EmptyState
-              className="rf-secondary-empty"
-              title="No companies yet"
-              description={admin ? <>
-                The classification corpus is empty.{" "}
-                <a href="/admin/classification" className="rf-secondary-link">
-                  Run a classification job
-                </a>{" "}
-                to populate it.
-              </> : <>
-                Companies appear here as the corpus is classified. Set your{" "}
-                <a href="/profile" className="rf-secondary-link">
-                  company preferences
-                </a>{" "}
-                to steer which ones are surfaced.
-              </>}
-            />
-          )}
-        </div>
-      </main>
+      <CompaniesView
+        companies={companies} counts={counts} state={state}
+        activeBucket={bucket} industry={industry} query={search}
+        override={setCompanyOverride} refresh={refreshCompanyDiscoveryStatus} canRefresh={admin}
+      />
     </AppShell>
   );
 }

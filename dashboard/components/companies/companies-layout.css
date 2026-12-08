@@ -1,0 +1,29 @@
+/* The companies page's surviving layout (Astryx plan, Task 8; listed under "Surviving CSS" in
+   docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. Astryx
+   layout components have no breakpoints; these rules change at the old stylesheet's 560px. */
+
+/* A company card's head: name, verdict and "not classified" chips, and the ATS and token at the
+   end of the row (on their own line on a phone). Long names and tokens break inside the card. */
+.company-card__meta { margin-inline-start: auto; overflow-wrap: anywhere; }
+.company-card__name { min-width: 0; overflow-wrap: anywhere; }
+
+/* Include and Exclude share the row's width on a phone. */
+@media (max-width: 560px) {
+  .company-card__meta { width: 100%; margin-inline-start: 0; }
+  .company-card__actions > * { min-width: 0; flex: 1 1 0; }
+}
+
+/* A toggle that is on (Include chosen, Exclude chosen): the soft highlight, so the choice shows
+   without relying on colour alone (it also carries a check mark and aria-pressed). */
+.company-toggle[aria-pressed="true"] { background-color: var(--color-accent-muted); }
+
+/* The paused-classification banner's Refresh button takes the full width on a phone. */
+@media (max-width: 560px) {
+  .company-credit__action { width: 100%; }
+}
+
+/* A card taken to by keyboard after the list changed under focus: the theme's focus ring. */
+.company-card:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}

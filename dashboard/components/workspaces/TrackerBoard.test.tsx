@@ -52,7 +52,26 @@ function app(jobId: string, stage: Stage, over: Partial<ApplicationRow> = {}): A
   };
 }
 
+let now = 0; // never reset: the last press is remembered across tests
+/** The listbox a combobox controls (its aria-controls). */
+async function choose(scope: HTMLElement, name: string, option: string) {
+  const control = within(scope).getByRole("combobox", { name });
+  fireEvent.click(control);
+  const popup = await waitFor(() => {
+    const id = control.getAttribute("aria-controls");
+    const found = id ? document.getElementById(id) : null;
+    if (!found) throw new Error("no popup");
+    return found;
+  });
+  const row = await within(popup).findByRole("option", { name: option, hidden: true });
+  fireEvent.mouseDown(row);
+  fireEvent.click(row);
+}
+const unavailable = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
+
 beforeEach(() => {
+  // A press within 400ms of another on a row's action buttons is taken for a double tap (ArmedButton).
+  vi.spyOn(performance, "now").mockImplementation(() => (now += 1000));
   nextId = 1;
   actions.setStageAction.mockReset().mockResolvedValue(undefined);
   actions.addNoteAction.mockReset().mockResolvedValue(undefined);
@@ -60,7 +79,10 @@ beforeEach(() => {
   actions.undoAgentAction.mockReset().mockResolvedValue({ ok: true });
   actions.refresh.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("the page groups rows by stage in the order preparing..closed and shows stage history", () => {
   const history = [
@@ -106,8 +128,8 @@ test("after a refresh moves a row (an Undo, say), its controls show the new stag
   const { rerender } = render(<TrackerBoard rows={[before]} markers={{}} />);
   rerender(<TrackerBoard rows={[{ ...before, stage: "applied", updatedAt: "2026-11-11T12:00:00.000Z" }]} markers={{}} />);
   const card = screen.getByRole("article", { name: "Title gh:a:1" });
-  expect((within(card).getByLabelText("Stage") as HTMLSelectElement).value).toBe("applied");
-  expect((within(card).getByRole("button", { name: "Move" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(within(card).getByRole("combobox", { name: "Stage" }).textContent).toContain("Applied");
+  expect(unavailable(within(card).getByRole("button", { name: "Move" }))).toBe(true);
 });
 
 test("after a refresh changes a row's next step in place, the date field shows the new one", () => {
@@ -115,8 +137,8 @@ test("after a refresh changes a row's next step in place, the date field shows t
   const { rerender } = render(<TrackerBoard rows={[before]} markers={{}} />);
   rerender(<TrackerBoard rows={[{ ...before, nextStepOn: "2026-12-09", updatedAt: "2026-11-11T12:00:00.000Z" }]} markers={{}} />);
   const card = screen.getByRole("article", { name: "Title gh:a:1" });
-  expect((within(card).getByLabelText("Next step on") as HTMLInputElement).value).toBe("2026-12-09");
-  expect((within(card).getByRole("button", { name: "Save date" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(card).getByRole("combobox", { name: "Next step on" }) as HTMLInputElement).value).toBe("2026-12-09");
+  expect(unavailable(within(card).getByRole("button", { name: "Save date" }))).toBe(true);
 });
 
 test("an empty tracker shows the fixed empty state with a link to the shortlist", () => {
@@ -133,14 +155,14 @@ test("an empty tracker shows the fixed empty state with a link to the shortlist"
 test("moving a row sends the new stage; closing asks for a reason first", async () => {
   render(<TrackerBoard rows={[app("gh:a:1", "applied")]} markers={{}} />);
   const card = screen.getByRole("article", { name: "Title gh:a:1" });
-  fireEvent.change(within(card).getByLabelText("Stage"), { target: { value: "interviewing" } });
+  await choose(card, "Stage", "Interviewing");
   fireEvent.click(within(card).getByRole("button", { name: "Move" }));
   await waitFor(() => expect(actions.setStageAction).toHaveBeenCalledWith("gh:a:1", "interviewing"));
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalledTimes(1));
 
-  fireEvent.change(within(card).getByLabelText("Stage"), { target: { value: "closed" } });
-  const move = within(card).getByRole("button", { name: "Move" }) as HTMLButtonElement;
-  expect(move.disabled).toBe(true);
-  fireEvent.change(within(card).getByLabelText("Why it closed"), { target: { value: "withdrawn" } });
+  await choose(card, "Stage", "Closed");
+  expect(unavailable(within(card).getByRole("button", { name: "Move" }))).toBe(true);
+  await choose(card, "Why it closed", "Withdrawn");
   fireEvent.click(within(card).getByRole("button", { name: "Move" }));
   await waitFor(() => expect(actions.setStageAction).toHaveBeenCalledWith("gh:a:1", "closed", "withdrawn"));
 });
@@ -148,10 +170,13 @@ test("moving a row sends the new stage; closing asks for a reason first", async 
 test("a note and a next step are saved through their actions", async () => {
   render(<TrackerBoard rows={[app("gh:a:1", "applied")]} markers={{}} />);
   const card = screen.getByRole("article", { name: "Title gh:a:1" });
-  fireEvent.change(within(card).getByLabelText("Add a note"), { target: { value: "Sent thank-you email" } });
+  fireEvent.change(within(card).getByRole("textbox", { name: "Add a note" }), { target: { value: "Sent thank-you email" } });
   fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
   await waitFor(() => expect(actions.addNoteAction).toHaveBeenCalledWith("gh:a:1", "Sent thank-you email"));
-  fireEvent.change(within(card).getByLabelText("Next step on"), { target: { value: "2026-12-02" } });
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalledTimes(1));
+  const date = within(card).getByRole("combobox", { name: "Next step on" });
+  fireEvent.change(date, { target: { value: "2026-12-02" } });
+  fireEvent.blur(date);
   fireEvent.click(within(card).getByRole("button", { name: "Save date" }));
   await waitFor(() => expect(actions.setNextStepAction).toHaveBeenCalledWith("gh:a:1", "2026-12-02"));
 });
@@ -187,4 +212,63 @@ test("app/applications/page.tsx imports no mutation helper", () => {
   for (const line of imports) {
     expect(line).not.toMatch(/setApplicationStage|addApplicationNote|setNextStep|appliedCore|withUserMutation|withUserPayloadMutation|@\/app\/actions\//);
   }
+});
+
+test("the stage control offers the six stages in order, and Move sends only the stage when the job is not closing", async () => {
+  render(<TrackerBoard rows={[app("gh:a:1", "applied")]} markers={{}} />);
+  const card = screen.getByRole("article", { name: "Title gh:a:1" });
+  const control = within(card).getByRole("combobox", { name: "Stage" });
+  fireEvent.click(control);
+  const popup = document.getElementById(control.getAttribute("aria-controls")!)!;
+  expect(within(popup).getAllByRole("option", { hidden: true }).map((o) => o.textContent?.trim())).toEqual([
+    "Preparing", "Ready to apply", "Applied", "Interviewing", "Offer", "Closed",
+  ]);
+  await choose(card, "Stage", "Offer");
+  fireEvent.click(within(card).getByRole("button", { name: "Move" }));
+  await waitFor(() => expect(actions.setStageAction).toHaveBeenCalledTimes(1));
+  expect(actions.setStageAction.mock.calls[0]).toEqual(["gh:a:1", "offer"]);
+});
+
+test("a double press on Move moves the row once", async () => {
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  render(<TrackerBoard rows={[app("gh:a:1", "applied")]} markers={{}} />);
+  const card = screen.getByRole("article", { name: "Title gh:a:1" });
+  await choose(card, "Stage", "Offer");
+  const move = within(card).getByRole("button", { name: "Move" });
+  fireEvent.click(move);
+  fireEvent.click(move);
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  expect(actions.setStageAction).toHaveBeenCalledTimes(1);
+});
+
+test("a failed move says so in an alert and leaves the controls as they were", async () => {
+  actions.setStageAction.mockRejectedValue(new Error("nope"));
+  render(<TrackerBoard rows={[app("gh:a:1", "applied")]} markers={{}} />);
+  const card = screen.getByRole("article", { name: "Title gh:a:1" });
+  await choose(card, "Stage", "Offer");
+  fireEvent.click(within(card).getByRole("button", { name: "Move" }));
+  await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent === "That move could not be saved. Try again.")).toBe(true));
+  expect(actions.refresh).not.toHaveBeenCalled();
+  expect(within(card).getByRole("combobox", { name: "Stage" }).textContent).toContain("Offer");
+});
+
+test("after Move, the row comes back under its new stage with focus on it, not on <body>", async () => {
+  const before = app("gh:a:1", "applied");
+  const view = render(<TrackerBoard rows={[before]} markers={{}} />);
+  const card = screen.getByRole("article", { name: "Title gh:a:1" });
+  await choose(card, "Stage", "Offer");
+  within(card).getByRole("button", { name: "Move" }).focus();
+  fireEvent.click(within(card).getByRole("button", { name: "Move" }));
+  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  // The refresh remounts the row (its key carries updatedAt) in the Offer section.
+  view.rerender(<TrackerBoard rows={[{ ...before, stage: "offer", updatedAt: "2026-11-11T12:00:00.000Z" }]} markers={{}} />);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("article", { name: "Title gh:a:1" })));
+});
+
+test("a status shows in words in its row: the stage's section heading and the stage control name it", () => {
+  render(<TrackerBoard rows={[app("gh:a:1", "interviewing")]} markers={{}} />);
+  const card = screen.getByRole("article", { name: "Title gh:a:1" });
+  expect(within(card).getByRole("combobox", { name: "Stage" }).textContent).toContain("Interviewing");
+  const section = card.closest("section")!;
+  expect(within(section).getByRole("heading", { level: 2 }).textContent).toContain("Interviewing");
 });

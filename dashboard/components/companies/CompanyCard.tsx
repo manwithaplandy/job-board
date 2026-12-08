@@ -1,22 +1,35 @@
 "use client";
 
-import { useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { Check } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { CompanyBrowseRow } from "@/lib/types";
 import { redFlagLabel } from "@/lib/redFlags";
 import { INDUSTRY_LABELS, countryLabel } from "@/lib/companyMeta";
-import { Button } from "@/components/ui/Button";
-import { Badge, Card } from "@/components/ui/Panel";
+import { Announce } from "@/components/rolefit/detailControls";
+import "@/components/workspaces/workspace-layout.css";
+import "./companies-layout.css";
 
 // A card on the /companies browse surface. The facts (industry / size / country / red flags
 // / tech tags / about) are the GLOBAL company classification; the Include/Exclude state is
 // the VIEWER's own override (override_verdict, null = no override yet).
 export function CompanyCard({
-  company, override,
+  company, override, onActed,
 }: {
   company: CompanyBrowseRow;
   override: (companyId: number, verdict: "include" | "exclude") => Promise<void>;
+  /** Called as an override starts, so the list can keep focus when the refresh removes this card. */
+  onActed?: () => void;
 }) {
   const [pending, start] = useTransition();
+  const [failed, setFailed] = useState(false);
+  const inFlight = useRef(false);
   const verdict = company.override_verdict; // "include" | "exclude" | null — the viewer's own
   const classified = company.classified_at != null;
 
@@ -32,53 +45,88 @@ export function CompanyCard({
     company.hq_country && company.hq_country !== "unknown" ? countryLabel(company.hq_country) : null,
   ].filter((f): f is string => Boolean(f));
 
-  const act = (v: "include" | "exclude") =>
-    start(async () => { await override(company.id, v); });
+  const act = (v: "include" | "exclude") => {
+    // One change at a time: a second press while one is in flight does nothing.
+    if (inFlight.current) return;
+    inFlight.current = true;
+    onActed?.();
+    start(async () => {
+      setFailed(false);
+      try {
+        await override(company.id, v);
+      } catch {
+        setFailed(true);
+      } finally {
+        inFlight.current = false;
+      }
+    });
+  };
 
   return (
-    <Card className="rf-secondary-card rf-company-card" padding="sm">
-      <div className="rf-company-card__header">
-        <div className="rf-company-card__name">{company.name}</div>
-        {verdict && (
-          <Badge tone={verdict === "include" ? "success" : "danger"}>
-            {verdict === "include" ? "Included" : "Excluded"} · you
-          </Badge>
-        )}
-        {!classified && <Badge tone="warning">Not yet classified</Badge>}
-        <span className="rf-company-card__meta">
-          {company.ats} · {company.token}
-        </span>
-      </div>
-      {(facts.length > 0 || (company.red_flags?.length ?? 0) > 0) && (
-        <div className="rf-company-card__tags">
-          {facts.map((f, i) => (
-            <Badge key={`fact-${i}`} tone="accent">{f}</Badge>
-          ))}
-          {(company.red_flags ?? []).map((rf, i) => (
-            <Badge key={`flag-${i}`} tone="danger">{redFlagLabel(rf)}</Badge>
-          ))}
-        </div>
-      )}
-      {company.about && (
-        <div className="rf-company-card__reason">
-          {company.about}
-        </div>
-      )}
-      {(company.tech_tags?.length ?? 0) > 0 && (
-        <div className="rf-company-card__tags">
-          {(company.tech_tags ?? []).map((t, i) => (
-            <Badge key={`tag-${i}`}>{t}</Badge>
-          ))}
-        </div>
-      )}
-      <div className="rf-company-card__actions">
-        <Button size="sm" variant={verdict === "include" ? "primary" : "outline"} onClick={() => act("include")} disabled={pending}>
-          Include
-        </Button>
-        <Button size="sm" variant={verdict === "exclude" ? "destructive" : "outline"} onClick={() => act("exclude")} disabled={pending}>
-          Exclude
-        </Button>
-      </div>
-    </Card>
+    <div data-workspace-row={`company:${company.id}`} tabIndex={-1} className="company-card" data-company-card>
+      <Card padding={4}>
+        <VStack gap={3}>
+          <HStack align="start" gap={2} wrap="wrap">
+            <Text as="div" weight="bold" className="company-card__name">{company.name}</Text>
+            {verdict && (
+              <Badge
+                variant={verdict === "include" ? "success" : "error"}
+                label={`${verdict === "include" ? "Included" : "Excluded"} · you`}
+              />
+            )}
+            {!classified && <Badge variant="warning" label="Not yet classified" />}
+            <Text type="supporting" className="company-card__meta">
+              {company.ats} · {company.token}
+            </Text>
+          </HStack>
+          {(facts.length > 0 || (company.red_flags?.length ?? 0) > 0) && (
+            <HStack gap={2} wrap="wrap">
+              {facts.map((f, i) => (
+                <Badge key={`fact-${i}`} variant="highlight" label={f} />
+              ))}
+              {(company.red_flags ?? []).map((rf, i) => (
+                <Badge key={`flag-${i}`} variant="error" label={redFlagLabel(rf)} />
+              ))}
+            </HStack>
+          )}
+          {company.about && (
+            <Text as="p" type="supporting" className="workspace-plain-text">
+              {company.about}
+            </Text>
+          )}
+          {(company.tech_tags?.length ?? 0) > 0 && (
+            <HStack gap={2} wrap="wrap">
+              {(company.tech_tags ?? []).map((t, i) => (
+                <Badge key={`tag-${i}`} label={t} />
+              ))}
+            </HStack>
+          )}
+          <HStack gap={2} wrap="wrap" className="company-card__actions">
+            <Button
+              variant="secondary"
+              label="Include"
+              className="company-toggle"
+              aria-pressed={verdict === "include"}
+              icon={verdict === "include" ? <Icon icon={Check} size="sm" /> : undefined}
+              isDisabled={pending}
+              onClick={() => act("include")}
+            />
+            <Button
+              variant={verdict === "exclude" ? "destructive" : "secondary"}
+              label="Exclude"
+              className="company-toggle"
+              aria-pressed={verdict === "exclude"}
+              icon={verdict === "exclude" ? <Icon icon={Check} size="sm" /> : undefined}
+              isDisabled={pending}
+              onClick={() => act("exclude")}
+            />
+            <Announce>{pending ? "Saving" : ""}</Announce>
+          </HStack>
+          <span role="alert">
+            {failed && <Text type="supporting" color="inherit">That change could not be saved. Try again.</Text>}
+          </span>
+        </VStack>
+      </Card>
+    </div>
   );
 }

@@ -13,6 +13,8 @@ export const palette = {
   // 3:1 applies").
   fieldBorder: ["#9c8758", "#7d6aa3"],
   text: ["#2a2417", "#f7f2fb"], textSecondary: ["#685d45", "#bdb1cf"],
+  // Disabled text and icons: dimmer than secondary text (no contrast floor applies).
+  disabled: ["#a89a7c", "#7a6c93"],
   main: ["#f5b83d", "#c8a9ff"], onMain: ["#2a2100", "#22123a"], soft: ["#fdebc6", "#43305f"],
   link: ["#6b3f86", "#dcc8ff"], focus: ["#6b3f86", "#c8a9ff"], onFocus: ["#ffffff", "#22123a"],
   logoDisc: ["#f5b83d", "#f5b83d"], logoCentre: ["#2a2100", "#2a2100"],

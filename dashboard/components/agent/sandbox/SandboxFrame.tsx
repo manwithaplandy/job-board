@@ -65,6 +65,7 @@
 // documents) is Task 2.7's real-browser suite.
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useTheme } from "@astryxdesign/core/theme";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
@@ -173,6 +174,8 @@ interface Live {
    * region under it. A press on the chip or Send counts only CHIP_ARM_MS after this too.
    */
   movedAt: number;
+  /** The theme last sent to the frame (in init or a theme message); null before init. */
+  sentTheme: "light" | "dark" | null;
 }
 
 type RequestEntry = { id: string; seq: number; shownAt: number; request: PendingRequest };
@@ -182,10 +185,6 @@ function initialEntry(surfaceId: string, initial: SandboxFrameProps["initialRequ
   const text = normalizeAskText(initial.text);
   // Armed at once: shown as if it had appeared long ago.
   return text === null ? null : { id: surfaceId, seq: 0, shownAt: Number.NEGATIVE_INFINITY, request: { kind: "ask", n: 0, text } };
-}
-
-function pageTheme(): "light" | "dark" {
-  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
 export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, server, initialRequest }: SandboxFrameProps) {
@@ -198,6 +197,13 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     viewHostRef.current = viewHost;
   });
   const latest = useRef({ surface, onIntent, onFallback, server });
+  // The page's resolved mode, light or dark, from the Astryx Theme: a forced choice, or in
+  // System the OS preference. Read from a ref by the port handler, which sends it in init.
+  const { mode } = useTheme();
+  const modeRef = useRef(mode);
+  useLayoutEffect(() => {
+    modeRef.current = mode;
+  });
   // Both are kept with the surface id they belong to, so a new surface starts clean.
   const [fallbackState, setFallbackState] = useState<{ id: string; payload: SurfacePayloadV1 } | null>(null);
   const [requestState, setRequestState] = useState<RequestEntry | null>(() => initialEntry(surface.id, initialRequest));
@@ -236,6 +242,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       requestSeq: 0,
       appliedHeight: 0,
       movedAt: Number.NEGATIVE_INFINITY,
+      sentTheme: null,
     };
     liveRef.current = live;
     const iframe = document.createElement("iframe");
@@ -252,25 +259,6 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     const onHostLeaving = () => {
       hostLeavingAt = Date.now();
     };
-    // Review M8: a change of the page's theme goes to the frame as a theme message on the
-    // port (the kit applies it to data-theme), never as a remount, which would start a new
-    // document and spend the mount's action budget again. Sent once init has gone out: the
-    // port keeps order, so the kit has init before it.
-    let sentTheme: "light" | "dark" | null = null;
-    const themeObserver =
-      typeof MutationObserver === "function"
-        ? new MutationObserver(() => {
-            if (live.failed || live.disposed || live.port === null) return;
-            const theme = pageTheme();
-            if (theme === sentTheme) return;
-            sentTheme = theme;
-            try {
-              live.port.postMessage({ type: "theme", theme });
-            } catch {
-              // The ping that follows notices a dead port.
-            }
-          })
-        : null;
 
     function teardown() {
       window.clearTimeout(timer);
@@ -279,7 +267,6 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       window.removeEventListener("message", onWindowMessage);
       window.removeEventListener("beforeunload", onHostLeaving, true);
       window.removeEventListener("pagehide", onHostLeaving, true);
-      themeObserver?.disconnect();
       iframe.removeEventListener("load", onLoad);
       if (live.port) {
         live.port.onmessage = null;
@@ -425,8 +412,8 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       // The handshake timer keeps running until the kit acknowledges init (inited).
       window.removeEventListener("message", onWindowMessage);
       port.onmessage = onPortMessage;
-      sentTheme = pageTheme();
-      port.postMessage({ type: "init", data, theme: sentTheme });
+      live.sentTheme = modeRef.current;
+      port.postMessage({ type: "init", data, theme: live.sentTheme });
     }
 
     function onLoad() {
@@ -454,7 +441,6 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     window.addEventListener("message", onWindowMessage);
     window.addEventListener("beforeunload", onHostLeaving, true);
     window.addEventListener("pagehide", onHostLeaving, true);
-    themeObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     timer = window.setTimeout(() => {
       if (!live.inited) fail("no_handshake");
     }, V3_LIMITS.handshakeMs);
@@ -468,6 +454,23 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       teardown();
     };
   }, [surface.id]);
+
+  // Review M8, Astryx plan Task 2: a change of the page's resolved mode (a new choice, or
+  // the OS flipping under System) goes to the frame as a theme message on the port (the kit
+  // applies it to its data-theme), never as a remount, which would start a new document and
+  // spend the mount's action budget again. Only once init has gone out: the port keeps
+  // order, so the kit has init before it.
+  useEffect(() => {
+    const live = liveRef.current;
+    if (live === null || live.failed || live.disposed || live.port === null || live.sentTheme === null) return;
+    if (live.sentTheme === mode) return;
+    live.sentTheme = mode;
+    try {
+      live.port.postMessage({ type: "theme", theme: mode });
+    } catch {
+      // The ping that follows notices a dead port.
+    }
+  }, [mode]);
 
   if (fallback) {
     return (

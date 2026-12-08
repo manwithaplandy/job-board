@@ -35,6 +35,24 @@ const fieldBox = {
   ":focus-within": { borderColor: interaction, boxShadow: `inset 0 0 0 1px ${interaction}` },
 };
 
+/**
+ * A 44px square hit area centred on a small control's box (its positioned parent), centred
+ * the way Astryx centres the checkbox's own input: from the middle, pulled back by half.
+ */
+const hitArea = {
+  top: "50%",
+  left: "50%",
+  width: "var(--size-element-md)",
+  height: "var(--size-element-md)",
+  margin: "0",
+  transform: "translate(-50%, -50%)",
+  // Square: hit-testing follows the box's shape, and Chrome draws a native radio round
+  // whatever its border-radius. The input is invisible (Astryx paints the indicator), so
+  // dropping its native appearance changes only its shape.
+  appearance: "none",
+  borderRadius: "0",
+};
+
 /** The sixteen company-badge colours, `--logo-1` to `--logo-16`. */
 const logoTokens = Object.fromEntries(
   Array.from({ length: 16 }, (_, i) => [`--logo-${i + 1}`, pair(`logo${i + 1}` as PaletteKey)]),
@@ -111,6 +129,21 @@ export const sunnyTheme = defineTheme({
     "--color-border-emphasized": pair("controlBorder"),
     "--color-text-primary": pair("text"),
     "--color-text-secondary": pair("textSecondary"),
+    "--color-text-disabled": pair("disabled"),
+    "--color-icon-primary": pair("text"),
+    "--color-icon-secondary": pair("textSecondary"),
+    "--color-icon-disabled": pair("disabled"),
+    // Neutral fills: the neutral chip and bubble fill, the loading skeleton.
+    "--color-neutral": pair("muted"),
+    "--color-skeleton": pair("muted"),
+    // The unfilled track of a slider or progress bar, and the switch's off track: a
+    // control boundary, so the field border (3:1 on the surface).
+    "--color-track": pair("fieldBorder"),
+    // Toasts and tooltips: the inverse of the page (text colour as the fill, the surface
+    // colour as its ink), and the error toast on the error colour.
+    "--color-background-inverted": pair("text"),
+    "--color-background-error-inverted": pair("error"),
+    "--color-on-light": palette.text[0],
     "--color-accent": pair("main"),
     "--color-on-accent": pair("onMain"),
     "--color-accent-muted": pair("soft"),
@@ -147,6 +180,8 @@ export const sunnyTheme = defineTheme({
     // The secondary button is an outline pill: no fill, a hairline in the strong border.
     button: {
       base: { borderRadius: "var(--radius-full)" },
+      // Every control takes the theme's focus ring; Astryx gives the destructive one its red.
+      "variant:destructive": { ":focus-visible": { outlineColor: "var(--focus-outline-color)" } },
       "variant:secondary": {
         backgroundColor: "transparent",
         borderWidth: "1px",
@@ -181,7 +216,12 @@ export const sunnyTheme = defineTheme({
     // Interaction colour for selected, checked and progress states (spec section 2).
     "selectable-card": { "selected:true": { borderColor: interaction, boxShadow: `inset 0 0 0 2px ${interaction}` } },
     "checkbox-indicator": { checked: { backgroundColor: interaction, borderColor: interaction, color: onInteraction } },
-    switch: { checked: { backgroundColor: interaction } },
+    // The glyphs drawn on the interaction colour: the check and dash, the switch's thumb.
+    "checkbox-indicator-check": { base: { color: onInteraction } },
+    "checkbox-indicator-dash": { base: { backgroundColor: onInteraction } },
+    // The off track is the field border (3:1 on the surface), the on track the interaction colour.
+    switch: { base: { backgroundColor: "var(--color-track)" }, checked: { backgroundColor: interaction } },
+    "switch-thumb": { checked: { backgroundColor: onInteraction } },
     "tab-indicator": { selected: { backgroundColor: interaction } },
     "progress-bar-fill": { "variant:accent": { backgroundColor: interaction } },
     "selector-check": { base: { color: interaction } },
@@ -224,10 +264,16 @@ export const sunnyTheme = defineTheme({
     // A checkbox or switch toggles from its 24px box and from its label, so the label is
     // the part raised to a 44px row.
     "checkbox-label": { base: { minHeight: "var(--size-element-md)", display: "flex", alignItems: "center" } },
+    // The control itself is a 44px target at every pointer type, not only through its label:
+    // the hidden native input (what a press lands on) grows to a 44px square centred on the
+    // 24px box, or the 40x24 track, reaching across the gap to the label. No theme key
+    // reaches the input, so these use the same descendant key as the token's remove button.
+    "checkbox-input": { base: { ":where(*) [data-astryx-press-box] > input": hitArea } },
+    "switch-field": { base: { ':where(*) input[role="switch"]': hitArea } },
+    "radio-list-item": { base: { minHeight: "var(--size-element-md)", ":where(*) [data-astryx-press-box] > input": hitArea } },
     "switch-label": { base: { minHeight: "var(--size-element-md)", display: "flex", alignItems: "center" } },
     // A radio row (24px) toggles from its whole row, and the slider's control (20px) takes
     // presses along its height: both raised to a 44px band, the track and thumb centred.
-    "radio-list-item": { base: { minHeight: "var(--size-element-md)" } },
     "slider-control": { base: { minHeight: "var(--size-element-md)" } },
     token: {
       base: {

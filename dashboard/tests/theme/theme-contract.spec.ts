@@ -236,14 +236,104 @@ for (const { scheme, m } of MODES) {
       expect(await css(page, '[data-proof="slider"]', "background-color"), "slider thumb").toBe(focus);
       const spinnerStrokes = await page.locator('[data-proof="spinner"] circle, .astryx-spinner:has([data-proof="spinner"]) circle, [data-proof="spinner"]').evaluateAll((els) => els.flatMap((el) => [el, ...el.querySelectorAll("*")]).map((el) => getComputedStyle(el).stroke));
       expect(spinnerStrokes, "the spinner's arc").toContain(focus);
+      // What is drawn on the interaction colour takes its ink (white on plum, aubergine on lilac).
+      const onFocus = rgb(palette.onFocus[m]);
+      expect(await css(page, '.astryx-checkbox-input:has([data-proof="checkbox"]) .astryx-checkbox-indicator svg', "color"), "check mark").toBe(onFocus);
+      expect(await css(page, '[data-proof="radio-list"] .astryx-radio-indicator[data-checked] .astryx-radio-indicator-dot', "background-color"), "radio dot").toBe(onFocus);
+      expect(await css(page, '[data-proof="switch"] .astryx-switch-thumb[data-checked]', "background-color"), "switch thumb").toBe(onFocus);
+      // The selector's check is drawn in the interaction colour, on the popover.
+      await page.getByRole("combobox", { name: "Seniority" }).click();
+      await expect(page.locator(".astryx-selector-check").first()).toBeVisible();
+      expect(await css(page, ".astryx-selector-check", "color"), "selector check").toBe(focus);
+      await page.keyboard.press("Escape");
+      // The slider's unfilled track is a palette colour: the field border.
+      expect(await css(page, '.astryx-slider:has([data-proof="slider"]) .astryx-slider-track', "background-color"), "slider track").toBe(rgb(palette.fieldBorder[m]));
       expect(errors).toEqual([]);
+    });
+
+    test("an unchecked switch's track reaches 3:1 on the card", async ({ page }) => {
+      await page.goto(PROOF);
+      await page.locator('[data-proof="switch"] input').uncheck();
+      const track = '[data-proof="switch"] .astryx-switch';
+      // The track's colour transitions, so it is polled until it settles on the field border.
+      await expect.poll(() => css(page, track, "background-color")).toBe(rgb(palette.fieldBorder[m]));
+      const behind = await page.locator(track).evaluate((el) => {
+        for (let e = el.parentElement; e; e = e.parentElement) {
+          const c = getComputedStyle(e).backgroundColor;
+          if (c !== "rgba(0, 0, 0, 0)") return c;
+        }
+        return "rgba(0, 0, 0, 0)";
+      });
+      expect(behind, "the switch sits on the card").toBe(rgb(palette.surface[m]));
+      expect(contrast(hex(await css(page, track, "background-color")), hex(behind))).toBeGreaterThanOrEqual(3);
+    });
+
+    test("a checkbox, a switch, a radio and the slider are 44px targets themselves", { tag: "@size" }, async ({ page }) => {
+      await page.goto(PROOF);
+      // A 44x44 box centred on the visible control: a press at each corner (1px in) acts on it.
+      const corners = (b: { x: number; y: number; width: number; height: number }) => {
+        const cx = b.x + b.width / 2;
+        const cy = b.y + b.height / 2;
+        return [[cx - 21, cy - 21], [cx + 21, cy - 21], [cx - 21, cy + 21], [cx + 21, cy + 21]];
+      };
+      const press = (x: number, y: number) => (isTouch() ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+      for (const [box, input] of [
+        ['.astryx-checkbox-input:has([data-proof="checkbox"]) .astryx-checkbox-indicator', '[data-proof="checkbox"]'],
+        ['[data-proof="switch"] .astryx-switch', '[data-proof="switch"] input'],
+      ]) {
+        await page.locator(box).scrollIntoViewIfNeeded();
+        for (const [x, y] of corners((await page.locator(box).boundingBox())!)) {
+          const before = await page.locator(input).isChecked();
+          await press(x, y);
+          expect(await page.locator(input).isChecked(), `${box} at its 44px corner ${Math.round(x)},${Math.round(y)}`).toBe(!before);
+        }
+      }
+      // Radio: each corner press chooses the other option, starting from the one not chosen.
+      const radios = page.locator('[data-proof="radio-list"] input[type="radio"]');
+      // Hybrid (1) starts chosen; the four presses use all four corners between them.
+      for (const [index, corner] of [[0, 0], [1, 1], [0, 2], [1, 3]]) {
+        const indicator = page.locator('[data-proof="radio-list"] .astryx-radio-indicator').nth(index);
+        await indicator.scrollIntoViewIfNeeded();
+        const [x, y] = corners((await indicator.boundingBox())!)[corner];
+        await press(x, y);
+        await expect(radios.nth(index), `radio ${index} at its 44px corner`).toBeChecked();
+      }
+      // Slider: a press at each corner of the thumb's 44px box takes hold of the slider. A
+      // finger near the thumb grabs it rather than jumping, so each corner is pressed and
+      // dragged 60px outward, and the value must follow the drag.
+      const thumb = page.locator('[data-proof="slider"]');
+      await thumb.scrollIntoViewIfNeeded();
+      const cdp = isTouch() ? await page.context().newCDPSession(page) : null;
+      const drag = async (x: number, y: number, dx: number) => {
+        if (cdp) {
+          const at = (px: number) => [{ x: px, y, id: 1 }];
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(x) });
+          for (let step = 1; step <= 6; step++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(x + (dx * step) / 6) });
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        } else {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + dx, y, { steps: 6 });
+          await page.mouse.up();
+        }
+      };
+      for (let corner = 0; corner < 4; corner++) {
+        const b = (await thumb.boundingBox())!;
+        const [x, y] = corners(b)[corner];
+        const hit = await page.evaluate(([px, py]) => Boolean(document.elementFromPoint(px, py)?.closest(".astryx-slider-control")), [x, y]);
+        expect(hit, `slider under its 44px corner ${Math.round(x)},${Math.round(y)}`).toBe(true);
+        const before = Number(await thumb.getAttribute("aria-valuenow"));
+        const toward = x < b.x + b.width / 2 ? -1 : 1;
+        await drag(x, y, toward * 60);
+        await expect.poll(async () => Math.sign(Number(await thumb.getAttribute("aria-valuenow")) - before), `slider drag from corner ${corner}`).toBe(toward);
+      }
     });
 
     test("keyboard focus shows the focus colour, clear of the control", async ({ page }) => {
       const errors = watchConsole(page);
       await page.goto(PROOF);
       const focus = rgb(palette.focus[m]);
-      for (const proof of ["button-primary", "button-secondary", "button-ghost", "icon-button", "link", "segmented-control", "tab-list", "selectable-card", "checkbox", "switch", "token", "toast-trigger", "link-inline", "markdown"]) {
+      for (const proof of ["button-primary", "button-secondary", "button-ghost", "button-destructive", "icon-button", "link", "segmented-control", "tab-list", "selectable-card", "checkbox", "switch", "token", "toast-trigger", "link-inline", "markdown"]) {
         const ring = await ringAfterTab(page, proof);
         expect(ring, `${proof} takes focus`).not.toBeNull();
         expect(ring!.focusVisible, `${proof} :focus-visible`).toBe(true);
@@ -275,6 +365,22 @@ for (const { scheme, m } of MODES) {
     });
   });
 }
+
+// System on a dark OS, on a converted page: no cookie, so <html> names no mode, and the
+// page, the main fill and Astryx's resolved mode all follow the OS.
+test.describe("System on a dark OS", () => {
+  test.use({ colorScheme: "dark" });
+
+  test("the proof page is aubergine and lilac, and Astryx resolves dark", async ({ page }) => {
+    const errors = watchConsole(page);
+    await page.goto(PROOF, { waitUntil: "networkidle" });
+    expect(await page.locator("html").getAttribute("data-theme")).toBeNull();
+    expect(await css(page, "body", "background-color")).toBe(rgb(palette.page[1]));
+    expect(await css(page, '[data-proof="button-primary"]', "background-color")).toBe(rgb(palette.main[1]));
+    await expect(page.locator('[data-proof="resolved-mode"]')).toHaveText("Resolved mode: dark");
+    expect(errors).toEqual([]);
+  });
+});
 
 // The appearance choice is the rolefit-theme cookie, read by the root layout on the server
 // (spec section 6). The server's HTML alone (no JavaScript) must paint the same mode the

@@ -22,6 +22,17 @@ describe.each([
     expect(contrast(palette.onMain[m], palette.main[m])).toBeGreaterThanOrEqual(4.5);
     expect(contrast(palette.fieldBorder[m], palette.field[m])).toBeGreaterThanOrEqual(3);
     expect(contrast(palette.fieldBorder[m], palette.page[m])).toBeGreaterThanOrEqual(3);
+    // The switch's off track and the slider's unfilled track sit on cards.
+    expect(contrast(palette.fieldBorder[m], palette.surface[m])).toBeGreaterThanOrEqual(3);
+  });
+
+  test("toasts and tooltips: the surface colour reads on the inverted fill and on the error toast", () => {
+    expect(contrast(palette.surface[m], palette.text[m])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(palette.surface[m], palette.error[m])).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("what is drawn on the interaction colour reads on it", () => {
+    expect(contrast(palette.onFocus[m], palette.focus[m])).toBeGreaterThanOrEqual(4.5);
   });
 
   test("each status colour reads on its own tint", () => {

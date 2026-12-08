@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { auditFixtureFile, auditProductionUi, auditSource, type UiContractCode } from "@/lib/uiContract";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { auditFixtureFile, auditProductionUi, auditSource, LEGACY_TOKENS, type UiContractCode } from "@/lib/uiContract";
+
+// The app-only families the Astryx plan keeps, as theme-local tokens of the same names.
+const KEPT_AS_LOCAL_TOKENS = [/^--logo-(\d+|disc|centre)$/, /^--status-[a-z-]+$/, /^--fit-tint-[a-z-]+$/, /^--content-[a-z-]+$/];
 
 // Each fixture breaks one rule once. legacy-ui's fixture breaks it three ways (below).
 const FIXTURE_BY_CODE: Record<Exclude<UiContractCode, "legacy-ui">, string> = {
@@ -72,6 +77,18 @@ describe("cohesive interface source contracts", () => {
     ["a surviving app composite", `import { EmptyState } from "@/components/ui/EmptyState";`],
   ])("does not report %s", (_what, source) => {
     expect(auditSource("app/ui-gallery/theme-proof/x.tsx", source, false).map((v) => v.code)).not.toContain("legacy-ui");
+  });
+
+  test("LEGACY_TOKENS covers every token the old :root block declares, except the families kept as local tokens", () => {
+    const css = readFileSync(path.resolve(__dirname, "globals.css"), "utf8");
+    const open = css.indexOf("{", css.indexOf(":root {"));
+    const block = css.slice(open + 1, css.indexOf("\n}", open));
+    const declared = [...block.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]);
+    expect(declared.length).toBeGreaterThan(90);
+    const uncovered = declared.filter((name) => !LEGACY_TOKENS.includes(name) && !KEPT_AS_LOCAL_TOKENS.some((kept) => kept.test(name)));
+    expect(uncovered).toEqual([]);
+    // And nothing kept as a local token is reported as legacy.
+    expect(LEGACY_TOKENS.filter((name) => KEPT_AS_LOCAL_TOKENS.some((kept) => kept.test(name)))).toEqual([]);
   });
 
   test("production UI satisfies every source contract", () => {

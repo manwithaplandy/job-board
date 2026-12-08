@@ -121,16 +121,16 @@ export const sunnyTheme = {
     "--color-background-muted": "light-dark(#f6ecd5, #3c2b57)",
     "--color-accent": "light-dark(#f5b83d, #c8a9ff)",
     "--color-accent-muted": "light-dark(#fdebc6, #43305f)",
-    "--color-neutral": "light-dark(#0000000F, #ffffff1A)",
+    "--color-neutral": "light-dark(#f6ecd5, #3c2b57)",
     "--color-overlay": "light-dark(#00000080, #000000CC)",
     "--color-overlay-hover": "light-dark(#0000000D, #ffffff0D)",
     "--color-overlay-pressed": "light-dark(#0000001A, #ffffff1A)",
     "--color-text-primary": "light-dark(#2a2417, #f7f2fb)",
     "--color-text-secondary": "light-dark(#685d45, #bdb1cf)",
-    "--color-text-disabled": "light-dark(#919191, #525252)",
+    "--color-text-disabled": "light-dark(#a89a7c, #7a6c93)",
     "--color-text-accent": "light-dark(#6b3f86, #dcc8ff)",
     "--color-on-dark": "#ffffff",
-    "--color-on-light": "#111111",
+    "--color-on-light": "#2a2417",
     "--color-on-accent": "light-dark(#2a2100, #22123a)",
     "--color-on-success": "light-dark(#ffffff, #1f1431)",
     "--color-on-error": "light-dark(#ffffff, #1f1431)",
@@ -147,9 +147,9 @@ export const sunnyTheme = {
     "--color-on-warning-muted": "light-dark(#a3320e, #ffb49a)",
     "--color-on-error-muted": "light-dark(#b3261e, #ffaeb0)",
     "--color-icon-accent": "light-dark(#6b3f86, #dcc8ff)",
-    "--color-icon-primary": "light-dark(#000000, #ffffff)",
-    "--color-icon-secondary": "light-dark(#6a6a6a, #9e9e9e)",
-    "--color-icon-disabled": "light-dark(#919191, #525252)",
+    "--color-icon-primary": "light-dark(#2a2417, #f7f2fb)",
+    "--color-icon-secondary": "light-dark(#685d45, #bdb1cf)",
+    "--color-icon-disabled": "light-dark(#a89a7c, #7a6c93)",
     "--color-success": "light-dark(#3d5c1f, #9fe0b8)",
     "--color-warning": "light-dark(#a3320e, #ffb49a)",
     "--color-error": "light-dark(#b3261e, #ffaeb0)",
@@ -159,7 +159,7 @@ export const sunnyTheme = {
     "--color-border": "light-dark(#efe2c5, #3c2b57)",
     "--color-border-emphasized": "light-dark(#d8c79f, #5f4a86)",
     "--color-border-control": "light-dark(#9c8758, #7d6aa3)",
-    "--color-skeleton": "light-dark(#d4d4d4, #525252)",
+    "--color-skeleton": "light-dark(#f6ecd5, #3c2b57)",
     "--color-shadow": "light-dark(#0000001A, #0000004D)",
     "--color-tint-hover": "light-dark(#000000, #ffffff)",
     "--color-background-red": "light-dark(#ffc4be, #5b2b28)",
@@ -217,6 +217,9 @@ export const sunnyTheme = {
     "--shadow-inset-success": "inset 0px 0px 0px 2px #2f7d334D",
     "--shadow-inset-warning": "inset 0px 0px 0px 2px #f8d36a4D",
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
+    "--color-track": "light-dark(#9c8758, #7d6aa3)",
+    "--color-background-inverted": "light-dark(#2a2417, #f7f2fb)",
+    "--color-background-error-inverted": "light-dark(#b3261e, #ffaeb0)",
     "--focus-outline-color": "light-dark(#6b3f86, #c8a9ff)",
     "--color-icon-success": "light-dark(#3d5c1f, #9fe0b8)",
     "--color-border-success": "light-dark(#3d5c1f, #9fe0b8)",
@@ -444,7 +447,10 @@ export const sunnyTheme = {
     "button": {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
-        "color": "var(--color-on-error-muted)"
+        "color": "var(--color-on-error-muted)",
+        ":focus-visible": {
+          "outlineColor": "var(--focus-outline-color)"
+        }
       },
       "base": {
         "borderRadius": "var(--radius-full)"
@@ -536,7 +542,8 @@ export const sunnyTheme = {
     },
     "switch": {
       "base": {
-        "--color-background-gray": "var(--color-border-emphasized)"
+        "--color-background-gray": "var(--color-border-emphasized)",
+        "backgroundColor": "var(--color-track)"
       },
       "checked": {
         "backgroundColor": "var(--color-interaction)"
@@ -654,6 +661,21 @@ export const sunnyTheme = {
         "color": "var(--color-on-interaction)"
       }
     },
+    "checkbox-indicator-check": {
+      "base": {
+        "color": "var(--color-on-interaction)"
+      }
+    },
+    "checkbox-indicator-dash": {
+      "base": {
+        "backgroundColor": "var(--color-on-interaction)"
+      }
+    },
+    "switch-thumb": {
+      "checked": {
+        "backgroundColor": "var(--color-on-interaction)"
+      }
+    },
     "tab-indicator": {
       "selected": {
         "backgroundColor": "var(--color-interaction)"
@@ -716,16 +738,54 @@ export const sunnyTheme = {
         "alignItems": "center"
       }
     },
+    "checkbox-input": {
+      "base": {
+        ":where(*) [data-astryx-press-box] > input": {
+          "top": "50%",
+          "left": "50%",
+          "width": "var(--size-element-md)",
+          "height": "var(--size-element-md)",
+          "margin": "0",
+          "transform": "translate(-50%, -50%)",
+          "appearance": "none",
+          "borderRadius": "0"
+        }
+      }
+    },
+    "switch-field": {
+      "base": {
+        ":where(*) input[role=\"switch\"]": {
+          "top": "50%",
+          "left": "50%",
+          "width": "var(--size-element-md)",
+          "height": "var(--size-element-md)",
+          "margin": "0",
+          "transform": "translate(-50%, -50%)",
+          "appearance": "none",
+          "borderRadius": "0"
+        }
+      }
+    },
+    "radio-list-item": {
+      "base": {
+        "minHeight": "var(--size-element-md)",
+        ":where(*) [data-astryx-press-box] > input": {
+          "top": "50%",
+          "left": "50%",
+          "width": "var(--size-element-md)",
+          "height": "var(--size-element-md)",
+          "margin": "0",
+          "transform": "translate(-50%, -50%)",
+          "appearance": "none",
+          "borderRadius": "0"
+        }
+      }
+    },
     "switch-label": {
       "base": {
         "minHeight": "var(--size-element-md)",
         "display": "flex",
         "alignItems": "center"
-      }
-    },
-    "radio-list-item": {
-      "base": {
-        "minHeight": "var(--size-element-md)"
       }
     },
     "slider-control": {

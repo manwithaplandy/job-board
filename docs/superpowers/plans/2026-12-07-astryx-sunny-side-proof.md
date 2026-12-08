@@ -2,7 +2,7 @@
 
 What Task 1 established by running it, for the tasks after it, with what Task 2 added. Where
 this file and the plan disagree, this file wins. Every claim below is covered by
-`npm run test:theme` (`tests/theme/theme-contract.spec.ts`, 36 tests over two projects,
+`npm run test:theme` (`tests/theme/theme-contract.spec.ts`, 43 tests over two projects,
 against a production build) unless it says it was checked by hand.
 
 Installed, pinned exactly: `@astryxdesign/core@0.7.20`, `@astryxdesign/theme-neutral@0.7.20`,
@@ -91,6 +91,16 @@ read or written; `THEME_STORAGE_KEY`, `THEME_INIT_SCRIPT` and `resolveTheme` are
 Anything that sets the mode for a test sets the cookie (`context.addCookies`) before the
 first request; the visual, sandbox and render-smoke specs and `scripts/agent-screens.ts` do.
 
+**The sandbox frame follows the resolved mode (Task 2 fix round).** `SandboxFrame` no longer
+reads or observes `<html data-theme>` (absent in System). It takes Astryx's
+`useTheme().mode` (light or dark, with System resolved to the OS), sends it in `init`, and
+posts one `{ type: "theme", theme }` when it changes, whether from a new choice or the OS
+flipping under System (`SandboxFrame.test.tsx`).
+
+**System on a dark OS** is in the spec: no cookie, a dark OS, and the proof page has no
+`data-theme`, the aubergine page, the lilac primary, and Astryx resolves `dark` (the proof
+page prints `useTheme().mode` as "Resolved mode: …").
+
 Tested end to end (spec, "the appearance toggle"): Dark then System on the proof page moves
 `data-theme`, the page and the primary fill, writes the cookie, swaps theme-color, and
 survives a reload.
@@ -154,6 +164,11 @@ Other Task 2 keys:
 | `card` | `base` | `boxShadow: none` (flat) |
 | `chat-message-bubble` | `base`, `sender:user` | 20px corners with the bottom sender-side corner 6px (logical properties); your own message on the soft highlight. This replaces Astryx's grouped-corner tightening |
 | `radio-list-item`, `slider-control` | `base` | `minHeight: var(--size-element-md)` (both were 24px / 20px) |
+| `checkbox-input`, `switch-field`, `radio-list-item` (fix round) | `base` → `:where(*) [data-astryx-press-box] > input` (checkbox, radio), `:where(*) input[role="switch"]` (switch) | the hidden native input becomes a 44px square centred on the box or track: `top/left: 50%`, `translate(-50%, -50%)`, `appearance: none`, `border-radius: 0` (see Short controls) |
+| `checkbox-indicator-check`, `checkbox-indicator-dash` (fix round) | `base` | `color` / `backgroundColor`: `--color-on-interaction` (the check was `#2a2100` on plum, 2.04:1) |
+| `switch` (fix round) | `base`, `checked` | off track `var(--color-track)` (= `fieldBorder`; was `#d8c79f`, 1.67:1 on the card); on track the interaction colour |
+| `switch-thumb` (fix round) | `checked` | `backgroundColor: var(--color-on-interaction)` |
+| `button` (fix round) | `variant:destructive` → `:focus-visible` | `outlineColor: var(--focus-outline-color)`: one focus ring for every control (Astryx gave the destructive button a red one) |
 
 Also confirmed:
 
@@ -175,6 +190,20 @@ Also confirmed:
   light, white in dark).
 
 ## Palette and tokens (Task 2)
+
+Fix round: every `--color-*` token the core or the neutral base defines is now either
+derived from the palette or on a documented leave-alone list, checked by
+`lib/theme/themeTokens.test.ts` over the built theme. Newly mapped: `--color-track`
+(`fieldBorder`: slider and progress tracks, the switch's off track), `--color-neutral` and
+`--color-skeleton` (`muted`), `--color-text-disabled` and `--color-icon-disabled` (new
+`disabled`: `#a89a7c` / `#7a6c93`), `--color-icon-primary` (`text`), `--color-icon-secondary`
+(`textSecondary`), `--color-background-inverted` (`text`; toasts and tooltips draw the
+surface colour on it), `--color-background-error-inverted` (`error`), `--color-on-light`
+(`text` light). Left alone, with reasons in the test: the syntax colours, the named-hue
+families (`--color-{background,border,icon,text}-{red,…,gray}`, unused by the app), the
+sequential data scales, `--color-data-neutral`, the categorical colours beyond the six
+series, and the translucent scrims and state layers (`--color-overlay*`, `--color-shadow`,
+`--color-tint-hover`).
 
 Values chosen for the keys Task 2 added (`themes/sunny/palette.ts`), with WCAG ratios
 (`lib/theme/contrast.test.ts` holds the floors):
@@ -266,7 +295,9 @@ the `Slider` control to the measured set:
 | `SegmentedControl` item | 36px | `segmented-control-item` `base.minHeight: var(--size-element-md)` (the control's track grows around it) |
 | `Token` | 36px | `token` `base.height: var(--size-element-md)`, `size:lg` → `--size-element-lg` |
 | `Token` remove button | 16px (24px hit area) | see below |
-| `CheckboxInput`, `Switch` | 24px row | `checkbox-label`, `switch-label` `base: { minHeight: var(--size-element-md), display: flex, alignItems: center }`: the label toggles the control, so the target is the 44px label; the spec clicks three corners of each label and checks it toggles. A checkbox or switch with `isLabelHidden` keeps a 24px target: do not hide their labels. |
+| `CheckboxInput`, `Switch` | 24px row; the control's own target 24x24 (checkbox) and 40x24 (switch) | `checkbox-label`, `switch-label` `base: { minHeight: var(--size-element-md), display: flex, alignItems: center }`, and (fix round) the hidden native input grown to a 44px square centred on the box or track, reaching across the gap to the label. The spec presses each corner of a 44x44 box centred on the indicator and on the track, at a fine and a coarse pointer, and checks it toggles; it still clicks three corners of each label. The input's 44px square does not depend on the label, but a hidden label is untested: keep labels visible. |
+| `RadioList` rows | 24px row, 24px input | `radio-list-item` `minHeight` and the same 44px input. The native radio is drawn round by Chrome whatever its `border-radius`, and hit-testing follows that shape, so the input takes `appearance: none` (it is invisible; Astryx paints the indicator) |
+| `Slider` | 20px control, 20px thumb | `slider-control` `minHeight: var(--size-element-md)`. The spec presses each corner of a 44x44 box centred on the thumb and drags outward: the value follows, with a mouse and with a finger (a finger beside the thumb grabs it rather than jumping) |
 
 Already 44px or more with the size tokens: `Button` (every variant), `IconButton` (44×44),
 `TextInput`, `Selector`, `TextArea`, `Tab`, `SelectableCard`, the toast's Undo button.

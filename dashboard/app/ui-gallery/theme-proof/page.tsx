@@ -31,6 +31,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
+import { useTheme } from "@astryxdesign/core/theme";
 import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
 
 const MARKDOWN = `## Why this role fits
@@ -49,6 +50,12 @@ const LEVELS = [
   { value: "junior", label: "Junior" },
   { value: "senior", label: "Senior" },
 ];
+
+/** The mode Astryx resolved (light or dark), for the spec. */
+function ResolvedMode() {
+  const { mode } = useTheme();
+  return <Text data-proof="resolved-mode">Resolved mode: {mode}</Text>;
+}
 
 export default function ThemeProofPage() {
   const showToast = useToast();
@@ -87,6 +94,7 @@ export default function ThemeProofPage() {
         <div data-proof="appearance">
           <AppearanceToggle />
         </div>
+        <ResolvedMode />
 
         <Card>
           <VStack gap={4}>

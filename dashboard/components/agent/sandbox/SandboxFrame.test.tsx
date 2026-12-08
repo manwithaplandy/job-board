@@ -8,12 +8,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const actions = vi.hoisted(() => ({ describeFrameIntentAction: vi.fn(), reportSurfaceFailure: vi.fn() }));
 vi.mock("@/app/actions/agent", () => actions);
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import { gatheredFixture, JOB_A, JOB_B } from "@/lib/agent/surfaces/v1/testFixtures";
 import { sandboxSnapshot } from "@/lib/agent/surfaces/v3/document";
 import { useState } from "react";
+import { ThemeProvider, useThemeChoice } from "@/components/theme/ThemeProvider";
+import type { ThemeChoice } from "@/lib/theme";
 import { ViewHostContext, type ViewHost } from "../ViewHostContext";
 import {
   ASK_CAPTION,
@@ -50,6 +53,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   document.documentElement.removeAttribute("data-theme");
+  for (const meta of schemeMetas.splice(0)) meta.remove();
 });
 
 function surface(): SandboxSurface {
@@ -63,6 +67,60 @@ function surface(): SandboxSurface {
     fallback: fallbackSurface(gathered, FALLBACK_TEXT),
     rows: {},
   };
+}
+
+/**
+ * The OS colour-scheme preference, changeable: matchMedia answers the dark query from it
+ * and tells its listeners when it changes. The page names both schemes (as reset.css's
+ * `color-scheme: light dark` does), so Astryx's System follows the OS.
+ */
+function mockOsScheme(dark: boolean) {
+  let prefersDark = dark;
+  const listeners = new Set<(e: { matches: boolean; media: string }) => void>();
+  const meta = document.createElement("meta");
+  meta.name = "color-scheme";
+  meta.content = "light dark";
+  document.head.appendChild(meta);
+  schemeMetas.push(meta);
+  vi.stubGlobal("matchMedia", (media: string) => {
+    const isDark = media.includes("prefers-color-scheme: dark");
+    return {
+      get matches() { return isDark ? prefersDark : false; },
+      media,
+      onchange: null,
+      addEventListener: (_: string, cb: (e: { matches: boolean; media: string }) => void) => { if (isDark) listeners.add(cb); },
+      removeEventListener: (_: string, cb: (e: { matches: boolean; media: string }) => void) => listeners.delete(cb),
+      addListener: (cb: (e: { matches: boolean; media: string }) => void) => { if (isDark) listeners.add(cb); },
+      removeListener: (cb: (e: { matches: boolean; media: string }) => void) => listeners.delete(cb),
+      dispatchEvent: () => false,
+    };
+  });
+  return {
+    set(next: boolean) {
+      prefersDark = next;
+      for (const cb of [...listeners]) cb({ matches: next, media: "(prefers-color-scheme: dark)" });
+    },
+  };
+}
+const schemeMetas: HTMLMetaElement[] = [];
+
+/** Under the app's ThemeProvider (and so the Astryx Theme), with a button that picks Dark. */
+function mountThemed(initialChoice: ThemeChoice, s: SandboxSurface = surface()) {
+  const onIntent = vi.fn<(surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void>();
+  const onFallback = vi.fn();
+  function ChooseDark() {
+    const { setChoice } = useThemeChoice();
+    return <button onClick={() => setChoice("dark")}>choose dark</button>;
+  }
+  const view = render(
+    <ThemeProvider initialChoice={initialChoice}>
+      <ChooseDark />
+      <SandboxFrame surface={s} onIntent={onIntent} onFallback={onFallback} />
+    </ThemeProvider>,
+  );
+  const iframe = view.container.querySelector("iframe");
+  if (!iframe) throw new Error("no iframe");
+  return { ...view, iframe, onIntent, onFallback, s };
 }
 
 function mount(s: SandboxSurface = surface()) {
@@ -647,31 +705,50 @@ describe("SandboxFrame", () => {
     expect(remove.mock.calls.map(([type]) => type)).toEqual(expect.arrayContaining(["beforeunload", "pagehide"]));
   });
 
-  test("a change of the page's theme goes to the mounted frame as a theme message, with no remount (Task 2.8, review M8)", async () => {
-    document.documentElement.setAttribute("data-theme", "light");
-    const { iframe, onFallback } = mount();
+  test("a change of the page's mode goes to the mounted frame as one theme message, with no remount (Task 2.8, review M8)", async () => {
+    const { iframe, onFallback } = mountThemed("light");
     // Before ready there is no port: nothing to send, and no failure.
-    act(() => document.documentElement.setAttribute("data-theme", "dark"));
     await settle();
     const { received } = ready(iframe);
     await waitFor(() => expect(received).toHaveLength(1));
-    expect(received[0]).toMatchObject({ type: "init", theme: "dark" });
+    expect(received[0]).toMatchObject({ type: "init", theme: "light" });
 
-    act(() => document.documentElement.setAttribute("data-theme", "light"));
+    act(() => screen.getByRole("button", { name: "choose dark" }).click());
     await waitFor(() => expect(received).toHaveLength(2));
-    expect(received[1]).toEqual({ type: "theme", theme: "light" });
-    // The same theme again sends nothing; an unknown value reads as light, already sent.
-    act(() => document.documentElement.setAttribute("data-theme", "light"));
-    act(() => document.documentElement.setAttribute("data-theme", "sepia"));
-    act(() => document.documentElement.setAttribute("data-theme", "dark"));
-    await waitFor(() => expect(received).toHaveLength(3));
     await settle();
-    expect(received[2]).toEqual({ type: "theme", theme: "dark" });
-    expect(received).toHaveLength(3);
+    expect(received).toEqual([expect.objectContaining({ type: "init" }), { type: "theme", theme: "dark" }]);
+    // The same mode again sends nothing.
+    act(() => screen.getByRole("button", { name: "choose dark" }).click());
+    await settle();
+    expect(received).toHaveLength(2);
     // Still the same frame: nothing remounted, nothing fell back.
     expect(iframe.isConnected).toBe(true);
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
     expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  test("in System, an OS change of scheme goes to the frame as one theme message", async () => {
+    const os = mockOsScheme(false);
+    const { iframe } = mountThemed("system");
+    await settle();
+    const { received } = ready(iframe);
+    await waitFor(() => expect(received).toHaveLength(1));
+    expect(received[0]).toMatchObject({ type: "init", theme: "light" });
+    act(() => os.set(true));
+    await waitFor(() => expect(received).toHaveLength(2));
+    await settle();
+    expect(received[1]).toEqual({ type: "theme", theme: "dark" });
+    expect(received).toHaveLength(2);
+  });
+
+  test("with no choice on a dark OS, the frame starts dark", async () => {
+    mockOsScheme(true);
+    const { iframe } = mountThemed("system");
+    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+    await settle();
+    const { received } = ready(iframe);
+    await waitFor(() => expect(received).toHaveLength(1));
+    expect(received[0]).toMatchObject({ type: "init", theme: "dark" });
   });
 
   test("resize above 1200 is clamped", async () => {

@@ -12,12 +12,14 @@ const ROOT = path.resolve(process.cwd());
 // it may not use the old UI layer again. Surface tasks add their directories; the old
 // layer is deleted once every directory is listed.
 export const MIGRATED_ROOTS: string[] = ["themes", "app/ui-gallery/theme-proof"];
-// The old design tokens (the left column of the token table in the Astryx plan), with the
-// wildcard families spelled out from app/globals.css.
+// The old design tokens: every custom property the old :root block in app/globals.css
+// declares, except the app-only families kept as theme-local tokens of the same names
+// (--logo-*, --status-*, --fit-tint-*, --content-*). app/ui-contract.test.ts holds the two
+// in step.
 export const LEGACY_TOKENS: string[] = [
   "--bg-page", "--bg-surface", "--bg-muted", "--border", "--border-strong",
   "--text-primary", "--text-secondary", "--text-muted",
-  "--accent", "--accent-hover", "--accent-solid", "--text-on-accent", "--accent-bg",
+  "--accent", "--accent-hover", "--accent-solid", "--accent-solid-hover", "--text-on-accent", "--accent-bg", "--accent-border",
   "--success", "--success-bg", "--success-border", "--warning", "--warning-bg", "--warning-border", "--danger", "--danger-bg", "--danger-border",
   "--focus-ring", "--focus-halo",
   "--space-1", "--space-2", "--space-3", "--space-4", "--space-5", "--space-6", "--space-8",
@@ -27,6 +29,8 @@ export const LEGACY_TOKENS: string[] = [
   "--elevation-card",
   "--shadow-accent", "--shadow-accent-md", "--shadow-accent-sm", "--shadow-toast", "--shadow-toggle", "--shadow-popover", "--shadow-tooltip", "--shadow-menu", "--shadow-modal",
   "--font-size-small", "--font-size-caption", "--font-size-help", "--font-size-control", "--font-size-body", "--font-size-heading",
+  "--motion-fast", "--ease-standard", "--overlay-backdrop", "--scrollbar-thumb", "--scrollbar-thumb-hover",
+  "--toast-bg", "--toast-link", "--toast-muted", "--toast-danger-bg", "--toast-danger-link",
 ];
 const LEGACY_TOKEN_SET = new Set(LEGACY_TOKENS);
 const LEGACY_CLASS = /(?:^|[\s"'`{}])((?:rf-|app-shell|settings-)[A-Za-z0-9_-]*)/g;

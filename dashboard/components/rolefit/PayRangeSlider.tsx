@@ -4,11 +4,11 @@ import { useState } from "react";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { HStack } from "@astryxdesign/core/HStack";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import { Slider } from "@astryxdesign/core/Slider";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { PAY_CEIL, PAY_FLOOR, PAY_STEP, fmtPayRange } from "@/lib/rolefit/filter";
+import { RangeSlider } from "@/components/ui/RangeSlider";
 
 // Snap an arbitrary $k value onto the slider grid and clamp it to the reachable range.
 function snap(n: number): number {
@@ -85,7 +85,7 @@ export function PayRangeSlider({ min, max, includeUndisclosed, onChange, onToggl
     <VStack gap={3}>
       <Text weight="semibold" aria-live="polite">{summary}</Text>
       <InternationalizationProvider locale="en" overrides={THUMB_NAMES}>
-        <Slider
+        <RangeSlider
           label="Pay range"
           isLabelHidden
           value={[min, maxPos]}

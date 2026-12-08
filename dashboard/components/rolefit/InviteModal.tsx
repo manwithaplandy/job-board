@@ -7,6 +7,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Divider } from "@astryxdesign/core/Divider";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
+import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -122,8 +123,10 @@ function InviteModalContent({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog isOpen onOpenChange={(next) => { if (!next) onClose(); }} width={440}>
-      <VStack gap={4}>
-        <DialogHeader title="Invite someone to Rolefit" onOpenChange={(next) => { if (!next) onClose(); }} />
+      {/* Astryx's dialog layout: the header stays put and the content region scrolls. */}
+      <Layout
+        header={<DialogHeader title="Invite someone to Rolefit" onOpenChange={(next) => { if (!next) onClose(); }} />}
+        content={<LayoutContent><VStack gap={4}>
 
         {status.state === "loading" && <Text color="secondary">Loading…</Text>}
         {status.state === "error" && <Alert tone="danger">{status.error}</Alert>}
@@ -209,7 +212,8 @@ function InviteModalContent({ onClose }: { onClose: () => void }) {
         )}
 
         {actionError && <Alert tone="danger">{actionError}</Alert>}
-      </VStack>
+      </VStack></LayoutContent>}
+      />
     </Dialog>
   );
 }

@@ -481,6 +481,14 @@ outlived it:
   1` (TopNav keeps its regions as direct children; no documented class names them):
   `tests/theme/board.spec.ts` now checks the search sits below the brand at 390px, so a TopNav
   change that breaks it fails the suite.
+- `components/ui/range-slider.css` (Astryx tokens only, Task 6 fix round 2; in `MIGRATED_ROOTS`):
+  `RangeSlider` (`components/ui/RangeSlider.tsx`, the pay filter and the proof page's two-thumb
+  slider) clips each thumb at the midpoint between the two (`--range-half-gap`, set from the
+  values) on the side facing the other, so a press on a thumb's own disc is that thumb's at any
+  separation and, where the discs overlap, the nearer centre wins, by hit-testing (mouse, finger
+  and pen alike). It reads Astryx's travel geometry (`100cqi - 20px`, THUMB_SIZE 20): if a later
+  Astryx changes how thumbs travel, the board and theme specs' drag tests fail. No Astryx prop or
+  theme key could do it: the split depends on both thumbs' positions.
 - `components/rolefit/board.css`: only the detail side's rules remain (`.rf-job-detail*`,
   `.rf-generation-*`, `.rf-review-panel`, `.rf-resume-score-row*`, their 760px and 520px
   rules), for the detail task.
@@ -723,4 +731,22 @@ add entries here as they move layout rules beside components.
 - **`components/admin/CopyButton.tsx`** is on Astryx (in `MIGRATED_ROOTS`): a small secondary
   `Button` named "Copy <text>", showing "Copy" or "Copied" (1.5s) with the Copy / Check icon. Used
   by the board's invite dialog, `components/admin/InviteGenerator.tsx` and `/admin/invites`.
+
+### Task 6, fix round 2
+
+- **Focus after a card Reject on a phone.** The list-only view has no detail pane to take stranded
+  focus, so it fell to `<body>`. `focusFallback` (RolefitBoard): the detail pane when it is on screen
+  (unchanged above 760px); otherwise the next card after a card Reject (`selectionAfterRemoval`), or
+  the list pane itself (`tabIndex=-1`) when there is none. Toast closes use the same fallback. After
+  Undo the restored card takes focus, also when Astryx has already put focus back where it was
+  before the toast (it does: often the next card).
+- **Dialogs in short viewports.** Dialog content now sits in Astryx `Layout` with the `DialogHeader`
+  as its header and a `LayoutContent` (scrollable by default) for the rest: the title and Close stay
+  put and the content scrolls by wheel or swipe, inside Astryx's `75dvh` cap. No local CSS. The spec
+  (`dialogs in a 390x300 / 1024x400 viewport`) scrolls with the wheel only, since `scrollIntoView`
+  also scrolls a container that clips without letting a user scroll it.
+- **Close range thumbs:** see `range-slider.css` under Surviving CSS. The theme's `slider-thumb`
+  targets (round 1) are unchanged; the clip trims them at the midpoint. The specs press each thumb's
+  centre and drag at 40, 20, 12, 8 and 4px apart and at 0 (proof page, 0 to 1000 in single steps, mouse
+  and finger; pay popover, $10k steps of about 6px, so the nearest reachable separations, mouse).
 

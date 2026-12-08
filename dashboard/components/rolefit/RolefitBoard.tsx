@@ -389,11 +389,25 @@ export function RolefitBoard({
     if (upsellTimerRef.current) clearTimeout(upsellTimerRef.current);
   }, []);
 
+  // Where stranded focus goes: the detail pane when it is on screen (above 760px, or with a
+  // role open on a phone); otherwise, on a phone's list-only view, the card named by
+  // `pendingCardFocusRef` (the next card after a card Reject) or the list itself.
+  const pendingCardFocusRef = useRef<string | null>(null);
+  const focusFallback = useCallback(() => {
+    const next = pendingCardFocusRef.current;
+    pendingCardFocusRef.current = null;
+    if (detailRef.current) {
+      detailRef.current.focus({ preventScroll: true });
+      return;
+    }
+    const card = next ? document.querySelector<HTMLElement>(`[data-job-card][data-job-id="${CSS.escape(next)}"] input`) : null;
+    (card ?? listScrollRef.current)?.focus({ preventScroll: true });
+  }, []);
   // When an Undo toast goes, by its Undo, its close control or its timer, the control that
   // held focus in it unmounts and the browser drops focus to <body>; neither Astryx's toast nor
   // the focus-return effect above sees that (the effect runs while focus is still in the
   // toast). So wait until the toast is gone, and if focus fell to <body>, put it on the job's
-  // card (back in the list after an Undo) or, failing that, the detail pane.
+  // card (back in the list after an Undo) or, failing that, `focusFallback`.
   const returnFocusAfterToast = useCallback((jobId: string) => {
     let tries = 0;
     const check = () => {
@@ -404,10 +418,11 @@ export function RolefitBoard({
       }
       if (active != null && active !== document.body && !active.closest("[data-toast-id]")) return;
       const cardControl = document.querySelector<HTMLElement>(`[data-job-card][data-job-id="${CSS.escape(jobId)}"] input`);
-      (cardControl ?? detailRef.current)?.focus({ preventScroll: true });
+      if (cardControl) cardControl.focus({ preventScroll: true });
+      else focusFallback();
     };
     check();
-  }, []);
+  }, [focusFallback]);
 
   // Failed actions (mark-applied rollback, non-destructive re-prepare/regenerate failures)
   // are an error toast: announced assertively, up until dismissed.
@@ -470,10 +485,8 @@ export function RolefitBoard({
   // control still has focus, so the body-check hasn't tripped yet — only after React unmounts
   // it does focus land on <body>).
   const returnFocusIfStranded = useCallback(() => {
-    if (document.activeElement === document.body) {
-      detailRef.current?.focus({ preventScroll: true });
-    }
-  }, []);
+    if (document.activeElement === document.body) focusFallback();
+  }, [focusFallback]);
 
   const filterState: BoardFilterState = useMemo(
     () => ({ includeOlderLive, search: deferredSearch, cats, locs, sources, industries, sizes, countries, remote, minFit, payMin: deferredPayMin, payMax: deferredPayMax, payIncludeUndisclosed, sort }),
@@ -892,10 +905,19 @@ export function RolefitBoard({
         undo();
         // The card is back in the list: take focus to it now, while the toast (and the Undo
         // button that had focus) animates out, so it never falls to <body>.
-        setTimeout(() => {
-          if (!document.activeElement?.closest("[data-toast-id]") && document.activeElement !== document.body) return;
-          document.querySelector<HTMLElement>(`[data-job-card][data-job-id="${CSS.escape(jobId)}"] input`)?.focus({ preventScroll: true });
-        }, 0);
+        // It may take a render or two to come back, so look for it for up to a second.
+        let tries = 0;
+        const focusRestored = () => {
+          // Astryx may already have put focus back where it was before the toast (often the
+          // next card); the restored card is the better place, but anything else the user has
+          // moved to since is left alone.
+          const active = document.activeElement;
+          if (active != null && active !== document.body && !active.closest("[data-toast-id]") && !active.closest("[data-job-card]")) return;
+          const restored = document.querySelector<HTMLElement>(`[data-job-card][data-job-id="${CSS.escape(jobId)}"] input`);
+          if (restored) restored.focus({ preventScroll: true });
+          else if (tries++ < 30) setTimeout(focusRestored, 30);
+        };
+        setTimeout(focusRestored, 0);
       },
     }, { durationMs: 5_000, onHide: () => returnFocusAfterToast(jobId) });
     undoToastRef.current = { jobId, dismiss };
@@ -944,8 +966,12 @@ export function RolefitBoard({
   // optimistic-update + Undo-toast + auto-advance path as the detail-pane reject.
   const handleRejectById = useCallback((id: string) => {
     const job = rejectedPool.find((j) => j.id === id);
-    if (job) void handleReject(job);
-  }, [rejectedPool, handleReject]);
+    if (!job) return;
+    // The card (and its focused Reject) is about to unmount: on a phone's list-only view
+    // focus goes on to the next card (or the one before, or the list when it empties).
+    pendingCardFocusRef.current = selectionAfterRemoval(visibleIds, id);
+    void handleReject(job);
+  }, [rejectedPool, handleReject, visibleIds]);
 
   const undoApply = useCallback((jobId: string, prior: ApplicationPackage | undefined) => {
     setPackages((p) => {
@@ -1518,6 +1544,9 @@ export function RolefitBoard({
         {(!isNarrow || !selectedId) && (
           <div
             ref={listScrollRef}
+            // Programmatically focusable (not in the Tab order): stranded focus lands here on a
+            // phone's list-only view when there is no card to take it.
+            tabIndex={-1}
             className="board-list-pane"
           >
             <JobList

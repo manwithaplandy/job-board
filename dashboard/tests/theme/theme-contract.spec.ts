@@ -517,7 +517,7 @@ for (const { scheme, m } of MODES) {
       }
     });
 
-    test("each thumb of a range slider is a 44px target, and close thumbs keep their own presses", { tag: "@size" }, async ({ page }) => {
+    test("each thumb of a range slider is a 44px target", { tag: "@size" }, async ({ page }) => {
       await page.goto(PROOF);
       const thumbs = page.locator('[data-proof="slider-range"] [role="slider"]');
       await thumbs.first().scrollIntoViewIfNeeded();
@@ -538,19 +538,64 @@ for (const { scheme, m } of MODES) {
         expect(t.w, `range thumb ${i} width`).toBeGreaterThanOrEqual(44);
         expect(t.h, `range thumb ${i} height`).toBeGreaterThanOrEqual(44);
       }
-      // Thumbs as close as they can be before the targets meet (centres 28px apart, 8px
-      // between the thumbs): a press on each thumb's centre and edges is that thumb's.
-      await thumbs.nth(1).focus();
-      await page.keyboard.press("Home");
-      const gap = () => thumbs.evaluateAll((t) => t[1].getBoundingClientRect().x - t[0].getBoundingClientRect().x);
-      while ((await gap()) < 28) await page.keyboard.press("ArrowRight");
-      for (const i of [0, 1]) {
-        const own = await thumbs.nth(i).evaluate((thumb) => {
-          const b = thumb.getBoundingClientRect();
-          const y = b.y + b.height / 2;
-          return [b.x + 1, b.x + b.width / 2, b.x + b.width - 1].every((x) => document.elementFromPoint(x, y)?.closest('[role="slider"]') === thumb);
-        });
-        expect(own, `range thumb ${i} keeps a press anywhere on itself`).toBe(true);
+    });
+
+    test("a press on a range thumb takes that thumb at any separation, and coincident thumbs part either way", { tag: "@size" }, async ({ page }) => {
+      await page.goto(PROOF);
+      const thumbs = page.locator('[data-proof="slider-range"] [role="slider"]');
+      await thumbs.first().scrollIntoViewIfNeeded();
+      const value = async (i: number) => Number(await thumbs.nth(i).getAttribute("aria-valuenow"));
+      const centre = async (i: number) => {
+        const b = (await thumbs.nth(i).boundingBox())!;
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      };
+      const cdp = isTouch() ? await page.context().newCDPSession(page) : null;
+      const drag = async (x: number, y: number, dx: number) => {
+        if (cdp) {
+          const at = (px: number) => [{ x: px, y, id: 1 }];
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(x) });
+          for (let step = 1; step <= 6; step++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(x + (dx * step) / 6) });
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        } else {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + dx, y, { steps: 6 });
+          await page.mouse.up();
+        }
+        await page.waitForTimeout(isTouch() ? 900 : 100); // a finger's release coasts before it settles
+      };
+      /** The lower thumb at 400 and the upper `px` pixels to its right (0 to 1000 over the track, single steps). */
+      const place = async (px: number) => {
+        await thumbs.nth(1).focus();
+        await page.keyboard.press("End");
+        await thumbs.nth(0).focus();
+        await page.keyboard.press("Home");
+        while ((await value(0)) < 400) await page.keyboard.press("PageUp");
+        while ((await value(0)) > 400) await page.keyboard.press("ArrowLeft");
+        await thumbs.nth(1).focus();
+        await page.keyboard.press("Home");
+        while ((await centre(1)).x - (await centre(0)).x < px - 0.5) await page.keyboard.press("ArrowRight");
+        await page.locator("body").focus();
+      };
+      for (const px of [40, 20, 12, 8, 4]) {
+        for (const [i, dx] of [[0, -40], [1, 40]] as const) {
+          await place(px);
+          const before = [await value(0), await value(1)];
+          const c = await centre(i);
+          await drag(c.x, c.y, dx);
+          const after = [await value(0), await value(1)];
+          expect(Math.sign(after[i] - before[i]), `${px}px apart: a press on thumb ${i}'s centre moves thumb ${i}`).toBe(Math.sign(dx));
+          expect(after[1 - i], `${px}px apart: thumb ${1 - i} stays`).toBe(before[1 - i]);
+        }
+      }
+      for (const dx of [40, -40]) {
+        await place(0);
+        const before = [await value(0), await value(1)];
+        const c = await centre(0);
+        await drag(c.x, c.y, dx);
+        const after = [await value(0), await value(1)];
+        const moved = dx > 0 ? 1 : 0;
+        expect(Math.sign(after[moved] - before[moved]), `coincident, dragging ${dx > 0 ? "right" : "left"} moves a thumb that way`).toBe(Math.sign(dx));
       }
     });
 

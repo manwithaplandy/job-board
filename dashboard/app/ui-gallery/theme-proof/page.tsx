@@ -40,6 +40,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { useTheme } from "@astryxdesign/core/theme";
 import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
 import { MENU_MAX_HEIGHT } from "@/components/ui/menuSize";
+import { RangeSlider } from "@/components/ui/RangeSlider";
 
 const MARKDOWN = `## Why this role fits
 
@@ -89,7 +90,7 @@ export default function ThemeProofPage() {
   const [formOutput, setFormOutput] = useState("");
   const [arrangement, setArrangement] = useState("hybrid");
   const [salary, setSalary] = useState(60);
-  const [band, setBand] = useState<[number, number]>([20, 80]);
+  const [band, setBand] = useState<[number, number]>([200, 800]);
   const [where, setWhere] = useState("all");
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -150,7 +151,8 @@ export default function ThemeProofPage() {
             </RadioList>
             <Slider data-proof="slider" label="Minimum salary" value={salary} onChange={setSalary} />
             {/* A two-thumb range (the board's pay filter, Task 6): each thumb is a 44px target. */}
-            <div data-proof="slider-range"><Slider label="Salary band" value={band} onChange={setBand} /></div>
+            {/* 0 to 1000 in single steps, so a spec can set the thumbs any number of pixels apart. */}
+            <div data-proof="slider-range"><RangeSlider label="Salary band" value={band} onChange={setBand} min={0} max={1000} /></div>
             <CheckboxInput data-proof="checkbox" label="Remote only" value={checked} onChange={setChecked} />
             <Switch data-proof="switch" label="Email me new roles" value={on} onChange={setOn} />
           </VStack>

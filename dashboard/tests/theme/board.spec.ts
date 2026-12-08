@@ -672,3 +672,163 @@ test("the list's scroll height holds steady while scrolling (the row estimate ma
   }
   expect((max - min) / min, `scrollHeight ${min}–${max}`).toBeLessThanOrEqual(0.01);
 });
+
+// ---- Fix round 2 (Task 6 live re-check) ----
+
+test.describe("a keyboard Reject at 390px", () => {
+  const rejectFirst = async (page: Page) => {
+    await cardControl(page, "Senior Product Engineer 1").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Reject Senior Product Engineer 1", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(card(page, "Senior Product Engineer 1")).toHaveCount(0);
+  };
+
+  test("puts focus on the next card at once, and on the restored card after Undo", { tag: "@size" }, async ({ page }) => {
+    await open(page, PHONE);
+    await rejectFirst(page);
+    await expect(cardControl(page, "Build Tools Lead 2")).toBeFocused();
+    const undo = rejectedToast(page).getByRole("button", { name: "Undo" });
+    await undo.focus();
+    await page.keyboard.press("Enter");
+    await expect(rejectedToast(page)).toHaveCount(0);
+    await expect(cardControl(page, "Senior Product Engineer 1")).toBeFocused();
+  });
+
+  test("leaves focus on a real element when the toast is dismissed", { tag: "@size" }, async ({ page }) => {
+    await open(page, PHONE);
+    await rejectFirst(page);
+    await rejectedToast(page).getByRole("button").filter({ hasNotText: "Undo" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rejectedToast(page)).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(await focusIsOnBody(page)).toBe(false);
+  });
+
+  test("leaves focus on a real element when the toast expires", { tag: "@size" }, async ({ page }) => {
+    await open(page, PHONE);
+    await rejectFirst(page);
+    await expect(rejectedToast(page)).toHaveCount(0, { timeout: 8_000 });
+    expect(await focusIsOnBody(page)).toBe(false);
+    await expect(cardControl(page, "Build Tools Lead 2")).toBeFocused();
+  });
+});
+
+/**
+ * The dialog fits the viewport, and every visible control in it can be brought into view by
+ * the mouse wheel over the dialog (a user's scroll: scrollIntoView would also scroll a
+ * container that clips its content without letting anyone scroll it) and then pressed.
+ */
+async function expectDialogReachable(page: Page, dialog: Locator) {
+  const viewport = page.viewportSize()!;
+  await page.waitForTimeout(300);
+  const d = await box(dialog);
+  expect(d.y, "dialog top").toBeGreaterThanOrEqual(-0.5);
+  expect(d.x, "dialog left").toBeGreaterThanOrEqual(-0.5);
+  expect(d.y + d.height, "dialog bottom").toBeLessThanOrEqual(viewport.height + 0.5);
+  expect(d.x + d.width, "dialog right").toBeLessThanOrEqual(viewport.width + 0.5);
+  const focusables = dialog.locator('button:not([disabled]), a[href], input:not([type="hidden"]), textarea, [role="radio"]');
+  const n = await focusables.count();
+  expect(n).toBeGreaterThan(2);
+  // Start from the top of the dialog's content, then go down through the controls in order.
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+  for (let tries = 0; tries < 10; tries++) await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(100);
+  // In view: its box lies inside the dialog's box (so the user's scroll, not a script's, put it there).
+  const inView = async (el: Locator) => {
+    const b = await el.boundingBox();
+    return b != null && b.y >= d.y - 0.5 && b.y + b.height <= d.y + d.height + 0.5 && b.y + b.height <= viewport.height + 0.5;
+  };
+  for (let i = 0; i < n; i++) {
+    const el = focusables.nth(i);
+    // Visually hidden controls (the file input, a popover's fallback close) are reached through their labels or keys.
+    if (await el.evaluate((node) => (node as HTMLElement).offsetWidth <= 1 || (node as HTMLElement).closest("[hidden]") !== null)) continue;
+    await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+    for (let tries = 0; tries < 30 && !(await inView(el)); tries++) {
+      await page.mouse.wheel(0, 60);
+      await page.waitForTimeout(30);
+    }
+    const name = await el.evaluate((node) => node.getAttribute("aria-label") || node.textContent || node.tagName);
+    expect(await inView(el), `control ${i} (${name}) scrolls into view by wheel`).toBe(true);
+    // ...and would take a press there (Playwright's own hit check, without acting).
+    await el.hover({ trial: true, timeout: 2_000 }); // receives the pointer there (an aria-disabled Send counts too)
+  }
+  // Back to the top: the title and Close are reachable.
+  for (let tries = 0; tries < 30; tries++) await page.mouse.wheel(0, -200);
+}
+
+for (const viewport of [{ width: 390, height: 300 }, { width: 1024, height: 400 }]) {
+  test(`dialogs in a ${viewport.width}x${viewport.height} viewport stay inside it and scroll their content`, async ({ page }) => {
+    await open(page);
+    await page.setViewportSize(viewport);
+    await page.getByRole("button", { name: "Résumé" }).click();
+    const resume = page.getByRole("dialog", { name: "Résumé" });
+    await expect(resume).toBeVisible();
+    await expectDialogReachable(page, resume);
+    // The title and Close are reachable.
+    await expect(resume.getByRole("heading", { name: "Résumé" })).toBeInViewport();
+    await resume.getByRole("button", { name: /close/i }).click();
+    await expect(resume).toBeHidden();
+
+    await page.getByRole("button", { name: /^Account/ }).click();
+    await page.getByRole("menuitem", { name: "Invite" }).click();
+    const invite = page.getByRole("dialog", { name: "Invite someone to Rolefit" });
+    await expect(invite.getByText("3 of 5 invites left")).toBeVisible();
+    await expectDialogReachable(page, invite);
+    await invite.getByRole("button", { name: "Generate code" }).click();
+    await expect(invite.getByRole("button", { name: "Copy RF-TEST-0001" })).toBeAttached();
+    await expectDialogReachable(page, invite);
+    await invite.getByRole("button", { name: /close/i }).click();
+    await expect(invite).toBeHidden();
+  });
+}
+
+test("a press on a pay thumb takes that thumb at any separation, and coincident thumbs part either way", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Filter by pay range" });
+  const thumbs = dialog.getByRole("slider");
+  await page.waitForTimeout(300);
+  const value = async (i: number) => Number(await thumbs.nth(i).getAttribute("aria-valuenow"));
+  const centre = async (i: number) => {
+    const b = await box(thumbs.nth(i));
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  // $10k steps are about 6px here, so the separations are the nearest ones a step reaches.
+  const place = async (px: number) => {
+    await thumbs.nth(1).focus();
+    await page.keyboard.press("End");
+    await thumbs.nth(0).focus();
+    await page.keyboard.press("Home");
+    for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+    await thumbs.nth(1).focus();
+    await page.keyboard.press("Home");
+    while ((await centre(1)).x - (await centre(0)).x < px - 3.2) await page.keyboard.press("ArrowRight");
+  };
+  const drag = async (x: number, y: number, dx: number) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y, { steps: 6 });
+    await page.mouse.up();
+  };
+  for (const px of [40, 20, 12, 8, 4]) {
+    for (const [i, dx] of [[0, -40], [1, 40]] as const) {
+      await place(px);
+      const before = [await value(0), await value(1)];
+      const c = await centre(i);
+      await drag(c.x, c.y, dx);
+      const after = [await value(0), await value(1)];
+      expect(Math.sign(after[i] - before[i]), `${px}px apart: thumb ${i} moves`).toBe(Math.sign(dx));
+      expect(after[1 - i], `${px}px apart: thumb ${1 - i} stays`).toBe(before[1 - i]);
+    }
+  }
+  for (const dx of [40, -40]) {
+    await place(0);
+    const before = [await value(0), await value(1)];
+    const c = await centre(0);
+    await drag(c.x, c.y, dx);
+    const after = [await value(0), await value(1)];
+    const moved = dx > 0 ? 1 : 0;
+    expect(Math.sign(after[moved] - before[moved]), `coincident, dragging ${dx > 0 ? "right" : "left"}`).toBe(Math.sign(dx));
+  }
+});

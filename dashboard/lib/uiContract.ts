@@ -35,6 +35,8 @@ export const MIGRATED_ROOTS: string[] = [
   "components/rolefit/board-layout.css",
   // Task 6, fix round 1: the copy button in the board's invite dialog (also on /admin/invites).
   "components/admin/CopyButton.tsx",
+  // Task 6, fix round 2: the range slider shared by the pay filter and the theme proof page.
+  "components/ui/RangeSlider.tsx", "components/ui/range-slider.css",
 ];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names

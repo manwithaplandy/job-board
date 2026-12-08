@@ -6,6 +6,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
+import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Link } from "@astryxdesign/core/Link";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Text } from "@astryxdesign/core/Text";
@@ -113,12 +114,17 @@ function ProfileDialog({
       purpose={isAuthed ? "form" : "info"}
       width={480}
     >
-      <VStack gap={4}>
-        <DialogHeader
-          title={title}
-          subtitle="Used to tailor résumés. Saved to your account."
-          onOpenChange={(next) => { if (!next) handleClose(); }}
-        />
+      {/* Astryx's dialog layout: the header stays put and the content region scrolls, so in a
+          short viewport the dialog stays inside it and every control can be scrolled to. */}
+      <Layout
+        header={
+          <DialogHeader
+            title={title}
+            subtitle="Used to tailor résumés. Saved to your account."
+            onOpenChange={(next) => { if (!next) handleClose(); }}
+          />
+        }
+        content={<LayoutContent>
         {!isAuthed ? (
           <VStack gap={4} hAlign="center" paddingBlock={6}>
             <Text color="secondary" justify="center">Sign in to save your résumé and get tailored matches.</Text>
@@ -220,7 +226,8 @@ function ProfileDialog({
             </VStack>
           </form>
         )}
-      </VStack>
+        </LayoutContent>}
+      />
     </Dialog>
   );
 }

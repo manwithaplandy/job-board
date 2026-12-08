@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { palette } from "../../themes/sunny/palette";
 import { contrast } from "../../lib/theme/contrast";
 
@@ -266,6 +266,58 @@ for (const { scheme, m } of MODES) {
       });
       expect(behind, "the switch sits on the card").toBe(rgb(palette.surface[m]));
       expect(contrast(hex(await css(page, track, "background-color")), hex(behind))).toBeGreaterThanOrEqual(3);
+    });
+
+    // Desktop only (not @size): a mouse lands where it is pointed, with no touch adjustment.
+    test("no dead zone between a checkbox, switch or radio and its label", async ({ page }) => {
+      await page.goto(PROOF);
+      /**
+       * Every 2px column along the control's vertical centre line, from the left edge of its
+       * 44px target (centred on the box or track) to the right edge of its label's text.
+       */
+      const sweep = async (box: Locator, labelText: string) => {
+        await box.scrollIntoViewIfNeeded();
+        return box.evaluate((el, text) => {
+          const r = el.getBoundingClientRect();
+          const container = el.closest(".astryx-checkbox-input, .astryx-switch-field, .astryx-radio-list-item")!;
+          const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+          let node: Node | null = null;
+          while ((node = walker.nextNode())) if (node.textContent?.trim() === text) break;
+          if (!node) throw new Error(`no label "${text}"`);
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const right = range.getBoundingClientRect().right;
+          const xs: number[] = [];
+          for (let x = Math.ceil(r.x + r.width / 2 - 21); x <= Math.floor(right) - 1; x += 2) xs.push(x);
+          return { xs, y: r.y + r.height / 2 };
+        }, labelText);
+      };
+      for (const [box, label, input] of [
+        ['.astryx-checkbox-input:has([data-proof="checkbox"]) .astryx-checkbox-indicator', "Remote only", '[data-proof="checkbox"]'],
+        ['[data-proof="switch"] .astryx-switch', "Email me new roles", '[data-proof="switch"] input'],
+      ]) {
+        const { xs, y } = await sweep(page.locator(box), label);
+        expect(xs.length, `${label} sweep`).toBeGreaterThan(30);
+        const dead: number[] = [];
+        for (const x of xs) {
+          const before = await page.locator(input).isChecked();
+          await page.mouse.click(x, y);
+          if ((await page.locator(input).isChecked()) === before) dead.push(Math.round(x));
+        }
+        expect(dead, `${label}: columns that toggle nothing`).toEqual([]);
+      }
+      const radios = page.locator('[data-proof="radio-list"] input[type="radio"]');
+      for (const [index, label] of [[0, "Remote"], [1, "Hybrid"]] as const) {
+        const { xs, y } = await sweep(page.locator('[data-proof="radio-list"] .astryx-radio-indicator').nth(index), label);
+        expect(xs.length, `${label} sweep`).toBeGreaterThan(20);
+        const dead: number[] = [];
+        for (const x of xs) {
+          await radios.nth(1 - index).check();
+          await page.mouse.click(x, y);
+          if (!(await radios.nth(index).isChecked())) dead.push(Math.round(x));
+        }
+        expect(dead, `${label}: columns that choose nothing`).toEqual([]);
+      }
     });
 
     test("a checkbox, a switch, a radio and the slider are 44px targets themselves", { tag: "@size" }, async ({ page }) => {

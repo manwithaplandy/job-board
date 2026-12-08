@@ -176,7 +176,8 @@ Also confirmed:
 - `--focus-outline-color` is the focus ring of buttons, links, tabs, segmented items, the
   token's remove button, the selectable card, and (painted on the visible indicator or track
   beside the hidden native input) checkboxes and switches. Offset is 3px everywhere, so the
-  ring stands clear of a same-coloured fill. The destructive button keeps Astryx's red ring.
+  ring stands clear of a same-coloured fill. The destructive button takes the same ring (Task 2
+  fix round 1: `button` `variant:destructive` → `:focus-visible`; Astryx gave it a red one).
 - Component overrides compile to plain single-class rules in the `astryx-theme` layer, so
   any standard CSS property works on a key, and a theme override beats Astryx's own hover
   tints for the same property (the checked checkbox and the switch no longer darken on
@@ -295,7 +296,7 @@ the `Slider` control to the measured set:
 | `SegmentedControl` item | 36px | `segmented-control-item` `base.minHeight: var(--size-element-md)` (the control's track grows around it) |
 | `Token` | 36px | `token` `base.height: var(--size-element-md)`, `size:lg` → `--size-element-lg` |
 | `Token` remove button | 16px (24px hit area) | see below |
-| `CheckboxInput`, `Switch` | 24px row; the control's own target 24x24 (checkbox) and 40x24 (switch) | `checkbox-label`, `switch-label` `base: { minHeight: var(--size-element-md), display: flex, alignItems: center }`, and (fix round) the hidden native input grown to a 44px square centred on the box or track, reaching across the gap to the label. The spec presses each corner of a 44x44 box centred on the indicator and on the track, at a fine and a coarse pointer, and checks it toggles; it still clicks three corners of each label. The input's 44px square does not depend on the label, but a hidden label is untested: keep labels visible. |
+| `CheckboxInput`, `Switch` | 24px row; the control's own target 24x24 (checkbox) and 40x24 (switch) | `checkbox-label`, `switch-label` `base: { minHeight: var(--size-element-md), display: flex, alignItems: center }`, and (fix round) the hidden native input grown to a 44px square centred on the box or track. That covers the checkbox's 8px gap to its label, but reaches only 2px past the switch's 40px track, so (fix round 2) the switch label's box reaches back across the gap: `marginInlineStart: calc(-1 * var(--spacing-2))`, `paddingInlineStart: var(--spacing-2)`. The spec clicks every 2px column along the centre line from the target's left edge to the end of the label text, for the checkbox, the switch and both radio rows, and every column must act (desktop). The spec presses each corner of a 44x44 box centred on the indicator and on the track, at a fine and a coarse pointer, and checks it toggles; it still clicks three corners of each label. The input's 44px square does not depend on the label, but a hidden label is untested: keep labels visible. |
 | `RadioList` rows | 24px row, 24px input | `radio-list-item` `minHeight` and the same 44px input. The native radio is drawn round by Chrome whatever its `border-radius`, and hit-testing follows that shape, so the input takes `appearance: none` (it is invisible; Astryx paints the indicator) |
 | `Slider` | 20px control, 20px thumb | `slider-control` `minHeight: var(--size-element-md)`. The spec presses each corner of a 44x44 box centred on the thumb and drags outward: the value follows, with a mouse and with a finger (a finger beside the thumb grabs it rather than jumping) |
 

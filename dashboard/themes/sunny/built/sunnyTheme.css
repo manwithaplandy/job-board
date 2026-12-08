@@ -829,6 +829,8 @@
     min-height: var(--size-element-md);
     display: flex;
     align-items: center;
+    margin-inline-start: calc(-1 * var(--spacing-2));
+    padding-inline-start: var(--spacing-2);
   }
 
   .astryx-slider-control {

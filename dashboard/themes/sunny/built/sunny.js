@@ -785,7 +785,9 @@ export const sunnyTheme = {
       "base": {
         "minHeight": "var(--size-element-md)",
         "display": "flex",
-        "alignItems": "center"
+        "alignItems": "center",
+        "marginInlineStart": "calc(-1 * var(--spacing-2))",
+        "paddingInlineStart": "var(--spacing-2)"
       }
     },
     "slider-control": {

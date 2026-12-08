@@ -271,7 +271,18 @@ export const sunnyTheme = defineTheme({
     "checkbox-input": { base: { ":where(*) [data-astryx-press-box] > input": hitArea } },
     "switch-field": { base: { ':where(*) input[role="switch"]': hitArea } },
     "radio-list-item": { base: { minHeight: "var(--size-element-md)", ":where(*) [data-astryx-press-box] > input": hitArea } },
-    "switch-label": { base: { minHeight: "var(--size-element-md)", display: "flex", alignItems: "center" } },
+    // The switch's 44px input reaches only 2px past its 40px track, which leaves 6px of the
+    // 8px gap (--spacing-2) before the label dead. The label's box reaches back across the
+    // gap (its text stays put), so the track, the gap and the label are one target.
+    "switch-label": {
+      base: {
+        minHeight: "var(--size-element-md)",
+        display: "flex",
+        alignItems: "center",
+        marginInlineStart: "calc(-1 * var(--spacing-2))",
+        paddingInlineStart: "var(--spacing-2)",
+      },
+    },
     // A radio row (24px) toggles from its whole row, and the slider's control (20px) takes
     // presses along its height: both raised to a 44px band, the track and thumb centred.
     "slider-control": { base: { minHeight: "var(--size-element-md)" } },

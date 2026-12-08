@@ -455,6 +455,10 @@ outlived it:
   (`.shell-section-links` / `.shell-section-select`). Breakpoints in CSS so the first paint
   is right without JavaScript.
 - `components/ui/system-states.css`: deleted in Task 4. The entry footer is Astryx `Link`s in `EntryFooterLinks` (each a 44px standalone link through the theme) and the legal pages are Astryx `Heading`, `Text`, `List` and `Link`; nothing of it survives.
+- `components/rolefit/resume-upload.css` (Astryx tokens only): the visually hidden file input and its
+  label drawn as the secondary pill (44px, outline `--color-border-emphasized`, theme focus ring when the
+  input is focused). On the proof page as `file-upload`; the spec measures the pill and its ring. The
+  input carries `data-ui-contract-composite` (the scanner's per-node mechanism) for `raw-control`.
 - `components/agent/agent.css`: `.agent-page-frame` below 900px with no workspace open
   (the agent page's conditional fill; see "Composition" above).
 - `app/globals.css`: `.sr-only`, still used by the old primitives and unmigrated screens.
@@ -498,10 +502,11 @@ add entries here as they move layout rules beside components.
 - **ResumeUploadField** (pulled into Task 4 in fix round 1) is on Astryx and works only through its
   callback: `onExtracted(markdown)` is required, `textareaId` is gone, and nothing touches the DOM, so
   the field it feeds can be a controlled `TextArea`. Astryx `FileInput` could not post the file (it
-  clears its native input after each pick and keeps the `File` in state), so the trigger is an
-  Astryx `Button` ("Upload PDF") that opens a hidden native `<input type="file" name="resume_pdf"
-  accept="application/pdf">`; that input still posts the file and keeps the form's `name:size`
-  dirty-check. Filename ("No file chosen"), status line (polite `role="status"`) and every message are
+  clears its native input after each pick and keeps the `File` in state), and an `onClick` Button cannot
+  open a hidden input without JavaScript. So it is a native `<input type="file" name="resume_pdf"
+  accept="application/pdf">`, visually hidden (not `hidden`: it stays focusable and posted), with a
+  real `<label htmlFor>` after it drawn as the secondary pill; it works from server-rendered HTML alone
+  and keeps the form's `name:size` dirty-check. Filename ("No file chosen"), status line (polite `role="status"`) and every message are
   unchanged. The profile résumé page only lost its `textareaId` prop.
 - **Required markers.** Required fields show Astryx's own "Required" marker (`isRequired`, which
   `FormFields` sets from `required`). Do not wrap fields in `<FormLayout defaultOptionality="required">`:

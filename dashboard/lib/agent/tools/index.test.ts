@@ -57,7 +57,7 @@ const READ = [
   "read_document",
   "search_jobs",
 ];
-const APPROVAL = ["propose_profile_details", "refine_documents", "set_resume", "start_application_prep"];
+const APPROVAL = ["generate_documents", "propose_profile_details", "refine_documents", "set_resume", "start_application_prep"];
 const INTERACTIVE = ["ask_user", "edit_workspace", "read_workspace"];
 // writeTools(ctx): the six undoable writes and propose_memo_change, which lives in the same
 // group and so goes with it (spec S10.4 leaves out writeTools as a whole).

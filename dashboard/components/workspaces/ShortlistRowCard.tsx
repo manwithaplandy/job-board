@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/Button";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Panel";
 import { AgentMarker } from "@/components/workspaces/AgentMarker";
 import { JobLink } from "@/components/workspaces/JobLink";
@@ -12,6 +12,16 @@ import type { ShortlistRow, ShortlistState, Stage } from "@/lib/workspaces/types
 const TRIAGE: Array<{ state: Exclude<ShortlistState, "suggested" | "skipped">; label: string }> = [
   { state: "shortlisted", label: "Shortlist" },
   { state: "later", label: "Later" },
+];
+
+/** A document the card can generate for its job. */
+export type RowDocument = "resume" | "cover";
+/** Per document: whether the job has one, or whether one is being written now. */
+export type RowDocuments = Record<RowDocument, boolean>;
+
+const DOCUMENTS: Array<{ document: RowDocument; label: string }> = [
+  { document: "resume", label: "résumé" },
+  { document: "cover", label: "cover letter" },
 ];
 
 export function fitLabel(fit: number | null): string | null {
@@ -25,8 +35,10 @@ export function ageLabel(days: number): string {
 
 /**
  * One shortlist row: the posting link (from the database, never model text), the brief
- * why and risk, the skip reason, the agent marker, a compare checkbox, and one-tap
- * triage. Every text field renders as plain text.
+ * why and risk, the skip reason, the agent marker, a compare checkbox, one-tap triage,
+ * and Generate résumé / Generate cover letter for an open posting the user has not
+ * skipped. Generating again replaces the job's document, so that asks in the row first.
+ * Every text field renders as plain text.
  */
 export function ShortlistRowCard({
   row,
@@ -36,6 +48,9 @@ export function ShortlistRowCard({
   onSet,
   stage = null,
   onStartPreparing,
+  documents,
+  generating,
+  onGenerate,
   pending,
 }: {
   row: ShortlistRow;
@@ -47,10 +62,19 @@ export function ShortlistRowCard({
   stage?: Stage | null;
   /** Adds the job to the tracker at preparing (offered on Shortlisted and Later rows). */
   onStartPreparing?: () => void;
+  /** Which tailored documents the job already has (the buttons then read Regenerate). */
+  documents?: RowDocuments;
+  /** Which documents are being written now (their buttons show as busy). */
+  generating?: RowDocuments;
+  /** Starts one document's generation; without it the card offers none. */
+  onGenerate?: (document: RowDocument) => void;
   pending: boolean;
 }) {
   const canTrack = row.state === "shortlisted" || row.state === "later";
+  // Offered for an open posting the user has not skipped.
+  const generate = onGenerate !== undefined && row.state !== "skipped" && !row.job.closed ? onGenerate : null;
   const [picking, setPicking] = useState(false);
+  const [replacing, setReplacing] = useState<RowDocument | null>(null);
   const titleId = `ws-row-${row.jobId.replace(/[^\w-]/g, "-")}`;
   const fit = fitLabel(row.fitScore);
   const reason = row.state === "skipped" ? skipReasonLabel(row.reasonCode) : null;
@@ -128,6 +152,51 @@ export function ShortlistRowCard({
             <Button variant="primary" size="sm" disabled={pending} onClick={onStartPreparing}>
               Start preparing
             </Button>
+          )}
+        </div>
+      )}
+      {generate && !picking && replacing !== null && (
+        <div className="rf-ws-confirm">
+          <p className="rf-ws-confirm__text">
+            {`Replace the ${DOCUMENTS.find((d) => d.document === replacing)?.label} you have for this job? It uses one generation from your monthly allowance.`}
+          </p>
+          <div className="rf-ws-row__actions">
+            <Button
+              size="sm"
+              onClick={() => {
+                setReplacing(null);
+                generate(replacing);
+              }}
+            >
+              Regenerate
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setReplacing(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {generate && !picking && replacing === null && (
+        <div className="rf-ws-row__actions" role="group" aria-label={`Documents for ${row.job.title}`}>
+          {DOCUMENTS.map(({ document, label }) => {
+            const exists = documents?.[document] === true;
+            return (
+              <Button
+                key={document}
+                variant="outline"
+                size="sm"
+                loading={generating?.[document] === true}
+                loadingLabel={`Generating the ${label}`}
+                onClick={() => (exists ? setReplacing(document) : generate(document))}
+              >
+                {`${exists ? "Regenerate" : "Generate"} ${label}`}
+              </Button>
+            );
+          })}
+          {(documents?.resume || documents?.cover) && (
+            <ButtonLink href="/documents" variant="ghost" size="sm">
+              View documents
+            </ButtonLink>
           )}
         </div>
       )}

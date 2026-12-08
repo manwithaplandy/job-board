@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { GenerationToastProvider, useGenerationTracker } from "./GenerationToastProvider";
-import { OPEN_JOB_EVENT, type GenerationJobView } from "@/lib/generationJobCodec";
+import type { GenerationJobView } from "@/lib/generationJobCodec";
 import { NOTIFIED_STORAGE_KEY } from "@/lib/generationNotifications";
 
 // The provider's contract: poll /api/generations while pending, toast each settle
@@ -157,27 +157,22 @@ describe("GenerationToastProvider", () => {
     expect(mocks.toastWarning.mock.calls[0][0]).toBe("Application prefilled · Acme");
   });
 
-  test("View action: an unclaimed event deep-links via router.push; a claiming listener wins", async () => {
+  test("View action: a ready generation links to the documents page", async () => {
     nextGenerations = [pendingJob({ status: "ready" })];
     renderProvider();
     await flush(0);
     const action = mocks.toastSuccess.mock.calls[0][1].action as { label: string; onClick: () => void };
     expect(action.label).toBe("View");
-
-    // No mounted board → falls back to the ?job= deep link.
     act(() => action.onClick());
-    expect(mocks.routerPush).toHaveBeenCalledWith("/?job=ashby%3Aacme%3A1");
+    expect(mocks.routerPush).toHaveBeenCalledWith("/documents");
+  });
 
-    // A mounted board claims the event via preventDefault → no navigation.
-    mocks.routerPush.mockClear();
-    const claim = (e: Event) => e.preventDefault();
-    window.addEventListener(OPEN_JOB_EVENT, claim);
-    try {
-      act(() => action.onClick());
-      expect(mocks.routerPush).not.toHaveBeenCalled();
-    } finally {
-      window.removeEventListener(OPEN_JOB_EVENT, claim);
-    }
+  test("a failed generation's toast has no View: nothing was stored to show", async () => {
+    nextGenerations = [pendingJob({ status: "failed", error: "Generation failed — try again." })];
+    renderProvider();
+    await flush(0);
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError.mock.calls[0][1].action).toBeUndefined();
   });
 
   test("notifyStarted shows pending immediately and kicks a poll", async () => {

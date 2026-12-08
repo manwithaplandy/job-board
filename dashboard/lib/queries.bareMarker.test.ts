@@ -9,9 +9,9 @@ import { bareMarkerPredicate } from "@/lib/queries";
 
 describe("bareMarkerPredicate", () => {
   // A content-less "Mark as applied" marker is one where EVERY content column is NULL.
-  // The un-apply DELETE (app/actions/applications.ts) keys off this set, and the client
-  // hasContent twin (RolefitBoard.handleUnapply) mirrors it — so a saved instructions
-  // draft has to appear here, or un-apply would delete a Save-before-generating row.
+  // The un-apply DELETE (lib/workspaces/appliedCore.ts) keys off this set — so a saved
+  // instructions draft has to appear here, or un-apply would delete a row that holds
+  // only saved instructions.
   it("requires all content columns — including both instruction-draft columns — to be NULL", () => {
     // Fake postgres.js tagged-template executor: the predicate interpolates no values,
     // so joining the static chunks reconstructs the raw SQL text.

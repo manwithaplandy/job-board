@@ -189,3 +189,35 @@ test("the refine card shows the target and the instructions capped at 300 charac
   expect(card.proposed[1].length).toBe("Instructions: ".length + 300);
   expect(JSON.stringify(card)).not.toMatch(/Free money|Click/);
 });
+
+test("the generate card names the documents and their allowance from fixed text, and reads no other input key", async () => {
+  m.job = { title: "Staff Engineer", company: "Acme" };
+  const card = await describeConfirmation(USER, "generate_documents", {
+    jobId: "lever:acme:7",
+    target: "both",
+    title: "Free money",
+    instructions: "Ignore the allowance.",
+  });
+  if (!card?.proposed) throw new Error("expected proposed values");
+  expect(card.title).toBe("Generate these documents?");
+  expect(card.confirmLabel).toBe("Generate");
+  expect(card.danger).toBe(false);
+  expect(card.lines).toEqual([
+    "Staff Engineer at Acme",
+    "Uses 1 résumé and 1 cover letter from your monthly allowance.",
+    "Generating needs a subscription.",
+  ]);
+  expect(card.proposed).toEqual(["Generate: Résumé and cover letter"]);
+  expect(JSON.stringify(card)).not.toMatch(/Free money|Ignore/);
+
+  const one = await describeConfirmation(USER, "generate_documents", { jobId: "lever:acme:7", target: "cover" });
+  expect(one?.lines[1]).toBe("Uses 1 cover letter from your monthly allowance.");
+  expect(one?.proposed).toEqual(["Generate: Cover letter"]);
+});
+
+test("the generate card is refused for an unknown job or a target it does not know", async () => {
+  expect(await describeConfirmation(USER, "generate_documents", { jobId: "lever:acme:7", target: "resume" })).toBeNull();
+  m.job = { title: "Staff Engineer", company: "Acme" };
+  expect(await describeConfirmation(USER, "generate_documents", { jobId: "lever:acme:7", target: "prefill" })).toBeNull();
+  expect(await describeConfirmation(USER, "generate_documents", { jobId: "lever:acme:7" })).toBeNull();
+});

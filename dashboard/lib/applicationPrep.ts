@@ -1,16 +1,22 @@
 // Starting an application prep (plan Task 1.16): the gate, the reservation, the
-// generation_jobs row and the background generation, lifted unchanged from
-// app/api/application/prepare/route.ts so the route, the confirm card's Approve
-// (confirmIntent) and the agent's approval tools (start_application_prep,
-// refine_documents) all go through one path.
+// generation_jobs row and the background generation, in one path for the confirm card's
+// Approve (confirmIntent), the agent's approval tools (start_application_prep,
+// refine_documents, generate_documents) and POST /api/documents/generate (the shortlist
+// card's buttons).
 //
-// The route maps each outcome back to the status and body it always returned (see the
-// route), so its contract is unchanged.
+// Three modes:
+//   full prep   a tailored résumé, prefilled answers and, when the posting asks, a cover
+//               letter. Greenhouse-ONLY: prefill needs the posting's real question schema,
+//               so a non-Greenhouse job is refused before any charge.
+//   refine      regenerates the target documents with new instructions (below). On a
+//               Greenhouse posting a regenerated résumé also refreshes the prefilled
+//               answers; on any other ATS it writes the documents alone.
+//   documents   writes ONE document (a résumé or a cover letter) for a posting on any ATS,
+//               with no prefilled answers and no instructions. Its tracking row has the
+//               document's own kind ('resume' or 'cover'), so its toast names the document;
+//               both documents are two calls (startDocumentGeneration).
 //
-// Greenhouse-ONLY: prefill needs the posting's real question schema; a non-Greenhouse job
-// is refused before any charge.
-//
-// Async contract (mirrors /api/resume): validation, config and the gate stay synchronous,
+// Async contract: validation, config and the gate stay synchronous,
 // then ONE 'pending' generation_jobs row of kind='prepare' is recorded and the caller
 // answers at once. In `after()` the résumé leg runs first; on success it chains a
 // bounded, best-effort prefill fed the generated résumé (a prefill failure is swallowed:
@@ -56,19 +62,31 @@ import { tracingEnabled, ensureTracingStarted, flushLangfuseTraces } from "@/lib
 import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import type { TailoredCoverLetter } from "@/lib/rolefit/coverLetterSchema";
 
-// Hard ceiling on the prefill leg (best-effort). It runs AFTER the résumé, so this keeps
-// résumé (≤242s) + prefill (≤~47s) + persistence under the route's maxDuration=300 even
-// when the résumé leg hits its worst case. Do NOT raise past ~45s without re-checking
-// that budget (see the route's maxDuration comment).
+// Hard ceiling on the prefill leg (best-effort). The background `after()` work runs inside
+// its caller's function: the agent page's server actions (app/page.tsx) or POST /api/agent,
+// both capped at maxDuration = 300. The legs run SEQUENTIALLY, not overlapped: the résumé
+// leg first, then a bounded prefill chained on the generated résumé. Worst-case arithmetic
+// must stay under that 300s:
+//   résumé leg  ≤ 2×120s + ~2s backoff ≈ 242s   (openrouterClient.ts: MAX_ATTEMPTS=2,
+//                                                 PER_ATTEMPT_TIMEOUT_MS=120000)
+//   prefill leg ≤ PREFILL_TIMEOUT_MS + ~2s backoff ≈ 47s
+//   persistence   (upsert + settle)              ≈ a few seconds
+//   total       ≈ 242 + 47 + persistence < 300s  (~10s margin)
+// The cover leg (when the posting asks) runs in parallel with the résumé and is dominated
+// by it. Do NOT raise this past ~45s without re-checking that budget.
 const PREFILL_TIMEOUT_MS = 45_000;
 
 export type PrepTarget = "resume" | "cover" | "both";
+
+export type PrepDocument = "resume" | "cover";
 
 export interface PrepOptions {
   resumeInstructions?: string | null;
   coverLetterInstructions?: string | null;
   /** refine_documents: regenerate only these documents (see the module header). */
   refine?: { target: PrepTarget };
+  /** Documents mode: write only this document, for a posting on any ATS (see the module header). */
+  documents?: { target: PrepDocument };
 }
 
 export type PrepGeneration = GenerationJobView & { jobTitle: string; company: string };
@@ -117,9 +135,16 @@ export async function startApplicationPrep(
   if (!profile?.resume_text) return { status: "no_resume" };
   const job = await getJobForPackage(jobId, userId);
   if (!job) return { status: "unknown_job" };
-  if (job.ats !== "greenhouse") return { status: "not_greenhouse" };
+  // The documents this call writes when it names them (a refine or documents mode); null
+  // for a full prep, which decides from the posting's questions.
+  const targeted: PrepTarget | null = opts.refine?.target ?? opts.documents?.target ?? null;
+  // Prefilled answers need the posting's real question schema, which only Greenhouse has.
+  // Documents mode never prefills; a refine prefills where it can.
+  const prefill = job.ats === "greenhouse" && !opts.documents;
+  if (!targeted && !prefill) return { status: "not_greenhouse" };
 
-  const payload: DemandResult = await requestJobPayload(userId, jobId, "prepare");
+  // Without prefill the questions are not needed, so the request does not wait on them.
+  const payload: DemandResult = await requestJobPayload(userId, jobId, prefill ? "prepare" : "generation");
   if (payload.status === "pending" || payload.status === "deferred") {
     return {
       status: "pending_payload",
@@ -135,19 +160,21 @@ export async function startApplicationPrep(
   const resumeModel = profile.model_resume ?? DEFAULT_RESUME_MODEL;
   const coverModel = profile.model_cover ?? DEFAULT_COVER_MODEL;
 
-  const questions = payload.status === "ready" ? payload.questions : (payload.questions ?? await getJobQuestion(userId, jobId));
-  if (questions === null) return { status: "pending_payload", body: { payload: { status: "pending" }, message: "Application questions are being prepared." } };
+  const questions = !prefill
+    ? null
+    : payload.status === "ready" ? payload.questions : (payload.questions ?? await getJobQuestion(userId, jobId));
+  if (prefill && questions === null) return { status: "pending_payload", body: { payload: { status: "pending" }, message: "Application questions are being prepared." } };
 
   // A full prep always writes the résumé and the cover letter only when the posting asks
-  // for one; a refine writes exactly its targets.
-  const wantsResume = opts.refine ? opts.refine.target !== "cover" : true;
-  const wantsCover = opts.refine ? opts.refine.target !== "resume" : prepNeeds(questions).cover;
+  // for one; a refine and documents mode write exactly their targets.
+  const wantsResume = targeted ? targeted !== "cover" : true;
+  const wantsCover = targeted ? targeted !== "resume" : questions !== null && prepNeeds(questions).cover;
 
   // Charge each written document. reserveGenerations is ATOMIC (avoids check-then-charge
   // TOCTOU) and all-or-nothing across the kinds; a leg that failed before inference is
   // REFUNDED below, a leg OpenRouter billed is not. After the validation above so we
   // never charge a request that can't generate.
-  const kinds: GenerationKind[] = opts.refine ? targetKinds(opts.refine.target) : wantsCover ? ["resume", "cover"] : ["resume"];
+  const kinds: GenerationKind[] = targeted ? targetKinds(targeted) : wantsCover ? ["resume", "cover"] : ["resume"];
   // The catalog is fetched CONCURRENTLY with the gate; getStructuredModels is 1h-cached
   // and returns [] (fail-open) on failure, so it adds no new rejection path even on the
   // reject path.
@@ -176,7 +203,7 @@ export async function startApplicationPrep(
   // pending row: refund THIS request's extra reservations and report it idempotently.
   let tracked;
   try {
-    tracked = await createGenerationJob(userId, jobId, "prepare", payload);
+    tracked = await createGenerationJob(userId, jobId, opts.documents?.target ?? "prepare", payload);
   } catch (e) {
     await refundGenerations(userId, kinds);
     console.error("application prepare tracking failed", {
@@ -227,8 +254,9 @@ export async function startApplicationPrep(
   // does NOT use this — it feeds the freshly GENERATED résumé (composeResumeText below).
   const { resumeText } = getResumeSource(profile);
   // Prefill answers the answerable (non-file) questions MINUS any cover-letter question
-  // (the cover leg writes that letter — prefill must not double-answer it).
-  const prefillQuestions = prefillQuestionsFor(questions);
+  // (the cover leg writes that letter — prefill must not double-answer it). None without
+  // a question schema.
+  const prefillQuestions = questions === null ? [] : prefillQuestionsFor(questions);
 
   const run = async () => {
     let resumeTraceId: string | null = null;
@@ -384,9 +412,43 @@ export async function startApplicationPrep(
       // the stored user-safe message.
       await refundGenerations(userId, kinds);
       console.error("application prepare failed", e);
-      await settle({ status: "failed", error: "Prefill failed — try again." });
+      await settle({ status: "failed", error: opts.documents ? "Generation failed — try again." : "Prefill failed — try again." });
     }
   });
 
   return { status: "started", generationId: generationJobId, generation };
+}
+
+/** The outcomes after which the other document of a two-document request is still worth starting. */
+const DOCUMENT_INDEPENDENT: ReadonlySet<PrepOutcome["status"]> = new Set([
+  "started",
+  "already_running",
+  // Each document has its own monthly allowance and its own tracking row.
+  "allowance_exhausted",
+  "tracking_failed",
+]);
+
+export type DocumentGenerationOutcome = { resume?: PrepOutcome; cover?: PrepOutcome };
+
+/**
+ * Documents mode for one or both documents: a tailored résumé, a cover letter or both, for
+ * a posting on any ATS, each as its own generation (its own reservation, tracking row and
+ * completion toast). With "both", a refusal of the résumé that is about the job, the
+ * profile or the plan is the cover letter's answer too, and nothing more is attempted.
+ */
+export async function startDocumentGeneration(
+  userId: string,
+  email: string | null,
+  jobId: string,
+  target: PrepTarget,
+): Promise<DocumentGenerationOutcome> {
+  const out: DocumentGenerationOutcome = {};
+  if (target !== "cover") out.resume = await startApplicationPrep(userId, email, jobId, { documents: { target: "resume" } });
+  if (target !== "resume") {
+    out.cover =
+      out.resume && !DOCUMENT_INDEPENDENT.has(out.resume.status)
+        ? out.resume
+        : await startApplicationPrep(userId, email, jobId, { documents: { target: "cover" } });
+  }
+  return out;
 }

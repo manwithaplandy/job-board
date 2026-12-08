@@ -5,11 +5,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { Toaster, toast } from "sonner";
-import {
-  OPEN_JOB_EVENT,
-  parseGenerationJobList,
-  type GenerationJobView,
-} from "@/lib/generationJobCodec";
+import { parseGenerationJobList, type GenerationJobView } from "@/lib/generationJobCodec";
 import {
   readNotifiedIds, recordNotified, settledUnnotified, toastCopyFor,
 } from "@/lib/generationNotifications";
@@ -17,15 +13,18 @@ import {
 // Global async-generation tracker (mounted once in the root layout). Polls
 // GET /api/generations while any generation is pending and:
 //   - fires ONE completion toast per settled generation ("Résumé ready · Acme"
-//     with a View deep-link), de-duped across reloads/tabs via localStorage;
-//   - exposes the pending set so the board's per-job "generating…" indicator is
-//     server-backed (correct across navigation, reload, and tab-close — the old
-//     per-component boolean died on unmount);
-//   - exposes a settled feed the board consumes to reload the persisted package.
+//     with a View link to the documents page), de-duped across reloads/tabs via
+//     localStorage;
+//   - exposes the pending set so the agent page's per-job "generating…" state is
+//     server-backed (correct across navigation, reload, and tab-close);
+//   - exposes a settled feed the agent page consumes to reload what it shows.
 //
 // Anonymous visitors: /api/generations is not in PUBLIC_PREFIXES, so the auth
 // proxy 307s the poll to /login — not followed (opaque redirect) or 401, and polling
 // disables until a notifyStarted() (which only ever follows an authed 202).
+
+/** Where a settled generation's documents are listed. */
+const GENERATED_DOCUMENTS_PATH = "/documents";
 
 const POLL_INTERVAL_MS = 4_000;
 // An optimistic notifyStarted() row survives merges for this long even if a poll
@@ -84,25 +83,19 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
   const pollInFlightRef = useRef(false);
   const seqRef = useRef(0);
 
-  // Toast "View" → select the job in place when a board is mounted (it claims the
-  // event via preventDefault), else deep-link to the board's ?job= seed.
-  const openJob = useCallback((jobId: string) => {
-    const ev = new CustomEvent(OPEN_JOB_EVENT, { detail: { jobId }, cancelable: true });
-    const unclaimed = window.dispatchEvent(ev);
-    if (unclaimed) router.push(`/?job=${encodeURIComponent(jobId)}`);
-  }, [router]);
-
   const fireToast = useCallback((job: GenerationJobView) => {
     const copy = toastCopyFor(job);
     const options = {
       description: copy.description ?? undefined,
-      action: { label: "View", onClick: () => openJob(job.jobId) },
+      // "View" goes to the documents page, which lists what was generated for each job.
+      // A failed generation stored nothing to view.
+      ...(copy.tone === "error" ? {} : { action: { label: "View", onClick: () => router.push(GENERATED_DOCUMENTS_PATH) } }),
       duration: 10_000,
     };
     if (copy.tone === "success") toast.success(copy.title, options);
     else if (copy.tone === "warning") toast.warning(copy.title, options);
     else toast.error(copy.title, options);
-  }, [openJob]);
+  }, [router]);
 
   const applyServer = useCallback((list: GenerationJobView[]) => {
     const prev = jobsRef.current;
@@ -215,9 +208,8 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
   return (
     <GenerationTrackerContext.Provider value={value}>
       {children}
-      {/* Bottom-right, clear of the board's own bottom-center toast/upsell stack.
-          Styled as the board's dark action pill (see RolefitBoard's Undo toast);
-          the description tint lives in globals.css ([data-sonner-toast]). */}
+      {/* Bottom-right, styled as a dark action pill; the description tint lives in
+          globals.css ([data-sonner-toast]). */}
       <Toaster
         position="bottom-right"
         gap={8}

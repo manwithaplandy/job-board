@@ -94,7 +94,7 @@ hydration, recover requests stuck `running` over 30 min, claim the oldest `pendi
 active request per user), run `run._review_user`.
 
 `review_requests` rows are inserted only by `resume_matching()` / `enqueueReviewRequest`
-from the dashboard (onboarding, Review now, Resume matching). There is no periodic
+from the dashboard (onboarding, and the agent's `request_review` tool). There is no periodic
 enqueue in the repo. `python -m reviewer` (`review_all` over every profile, then exit)
 exists but nothing runs it: Railway has no service for it (verified 2026-11-19, §9),
 although `dashboard/lib/schedules.ts` tells users reviews run every 2 h. **So in
@@ -199,7 +199,8 @@ replaced the legacy poll is off. Operate it with the runbooks:
 ## 6. Dashboard
 
 - Next.js 16 on Vercel. `proxy.ts` (middleware) refreshes the Supabase session on every
-  non-static route and rewrites logged-out `/` to the ISR `/board`.
+  non-static route and rewrites logged-out `/` to the public board at `/board`. Signed in,
+  `/` is the agent page (`app/page.tsx`); `/agent` redirects there (`next.config.mjs`).
 - **Data access:** postgres.js with direct SQL (`lib/db.ts`), not supabase-js. The pool
   connects as the owning role through the Supabase transaction pooler (`prepare:false`,
   `max:3`). Per-request helpers (`withUserSql`, `withAnonSql`, mutation variants) open a
@@ -210,9 +211,13 @@ replaced the legacy poll is off. Operate it with the runbooks:
 - supabase-js / `@supabase/ssr` are used for auth only; the service-role key is used for
   `auth.admin` account deletion.
 - **jsonb reads** go through hand-rolled total parsers (no zod); see `dashboard/CLAUDE.md`.
-- **Generation** (`app/api/resume`, `app/api/cover-letter`, `app/api/application/prepare`):
-  reserve allowance under an advisory lock, return 202, run in `after()` with
-  `maxDuration = 300`; client polls `GET /api/generations`. OpenRouter calls: 120 s
+- **Generation** (`lib/applicationPrep.ts`): three modes of one function. A full prep
+  (Greenhouse only: résumé, cover letter when the posting asks, prefilled answers) and a
+  refine are started by the agent's confirm card and approval tools. Documents mode writes
+  one résumé or cover letter for a posting on any ATS, from `POST /api/documents/generate`
+  (the shortlist row's buttons) and the agent's `generate_documents` tool. All three
+  reserve allowance under an advisory
+  lock, answer at once, run in `after()`; the client polls `GET /api/generations`. OpenRouter calls: 120 s
   timeout, 2 attempts, 12,000 max tokens. PDF extraction is local (`unpdf`).
 - **Billing:** `POST /api/stripe/checkout` (409 if a live subscription exists),
   `POST /api/stripe/portal`, `/api/stripe/webhook` (signature-verified; the only writer of

@@ -72,7 +72,6 @@
      inline primary-button, and the 8px logo-chip variant. Held as full box-shadow
      values so the geometry travels with the color. */
   --shadow-accent: 0 4px 12px rgba(59,111,212,.28);
-  --shadow-accent-md: 0 3px 10px rgba(59,111,212,.26);
   --shadow-accent-sm: 0 3px 8px rgba(59,111,212,.32);
   /* Elevation shadow for the floating board toasts (RolefitBoard). */
   --shadow-toast: 0 8px 22px rgba(20,28,40,.22);
@@ -123,12 +122,8 @@
   --danger-border: #ecd6d6;
   --accent-border: #d8e2f6;
 
-  /* Inverted toasts (RolefitBoard / UpsellNotice) — dark chips over the light board. */
+  /* Inverted toasts (the sonner toaster) — dark chips over the light page. */
   --toast-bg: #1b2330;
-  --toast-link: #9ec1ff;
-  --toast-muted: #8fa0b8;
-  --toast-danger-bg: #7a2e22;
-  --toast-danger-link: #ffd2c8;
 
   /* Company logo/avatar palette — hash-assigned tiles (JobCard/JobDetail). Opaque
      tiles with white initials, so they're theme-independent by design: the dark
@@ -211,7 +206,6 @@
   /* Dark: soften the accent glow to a lower-alpha blue so it reads on charcoal
      without haloing. Same geometry as light. */
   --shadow-accent: 0 4px 12px rgba(91,141,239,.22);
-  --shadow-accent-md: 0 3px 10px rgba(91,141,239,.20);
   --shadow-accent-sm: 0 3px 8px rgba(91,141,239,.24);
   /* Dark: deepen to near-black so the elevated toast still reads over #12161e. */
   --shadow-toast: 0 8px 22px rgba(0,0,0,.5);
@@ -260,10 +254,6 @@
   /* Inverted toasts — elevated charcoal (bg) that floats over #12161e; accent
      links kept light so they read on the dark chip. */
   --toast-bg: #2b333f;
-  --toast-link: #9ec1ff;
-  --toast-muted: #8fa0b8;
-  --toast-danger-bg: #5a2a20;
-  --toast-danger-link: #ffd2c8;
 
   /* Logo/avatar tiles — identical to light (opaque, white-text, theme-independent). */
   --logo-1: #3f6695;
@@ -356,21 +346,6 @@ html[data-theme="dark"] { color-scheme: dark; }
 .rf-search:focus-within {
   box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 4px var(--focus-halo);
 }
-
-/* Live board population (spec 2026-07-16): a match streamed in mid-review pops in and
-   its surface glows before decaying to the resting inline background. from-only
-   keyframes animate toward each card's own computed style, and a CSS animation
-   outranks the button's inline background while it plays — no inline coordination
-   needed. Both animations collapse under the global prefers-reduced-motion override
-   below (motion gone, a sub-frame of glow — effectively appear-in-place). */
-@keyframes rf-card-pop-in {
-  from { opacity: 0; transform: translateY(6px); }
-}
-@keyframes rf-card-arrival-glow {
-  from { background: var(--accent-bg); }
-}
-.rf-job-card--new { animation: rf-card-pop-in .35s ease-out; }
-.rf-job-card--new .rf-job-card__button { animation: rf-card-arrival-glow 2.5s ease-out; }
 
 /* ModelPicker / LocationPicker menus: pseudo-states inline styles can't express
    (option/clear hover), preserved through the Tailwind removal — same rationale as

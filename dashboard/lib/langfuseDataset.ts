@@ -1,7 +1,6 @@
-import type { DatasetItem } from "@/lib/rolefit/correction";
 import { getClient } from "@/lib/langfuseClient";
 
-/** One item of any Langfuse dataset (the golden corrections, the agent's variant matrix). */
+/** One item of a Langfuse dataset (the agent's variant matrix). */
 export interface DatasetRecord {
   id: string;
   datasetName: string;
@@ -11,8 +10,8 @@ export interface DatasetRecord {
 }
 
 // Upsert one dataset item. No-op when keys are absent (local/dev). The same id
-// re-upserts (Langfuse upserts dataset items on `id`), so re-editing a correction
-// updates the item in place rather than duplicating it.
+// re-upserts (Langfuse upserts dataset items on `id`), so writing an item again updates
+// it in place rather than duplicating it.
 export async function upsertDatasetRecord(item: DatasetRecord): Promise<void> {
   const c = getClient();
   if (c === null) return;
@@ -29,9 +28,4 @@ export async function upsertDatasetRecord(item: DatasetRecord): Promise<void> {
     expectedOutput: item.expectedOutput,
     metadata: item.metadata,
   });
-}
-
-// Upsert one golden dataset item (review corrections).
-export async function upsertDatasetItem(item: DatasetItem): Promise<void> {
-  await upsertDatasetRecord(item);
 }

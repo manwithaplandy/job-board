@@ -87,6 +87,7 @@ export interface AssertFailure {
  */
 export const CONFIRMATION_TOOLS = [
   "start_application_prep",
+  "generate_documents",
   "set_resume",
   "refine_documents",
   "propose_profile_details",

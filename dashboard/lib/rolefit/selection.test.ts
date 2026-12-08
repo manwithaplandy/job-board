@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { indexOfId, stepSelection, selectionAfterRemoval } from "@/lib/rolefit/selection";
+import { indexOfId, stepSelection } from "@/lib/rolefit/selection";
 
 describe("indexOfId", () => {
   test("returns index or -1", () => {
@@ -28,20 +28,5 @@ describe("stepSelection", () => {
   });
   test("empty list yields null", () => {
     expect(stepSelection([], null, 1)).toBeNull();
-  });
-});
-
-describe("selectionAfterRemoval", () => {
-  test("selects the item that took the slot", () => {
-    expect(selectionAfterRemoval(["a", "b", "c"], "b")).toBe("c");
-  });
-  test("removing the last selects the new last", () => {
-    expect(selectionAfterRemoval(["a", "b", "c"], "c")).toBe("b");
-  });
-  test("removing the only item yields null", () => {
-    expect(selectionAfterRemoval(["a"], "a")).toBeNull();
-  });
-  test("removing an absent id yields null", () => {
-    expect(selectionAfterRemoval(["a", "b"], "z")).toBeNull();
   });
 });

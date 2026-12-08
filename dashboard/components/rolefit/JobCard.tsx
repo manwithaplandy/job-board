@@ -5,7 +5,6 @@ import type { JobRow } from "@/lib/types";
 import { fitColor, initialsOf, fmtPay } from "@/lib/rolefit/fit";
 import { displayEnumLabel } from "@/lib/rolefit/taxonomy";
 import { Chip } from "@/components/ui/Chip";
-import { Button } from "@/components/ui/Button";
 
 // Palette from the reference design's getBaseJobs() logoBg array
 const LOGO_COLORS = [
@@ -24,16 +23,10 @@ export interface JobCardProps {
   job: JobRow;
   selected: boolean;
   onSelect: (id: string) => void;
-  // Hover/focus-revealed "Reject" pill on the card (#14, redesigned 2026-07-17: labeled
-  // pill in a slot the chips row reserves - see board.css). Absent -> not rendered.
-  onReject?: (id: string) => void;
-  // Live population: TRUE for ~2.6s after this row streamed in mid-review — plays the
-  // pop-in + arrival-glow entrance (app/globals.css .rf-job-card--new).
-  isNew?: boolean;
   nowIso?: string;
 }
 
-export const JobCard = React.memo(function JobCard({ job, selected, onSelect, onReject, isNew, nowIso }: JobCardProps) {
+export const JobCard = React.memo(function JobCard({ job, selected, onSelect, nowIso }: JobCardProps) {
   // A null fit_score means "not yet reviewed" — same gate JobDetail uses (`hasReview`).
   // fitColor(0) bottoms out at the red end of its red→green scale, so an unscored card
   // would read as a misleading RED. Instead give it the SAME neutral-grey treatment as
@@ -51,14 +44,8 @@ export const JobCard = React.memo(function JobCard({ job, selected, onSelect, on
   const companyLine = [job.company_name, job.location].filter(Boolean).join(" · ");
   const logoBg = logoColor(job.company_name);
 
-  const wrapperClass = [
-    "rf-job-card",
-    isNew && "rf-job-card--new",
-    onReject && "rf-job-card--rejectable",
-  ].filter(Boolean).join(" ");
-
   return (
-    <div className={wrapperClass} data-selected={selected || undefined}>
+    <div className="rf-job-card" data-selected={selected || undefined}>
       <button
         type="button"
         onClick={() => onSelect(job.id)}
@@ -111,20 +98,6 @@ export const JobCard = React.memo(function JobCard({ job, selected, onSelect, on
           </div>
         </div>
       </button>
-      {onReject && (
-        <Button
-          variant="secondary"
-          size="sm"
-          aria-label={`Reject ${job.title}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onReject(job.id);
-          }}
-          className="rf-job-card__reject"
-        >
-          Reject
-        </Button>
-      )}
     </div>
   );
 });

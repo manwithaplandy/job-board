@@ -23,6 +23,11 @@ const LABELS: Record<string, ToolLabels> = {
     doing: "Updating the workspace",
     failed: "Could not update the workspace",
   },
+  generate_documents: {
+    done: "Started generating your documents",
+    doing: "Starting to generate your documents",
+    failed: "Could not generate your documents",
+  },
   get_job: { done: "Read a job posting", doing: "Reading a job posting", failed: "Could not read a job posting" },
   get_memo: {
     done: "Read what you're looking for",

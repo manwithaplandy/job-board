@@ -175,8 +175,7 @@ function FilterMenu({
 }
 
 export interface FilterBarProps {
-  // Size of the active view's pool BEFORE search/facet filtering — the counter's
-  // denominator, so Rejected/Applied read against their own totals (not the all-jobs total).
+  // The board's pool size BEFORE search/facet filtering — the counter's denominator.
   totalInView: number;
   // Category/location counts, memoized by the board so they aren't recomputed per render.
   facets: {
@@ -201,10 +200,6 @@ export interface FilterBarProps {
   sort: BoardFilterState["sort"];
   openMenu: string | null;
   visibleCount: number;
-  view?: "all" | "applied" | "rejected";
-  appliedCount?: number;
-  rejectedCount?: number;
-  onToggleView?: (v: "all" | "applied" | "rejected") => void;
   onToggleMenu: (name: string) => void;
   onToggleCat: (cat: string) => void;
   onToggleLoc: (loc: string) => void;
@@ -236,10 +231,6 @@ export function FilterBar({
   sort,
   openMenu,
   visibleCount,
-  view,
-  appliedCount,
-  rejectedCount,
-  onToggleView,
   onToggleMenu,
   onToggleCat,
   onToggleLoc,
@@ -276,8 +267,8 @@ export function FilterBar({
   });
   // Per-facet "active" booleans — the single source of truth shared by each trigger's
   // activeBtn(...) styling AND the collapsed summary's active-facet count, so the two can
-  // never drift. Every facet that carries a filter is counted; Sort and the Active/Applied
-  // view are excluded on purpose (they reorder/scope the list, they don't filter it).
+  // never drift. Every facet that carries a filter is counted; Sort is excluded on purpose
+  // (it reorders the list, it doesn't filter it).
   const catsActive = cats.length > 0;
   const locsActive = locs.length > 0;
   const sourcesActive = sources.length > 0;
@@ -854,29 +845,12 @@ export function FilterBar({
         />
       </div>
 
-      {/* Applied/Rejected view toggles */}
-      {onToggleView && (
-        <SegmentedControl
-          label="Job status view"
-          value={view ?? "all"}
-          onChange={(value) => onToggleView(value as "all" | "applied" | "rejected")}
-          items={[
-            { value: "all", label: "Active" },
-            { value: "applied", label: `Applied${appliedCount ? ` · ${appliedCount}` : ""}` },
-            ...((rejectedCount ?? 0) > 0
-              ? [{ value: "rejected", label: `Rejected · ${rejectedCount}` }]
-              : []),
-          ]}
-          className="rf-board-view-segments"
-        />
-      )}
-
       <div className="rf-board-filter-spacer" />
 
       {/* Result count — fixed, right-aligned slot so its width is constant regardless of the
-          digit counts. Toggling Applied/Rejected changes totalInView (e.g. "247 of 6382" →
-          "3 of 12"); without a reserved width that shifted the flex-wrap point and made the
-          Sort control jump between rows. 128px comfortably fits "6382 of 6382 roles". */}
+          digit counts; without a reserved width a changing count shifted the flex-wrap point
+          and made the Sort control jump between rows. 128px comfortably fits "6382 of 6382
+          roles". */}
       <div className="rf-board-result-count" role="status" aria-live="polite">
         {visibleCount} of {totalInView} roles
       </div>

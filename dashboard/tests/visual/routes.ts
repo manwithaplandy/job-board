@@ -53,12 +53,11 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.
   { id: "agent-surface-replay", path: "/ui-gallery/surface-replay", access: "public", family: "agent", state: "surface-replay", shell: "none", source: "app/ui-gallery/surface-replay/page.tsx", harness: "tests/sandbox/render-smoke.spec.ts" },
-  { id: "board-default", path: "/", access: "authenticated", family: "board", state: "default", shell: "board", source: "components/rolefit/RolefitBoard.tsx",
-    // Pipeline-health operator strip, the review-now panel and the list/detail workspace
-    // all track live pipeline/review state; the role counts sit in fixed-width slots.
-    live: { hide: [".app-header__operator", ".app-shell--board > .rf-board-filters ~ *"], mask: [".rf-board-result-count", ".rf-board-filter-summary__count"] } },
-  // The ISR twin of the anon board (proxy rewrites anon GET / here) — same RolefitBoard
-  // render as board-default, public access, no operator strip.
+  // The signed-in home page is the agent page (plan Task 3.6): the empty state, with the
+  // visual identity's own thread list.
+  { id: "agent-default", path: "/", access: "authenticated", family: "agent", state: "default", shell: "app", source: "app/page.tsx" },
+  // The public board: what a signed-out visitor sees at / (the proxy rewrites the request
+  // here) and the only page RolefitBoard renders.
   { id: "board-public-isr", path: "/board", access: "public", family: "board", state: "default", shell: "board", source: "app/board/page.tsx" },
   { id: "companies-default", path: "/companies", access: "authenticated", family: "companies", state: "default", shell: "app", source: "app/companies/page.tsx",
     // The credit banner follows the shared discovery pipeline; the 200-card corpus list
@@ -68,7 +67,6 @@ export const VISUAL_ROUTES: VisualRoute[] = [
     // KPI deltas and the summary sentence appear/wrap with the data; every section below
     // the section nav is live aggregates (covered by the analytics data-viz fixture).
     live: { hide: [".rf-analytics-kpi div:has(> .rf-kpi-delta__value)", ".rf-analytics-summary", ".rf-analytics-nav ~ *"], mask: [".rf-analytics-kpi__value"] } },
-  { id: "agent-default", path: "/agent", access: "authenticated", family: "agent", state: "default", shell: "app", source: "app/agent/page.tsx" },
   // Workspace pages (plan Tasks 1.5 to 1.11) render the user's own rows from the
   // production database below a fixed page header; the gallery fixtures cover the bodies.
   { id: "shortlist-default", path: "/shortlist", access: "authenticated", family: "workspaces", state: "default", shell: "app", source: "app/shortlist/page.tsx",
@@ -92,7 +90,7 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   { id: "admin-invites", path: "/admin/invites", access: "authenticated", family: "admin", state: "invites", shell: "app", source: "app/admin/invites/page.tsx", adminOnly: true },
   { id: "admin-classification", path: "/admin/classification", access: "authenticated", family: "admin", state: "classification", shell: "app", source: "app/admin/classification/page.tsx", adminOnly: true },
   { id: "onboarding", path: "/onboarding", access: "authenticated", family: "onboarding", state: "default", shell: "entry", source: "app/onboarding/page.tsx", authState: "onboarding" },
-  ...["selected", "filter-empty", "rejected", "applied", "loading", "error-retry", "generation", "application-package"].map((state) => fixture("board", state)),
+  ...["selected", "filter-empty", "loading", "error-retry"].map((state) => fixture("board", state)),
   fixture("companies", "empty"), fixture("analytics", "data-viz"), fixture("billing", "current"),
   fixture("profile", "error"), fixture("profile", "disabled"), fixture("profile", "destructive"),
   fixture("admin", "empty"), fixture("agent", "empty"), fixture("agent", "budget"), fixture("agent", "disabled"),

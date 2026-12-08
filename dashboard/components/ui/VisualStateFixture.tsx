@@ -44,12 +44,8 @@ const WS_AGENT_SKIPPED: ShortlistRow = {
 const COPY: Record<string, { eyebrow: string; title: string; description: string }> = {
   "board-selected": { eyebrow: "Board · selected", title: "Senior Product Engineer", description: "Acme Systems · Remote · Selected job detail" },
   "board-filter-empty": { eyebrow: "Board · filtered", title: "No jobs match these filters", description: "Clear one or more filters to return to your reviewed queue." },
-  "board-rejected": { eyebrow: "Board · rejected", title: "Job moved to Rejected", description: "The board keeps the decision visible and reversible." },
-  "board-applied": { eyebrow: "Board · applied", title: "Application tracked", description: "Applied today · View the prepared application package." },
   "board-loading": { eyebrow: "Board · loading", title: "Loading reviewed jobs", description: "The workspace preserves its structure while results arrive." },
   "board-error-retry": { eyebrow: "Board · error", title: "The board could not load", description: "A specific recovery action remains available." },
-  "board-generation": { eyebrow: "Board · generation", title: "Tailoring your résumé", description: "Generating grounded material for Senior Product Engineer…" },
-  "board-application-package": { eyebrow: "Board · application", title: "Application package ready", description: "Résumé, cover letter, and screening answers are ready to review." },
   "companies-empty": { eyebrow: "Companies · empty", title: "No companies found", description: "Try a broader name or switch the review bucket." },
   "analytics-data-viz": { eyebrow: "Analytics · data", title: "Review throughput", description: "Seven-day reviewed and approved job volume." },
   "billing-current": { eyebrow: "Billing · current", title: "Standard plan", description: "Your current plan and next billing action." },

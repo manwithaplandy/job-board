@@ -1,10 +1,9 @@
 import { parseStringList, parseRequirements, parseJobLifecycle, unwrapLifecycleJson, consumeJobVersion, assertPackageInput, parseGenerationContext, requestJobPayload, readPrivateSnapshot, type DemandResult } from "@/lib/jobLifecycle";
 import { withUserPayloadMutation, withUserSql, withAnonSql } from "@/lib/db";
 import type { Sql, TransactionSql } from "postgres";
-import { unstable_cache } from "next/cache";
 import { buildJobsQuery, buildJobsCountQuery } from "@/lib/jobsQuery";
 import type { Filters } from "@/lib/filters";
-import type { ApplicationPackage, CompanyRow, CompanyBrowseRow, DiscoveryStateRow, ReviewedJobRow, JobReviewDetail, PollRunRow, ReviewRunRow, ProfileLinks, ProfileRow, ReviewStats, ScreeningAnswers } from "@/lib/types";
+import type { ApplicationPackage, CompanyRow, CompanyBrowseRow, DiscoveryStateRow, ReviewedJobRow, JobReviewDetail, ReviewRunRow, ProfileLinks, ProfileRow, ReviewStats, ScreeningAnswers } from "@/lib/types";
 import { toCompanyBrowseRow } from "@/lib/companies/browseCodec";
 import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import type { TailoredCoverLetter } from "@/lib/rolefit/coverLetterSchema";
@@ -16,7 +15,6 @@ import { parseScreeningAnswers } from "@/lib/screeningAnswers";
 import { companyProfileVersion } from "@/lib/companyProfileVersion";
 import { isAccountDeleted } from "@/lib/tombstone";
 import { z } from "zod";
-import type { BoardFilterState } from "@/lib/rolefit/filter";
 import {
   parseCompanyExclusions,
   type CompanyExclusions,
@@ -105,82 +103,6 @@ export async function getJobsPage(f: Filters, userId: string | null, page=0, his
     return {rows,total:typeof result[0]?.total === "number" ? result[0].total : 0,page:offset/500};
   };
   return userId ? withUserSql(userId,run) : withAnonSql(run);
-}
-
-// The operator's deliberate rejects (verdict='deny' + human_override) — loaded so a
-// mis-clicked reject is recoverable from the board's Rejected view AFTER a reload, not
-// just in-session. The default board loads only verdict='approve', so these rows are
-// otherwise never sent to the client. Same lean JobRow shape as the board list (reuses
-// buildJobsQuery), bounded by its LIMIT. human_override scopes to operator rejects so
-// the (huge) set of AI denies is excluded. Only called on the authed path.
-export async function getRejectedJobs(
-  userId: string,
-): Promise<ReviewedJobRow[]> {
-  const f: Filters = {
-    companies: [], include: [], exclude: [], remoteOnly: false,
-    status: "open", verdict: "deny",
-    experience: "", industry: "", subcategory: "", location: "",
-  };
-  // Same location pre-filter as the board (self-served from the viewer's profile), so the
-  // Rejected view scopes to the same pool without a viewerLocations param — and the same
-  // company-exclusion gate, so a company the viewer excluded stays out of the Rejected view.
-  const { text, values } = buildJobsQuery(f, userId, [], {
-    humanOverrideOnly: true,
-    locationFromProfile: true,
-    companyFiltersFromProfile: true,
-  });
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx.unsafe(text, values as never[]);
-    return (rows as unknown as Record<string, unknown>[]).map(toJobRow);
-  });
-}
-
-// Live board population (spec 2026-07-16): the viewer's approved matches reviewed
-// after `since`, in the exact lean JobRow shape the board list renders, plus a fresh
-// server-issued cursor. The cursor is captured BEFORE the delta query so a row
-// committing between the two statements is returned now AND on the next tick — the
-// 10s overlap in buildJobsQuery plus the client's dedupe-by-id make delivery
-// at-least-once, never gapped. since=null (the client's first poll) only establishes
-// the cursor. The stream is cosmetic-best-effort: the settle-time router.refresh()
-// re-runs the authoritative board query, so a missed tick can't persist wrong state.
-export async function getReviewFeed(
-  userId: string,
-  since: string | null,
-): Promise<{ cursor: string; newMatches: ReviewedJobRow[] }> {
-  return withUserSql(userId, async (tx) => {
-    const crow = await tx`SELECT now() AS cursor`;
-    const raw = (crow[0] as { cursor: Date | string }).cursor;
-    const cursor = raw instanceof Date ? raw.toISOString() : String(raw);
-    if (!since) return { cursor, newMatches: [] };
-    // Same location pre-filter as the server-rendered board (app/page.tsx passes the
-    // viewer's preferred_locations into getJobs) — resolved here so the route stays
-    // one call.
-    const prow = await tx`
-      SELECT preferred_locations FROM profiles WHERE user_id = ${userId}::uuid
-    `;
-    const viewerLocations =
-      (prow[0] as { preferred_locations: string[] } | undefined)?.preferred_locations ?? [];
-    const f: Filters = {
-      companies: [], include: [], exclude: [], remoteOnly: false,
-      status: "open", verdict: "approve",
-      experience: "", industry: "", subcategory: "", location: "",
-    };
-    // companyFiltersFromProfile: streamed rows must clear the SAME per-user
-    // company-exclusion / override gate as getJobs + getRejectedJobs — otherwise a
-    // company the viewer excluded (facet or /companies override) mid-run would stream
-    // onto the board, inconsistent with the authoritative query. userId is always
-    // non-null here, so the gate is active; the clauses are self-serving scalar
-    // subqueries on the viewer bind (no extra round-trip).
-    const { text, values } = buildJobsQuery(f, userId, viewerLocations, {
-      reviewedSince: since,
-      companyFiltersFromProfile: true,
-    });
-    const rows = await tx.unsafe(text, values as never[]);
-    return {
-      cursor,
-      newMatches: (rows as unknown as Record<string, unknown>[]).map(toJobRow),
-    };
-  });
 }
 
 // postgres.js delivers jsonb columns as parsed JS values; normalize a detail row
@@ -300,14 +222,6 @@ export async function reviewStatsWith(tx: TransactionSql, userId: string): Promi
   return row ? toReviewStats(row) : { unreviewed: 0, reviewed: 0, errors: 0 };
 }
 
-export function getReviewStats(userId: string): Promise<ReviewStats> {
-  return unstable_cache(
-    () => withUserSql(userId, (tx) => reviewStatsWith(tx, userId)),
-    ["review-stats", userId],
-    { revalidate: 300 },
-  )();
-}
-
 export async function getCompanies(userId: string): Promise<CompanyRow[]> {
   return withUserSql(userId, async (tx) => {
     const rows = await tx`SELECT id, name FROM companies WHERE active ORDER BY name`;
@@ -348,13 +262,6 @@ export async function getDistinctLocations(
   return withUserSql(userId, (tx) => distinctLocationsWith(tx));
 }
 
-export async function getLatestPollRun(userId: string): Promise<PollRunRow | null> {
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx`SELECT * FROM poll_runs ORDER BY started_at DESC LIMIT 1`;
-    return (rows[0] as unknown as PollRunRow) ?? null;
-  });
-}
-
 export async function getProfile(userId: string): Promise<ProfileRow | null> {
   return withUserSql(userId, async (tx) => {
   // ::uuid — postgres.js binds the JS string as text; the uuid column needs the cast.
@@ -383,8 +290,7 @@ export async function getProfile(userId: string): Promise<ProfileRow | null> {
 // but the stored shape must be correct at the source). The `as unknown as Parameters<…>`
 // widens the CompanyExclusions interface (which lacks the string index signature json()'s
 // param demands) to json()'s param type — a write-side parameter widening of an in-process
-// typed value, NOT a jsonb-read cast (dashboard/CLAUDE.md). Same pattern as
-// saveBoardFiltersWith above.
+// typed value, NOT a jsonb-read cast (dashboard/CLAUDE.md).
 export async function updateCompanyExclusions(
   userId: string,
   exclusions: CompanyExclusions,
@@ -396,88 +302,9 @@ export async function updateCompanyExclusions(
   `);
 }
 
-// Executor-taking impl (mirrors reviewStatsWith / distinctLocationsWith) so the real
-// write can be exercised against TEMP tables on a pinned connection — withUserSql opens
-// its own RLS-scoped connection that can't see session-TEMP tables.
-export function saveBoardFiltersWith(
-  tx: Sql | TransactionSql,
-  userId: string,
-  filters: BoardFilterState,
-) {
-  // UPDATE-only and intentionally does NOT touch updated_at: profile_version is
-  // NOT NULL with no default, so we must not INSERT a row or bump updated_at when
-  // persisting a viewer's filters (a filter change is not a profile edit).
-  //
-  // Bind the object ONCE via postgres.js's json() helper so board_filters stores a jsonb
-  // OBJECT. The old JSON.stringify(filters) + ::jsonb double-encoded to a jsonb STRING
-  // scalar (verified: jsonb_typeof = 'string'); parseBoardFilters tolerates that on read,
-  // but the stored shape must be correct at the source. No ::jsonb cast — tx.json sends jsonb.
-  // The `as unknown as Parameters<typeof tx.json>[0]` widens BoardFilterState (an interface,
-  // so it lacks the string index signature json()'s JSONValue param demands) to json()'s param
-  // type — a write-side parameter-type widening of an in-process typed value, NOT a jsonb-read
-  // cast (dashboard/CLAUDE.md). Precedent: app/actions/corrections.ts (whose source is `unknown`,
-  // so a single `as` suffices there; a concrete interface must route through `unknown` first).
-  return tx`
-    UPDATE profiles
-    SET board_filters = ${tx.json(filters as unknown as Parameters<typeof tx.json>[0])}
-    WHERE user_id = ${userId}::uuid
-  `;
-}
-
-export async function saveBoardFilters(
-  userId: string,
-  filters: BoardFilterState,
-): Promise<void> {
-  await withUserSql(userId, (tx) => saveBoardFiltersWith(tx, userId, filters));
-}
-
-export async function getJobForResume(
-  jobId: string,
-  userId: string,
-): Promise<{ title: string; company_name: string; description: string | null } | null> {
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx`
-      SELECT j.title, COALESCE(c.display_name, c.name) AS company_name, j.description
-      FROM jobs j JOIN companies c ON c.id = j.company_id
-      WHERE j.id = ${jobId}
-    `;
-    return parseGenerationContext(rows[0]);
-  });
-}
-
-// Mirrors getJobForResume but joins the viewer's job_reviews so the cover-letter
-// prompt can lean on the rich per-job review context (about / requirements /
-// skill_gaps / red_flags). Missing review → empty arrays / null about.
-export async function getJobForCoverLetter(
-  jobId: string,
-  userId: string,
-): Promise<{
-  title: string;
-  company_name: string;
-  description: string | null;
-  about: string | null;
-  requirements: { text: string; met: boolean }[];
-  skill_gaps: string[];
-  red_flags: string[];
-} | null> {
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx`
-      SELECT j.title, COALESCE(c.display_name, c.name) AS company_name, j.description,
-             r.about,
-             COALESCE(r.requirements, '[]'::jsonb) AS requirements,
-             COALESCE(r.skill_gaps,   '[]'::jsonb) AS skill_gaps,
-             COALESCE(r.red_flags,    '[]'::jsonb) AS red_flags
-      FROM jobs j
-      JOIN companies c ON c.id = j.company_id
-      LEFT JOIN job_reviews r ON r.job_id = j.id AND r.user_id = ${userId}::uuid
-      WHERE j.id = ${jobId}
-    `;
-    return parseGenerationContext(rows[0]);
-  });
-}
-
 // Everything the "Prepare application" builder needs in one round-trip: the
-// résumé/cover-letter context (superset of getJobForCoverLetter) PLUS the ats,
+// résumé/cover-letter context (title, company, description and the viewer's review:
+// about / requirements / skill_gaps / red_flags) PLUS the ats,
 // company board token, and external_id required to construct the Greenhouse
 // question fetch, and the raw url for the apply link.
 export async function getJobForPackage(
@@ -549,16 +376,14 @@ export function toApplicationPackage(row: Record<string, unknown>): ApplicationP
   };
 }
 
-// A bare "applied" marker row (created by one-click "Mark as applied") carries no
+// A bare "applied" marker row (a job marked applied with no prepared package) carries no
 // prepared content — ALL of these columns are NULL. Setting ANY one makes the row
 // a real package that un-apply must preserve rather than delete. Built from the
-// active executor (a withUserSql tx) so the un-apply DELETE (app/actions/applications.ts)
+// active executor (a withUserSql tx) so the un-apply DELETE (lib/workspaces/appliedCore.ts)
 // and any future reader agree on the column set — including apply_url, which closes
 // the dormant un-apply gap if an apply_url-only write path is ever added, and the
-// instruction-draft columns, so a Save-before-generating row (a saved box with no
-// artifact yet) survives un-apply instead of being deleted along with its draft.
-// The client mirror of this predicate is RolefitBoard's `hasContent` (handleUnapply) —
-// keep the two column sets in lockstep.
+// instruction-draft columns, so a row holding only saved instructions (no artifact yet)
+// survives un-apply instead of being deleted along with its draft.
 export function bareMarkerPredicate(tx: Sql | TransactionSql) {
   return tx`
     resume_json IS NULL AND cover_letter_json IS NULL
@@ -566,51 +391,6 @@ export function bareMarkerPredicate(tx: Sql | TransactionSql) {
       AND resume_instructions_draft IS NULL
       AND cover_letter_instructions_draft IS NULL
   `;
-}
-
-// One job's prepared package — the async-generation completion path (GET
-// /api/application/package) reloads just the settled job instead of the full set.
-export async function getApplicationPackage(
-  userId: string,
-  jobId: string,
-): Promise<ApplicationPackage | null> {
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx`
-      SELECT ap.job_id, ap.status, ap.description_snapshot, ap.questions_snapshot, ap.resume_json, ap.cover_letter_json,
-             ap.prefilled_answers, ap.apply_url, ap.profile_version,
-             ap.resume_instructions, ap.cover_letter_instructions,
-             ap.resume_instructions_draft, ap.cover_letter_instructions_draft,
-             ap.prepared_at, ap.applied_at,
-             e.edited_text AS cover_letter_edited_text
-      FROM application_packages ap
-      LEFT JOIN cover_letter_edits e
-        ON e.user_id = ap.user_id AND e.job_id = ap.job_id AND e.superseded_at IS NULL
-      WHERE ap.user_id = ${userId}::uuid AND ap.job_id = ${jobId}
-    `;
-    return rows.length > 0
-      ? toApplicationPackage(rows[0] as unknown as Record<string, unknown>)
-      : null;
-  });
-}
-
-// All of the viewer's prepared packages, keyed by job in the caller. Only created
-// on explicit "Prepare", so the row count stays small.
-export async function getApplicationPackages(userId: string): Promise<ApplicationPackage[]> {
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx`
-      SELECT ap.job_id, ap.status, ap.description_snapshot, ap.questions_snapshot, ap.resume_json, ap.cover_letter_json,
-             ap.prefilled_answers, ap.apply_url, ap.profile_version,
-             ap.resume_instructions, ap.cover_letter_instructions,
-             ap.resume_instructions_draft, ap.cover_letter_instructions_draft,
-             ap.prepared_at, ap.applied_at,
-             e.edited_text AS cover_letter_edited_text
-      FROM application_packages ap
-      LEFT JOIN cover_letter_edits e
-        ON e.user_id = ap.user_id AND e.job_id = ap.job_id AND e.superseded_at IS NULL
-      WHERE ap.user_id = ${userId}::uuid
-    `;
-    return (rows as unknown as Record<string, unknown>[]).map(toApplicationPackage);
-  });
 }
 
 // One job's question schema (job-level shared data — shared_read RLS lets the
@@ -658,7 +438,7 @@ export async function upsertApplicationPackage(
   const firstOutput = await assertPackageInput(tx, jobId, data.payload);
   // Regenerating the letter cleanly replaces the user's edit in their view: stamp the
   // current edit superseded (the row + its already-pushed golden item persist; re-saving
-  // an edit resets superseded_at to NULL — see app/actions/coverLetterEdits.ts).
+  // an edit resets superseded_at to NULL — see lib/coverLetterEditCore.ts).
   if (data.coverLetter != null) {
     await tx`
       UPDATE cover_letter_edits SET superseded_at = now()
@@ -732,20 +512,6 @@ export async function upsertApplicationPackage(
   }
   return toApplicationPackage(rows[0] as unknown as Record<string, unknown>);
   });
-}
-
-// Persist ONLY the saved DRAFT of one leg's generation-instructions box, independent of
-// generating (Save button). Never touches resume_json/cover_letter_json/etc.; creates a
-// bare 'prepared' row if none exists yet (benign — every pane is content-gated on
-// resume/coverLetter, and the applied set is status='applied'-gated). Empty string is a
-// valid saved value; the column is left as the caller passes it.
-export async function upsertInstructionDraft(
-  userId: string,
-  jobId: string,
-  leg: "resume" | "cover",
-  value: string,
-): Promise<void> {
-  await upsertInstructionDrafts(userId, jobId, leg === "resume" ? { resume: value } : { cover: value });
 }
 
 /**

@@ -24,8 +24,8 @@ type Status =
   | { state: "error"; error: string }
   | { state: "ready"; remaining: number; granted: number; emailConfigured: boolean };
 
-// Overlay + card visuals mirror ProfileModal (same backdrop token, z-index, radius, and
-// modal shadow) so the two house dialogs read as one system; only the inner layout differs.
+// Overlay + card visuals use the shared modal tokens (backdrop, z-index, radius and modal
+// shadow).
 // Geometry and color live in the shared .rf-invite-* classes (board.css) — no inline
 // geometry, no raw theme values.
 
@@ -54,8 +54,7 @@ function InviteModalContent({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   // Guards overlay click-through: dismiss only when BOTH pointer-down and click land on
-  // the backdrop itself (matches ProfileModal — a text-drag that ends off the card must
-  // not close the dialog).
+  // the backdrop itself (a text-drag that ends off the card must not close the dialog).
   const mouseDownTargetRef = useRef<EventTarget | null>(null);
 
   // On mount (= each open): remember the opener, fetch the allowance, focus the dialog;
@@ -87,8 +86,7 @@ function InviteModalContent({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   // Focus trap — keep Tab within the dialog while it's open (aria-modal promises this;
-  // same focusables query + shift/Tab wraparound semantics as ProfileModal). The
-  // offsetParent filter drops hidden elements; shift+Tab from the dialog root itself
+  // the usual focusables query + shift/Tab wraparound semantics). The offsetParent filter drops hidden elements; shift+Tab from the dialog root itself
   // (initial focus, tabIndex=-1) wraps to the last focusable just like from the first.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

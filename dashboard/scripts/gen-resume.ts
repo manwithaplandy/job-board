@@ -1,6 +1,6 @@
 /**
  * Local résumé-iteration harness — generate a tailored résumé PDF without
- * deploying. Mirrors the production path in app/api/resume/route.ts:
+ * deploying. Mirrors the production résumé leg in lib/applicationPrep.ts:
  *   parseProfile(pdf/text) -> deterministic fixed fields
  *   + job(title/company/description) -> OpenRouter (tailored fields only)
  *   -> assembleResume -> PDF

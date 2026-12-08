@@ -2,25 +2,16 @@
 import { lifecycleLabels } from "@/lib/jobLifecycleState";
 
 import { useState } from "react";
-import type { ApplicationPackage, JobReviewDetail, JobRow } from "@/lib/types";
-import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
-import type { TailoredCoverLetter } from "@/lib/rolefit/coverLetterSchema";
-import type { CorrectionForm } from "@/lib/rolefit/correction";
-import type { GreenhouseQuestions } from "@/lib/rolefit/greenhouseQuestions";
-import type { PrepareLegStatus } from "./RolefitBoard";
+import type { JobReviewDetail, JobRow } from "@/lib/types";
 import { fitColor, initialsOf, fmtPay, fmtPosted } from "@/lib/rolefit/fit";
 import { displayEnumLabel } from "@/lib/rolefit/taxonomy";
 import { applyUrl as normalizeApplyUrl } from "@/lib/rolefit/applyUrl";
-import { ApplicationPanel } from "./ApplicationPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import { Chip } from "@/components/ui/Chip";
 import { Icon } from "@/components/ui/Icon";
 import { ErrorState, LoadingState } from "@/components/ui/SystemStates";
 
-// Generic "Apply" link → the job's ATS posting. Opens a new tab; rel guards the
-// opener. Now only the fallback for not-yet-reviewed roles (which have no
-// Application panel); reviewed roles apply via "Apply on {provider}" in the panel.
+// "Apply" link → the job's ATS posting. Opens a new tab; rel guards the opener.
 function ApplyButton({ url }: { url: string }) {
   return (
     <ButtonLink
@@ -51,116 +42,13 @@ function logoColor(name: string): string {
 
 export interface JobDetailProps {
   job: JobRow;
-  currentDescription?: string | null;
-  currentQuestions?: GreenhouseQuestions | null;
-  descriptionIsSaved?: boolean;
   nowIso: string;
-  isAuthed: boolean;
-  gen: Record<string, string>;
-  genData: Record<string, TailoredResume>;
-  genError: Record<string, string>;
-  onGenerate: (job: JobRow) => void;
-  onCopy: (job: JobRow, data: TailoredResume) => void;
-  copiedId: string | null;
-  // Cover letter (state keyed by job id, owned by the board)
-  coverGen: Record<string, string>;
-  coverData: Record<string, TailoredCoverLetter>;
-  coverError: Record<string, string>;
-  onGenerateCover: (job: JobRow) => void;
-  // Per-job generation instructions (maps keyed by job id, owned by the board) — the value
-  // rides the next generate/regenerate/prepare request.
-  resumeInstructions: Record<string, string>;
-  coverInstructions: Record<string, string>;
-  onResumeInstructionsChange: (jobId: string, v: string) => void;
-  onCoverInstructionsChange: (jobId: string, v: string) => void;
-  // The persisted saved-draft values the boxes would reload to (drive Save "dirty"), plus
-  // the per-leg Save handlers. Keyed by job id, owned by the board.
-  savedResumeInstructions: Record<string, string>;
-  savedCoverInstructions: Record<string, string>;
-  onSaveResumeInstructions: (jobId: string) => Promise<void>;
-  onSaveCoverInstructions: (jobId: string) => Promise<void>;
-  // Human cover-letter edits (current/non-superseded only), keyed by job id, owned by the board.
-  coverEdited: Record<string, string>;
-  onCoverEditSaved: (jobId: string, text: string) => void;
-  onCoverEditReset: (jobId: string) => void;
-  onPrepare: (job: JobRow) => void;
-  // Single generation lock for this job (résumé/cover/prepare share one slot) + cancel.
-  generating?: boolean;
-  onCancelGeneration?: () => void;
-  // Per-leg result of the last prepare — failed legs get an inline retry.
-  prepareStatus?: PrepareLegStatus | null;
-  // Job-level Greenhouse question schema (shared job_questions table). Static server
-  // data forwarded to the application panel; per-user prefilled answers ride the package.
-  greenhouseQuestions: GreenhouseQuestions | null;
-  // Persisted package for the selected job (Phase 3) — undefined until prepared.
-  pkg?: ApplicationPackage;
-  // True when the shown tailored résumé was generated from an older profile_version.
-  resumeStale: boolean;
-  onMarkApplied: (job: JobRow) => void;
-  onOpenProfile: () => void;
-  onReject?: (job: JobRow) => void;
-  onUnapply?: (job: JobRow) => void;
-  // Session-rejected (hidden from the default board); the Rejected view surfaces an un-reject.
-  isRejected?: boolean;
-  onUnreject?: (job: JobRow) => void;
-  onCorrected?: (jobId: string, form: CorrectionForm) => void;
-  // Signalled true while the inline correction editor is open (mirrors ReviewPanel's local
-  // `editing`); the board suppresses global keyboard nav so it can't remount this pane and
-  // discard the unsaved correction.
-  onCorrectionEditingChange?: (editing: boolean) => void;
   detailState?: { status: "loading" } | { status: "error" } | { status: "done"; detail: JobReviewDetail } | undefined;
   onRetryDetail?: () => void;
 }
 
-export function JobDetail({
-  job,
-  currentDescription,
-  currentQuestions,
-  descriptionIsSaved,
-  nowIso,
-  isAuthed,
-  gen,
-  genData,
-  genError,
-  onGenerate,
-  onCopy,
-  copiedId,
-  coverGen,
-  coverData,
-  coverError,
-  onGenerateCover,
-  resumeInstructions,
-  coverInstructions,
-  onResumeInstructionsChange,
-  onCoverInstructionsChange,
-  savedResumeInstructions,
-  savedCoverInstructions,
-  onSaveResumeInstructions,
-  onSaveCoverInstructions,
-  coverEdited,
-  onCoverEditSaved,
-  onCoverEditReset,
-  onPrepare,
-  generating,
-  onCancelGeneration,
-  prepareStatus,
-  greenhouseQuestions,
-  pkg,
-  resumeStale,
-  onMarkApplied,
-  onOpenProfile,
-  onReject,
-  onUnapply,
-  isRejected,
-  onUnreject,
-  onCorrected,
-  onCorrectionEditingChange,
-  detailState,
-  onRetryDetail,
-}: JobDetailProps) {
+export function JobDetail({ job, nowIso, detailState, onRetryDetail }: JobDetailProps) {
   const hasReview = job.fit_score != null;
-  const hasApplication = hasReview || pkg != null;
-  const applied = pkg?.status === "applied";
   const fit = job.fit_score ?? 0;
   const c = fitColor(fit);
   const CIRC = 2 * Math.PI * 34;
@@ -179,17 +67,6 @@ export function JobDetail({
     .join(" · ");
   const postedText = "Discovered " + fmtPosted(job.first_seen_at, nowIso);
 
-  // Per-job gen state
-  const genState = gen[job.id];
-  const gd = genData[job.id];
-  const genErrorMsg = genError[job.id];
-  const copyLabel = copiedId === job.id ? "Copied!" : "Copy text";
-
-  // Per-job cover-letter state
-  const coverState = coverGen[job.id];
-  const coverGd = coverData[job.id];
-  const coverErrorMsg = coverError[job.id];
-
   // Requirements
   const reqs = job.requirements ?? [];
 
@@ -199,7 +76,7 @@ export function JobDetail({
   // pop in a beat after open (like the other detail-only fields). Collapsed by
   // default; toggle resets per job via key={job.id} on this component.
   const applyUrl = normalizeApplyUrl(job.ats, job.url);
-  const fullJD = currentDescription ?? job.description;
+  const fullJD = job.description;
   const [showJD, setShowJD] = useState(false);
 
   return (
@@ -393,103 +270,6 @@ export function JobDetail({
         )}
       </div>
 
-      {/* Persisted applied status is readable even without a scored review. */}
-      {(applied || (hasReview && (job.human_override || isRejected || (isAuthed && job.verdict === "approve")))) && (
-        <div
-          className="rf-job-detail__actions"
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            alignItems: "center",
-            gap: "10px",
-            marginTop: "16px",
-          }}
-        >
-          {(job.human_override || isRejected) && (
-            <Chip
-              color="var(--danger)"
-              bg="var(--danger-bg)"
-              border="var(--danger-border)"
-              style={{ fontSize: "11.5px", fontWeight: 700, borderRadius: "20px", padding: "4px 11px" }}
-            >
-              Rejected · you
-            </Chip>
-          )}
-          {isAuthed && isRejected && onUnreject && (
-            <Button
-              variant="secondary"
-              onClick={() => onUnreject(job)}
-              style={{
-                fontSize: "12.5px",
-                color: "var(--success)",
-                border: "1px solid var(--success-border)",
-                borderRadius: "9px",
-                padding: "7px 16px",
-              }}
-            >
-              Un-reject
-            </Button>
-          )}
-          {applied && (
-            <Chip
-              color="var(--success)"
-              bg="var(--success-bg)"
-              border="var(--success-border)"
-              style={{ gap: "8px", fontSize: "11.5px", fontWeight: 700, borderRadius: "20px", padding: "4px 11px" }}
-            >
-              <Icon name="check" size={16} /> Applied · you
-              {onUnapply && (
-                <Button
-                  variant="ghost"
-                  onClick={() => onUnapply(job)}
-                  style={{
-                    fontWeight: 800,
-                    fontSize: "11px",
-                    color: "var(--success)",
-                    padding: 0,
-                    textDecoration: "underline",
-                  }}
-                >
-                  Undo
-                </Button>
-              )}
-            </Chip>
-          )}
-          {isAuthed && job.verdict === "approve" && !applied && !isRejected && (
-            <Button
-              variant="secondary"
-              onClick={() => onReject?.(job)}
-              style={{
-                fontSize: "12.5px",
-                color: "var(--danger)",
-                border: "1px solid var(--danger-border)",
-                borderRadius: "9px",
-                padding: "7px 16px",
-              }}
-            >
-              Reject
-            </Button>
-          )}
-          {/* Withheld while session-rejected so one click can't create the invalid
-              applied+rejected state the board's reject gating guards against. */}
-          {isAuthed && job.verdict === "approve" && !applied && !isRejected && (
-            <Button
-              variant="secondary"
-              onClick={() => onMarkApplied(job)}
-              style={{
-                fontSize: "12.5px",
-                color: "var(--success)",
-                border: "1px solid var(--success-border)",
-                borderRadius: "9px",
-                padding: "7px 16px",
-              }}
-            >
-              <Icon name="check" size={16} /> Mark as applied
-            </Button>
-          )}
-        </div>
-      )}
-
       {/* ── NOT YET REVIEWED branch ── */}
       {!hasReview && (
         <div
@@ -516,7 +296,7 @@ export function JobDetail({
       {/* ── REVIEWED content ── */}
       {hasReview && (
         <>
-          <ReviewPanel job={job} isAuthed={isAuthed} onCorrected={onCorrected} onEditingChange={onCorrectionEditingChange} />
+          <ReviewPanel job={job} />
 
           {/* ── Requirements ── */}
           {reqs.length > 0 && (
@@ -626,88 +406,21 @@ export function JobDetail({
               </p>
             </div>
           )}
-
-          {/* Detail-fetch loading shimmer */}
-          {detailState?.status === "loading" && (
-            <LoadingState className="rf-job-detail-system-state" label="Loading full job details" />
-          )}
-          {/* Detail-fetch error */}
-          {detailState?.status === "error" && (
-            <ErrorState className="rf-job-detail-system-state" title="Couldn’t load full job details" description="The summary is still available. Try loading the full description again."
-              action={onRetryDetail && <Button variant="ghost" onClick={onRetryDetail}>Retry</Button>} />
-          )}
-
         </>
       )}
 
-      {hasApplication && (
-          <ApplicationPanel
-            allowGeneration={hasReview}
-            job={job}
-            isAuthed={isAuthed}
-            resumeState={genState}
-            resumeData={gd}
-            resumeError={genErrorMsg}
-            resumeStale={resumeStale}
-            onGenerateResume={() => onGenerate(job)}
-            onRegenerateResume={() => onGenerate(job)}
-            onCopyResume={() => { if (gd) onCopy(job, gd); }}
-            resumeCopyLabel={copyLabel}
-            usingSample={false}
-            onOpenProfile={onOpenProfile}
-            coverState={coverState}
-            coverData={coverGd}
-            coverError={coverErrorMsg}
-            onGenerateCover={() => onGenerateCover(job)}
-            onRegenerateCover={() => onGenerateCover(job)}
-            resumeInstructions={resumeInstructions[job.id] ?? ""}
-            onResumeInstructionsChange={(v) => onResumeInstructionsChange(job.id, v)}
-            coverInstructions={coverInstructions[job.id] ?? ""}
-            onCoverInstructionsChange={(v) => onCoverInstructionsChange(job.id, v)}
-            resumeInstructionsDirty={(resumeInstructions[job.id] ?? "").trim() !== (savedResumeInstructions[job.id] ?? "").trim()}
-            resumeInstructionsApplied={
-              genState !== "done" ? "none"
-                : (resumeInstructions[job.id] ?? "").trim() === (pkg?.resumeInstructions ?? "").trim() ? "applied" : "pending"
-            }
-            onSaveResumeInstructions={() => onSaveResumeInstructions(job.id)}
-            coverInstructionsDirty={(coverInstructions[job.id] ?? "").trim() !== (savedCoverInstructions[job.id] ?? "").trim()}
-            coverInstructionsApplied={
-              coverState !== "done" ? "none"
-                : (coverInstructions[job.id] ?? "").trim() === (pkg?.coverLetterInstructions ?? "").trim() ? "applied" : "pending"
-            }
-            onSaveCoverInstructions={() => onSaveCoverInstructions(job.id)}
-            coverEditedText={coverEdited[job.id] ?? null}
-            onCoverEditSaved={onCoverEditSaved}
-            onCoverEditReset={onCoverEditReset}
-            onPrepare={() => onPrepare(job)}
-            generating={generating}
-            onCancelGeneration={onCancelGeneration}
-            prepareStatus={prepareStatus}
-            greenhouseQuestions={greenhouseQuestions}
-            prefilledAnswers={pkg?.prefilledAnswers ?? null}
-            status={pkg?.status ?? null}
-            appliedAt={pkg?.appliedAt ?? null}
-          />
+      {/* The description and apply link are still loading */}
+      {detailState?.status === "loading" && (
+        <LoadingState className="rf-job-detail-system-state" label="Loading full job details" />
+      )}
+      {/* The detail fetch failed */}
+      {detailState?.status === "error" && (
+        <ErrorState className="rf-job-detail-system-state" title="Couldn’t load full job details" description="The summary is still available. Try loading the full description again."
+          action={onRetryDetail && <Button variant="ghost" onClick={onRetryDetail}>Retry</Button>} />
       )}
 
-      {pkg?.descriptionSnapshot && pkg.descriptionSnapshot !== fullJD && pkg.descriptionSnapshot !== (descriptionIsSaved ? job.description : null) && (
-        <details style={{marginTop:"20px"}}>
-          <summary>Saved application description</summary>
-          <p style={{whiteSpace:"pre-wrap"}}>{pkg.descriptionSnapshot}</p>
-        </details>
-      )}
-
-      {(pkg?.prefilledAnswers != null || !hasReview) && currentQuestions && (
-        <details style={{marginTop:"20px"}}>
-          <summary>Current application questions</summary>
-          {pkg?.prefilledAnswers != null && <p>{pkg.questionsSnapshot ? "Saved answers above use the questions captured with your application." : "The historical question schema is unavailable. Saved answers are retained without borrowing the current questions."}</p>}
-          <ul>{currentQuestions.questions.map((question, index) => <li key={`${index}:${question.label}`}>{question.label}</li>)}</ul>
-        </details>
-      )}
-
-      {/* Full description and an Apply fallback for roles without an application
-          panel. Retained unscored packages already have the panel's Apply link. */}
-      {(fullJD || (!hasApplication && applyUrl)) && (
+      {/* Full description and the Apply link */}
+      {(fullJD || applyUrl) && (
         <div
           style={{ marginTop: "24px", borderTop: "1px solid var(--bg-muted)", paddingTop: "20px" }}
         >
@@ -746,19 +459,12 @@ export function JobDetail({
                     fontWeight: 500,
                   }}
                 >
-                  {currentDescription && <p>Current job description</p>}
                   {fullJD}
                 </div>
               )}
             </>
           )}
-          {descriptionIsSaved && job.description && job.description !== fullJD && (
-            <details style={{marginTop:"16px"}}>
-              <summary>Saved review description</summary>
-              <p style={{whiteSpace:"pre-wrap"}}>{job.description}</p>
-            </details>
-          )}
-          {!hasApplication && applyUrl && (
+          {applyUrl && (
             <div style={{ marginTop: "18px" }}>
               <ApplyButton url={applyUrl} />
             </div>

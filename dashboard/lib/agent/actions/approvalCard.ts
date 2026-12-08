@@ -20,6 +20,7 @@ import { z } from "zod";
 /** Which fixed card each approval tool shows. start_application_prep is the prepare card. */
 export const APPROVAL_CONFIRM_KIND: Record<ApprovalToolName, ConfirmKind> = {
   start_application_prep: "application.prepare",
+  generate_documents: "generate_documents",
   set_resume: "set_resume",
   refine_documents: "refine_documents",
   propose_profile_details: "propose_profile_details",
@@ -37,7 +38,7 @@ export type PendingApproval =
   | { status: "refused"; reason: PostingRefusal };
 
 /** The approval tools that start a paid prep for a job: the posting gate runs before their card. */
-const PREP_TOOLS: ReadonlySet<ApprovalToolName> = new Set(["start_application_prep", "refine_documents"]);
+const PREP_TOOLS: ReadonlySet<ApprovalToolName> = new Set(["start_application_prep", "refine_documents", "generate_documents"]);
 const jobInputSchema = z.object({ jobId: z.string() });
 
 function isApprovalTool(name: string): name is ApprovalToolName {

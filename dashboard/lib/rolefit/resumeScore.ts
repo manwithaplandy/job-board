@@ -1,5 +1,5 @@
-// Résumé golden-dataset scoring types + builders. Mirrors lib/rolefit/correction.ts
-// (the reviewer-golden equivalent). Runtime-pure — no DB or LangFuse imports.
+// Résumé golden-dataset scoring types + builders. Runtime-pure — no DB or LangFuse
+// imports.
 
 export const RESUME_GOLDEN_DATASET_NAME = "resume-golden";
 
@@ -12,22 +12,11 @@ export function resumeOverall(grounding: number, jdRelevance: number): number {
   return Math.round((GROUNDING_WEIGHT * grounding + JD_RELEVANCE_WEIGHT * jdRelevance) * 10) / 10;
 }
 
-/** Client → server-action payload. */
+/** One human score of a generated résumé. */
 export interface ResumeScoreForm {
   grounding: number;    // 1–5
   jdRelevance: number;  // 1–5
   comment: string | null;
-}
-
-/** Row shape for the resume_scores upsert. */
-export interface ResumeScoreRow {
-  grounding: number;
-  jd_relevance: number;
-  comment: string | null;
-}
-
-export function formToScoreRow(f: ResumeScoreForm): ResumeScoreRow {
-  return { grounding: f.grounding, jd_relevance: f.jdRelevance, comment: f.comment };
 }
 
 /** The generation inputs stored on the golden item (enough to re-generate later). */

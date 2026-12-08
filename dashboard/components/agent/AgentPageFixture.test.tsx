@@ -19,7 +19,7 @@ vi.mock("@/app/actions/agent", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => "/agent",
+  usePathname: () => "/",
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));

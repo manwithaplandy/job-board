@@ -6,11 +6,11 @@ import { AppHeader } from "./AppHeader";
 
 afterEach(cleanup);
 
-// The six primary destinations (plan Task 1.23), in order. Board and Companies stay as
-// routes until the phase 3 cutover but leave the primary nav: the brand links to the
-// board, and the memo page links to Companies.
+// The six primary destinations (plan Task 1.23), in order. The agent page is the home
+// page (plan Task 3.6). The public board and Companies are not in the primary nav: the
+// brand links home, and the memo page links to Companies.
 const PRIMARY = [
-  ["agent", "Agent", "/agent"],
+  ["agent", "Agent", "/"],
   ["shortlist", "Shortlist", "/shortlist"],
   ["applications", "Applications", "/applications"],
   ["looking-for", "Looking for", "/looking-for"],
@@ -46,9 +46,9 @@ describe("AppHeader", () => {
     expect(screen.getAllByRole("menuitem").filter((item) => item.getAttribute("aria-current") === "page")).toHaveLength(1);
   });
 
-  test("keeps the board reachable from the brand link and drops Board and Companies from the primary nav", () => {
+  test("the brand links home, marked current on the public board, with no Board or Companies in the primary nav", () => {
     render(<AppHeader current="board" email="person@example.com" />);
-    const brand = screen.getByRole("link", { name: "Rolefit board" });
+    const brand = screen.getByRole("link", { name: "Rolefit home" });
     expect(brand.getAttribute("href")).toBe("/");
     expect(brand.getAttribute("aria-current")).toBe("page");
     const nav = screen.getByRole("navigation", { name: "Primary" });
@@ -62,11 +62,11 @@ describe("AppHeader", () => {
 
   test("the brand link is not marked current off the board", () => {
     render(<AppHeader current="shortlist" email="person@example.com" />);
-    expect(screen.getByRole("link", { name: "Rolefit board" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("link", { name: "Rolefit home" }).getAttribute("aria-current")).toBeNull();
   });
 
   test.each([
-    ["app/agent/page.tsx", "agent"],
+    ["app/page.tsx", "agent"],
     ["app/shortlist/page.tsx", "shortlist"],
     ["app/applications/page.tsx", "applications"],
     ["app/looking-for/page.tsx", "looking-for"],

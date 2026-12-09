@@ -669,7 +669,8 @@ test.describe("focus never falls to the body", () => {
       ] as const) {
         await open(page, view, extra);
         for (const name of buttons) {
-          await page.getByRole("button", { name, exact: name === "Set" }).first().click();
+          // A tenants row's Set buttons are named with what they set and for whom ("Set plan override for ...").
+          await page.getByRole("button", { name: name === "Set" ? /^Set / : name }).first().click();
           await page.waitForTimeout(300);
           await focusIsReal(page);
         }
@@ -1513,7 +1514,7 @@ test.describe("smaller items", () => {
     await page.setViewportSize({ width: 320, height: 800 });
     await open(page, "tenants");
     const region = page.getByRole("group", { name: /table, horizontally scrollable$/ });
-    const point = await region.getByRole("button", { name: "Set", exact: true }).first().evaluate((set: HTMLElement) => {
+    const point = await region.getByRole("button", { name: /^Set plan override for / }).first().evaluate((set: HTMLElement) => {
       const reg = set.closest<HTMLElement>("[role=group]")!;
       // Put the button's first 16px at the region's right edge: the rest is hidden.
       const g = reg.getBoundingClientRect();
@@ -1548,7 +1549,7 @@ test.describe("smaller items", () => {
     await page.setViewportSize({ width: 320, height: 800 });
     await open(page, "tenants");
     const region = page.getByRole("group", { name: /table, horizontally scrollable$/ });
-    const hidden = await region.getByRole("button", { name: "Set", exact: true }).first().evaluate((set: HTMLElement) => {
+    const hidden = await region.getByRole("button", { name: /^Set plan override for / }).first().evaluate((set: HTMLElement) => {
       const reg = set.closest<HTMLElement>("[role=group]")!;
       const g = reg.getBoundingClientRect();
       reg.scrollLeft += set.getBoundingClientRect().left - (g.left + reg.clientLeft + reg.clientWidth) + 16;

@@ -16,6 +16,7 @@ vi.mock("@/app/actions/classification", () => ({ launchClassificationJob: vi.fn(
 
 import { AgentSettings } from "./AgentSettings";
 import { AllowanceEditor } from "./AllowanceEditor";
+import { PlanOverrideControl } from "./PlanOverrideControl";
 import { ClassificationLauncher } from "./ClassificationLauncher";
 import { InviteGenerator } from "./InviteGenerator";
 import { InviteSettings } from "./InviteSettings";
@@ -179,6 +180,15 @@ describe("the one parser", () => {
   test("a fraction is no whole number", () => {
     expect(parseNumberText("2.5", whole)).toBeNull();
     expect(parseNumberText("2.0", whole)).toBe(2);
+  });
+});
+
+describe("a tenants row's two Set buttons are told apart by name", () => {
+  // Local re-check 5: each row had two buttons named just "Set". The visible word stays "Set"; the name says which.
+  test("Invites left's Set and the plan override's Set are named with what they set and the tenant", () => {
+    render(<><AllowanceEditor userId="u1" who="ada@example.com" remaining={3} defaultAllowance={3} action={makeStub() as never} /><PlanOverrideControl userId="u1" who="ada@example.com" plan="" expiresAt="" note="" action={makeStub() as never} /></>);
+    expect(screen.getByRole("button", { name: "Set invites left for ada@example.com" }).textContent).toContain("Set");
+    expect(screen.getByRole("button", { name: "Set plan override for ada@example.com" }).textContent).toContain("Set");
   });
 });
 

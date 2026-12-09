@@ -119,7 +119,8 @@ export function PlanOverrideControl({
           />
         </>
       )}
-      <Button variant="secondary" size="sm" label={busy ? SAVING : SET} onClick={save} isLoading={busy}>
+      {/* The name says which of the row's two Sets this is, and whose; the visible word stays "Set". */}
+      <Button variant="secondary" size="sm" label={busy ? SAVING : who ? `${SET} plan override for ${who}` : SET} onClick={save} isLoading={busy}>
         <StableLabel shown={busy ? SAVING : SET} all={[SET, SAVING]} />
       </Button>
       <Announce>{busy ? "Saving override" : ""}</Announce>

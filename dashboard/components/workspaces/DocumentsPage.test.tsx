@@ -104,7 +104,8 @@ test("Use as résumé asks for confirmation before calling the action", async ()
   fireEvent.click(within(ok).getByRole("button", { name: "Use as résumé" }));
   fireEvent.click(within(ok).getByRole("button", { name: "Replace résumé" }));
   await waitFor(() => expect(actions.useAsResumeAction).toHaveBeenCalledWith(DOC_OK));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  // useAsResumeAction already revalidates /documents; no redundant client router.refresh().
+  expect(actions.refresh).not.toHaveBeenCalled();
 });
 
 test("a refused replacement shows its message", async () => {

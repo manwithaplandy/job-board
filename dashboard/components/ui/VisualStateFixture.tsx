@@ -66,6 +66,8 @@ const COPY: Record<string, { eyebrow: string; title: string; description: string
   "system-states-destructive": { eyebrow: "System · destructive", title: "Destructive confirmation", description: "Danger actions are visually and semantically distinct." },
 };
 
+export const VISUAL_STATE_KEYS = Object.keys(COPY);
+
 export function VisualStateFixture({ state }: { state: string }) {
   // The whole agent page with fixed data, for the agent page screenshots
   // (scripts/agent-screens.ts). Not in the visual-regression inventory.

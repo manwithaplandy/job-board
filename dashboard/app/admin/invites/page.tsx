@@ -69,8 +69,7 @@ export default async function AdminInvitesPage() {
   // existence is not advertised. The createInviteAction re-gates independently.
   if (!isAdmin(claims)) notFound();
 
-  const invites = await listInvites();
-  const settings = await loadAppSettings();
+  const [invites, settings] = await Promise.all([listInvites(), loadAppSettings()]);
 
   return (
     <AppShell header={<SlimHeader current="admin" />}>

@@ -348,7 +348,8 @@ describe("undo and uploads", () => {
     expect(options.action.label).toBe("Undo");
     options.action.onClick();
     await waitFor(() => expect(actions.undoAgentAction).toHaveBeenCalledWith(42));
-    await waitFor(() => expect(router.refresh).toHaveBeenCalled());
+    // undoAgentAction already revalidates "/"; no redundant client router.refresh().
+    expect(router.refresh).not.toHaveBeenCalled();
   });
 
   test("a write tool's toast has a View beside Undo that opens the page showing the change", async () => {

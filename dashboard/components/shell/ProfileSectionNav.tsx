@@ -23,7 +23,7 @@ export function ProfileSectionNav() {
     <div className="profile-section-nav">
       <nav className="settings-nav profile-section-nav__desktop" aria-label="Profile settings">
         {PROFILE_SECTIONS.map(([label, href]) => (
-          <Link className="settings-nav-link profile-section-nav__link rf-focusable" key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
+          <Link className="settings-nav-link profile-section-nav__link rf-focusable" key={href} href={href} prefetch={false} aria-current={pathname === href ? "page" : undefined}>
             {label}
           </Link>
         ))}

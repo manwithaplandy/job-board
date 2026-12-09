@@ -4,8 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { TextField } from "@/components/ui/FormControls";
 import { Alert, EntryShell } from "@/components/ui/SystemStates";
-
-export const dynamic = "force-dynamic";
+import { SentQuerySwitch } from "@/components/auth/AuthEntryQueryState";
 
 async function sendReset(formData: FormData) {
   "use server";
@@ -25,31 +24,25 @@ async function sendReset(formData: FormData) {
   redirect("/reset-password?sent=1");
 }
 
-export default async function ResetPasswordPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ sent?: string }>;
-}) {
-  const { sent } = await searchParams;
-
-  if (sent) {
-    return (
-      <EntryShell title="Check your email">
+export default function ResetPasswordPage() {
+  return (
+    <SentQuerySwitch
+      sentView={
+        <EntryShell title="Check your email">
           <Alert tone="info">
             If that account exists, we&apos;ve sent a link to reset your password.
           </Alert>
           <a href="/login" className="rf-entry-link rf-focusable">Back to sign in</a>
+        </EntryShell>
+      }
+    >
+      <EntryShell title="Reset password" description="Enter your email and we’ll send you a link to set a new password.">
+          <form action={sendReset} className="rf-entry-form">
+            <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
+            <SubmitButton pendingLabel="Sending…">Send reset link</SubmitButton>
+          </form>
+          <a href="/login" className="rf-entry-link rf-focusable">Back to sign in</a>
       </EntryShell>
-    );
-  }
-
-  return (
-    <EntryShell title="Reset password" description="Enter your email and we’ll send you a link to set a new password.">
-        <form action={sendReset} className="rf-entry-form">
-          <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
-          <SubmitButton pendingLabel="Sending…">Send reset link</SubmitButton>
-        </form>
-        <a href="/login" className="rf-entry-link rf-focusable">Back to sign in</a>
-    </EntryShell>
+    </SentQuerySwitch>
   );
 }

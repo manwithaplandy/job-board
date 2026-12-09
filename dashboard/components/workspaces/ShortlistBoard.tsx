@@ -79,8 +79,9 @@ export function ShortlistBoard({
     startTransition(async () => {
       setFailed(null);
       try {
+        // The server actions already revalidatePath("/shortlist"), so their response
+        // streams the fresh RSC tree without a redundant router.refresh() round-trip.
         await work();
-        router.refresh();
       } catch {
         setFailed(failure);
       }

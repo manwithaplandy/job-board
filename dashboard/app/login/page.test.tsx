@@ -13,24 +13,25 @@ vi.mock("@/lib/queries", () => ({ getProfile: state.getProfile }));
 // observable result, without rendering or invoking any external auth service.
 import LoginPage from "./page";
 
-function formAction(node: ReactNode): (form: FormData) => Promise<void> {
+function findAction(node: ReactNode): ((form: FormData) => Promise<void>) | undefined {
   if (Array.isArray(node)) {
     for (const child of node) {
       const found = findAction(child);
       if (found) return found;
     }
+    return undefined;
   }
+  if (!isValidElement<{ action?: unknown; children?: ReactNode }>(node)) return;
+  if (node.type === "form") return node.props.action as (form: FormData) => Promise<void>;
+  if (node.props.children != null) return findAction(node.props.children);
+}
+function formAction(node: ReactNode): (form: FormData) => Promise<void> {
   const found = findAction(node);
   if (found) return found;
   throw new Error("Login form action missing");
 }
-function findAction(node: ReactNode): ((form: FormData) => Promise<void>) | undefined {
-  if (!isValidElement<{ action?: unknown; children?: ReactNode }>(node)) return;
-  if (node.type === "form") return node.props.action as (form: FormData) => Promise<void>;
-  if (node.props.children != null) return formAction(node.props.children);
-}
 async function submit() {
-  const tree = await LoginPage({ searchParams: Promise.resolve({}) });
+  const tree = LoginPage();
   const form = new FormData();
   form.set("email", "local-test@example.invalid");
   form.set("password", "local-test-only");

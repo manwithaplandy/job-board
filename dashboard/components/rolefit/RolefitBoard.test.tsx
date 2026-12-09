@@ -194,6 +194,22 @@ describe("discovery", () => {
     render(<RolefitBoard {...baseProps} discoveryTotal={1200} discoveryPage={1} initialFilters={{ ...DEFAULT_FILTERS, includeOlderLive: true }} />);
     expect(screen.getByText(/1200 discovery jobs · Page 2/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Previous page" }).getAttribute("href")).toBe("?older=1&page=0");
+    expect(screen.getByRole("link", { name: "Previous page" }).getAttribute("rel")).toBe("nofollow");
     expect(screen.getByRole("link", { name: "Next page" }).getAttribute("href")).toBe("?older=1&page=2");
+    expect(screen.getByRole("link", { name: "Next page" }).getAttribute("rel")).toBe("nofollow");
+  });
+
+  test("untouched visits never fire a pagehide sendBeacon after filter hydration", async () => {
+    const sendBeacon = vi.fn(() => true);
+    Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true });
+    global.fetch = vi.fn(async (url: unknown) => ({
+      ok: true,
+      status: 200,
+      json: async () => (String(url) === "/api/board-filters" ? { ...DEFAULT_FILTERS } : {}),
+    })) as unknown as typeof fetch;
+    render(<RolefitBoard {...baseProps} />);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/board-filters", expect.anything()));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(sendBeacon).not.toHaveBeenCalled();
   });
 });

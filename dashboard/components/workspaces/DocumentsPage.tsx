@@ -197,8 +197,9 @@ export function DocumentsPage({
           setMessage({ tone: "danger", text: out.message });
           return;
         }
+        // Document server actions already revalidatePath("/documents"); only upload()
+        // (which calls the API route directly) needs an explicit router.refresh().
         setMessage({ tone: "success", text: done });
-        router.refresh();
       } catch {
         setMessage({ tone: "danger", text: "That change could not be saved. Try again." });
       }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { undoAgentAction } from "@/app/actions/agent";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Panel";
@@ -19,7 +18,6 @@ export const UNDO_REFUSALS = {
  * with "This changed since" and the row is left alone.
  */
 export function AgentMarker({ actionId }: { actionId: number }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   const undo = () =>
@@ -27,8 +25,8 @@ export function AgentMarker({ actionId }: { actionId: number }) {
       setMessage(null);
       try {
         const result = await undoAgentAction(actionId);
-        if (result.ok) router.refresh();
-        else setMessage(UNDO_REFUSALS[result.reason]);
+        // undoAgentAction already revalidates every affected workspace path.
+        if (!result.ok) setMessage(UNDO_REFUSALS[result.reason]);
       } catch {
         setMessage("Undo failed. Try again.");
       }

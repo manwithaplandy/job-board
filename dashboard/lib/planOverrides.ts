@@ -6,6 +6,7 @@
 // operator pins ANOTHER user's tier, so the write is legitimately cross-tenant (same
 // argument as lib/tenantMetrics.ts). getOwnPlanOverride READS stay on RLS (withUserSql).
 // ─────────────────────────────────────────────────────────────────────────────
+import type { TransactionSql } from "postgres";
 import { serviceSql, withUserSql } from "@/lib/db";
 import type { Plan } from "@/lib/entitlements";
 
@@ -19,14 +20,20 @@ export interface PlanOverrideRow {
   expires_at: Date | null;
 }
 
+/** Executor-taking read so getViewerPlan can share one withUserSql transaction with getSubscription. */
+export async function getOwnPlanOverrideWith(
+  tx: TransactionSql,
+  userId: string,
+): Promise<PlanOverrideRow | null> {
+  const rows = await tx`
+    SELECT plan, expires_at FROM plan_overrides WHERE user_id = ${userId}::uuid
+  `;
+  return (rows[0] as unknown as PlanOverrideRow) ?? null;
+}
+
 /** The viewer's OWN pin (owner_read RLS) — getViewerPlan's override input. */
 export async function getOwnPlanOverride(userId: string): Promise<PlanOverrideRow | null> {
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx`
-      SELECT plan, expires_at FROM plan_overrides WHERE user_id = ${userId}::uuid
-    `;
-    return (rows[0] as unknown as PlanOverrideRow) ?? null;
-  });
+  return withUserSql(userId, (tx) => getOwnPlanOverrideWith(tx, userId));
 }
 
 /** Pin a user's effective plan (admin). expiresAt null = pinned until cleared. */

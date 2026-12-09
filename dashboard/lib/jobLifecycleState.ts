@@ -15,10 +15,14 @@ export function unwrapLifecycleJson(raw: unknown): unknown {
   }
   return value;
 }
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
 export function parseJobLifecycle(raw: unknown): JobLifecycle | null {
-  const value = unwrapLifecycleJson(raw);
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const row = Object.fromEntries(Object.entries(value));
+  const row = asRecord(unwrapLifecycleJson(raw));
+  if (!row) return null;
   const availability = row.sourceAvailability;
   const payload = row.payloadAvailability;
   if (typeof row.feedEnabled !== "boolean" || typeof row.sourceEnabled !== "boolean" ||
@@ -60,8 +64,8 @@ export function parseRequirements(raw: unknown): {text:string;met:boolean}[] | n
   if (!Array.isArray(value)) return null;
   const out: {text:string;met:boolean}[]=[];
   for (const rawItem of value) {
-    if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) continue;
-    const item=Object.fromEntries(Object.entries(rawItem));
+    const item = asRecord(rawItem);
+    if (!item) continue;
     if (typeof item.text === "string" && typeof item.met === "boolean") out.push({text:item.text,met:item.met});
   }
   return out;

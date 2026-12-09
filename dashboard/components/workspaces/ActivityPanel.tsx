@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { undoAgentAction } from "@/app/actions/agent";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Panel";
@@ -14,7 +13,6 @@ function when(iso: string): string {
 }
 
 function ActivityRow({ item }: { item: ActivityItem }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [undone, setUndone] = useState(item.undone);
   const [message, setMessage] = useState<string | null>(null);
@@ -24,8 +22,8 @@ function ActivityRow({ item }: { item: ActivityItem }) {
       try {
         const result = await undoAgentAction(item.id);
         if (result.ok) {
+          // undoAgentAction already revalidates every affected workspace path.
           setUndone(true);
-          router.refresh();
         } else setMessage(UNDO_REFUSALS[result.reason]);
       } catch {
         setMessage("Undo failed. Try again.");

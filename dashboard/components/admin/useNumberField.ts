@@ -39,7 +39,7 @@ function stepDecimals(rule: NumberRule): number {
  * A thousands separator typed or shown ("1,000") is read as the number it spells.
  */
 export function parseNumberText(text: string, rule: NumberRule): number | null {
-  const plain = text.trim().replace(/^([+-]?\d{1,3})((?:,\d{3})+)(\.\d+)?$/, (_all, head: string, groups: string, fraction?: string) => `${head}${groups.replace(/,/g, "")}${fraction ?? ""}`);
+  const plain = text.trim().replace(/^([+-]?\d{1,3})((?:,\d{3})+)(\.\d*)?$/, (_all, head: string, groups: string, fraction?: string) => `${head}${groups.replace(/,/g, "")}${fraction ?? ""}`);
   if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(plain)) return null;
   // The fraction is judged on the text, before it becomes a number: 1000.00000000000001 is not 1000, and 0.0000004 is not 0. Trailing
   // zeros say nothing (5.0 and 12.50 are fine); any other digit past what the rule allows refuses the text.

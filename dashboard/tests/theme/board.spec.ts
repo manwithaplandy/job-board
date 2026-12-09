@@ -325,6 +325,27 @@ for (const width of [1440, PHONE.width]) {
       expect(await page.evaluate(() => document.activeElement === document.body), "focus is still nowhere").toBe(true);
     });
 
+    // Astra's re-review of d25f350e: the release counts only when the blur is the press's own default action. A press
+    // whose handler cancels it and takes the focused control away is stranded focus, and focus is returned.
+    test("a cancelled press whose handler removes the focused control is stranded focus, not a release", async ({ page }) => {
+      await open(page, viewport);
+      const first = "Senior Product Engineer 1";
+      await cardControl(page, first).focus();
+      await expect(cardControl(page, first)).toBeFocused();
+      await cardControl(page, first).evaluate((control: HTMLElement) => {
+        const banner = document.querySelector("header, [role='banner']")!;
+        banner.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          control.blur();
+          control.style.display = "none";
+          control.hidden = true;
+        }, { once: true });
+        banner.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+      });
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      expect(await page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null), "focus was returned to a real element").toBe(true);
+    });
+
     test("the pay slider moves by keyboard and filters; Home clears it", async ({ page }) => {
       await open(page, viewport);
       await showFilters(page);

@@ -505,21 +505,27 @@ export function RolefitBoard({
     // mistaken for stranded focus, which the one-frame check below would do (Astra's re-review; it also made the
     // spec fail under load). The mark lasts for that press only.
     let frame = 0;
+    // Only the blur that is the press's own default action counts: a primary-button press that no handler cancelled, once
+    // its dispatch is over (`eventPhase` is NONE again). A focusout that arrives while the press is still being
+    // dispatched comes from a handler that removed the focused control, which is stranded focus, not a release.
     let releasing: Element | null = null;
+    let releasePress: MouseEvent | null = null;
     let releaseTimer = 0;
     const press = (event: MouseEvent) => {
       const target = event.target;
       const takesFocus = target instanceof Element && target.closest("a[href], button, input, select, textarea, label, summary, [tabindex], [contenteditable]");
-      releasing = takesFocus ? null : lastFocusedRef.current;
+      releasing = takesFocus || event.button !== 0 ? null : lastFocusedRef.current;
+      releasePress = releasing ? event : null;
       window.clearTimeout(releaseTimer);
-      releaseTimer = window.setTimeout(() => { releasing = null; }, 0);
+      releaseTimer = window.setTimeout(() => { releasing = null; releasePress = null; }, 0);
     };
     const forget = (event: FocusEvent) => {
       if (event.relatedTarget !== null) return;
       const left = event.target;
       if (!(left instanceof Element)) return;
-      if (releasing === left) {
+      if (releasing === left && releasePress && releasePress.eventPhase === Event.NONE && !releasePress.defaultPrevented) {
         releasing = null;
+        releasePress = null;
         if (lastFocusedRef.current === left) lastFocusedRef.current = null;
         return;
       }

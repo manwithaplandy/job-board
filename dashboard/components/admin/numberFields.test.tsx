@@ -172,6 +172,10 @@ describe("the one parser", () => {
   test.each([["7", 7], [" 5 ", 5], ["05", 5], ["1,000", 1000], ["2.5", 2.5], [".5", 0.5], ["+3", 3]] as const)("%j is %d where decimals are allowed", (text, n) => {
     expect(parseNumberText(text, decimal)).toBe(n);
   });
+  // Astra's re-review of round 5: a grouped number may end in a bare point, as an ungrouped one may ("1000." is 1000).
+  test.each([["1,000.", 1000], ["+1,000.", 1000], ["1000.", 1000], ["1,000.0", 1000], ["1,000.5", 1000.5]] as const)("%j is %d (a grouped number with a trailing point or fraction)", (text, n) => {
+    expect(parseNumberText(text, { min: 0, max: 2000, integer: false })).toBe(n);
+  });
   test("a fraction is no whole number", () => {
     expect(parseNumberText("2.5", whole)).toBeNull();
     expect(parseNumberText("2.0", whole)).toBe(2);

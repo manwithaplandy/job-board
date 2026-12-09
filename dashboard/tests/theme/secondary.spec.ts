@@ -1479,6 +1479,7 @@ test.describe("smaller items", () => {
         const region = page.getByRole("group", { name: /table, horizontally scrollable$/ });
         await region.focus();
         let stops = 0;
+        let sawLast = false;
         const bad: string[] = [];
         for (let i = 0; i < 80; i++) {
           await page.keyboard.press("Tab");
@@ -1488,18 +1489,58 @@ test.describe("smaller items", () => {
             if (!el || !reg) return null;
             const b = el.getBoundingClientRect();
             const g = reg.getBoundingClientRect();
-            return { name: (el.getAttribute("aria-label") ?? el.textContent ?? el.tagName).trim().slice(0, 30), left: b.left - (g.left + reg.clientLeft), right: b.right - (g.left + reg.clientLeft + reg.clientWidth), vl: b.left, vr: b.right - window.innerWidth, same: el === reg };
+            const controls = [...reg.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), input:not(:disabled):not([type='hidden']), select:not(:disabled), textarea:not(:disabled)")].filter((c) => c.getClientRects().length > 0 && c.tabIndex >= 0);
+            return { name: (el.getAttribute("aria-label") ?? el.textContent ?? el.tagName).trim().slice(0, 30), left: b.left - (g.left + reg.clientLeft), right: b.right - (g.left + reg.clientLeft + reg.clientWidth), vl: b.left, vr: b.right - window.innerWidth, same: el === reg, last: controls.at(-1) === el };
           });
           if (!at) { if (stops > 0) break; continue; }
           if (at.same) continue;
           stops++;
+          sawLast ||= at.last;
           if (at.left < -1 || at.right > 1 || at.vl < -1 || at.vr > 1) bad.push(`${at.name} (${Math.round(at.left)} from the region's left, ${Math.round(at.right)} past its right)`);
         }
         expect(stops, "the table has tab stops").toBeGreaterThan(0);
         expect(bad, `${width}: stops outside the visible box`).toEqual([]);
+        // The loop went through the whole table, not just to its first stop (Astra's re-review of round 5).
+        expect(sawLast, "Tab reached the table's last control").toBe(true);
       });
     }
   }
+
+  // Astra's re-review of round 5: the handler that brings a tabbed-to control into the region must leave pointer presses
+  // alone. A press on the visible part of a half-hidden button focuses it; if the table then scrolled, the button would
+  // move out from under the pointer before the release and the click would be lost.
+  test("a press on a half-hidden Set button in the tenants table at 320 does not move the table, and the click lands @size", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await open(page, "tenants");
+    const region = page.getByRole("group", { name: /table, horizontally scrollable$/ });
+    const point = await region.getByRole("button", { name: "Set", exact: true }).first().evaluate((set: HTMLElement) => {
+      const reg = set.closest<HTMLElement>("[role=group]")!;
+      // Put the button's first 16px at the region's right edge: the rest is hidden.
+      const g = reg.getBoundingClientRect();
+      reg.scrollLeft += set.getBoundingClientRect().left - (g.left + reg.clientLeft + reg.clientWidth) + 16;
+      const b = set.getBoundingClientRect();
+      set.setAttribute("data-pressed-here", "");
+      return { x: b.left + 8, y: b.top + b.height / 2, hidden: b.right - (g.left + reg.clientLeft + reg.clientWidth), scroll: reg.scrollLeft };
+    });
+    expect(point, "a Set button in the table").not.toBeNull();
+    expect(point!.hidden, "most of the button is past the region's right edge").toBeGreaterThan(8);
+    await page.mouse.move(point!.x, point!.y);
+    await page.mouse.down();
+    expect(await region.evaluate((reg) => reg.scrollLeft), "the table did not move under the press").toBe(point!.scroll);
+    await page.mouse.up();
+    await expect(page.locator("[data-pressed-here]"), "the press focused the button").toBeFocused();
+    // The row's first Set is the plan override's: one save, whichever of the row's two it is.
+    await expect.poll(async () => (await named(page, "setPlanOverride")).length + (await named(page, "setInviteAllowance")).length, { message: "the click reached Set" }).toBe(1);
+    // A key press still brings it in: Shift+Tab to the field before it and Tab back.
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    const after = await page.locator("[data-pressed-here]").evaluate((set) => {
+      const reg = set.closest<HTMLElement>("[role=group]")!;
+      const g = reg.getBoundingClientRect();
+      return set.getBoundingClientRect().right - (g.left + reg.clientLeft + reg.clientWidth);
+    });
+    expect(after, "tabbed to, the button is brought fully into the region").toBeLessThanOrEqual(1);
+  });
 
   test("Tab through the section strip at 390: every focused link lies inside the strip @size", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });

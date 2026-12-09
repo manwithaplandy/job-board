@@ -8,8 +8,9 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { EmptyState } from "@/components/ui/SystemStates";
-import { AllowanceEditor, allowanceNoticeId } from "./AllowanceEditor";
-import { useRowNotices, type RowNotice } from "./RowNotices";
+import { AllowanceEditor } from "./AllowanceEditor";
+import { useRowNotices, type NoticeEntry, type NoticeKind, type OnNotice, type RowNotice } from "./RowNotices";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { PlanOverrideControl } from "./PlanOverrideControl";
 import "./admin-layout.css";
 
@@ -39,6 +40,8 @@ export type TenantTableRow = {
   estCost30d: string;
 } & Record<string, unknown>;
 
+const NOTICE_ORDER: NoticeKind[] = ["refusal", "allowance", "override"];
+
 type AllowanceAction = ComponentProps<typeof AllowanceEditor>["action"];
 type OverrideAction = ComponentProps<typeof PlanOverrideControl>["action"];
 
@@ -54,28 +57,60 @@ export function TenantsTable({
   allowanceAction?: AllowanceAction;
   overrideAction?: OverrideAction;
 }) {
-  // A refused Invites left is worded on a row of its own under the tenant's row (the editor's cell is 280px wide).
-  const [refused, setRefused] = useState<Record<string, { text: string; key: number }>>({});
-  const onNotice = useCallback((userId: string, notice: { text: string; key: number } | null) => {
-    setRefused((prev) => {
-      const had = prev[userId];
-      if (notice === null) {
+  // Every notice of a tenant's row (a refused Invites left, a failed save of it, a failed plan override) is worded on one row of
+  // its own under the tenant's row (the cells are narrow, and the table scrolls sideways), each beginning with the tenant
+  // the row already names in its first column: the email, or the short id when there is none.
+  const [raised, setRaised] = useState<Record<string, Partial<Record<NoticeKind, NoticeEntry>>>>({});
+  const onNotice = useCallback<OnNotice>((userId, kind, entry) => {
+    setRaised((prev) => {
+      const mine = prev[userId] ?? {};
+      const had = mine[kind];
+      if (entry === null) {
         if (!had) return prev;
-        const { [userId]: _gone, ...rest } = prev;
-        return rest;
+        const { [kind]: _gone, ...rest } = mine;
+        if (Object.keys(rest).length === 0) {
+          const { [userId]: _row, ...others } = prev;
+          return others;
+        }
+        return { ...prev, [userId]: rest };
       }
-      return had && had.text === notice.text && had.key === notice.key ? prev : { ...prev, [userId]: notice };
+      return had && had.text === entry.text && had.key === entry.key ? prev : { ...prev, [userId]: { ...mine, [kind]: entry } };
     });
   }, []);
   const notices = useMemo(
     () =>
       new Map<string, RowNotice>(
-        Object.entries(refused).map(([userId, n]) => [userId, { domId: allowanceNoticeId(userId), content: <Banner key={n.key} status="error" title={n.text} /> }]),
+        Object.entries(raised).map(([userId, kinds]) => {
+          const row = rows.find((r) => r.userId === userId);
+          const who = row?.email ?? userId.slice(0, 8);
+          return [
+            userId,
+            {
+              domId: `tenant-notices-${userId}`,
+              content: (
+                <VStack gap={2} align="stretch">
+                  {NOTICE_ORDER.flatMap((kind) => {
+                    const entry = kinds[kind];
+                    if (!entry) return [];
+                    const text = `${who}: ${entry.text}`;
+                    // A refusal is announced by its field (once per refusal); this is the same words for the eye. A failed
+                    // save is announced by its own alert, which mounts anew with each failure.
+                    return [
+                      kind === "refusal" ? (
+                        <div key={`${kind}-${entry.key}`} aria-hidden="true"><Banner status="error" title={text} /></div>
+                      ) : (
+                        <InlineAlert key={`${kind}-${entry.key}`}>{text}</InlineAlert>
+                      ),
+                    ];
+                  })}
+                </VStack>
+              ),
+            },
+          ] as const;
+        }),
       ),
-    [refused],
+    [raised, rows],
   );
-  const noticeRows = useRowNotices<TenantTableRow>("userId", notices, 12);
-  if (rows.length === 0) return <EmptyState compact title="No tenants yet." />;
   const columns = [
     {
       key: "email",
@@ -111,7 +146,7 @@ export function TenantsTable({
       header: "Override",
       width: pixel(520),
       renderCell: (t: TenantTableRow) => (
-        <PlanOverrideControl action={overrideAction} userId={t.userId} plan={t.overridePlan} expiresAt={t.overrideExpiresOn} note={t.overrideNote} />
+        <PlanOverrideControl action={overrideAction} onNotice={onNotice} userId={t.userId} plan={t.overridePlan} expiresAt={t.overrideExpiresOn} note={t.overrideNote} />
       ),
     },
     {
@@ -163,6 +198,10 @@ export function TenantsTable({
       renderCell: (t: TenantTableRow) => <Text weight="semibold">{t.estCost30d}</Text>,
     },
   ];
+  // The notice row spans every column, so it is as wide as the table (it must, to stay put as the table scrolls).
+  const noticeRows = useRowNotices<TenantTableRow>("userId", notices, columns.length);
+
+  if (rows.length === 0) return <EmptyState compact title="No tenants yet." />;
   return (
     <div className="admin-table-box">
       <Table<TenantTableRow> aria-label="Tenant metrics table, horizontally scrollable" density="compact" verticalAlign="top" idKey="userId" data={rows} columns={columns} plugins={{ refusedNumbers: noticeRows }} />

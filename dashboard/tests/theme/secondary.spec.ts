@@ -425,14 +425,15 @@ test.describe("the tenants table's editors", () => {
     await focusIsReal(page);
   });
 
-  test("a failed save shows its alert under the row's controls, in view, the button does not move, and the second failure is announced again", async ({ page }) => {
+  test("a failed save shows its alert on the row's notice row, in view, the button does not move, and the second failure is announced again", async ({ page }) => {
     await open(page, "tenants", "&fail=1");
     const row = page.getByRole("row").nth(1);
+    const notices = page.locator(".admin-row-notice");
     const set = row.getByRole("button", { name: "Set" }).last();
     await set.scrollIntoViewIfNeeded();
     const before = await set.boundingBox();
     await set.click();
-    const first = await failureShown(page, row, /Couldn.t save invites left/);
+    const first = await failureShown(page, notices, /Couldn.t save invites left/);
     await first.evaluate((el) => el.setAttribute("data-first", "1"));
     const after = await set.boundingBox();
     expect(after!.y, "the button did not move").toBeCloseTo(before!.y, 0);
@@ -444,8 +445,8 @@ test.describe("the tenants table's editors", () => {
     await expect(set).toBeFocused();
     // The second failure is a new alert (the first was removed when the press began), so it is announced again.
     await set.click();
-    await expect.poll(async () => row.locator('.astryx-banner[data-status="error"]').filter({ hasText: /Couldn.t save invites left/ }).evaluateAll((els) => els.length)).toBe(1);
-    expect(await row.locator('.astryx-banner[data-first="1"]').count(), "a new alert node, not the old one").toBe(0);
+    await expect.poll(async () => notices.locator('.astryx-banner[data-status="error"]').filter({ hasText: /Couldn.t save invites left/ }).evaluateAll((els) => els.length)).toBe(1);
+    expect(await notices.locator('.astryx-banner[data-first="1"]').count(), "a new alert node, not the old one").toBe(0);
     expect((await named(page, "setInviteAllowance")).length).toBe(2);
     await focusIsReal(page);
   });
@@ -865,6 +866,7 @@ test.describe("a number field's refusal moves nothing @size", () => {
         await page.keyboard.press("Tab"); // leaving the field is what shows its refusal
         const alert = page.getByRole("alert").filter({ hasText: /Enter a (whole )?number from/ }).first();
         await expect(alert).toBeVisible();
+        await page.waitForTimeout(500); // the message eases in; measure it where it comes to rest
         const shown = await slot.evaluate((el) => {
           const f = el.querySelector(".astryx-field")!.getBoundingClientRect();
           const status = el.querySelector(".astryx-field-status")!;
@@ -874,7 +876,7 @@ test.describe("a number field's refusal moves nothing @size", () => {
         expect(await boxes(), `${width} ${label}: no control moved when the refusal opened`).toEqual(before);
         expect(await docHeight(), `${width} ${label}: the page did not grow`).toBe(heightBefore);
         expect(restRoom, `${width} ${label}: the room kept holds the whole message`).toBeGreaterThanOrEqual(shown.bottom - 1);
-        expect(restRoom - shown.bottom, `${width} ${label}: no more room than the message needs is kept`).toBeLessThanOrEqual(8);
+        expect(restRoom - shown.bottom, `${width} ${label}: exactly the room the message needs is kept`).toBeLessThanOrEqual(1);
         expect(shown.height / shown.line, `${width} ${label}: the message is read in a few lines`).toBeLessThanOrEqual(width >= 768 ? 2.6 : 3.6);
         await typeText(page, field, "3");
         await expect(alert).toHaveCount(0);
@@ -1222,7 +1224,7 @@ test.describe("smaller items", () => {
       expect(await announcedCount(page, "Enter a whole number from 0 to 1000."), `${width}: one announcement per refusal`).toBe(3);
       await expect(page.locator(".admin-row-notice .astryx-banner").filter({ hasText: "Enter a whole number from 0 to 1000." }), `${width}: one notice on show`).toHaveCount(1);
       const fieldStatus = await field.evaluate((el) => { const b = el.closest(".admin-inline-editor")!.querySelector(".astryx-field-status")!.getBoundingClientRect(); return [b.width, b.height]; });
-      expect(fieldStatus, `${width}: the field's own message takes no room in its cell`).toEqual([1, 1]);
+      expect(fieldStatus, `${width}: the field's own message takes no room in its cell`).toEqual([0, 0]);
       // Corrected: the notice goes, and the right number is sent.
       await typeText(page, field, "7");
       await expect(notice).toHaveCount(0);
@@ -1230,6 +1232,142 @@ test.describe("smaller items", () => {
       await expect.poll(async () => (await named(page, "setInviteAllowance")).length).toBe(1);
       expect(((await named(page, "setInviteAllowance"))[0].args[0] as { remaining: number }).remaining).toBe(7);
       await expect(page.getByRole("alert").filter({ hasText: "Enter a whole number" })).toHaveCount(0);
+    }
+  });
+
+  test("every notice in the tenants table (a refusal, a failed Invites left, a failed override) is a sticky notice row inside the scrolled table's visible box and the viewport, at start, middle and end @size", async ({ page }) => {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "tenants", "&fail=1");
+      const region = page.getByRole("group", { name: "Tenant metrics table, horizontally scrollable", exact: true });
+      const press = (l: Locator) => (isTouch() ? l.tap() : l.click());
+      // Row 1: a failed Invites left. Row 2 (a long email): a failed plan override, then a refusal beside it. Row 3 (no email): a refusal.
+      const set1 = page.getByRole("row").nth(1).getByRole("button", { name: "Set" }).last();
+      await set1.scrollIntoViewIfNeeded();
+      await press(set1);
+      await expect(page.locator(".admin-row-notice .astryx-banner").filter({ hasText: /Couldn.t save invites left/ })).toHaveCount(1);
+      const tenantRows = page.getByRole("row").filter({ has: page.getByRole("spinbutton", { name: "Invites left", exact: true }) });
+      const row2 = tenantRows.nth(1);
+      await row2.getByRole("combobox", { name: "Plan override" }).click();
+      await page.getByRole("option", { name: "Pro" }).click();
+      await press(row2.getByRole("button", { name: "Set" }).first());
+      await expect(page.locator(".admin-row-notice .astryx-banner").filter({ hasText: /setPlanOverride was refused/ })).toHaveCount(1);
+      const row3 = tenantRows.nth(2);
+      const field3 = row3.getByRole("spinbutton", { name: "Invites left", exact: true });
+      await typeText(page, field3, "abc");
+      await press(row3.getByRole("button", { name: "Set" }).last());
+      const refusal = page.locator(".admin-row-notice .astryx-banner").filter({ hasText: "Enter a whole number from 0 to 1000." });
+      await expect(refusal).toHaveCount(1);
+      // Every notice names its tenant: the email, or the short id where there is none.
+      const banners = page.locator(".admin-row-notice .astryx-banner");
+      const texts = (await banners.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+      expect(texts.some((t) => t.includes("ada@example.com") && /invites left/i.test(t)), `${width}: the failed save names its tenant (${texts.join(" | ")})`).toBe(true);
+      expect(texts.some((t) => t.includes("grace.hopper") && /setPlanOverride/.test(t)), `${width}: the failed override names its tenant`).toBe(true);
+      expect(texts.some((t) => t.includes("00000003") && /whole number/.test(t)), `${width}: the refusal on the row with no email names its short id`).toBe(true);
+      const max = await region.evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(max, `${width}: the table scrolls sideways`).toBeGreaterThan(100);
+      for (const at of [0, Math.round(max / 2), max]) {
+        await region.evaluate((el, x) => { el.scrollLeft = x; }, at);
+        await expect.poll(() => region.evaluate((el) => Math.round(el.scrollLeft))).toBe(at);
+        const viewport = page.viewportSize()!;
+        const scroller = await region.evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.left + el.clientWidth }; });
+        for (let i = 0; i < (await banners.count()); i++) {
+          const b = banners.nth(i);
+          await b.scrollIntoViewIfNeeded();
+          await region.evaluate((el, x) => { el.scrollLeft = x; }, at);
+          const r = await box(b);
+          const label = `${width}, scrolled to ${at} of ${max}: notice ${i} (${texts[i]})`;
+          expect(r.x, `${label} starts inside the scroll region`).toBeGreaterThanOrEqual(scroller.l - 0.5);
+          expect(r.x + r.width, `${label} ends inside the scroll region`).toBeLessThanOrEqual(scroller.r + 0.5);
+          expect(r.x, `${label} starts inside the viewport`).toBeGreaterThanOrEqual(-0.5);
+          expect(r.x + r.width, `${label} ends inside the viewport`).toBeLessThanOrEqual(viewport.width + 0.5);
+          const lines = await b.evaluate((el) => {
+            const text = el.querySelector("[class*=astryx-text], span, p") ?? el;
+            return Math.round(text.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(text).lineHeight));
+          });
+          expect(lines, `${label} reads in at most three lines`).toBeLessThanOrEqual(3);
+        }
+      }
+    }
+  });
+
+  test("a refusal's words are in the accessibility tree once as a live announcement and once as the field's description, with no other copy @size", async ({ page }) => {
+    await recordAnnouncements(page);
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "tenants");
+      const field = page.getByRole("spinbutton", { name: "Invites left", exact: true }).first();
+      await field.scrollIntoViewIfNeeded();
+      await typeText(page, field, "abc");
+      await (isTouch() ? page.getByRole("row").nth(1).getByRole("button", { name: "Set" }).last().tap() : page.getByRole("row").nth(1).getByRole("button", { name: "Set" }).last().click());
+      await expect(page.locator(".admin-row-notice .astryx-banner")).toHaveCount(1);
+      const MESSAGE = "Enter a whole number from 0 to 1000.";
+      // Elements that are exposed (not display:none, not inside aria-hidden) and whose text, with any tenant prefix removed, is the message.
+      const exposed = await page.evaluate((message) => [...document.querySelectorAll<HTMLElement>("body *")].filter((el) => {
+        if (el.closest("[aria-hidden=true]") || el.closest("[hidden]")) return false;
+        if (el.getClientRects().length === 0 || getComputedStyle(el).visibility === "hidden") return false;
+        const text = (el.textContent ?? "").replace(/\u200b/g, "").trim();
+        return text === message || text.endsWith(`: ${message}`);
+      }).filter((el) => ![...el.children].some((c) => (c.textContent ?? "").replace(/\u200b/g, "").includes(message))).map((el) => `${el.tagName.toLowerCase()}[role=${el.getAttribute("role")}]`), MESSAGE);
+      expect(exposed.length, `${width}: one exposed copy (${exposed.join(", ")})`).toBe(1);
+      const described = await field.evaluate((el) => (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean).map((id) => (document.getElementById(id)?.textContent ?? "").replace(/\u200b/g, "").trim()).filter((t) => t.includes("whole number")));
+      expect(described, `${width}: the field is described once, by the message`).toEqual([MESSAGE]);
+      expect(await announcedCount(page, MESSAGE), `${width}: announced once`).toBe(1);
+      await typeText(page, field, "5");
+    }
+  });
+
+  test("no two interactive elements' boxes intersect on the analytics page, the info tips' 44x44 targets included, at 1440 and 390 @size", async ({ page }) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "analytics");
+      const result = await page.evaluate(() => {
+        const els = [...document.querySelectorAll<HTMLElement>("button, a[href], input:not([type=hidden]), textarea, select, [role=combobox], [role=switch], [role=tab], [role=checkbox], [role=radio], [tabindex='0']")]
+          .filter((e) => !e.closest("[aria-hidden=true]") && getComputedStyle(e).visibility !== "hidden" && e.getClientRects().length > 0);
+        const boxes = els.map((e) => ({ e, r: e.getBoundingClientRect() }));
+        const clash: string[] = [];
+        const name = (e: HTMLElement) => (e.getAttribute("aria-label") ?? e.textContent ?? e.tagName).trim().slice(0, 28);
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            if (boxes[i].e.contains(boxes[j].e) || boxes[j].e.contains(boxes[i].e)) continue;
+            const a = boxes[i].r, b = boxes[j].r;
+            const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (w > 0.5 && h > 0.5) clash.push(`${name(boxes[i].e)} (${Math.round(a.width)}x${Math.round(a.height)}) and ${name(boxes[j].e)} (${Math.round(b.width)}x${Math.round(b.height)}) overlap by ${Math.round(w)}x${Math.round(h)}`);
+          }
+        }
+        return { tips: document.querySelectorAll(".analytics-info-tip > button").length, clash };
+      });
+      expect(result.tips, `${width}: the info tips are on the page`).toBeGreaterThanOrEqual(30);
+      expect(result.clash, `${width}: no two targets intersect`).toEqual([]);
+      expect(await smallControls(page), `${width}: and every one is still 44x44`).toEqual([]);
+    }
+  });
+
+  test("the invite forms keep room for one message and nothing else under a number field in the one-column forms @size", async ({ page }) => {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "invites");
+      for (const label of ["Default invites/user", "Max uses", "Daily ceiling per user ($)", "Monthly ceiling per user ($)"]) {
+        const field = page.getByRole("spinbutton", { name: label, exact: true });
+        await field.scrollIntoViewIfNeeded();
+        // The blank under the field: from its box to the nearest control or label under it in the same column.
+        const gap = await field.evaluate((el) => {
+          const slot = el.closest(".admin-slot")!;
+          const f = slot.querySelector(".astryx-field")!.getBoundingClientRect();
+          let best = Number.POSITIVE_INFINITY;
+          for (const c of document.querySelectorAll<HTMLElement>("button, input, [role=combobox], [role=switch], a[href], label")) {
+            if (slot.contains(c) || getComputedStyle(c).visibility === "hidden") continue;
+            const b = c.getBoundingClientRect();
+            if (b.width > 0 && b.top >= f.bottom - 0.5 && b.left < f.right && b.right > f.left) best = Math.min(best, b.top - f.bottom);
+          }
+          return { gap: Math.round(best), room: Math.round(slot.getBoundingClientRect().bottom - f.bottom) };
+        });
+        // The room kept for the message (one 20px line with 8px above and below and 4px before it: 40px; a phone that wraps the words
+        // to a second line keeps that line too: the room is measured, and "exactly the message" is pinned in "moves nothing"), then the form's own 16px gap. No spacer's second gap.
+        expect(gap.room, `${width}: the room under ${label} is the message's (one or two lines)`).toBeLessThanOrEqual(60);
+        expect(gap.gap, `${width}: under ${label}: ${gap.gap}px of blank, ${gap.room}px of it the room`).toBeLessThanOrEqual(gap.room + 16 + 1);
+      }
     }
   });
 

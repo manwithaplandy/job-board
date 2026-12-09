@@ -11,20 +11,19 @@ import { setInviteAllowanceAction } from "@/app/actions/adminSettings";
 import type { AdminActionResult } from "@/app/actions/adminSettings";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import type { OnNotice } from "./RowNotices";
 import { useNumberField, type NumberRule } from "./useNumberField";
 import "./admin-layout.css";
 
 const SET = "Set";
 const SAVING = "Saving";
+const FAILED = "Couldn't save invites left. Please try again.";
 const RULE: NumberRule = { min: 0, max: 1000, integer: true };
 
 // Per-tenant invites-left editor (isAdmin-gated /admin/tenants; the action re-gates).
 // remaining=null means "no allowance row yet" — the tenant would see the default.
 // Compact inline editor: an Astryx number field (label hidden, named "Invites left") and a Set
 // button, both 44px targets. The failure shows beside the control, under its row.
-/** The id of a tenant's refusal notice (the field points at it). */
-export const allowanceNoticeId = (userId: string) => `allowance-refused-${userId}`;
-
 export function AllowanceEditor({
   userId,
   remaining,
@@ -38,25 +37,31 @@ export function AllowanceEditor({
   /** The save, replaceable so the harness and tests never reach a real backend. */
   action?: (input: { userId: string; remaining: number }) => Promise<AdminActionResult>;
   /**
-   * Where the refusal is worded, when the table puts it on a row of its own under this tenant's row (the cell is too
-   * narrow for it: it wrapped to five lines and the row jumped). Null: the refusal is cleared. Without it the field
-   * shows its message under itself.
+   * Where a refusal and a failed save are worded, when the table puts every notice of a row on a row of its own under it
+   * (the cell is too narrow: they wrapped to five lines, or ran off the scrolling region). Null clears one. Without it
+   * the editor shows them in its own cell.
    */
-  onNotice?: (userId: string, notice: { text: string; key: number } | null) => void;
+  onNotice?: OnNotice;
 }) {
   const router = useRouter();
   const field = useNumberField(remaining ?? defaultAllowance, RULE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [failures, setFailures] = useState(0);
   const inFlight = useRef(false);
 
   const message = field.message;
   const refusals = field.refusals;
   useEffect(() => {
     if (!onNotice) return;
-    onNotice(userId, message ? { text: message.replace(/\u200b/g, ""), key: refusals } : null);
+    onNotice(userId, "refusal", message ? { text: message.replace(/\u200b/g, ""), key: refusals } : null);
   }, [onNotice, userId, message, refusals]);
-  useEffect(() => () => onNotice?.(userId, null), [onNotice, userId]);
+  const failureKey = error ? failures : null;
+  useEffect(() => {
+    if (!onNotice) return;
+    onNotice(userId, "allowance", failureKey !== null ? { text: FAILED, key: failureKey } : null);
+  }, [onNotice, userId, failureKey]);
+  useEffect(() => () => { onNotice?.(userId, "refusal", null); onNotice?.(userId, "allowance", null); }, [onNotice, userId]);
 
   const save = async () => {
     if (inFlight.current) return;
@@ -68,9 +73,10 @@ export function AllowanceEditor({
     setError(false);
     try {
       const res = await action({ userId, remaining: next });
-      if (!res.ok) setError(true);
+      if (!res.ok) { setFailures((n) => n + 1); setError(true); }
       else router.refresh();
     } catch {
+      setFailures((n) => n + 1);
       setError(true);
     } finally {
       inFlight.current = false;
@@ -97,9 +103,9 @@ export function AllowanceEditor({
         <StableLabel shown={busy ? SAVING : SET} all={[SET, SAVING]} />
       </Button>
       <Announce>{busy ? "Saving invites left" : ""}</Announce>
-      {error && (
+      {error && !onNotice && (
         <div className="admin-inline-editor__alert">
-          <InlineAlert>Couldn&apos;t save invites left. Please try again.</InlineAlert>
+          <InlineAlert>{FAILED}</InlineAlert>
         </div>
       )}
     </HStack>

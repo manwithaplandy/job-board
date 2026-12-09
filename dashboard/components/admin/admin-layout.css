@@ -28,6 +28,9 @@
 .admin-note { max-width: var(--content-form); }
 @media (max-width: 760px) {
   .admin-fields, .admin-fields--generator, .admin-fields--settings, .admin-fields--agent { grid-template-columns: minmax(0, 1fr); }
+  /* One column: the button sits under the field above it, not beside it, so it has no row of fields to line up with: its
+     label-sized spacer would only stack a second blank gap under a number field, on top of the room kept for its message. */
+  .admin-fields__spacer { display: none; }
 }
 
 /* 3. The inline editors inside the tenants table: their controls in a wrapping row. */
@@ -92,4 +95,4 @@
 .admin-inline-editor__input { flex: 0 0 auto; }
 /* The table's editor words its refusal on the notice row; the field's own message (its words, for a screen reader and
    for the field's description) is visually hidden, so nothing opens in the narrow cell. */
-.admin-inline-editor .astryx-field-status { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.admin-inline-editor .astryx-field-status { display: none; }

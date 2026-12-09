@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 // Thin client shell over the server action: assert rendered state + the values handed
 // to the (stubbed) action — never real network or DB. The save is the `action` prop, so
@@ -78,5 +78,20 @@ describe("PlanOverrideControl", () => {
     fireEvent.click(set);
     expect((await screen.findByText(/Couldn.t save the override/)).closest("[role=alert]")).toBeTruthy();
     expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  test("with onNotice, a failed save is handed to the table's notice row (a new key each failure), not shown in the cell, and cleared on the next press", async () => {
+    const action = stub();
+    action.mockResolvedValueOnce({ ok: false, error: "Expiry must be in the future." });
+    action.mockResolvedValueOnce({ ok: false, error: "Expiry must be in the future." });
+    const onNotice = vi.fn();
+    render(<PlanOverrideControl userId={UID} plan="" expiresAt="" note="" action={action} onNotice={onNotice} />);
+    pick("Plan override", "Standard");
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(UID, "override", { text: "Expiry must be in the future.", key: 1 }));
+    expect(screen.queryByText("Expiry must be in the future.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(UID, "override", { text: "Expiry must be in the future.", key: 2 }));
+    expect(onNotice).toHaveBeenCalledWith(UID, "override", null);
   });
 });

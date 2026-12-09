@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@astryxdesign/core/Button";
 import { DateInput } from "@astryxdesign/core/DateInput";
@@ -11,6 +11,7 @@ import { setPlanOverrideAction } from "@/app/actions/adminSettings";
 import type { AdminActionResult } from "@/app/actions/adminSettings";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import type { OnNotice } from "./RowNotices";
 import "./admin-layout.css";
 
 const SET = "Set";
@@ -34,6 +35,7 @@ export function PlanOverrideControl({
   expiresAt,
   note,
   action = setPlanOverrideAction,
+  onNotice,
 }: {
   userId: string;
   plan: "" | "standard" | "pro";
@@ -41,6 +43,8 @@ export function PlanOverrideControl({
   note: string;
   /** The save, replaceable so the harness and tests never reach a real backend. */
   action?: (input: { userId: string; plan: string; expiresAt: string; note: string }) => Promise<AdminActionResult>;
+  /** Where a failed save is worded: the table's notice row under this tenant's row. Without it, in this cell. */
+  onNotice?: OnNotice;
 }) {
   const router = useRouter();
   const [value, setValue] = useState<string>(plan);
@@ -48,7 +52,15 @@ export function PlanOverrideControl({
   const [memo, setMemo] = useState(note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failures, setFailures] = useState(0);
   const inFlight = useRef(false);
+
+  const failureKey = error !== null ? failures : null;
+  useEffect(() => {
+    if (!onNotice) return;
+    onNotice(userId, "override", error !== null && failureKey !== null ? { text: error, key: failureKey } : null);
+  }, [onNotice, userId, error, failureKey]);
+  useEffect(() => () => onNotice?.(userId, "override", null), [onNotice, userId]);
 
   const save = async () => {
     if (inFlight.current) return;
@@ -62,9 +74,10 @@ export function PlanOverrideControl({
         expiresAt: value === "" ? "" : expiry,
         note: value === "" ? "" : memo,
       });
-      if (!res.ok) setError(res.error);
+      if (!res.ok) { setFailures((n) => n + 1); setError(res.error); }
       else router.refresh();
     } catch {
+      setFailures((n) => n + 1);
       setError("Couldn't save the override. Please try again.");
     } finally {
       inFlight.current = false;
@@ -107,7 +120,7 @@ export function PlanOverrideControl({
         <StableLabel shown={busy ? SAVING : SET} all={[SET, SAVING]} />
       </Button>
       <Announce>{busy ? "Saving override" : ""}</Announce>
-      {error && (
+      {error && !onNotice && (
         <div className="admin-inline-editor__alert">
           <InlineAlert>{error}</InlineAlert>
         </div>

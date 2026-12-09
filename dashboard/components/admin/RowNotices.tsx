@@ -4,6 +4,11 @@ import { useMemo, type ReactNode } from "react";
 import type { TablePlugin } from "@astryxdesign/core/Table";
 import "./admin-layout.css";
 
+/** What a table row's editors report to the table, to be worded on the row's notice row: the kind, and a key that changes with each new event. */
+export type NoticeKind = "refusal" | "allowance" | "override";
+export type NoticeEntry = { text: string; key: number };
+export type OnNotice = (userId: string, kind: NoticeKind, entry: NoticeEntry | null) => void;
+
 /** A notice for one row of a table: its element id (the control it is about points at it) and what it says. */
 export type RowNotice = { domId: string; content: ReactNode };
 

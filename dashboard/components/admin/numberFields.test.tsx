@@ -154,7 +154,7 @@ describe("AllowanceEditor in a table: the refusal goes to the row notice, not un
     const input = screen.getByRole("spinbutton", { name: "Invites left" }) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "abc" } });
     fireEvent.click(screen.getByRole("button", { name: "Set" }));
-    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", { text: "Enter a whole number from 0 to 1000.", key: 0 }));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", "refusal", { text: "Enter a whole number from 0 to 1000.", key: 0 }));
     expect(stub).not.toHaveBeenCalled();
     // The field is described by its own message (the editor's stylesheet takes it out of the cell; the notice row words it
     // for the eye), and Astryx's own "Invalid number" is never added to it.
@@ -162,9 +162,20 @@ describe("AllowanceEditor in a table: the refusal goes to the row notice, not un
     expect(described.some((t) => t.includes("Enter a whole number from 0 to 1000."))).toBe(true);
     expect(screen.queryByText("Invalid number")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Set" }));
-    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", { text: "Enter a whole number from 0 to 1000.", key: 1 }));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", "refusal", { text: "Enter a whole number from 0 to 1000.", key: 1 }));
     fireEvent.change(input, { target: { value: "7" } });
     fireEvent.keyDown(input, { key: "7" });
-    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", null));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", "refusal", null));
+  });
+
+  test("a failed save is handed to onNotice as the allowance notice (a new key each failure), and not shown in the cell", async () => {
+    const stub = vi.fn(async () => ({ ok: false as const, error: "no" }));
+    const onNotice = vi.fn();
+    render(<AllowanceEditor userId="u1" remaining={3} defaultAllowance={3} action={stub as never} onNotice={onNotice} />);
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", "allowance", { text: "Couldn't save invites left. Please try again.", key: 1 }));
+    expect(screen.queryByText(/Couldn.t save invites left/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", "allowance", { text: "Couldn't save invites left. Please try again.", key: 2 }));
   });
 });

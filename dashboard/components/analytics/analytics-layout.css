@@ -65,14 +65,16 @@
 .analytics-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--spacing-1) var(--spacing-4); }
 
 /* 8. A term and its info button, kept together; the button beside a term: Astryx draws it as its 16px icon in a 20px box, so it is raised to a 44px target
-   (the theme has no key for it). The negative margin takes the extra box back out of the layout, so the term's line
-   keeps its height; the icon stays in the middle of the target. */
-.analytics-info-tip { display: inline-flex; align-items: center; gap: var(--spacing-1); }
+   (the theme has no key for it). The negative side margin takes the extra width back out of the layout, so the term keeps
+   its place; the term's line is as tall as the target (a negative top and bottom margin let neighbouring targets overlap by up
+   to 44x20px, where rows of terms are closer than 44px); the icon stays in the middle of the target. */
+.analytics-info-tip { display: inline-flex; align-items: center; gap: var(--spacing-1); min-height: var(--size-element-md); }
 .analytics-info-tip > button {
   box-sizing: border-box;
   min-width: var(--size-element-md);
   min-height: var(--size-element-md);
-  margin: calc((var(--size-element-md) - 20px) / -2);
+  margin-block: 0;
+  margin-inline: calc((var(--size-element-md) - 20px) / -2);
   display: inline-flex;
   align-items: center;
   justify-content: center;

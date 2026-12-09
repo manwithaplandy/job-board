@@ -11,7 +11,7 @@ import { setInviteAllowanceAction } from "@/app/actions/adminSettings";
 import type { AdminActionResult } from "@/app/actions/adminSettings";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
-import type { OnNotice } from "./RowNotices";
+import { noticeEntryId, type OnNotice } from "./RowNotices";
 import { useNumberField, type NumberRule } from "./useNumberField";
 import "./admin-layout.css";
 
@@ -30,6 +30,7 @@ export function AllowanceEditor({
   defaultAllowance,
   action = setInviteAllowanceAction,
   onNotice,
+  who,
 }: {
   userId: string;
   remaining: number | null;
@@ -42,6 +43,8 @@ export function AllowanceEditor({
    * the editor shows them in its own cell.
    */
   onNotice?: OnNotice;
+  /** The tenant (email or short id): part of the field's name, so rows can be told apart by form control. */
+  who?: string;
 }) {
   const router = useRouter();
   const field = useNumberField(remaining ?? defaultAllowance, RULE);
@@ -65,12 +68,13 @@ export function AllowanceEditor({
 
   const save = async () => {
     if (inFlight.current) return;
+    // A press is a new event: the last failed save is no longer news, whether or not this press is then refused.
+    setError(false);
     // Empty, not a number, a fraction or out of range: nothing is sent, the field says what is allowed.
     const next = field.read();
     if (next === null) return;
     inFlight.current = true;
     setBusy(true);
-    setError(false);
     try {
       const res = await action({ userId, remaining: next });
       if (!res.ok) { setFailures((n) => n + 1); setError(true); }
@@ -87,12 +91,17 @@ export function AllowanceEditor({
   return (
     <HStack gap={2} align="start" wrap="wrap" className="admin-inline-editor">
       <NumberInput
-        label="Invites left"
+        label={who ? `Invites left for ${who}` : "Invites left"}
         isLabelHidden
         width={136}
         {...field.inputProps}
         onEnter={() => void save()}
-        status={field.message ? field.inputProps.status : error ? { type: "error" } : undefined}
+        // In the table the refusal is the alert on the tenant's notice row (one announcement, in the table's reading order):
+        // the field is invalid and described by that alert, and its own status carries no words (Astryx speaks a status
+        // message through a live region of its own, a second announcement, and shows its "Invalid number" when the status has
+        // no message at all), so the status holds a zero-width space.
+        status={field.message ? (onNotice ? { type: "error" as const, message: "\u200b" } : field.inputProps.status) : error ? { type: "error" } : undefined}
+        aria-describedby={onNotice && field.message ? noticeEntryId(userId, "refusal") : undefined}
       />
       {remaining === null && (
         <Tooltip content="No allowance row yet — this tenant sees the default">

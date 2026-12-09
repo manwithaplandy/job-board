@@ -17,6 +17,7 @@ import {
 import { Announce } from "@/components/rolefit/detailControls";
 import { EmptyState } from "@/components/ui/SystemStates";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import { keepFocusInView } from "./keepFocusInView";
 import { useRowNotices, type RowNotice } from "./RowNotices";
 import "./admin-layout.css";
 
@@ -191,11 +192,6 @@ export function ClassificationJobsPanel({
     () => new Map<string, RowNotice>(cancelFailed ? [[String(cancelFailed.id), { domId: cancelNoticeId(cancelFailed.id), content: <InlineAlert>{cancelFailed.text}</InlineAlert> }]] : []),
     [cancelFailed],
   );
-  const noticeRow = useRowNotices<JobTableRow>("id", notices, 8);
-
-  if (jobs.length === 0) {
-    return <EmptyState compact title="No classification runs yet." />;
-  }
 
   const columns = [
     { key: "selectionMode", header: "Mode", width: pixel(140), renderCell: (job: JobTableRow) => MODE_LABEL[job.selectionMode] },
@@ -248,10 +244,18 @@ export function ClassificationJobsPanel({
     },
   ];
 
+  // The notice row spans every column, so it is as wide as the table (it must, to stay put as the table scrolls). The hook comes
+  // before the early return.
+  const noticeRow = useRowNotices<JobTableRow>("id", notices, columns.length);
+
+  if (jobs.length === 0) {
+    return <EmptyState compact title="No classification runs yet." />;
+  }
+
   return (
     <>
       <Announce>{cancelingId !== null ? "Canceling" : ""}</Announce>
-      <div ref={tableBox} tabIndex={-1} className="admin-table-box">
+      <div ref={tableBox} tabIndex={-1} className="admin-table-box" onFocus={keepFocusInView}>
         <Table<JobTableRow>
           aria-label="Classification jobs table, horizontally scrollable"
           density="compact"

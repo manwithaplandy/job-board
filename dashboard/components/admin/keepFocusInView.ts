@@ -1,0 +1,28 @@
+import type { FocusEvent } from "react";
+
+/**
+ * Brings a control that takes focus inside a table's scroll region fully into the region's visible box, sideways.
+ *
+ * Why it is needed (Task 9 fix round 5, R7): tabbing through the tenants table at 320, 330 and 360px leaves some stops
+ * only partly inside the region (a Set button 26px past its right edge, a disclosure 54px past its left): the browser's
+ * own scroll on focus does not move a control that is already partly visible, and the table is wider than the region.
+ * Nothing in the app's CSS causes it (the cell's `overflow: hidden` was ruled out; the same control focused directly
+ * from scroll position 0 is scrolled to). The handler runs after the browser's own scroll, moves the region by what is
+ * still hidden (and only the region, not the page), and leaves the region itself (it is a tab stop too) alone.
+ */
+export function keepFocusInView(event: FocusEvent<HTMLElement>) {
+  const target = event.target;
+  const region = target.closest<HTMLElement>('[role="group"][tabindex="0"]');
+  if (!region || region === target) return;
+  const adjust = () => {
+    const box = region.getBoundingClientRect();
+    const left = box.left + region.clientLeft;
+    const right = left + region.clientWidth;
+    const at = target.getBoundingClientRect();
+    if (at.width === 0) return;
+    if (at.left < left) region.scrollLeft -= left - at.left + 4;
+    else if (at.right > right) region.scrollLeft += at.right - right + 4;
+  };
+  adjust();
+  requestAnimationFrame(adjust);
+}

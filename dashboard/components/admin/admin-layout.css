@@ -96,3 +96,7 @@
 /* The table's editor words its refusal on the notice row; the field's own message (its words, for a screen reader and
    for the field's description) is visually hidden, so nothing opens in the narrow cell. */
 .admin-inline-editor .astryx-field-status { display: none; }
+
+/* The tenant at the start of a notice takes at most one line: cut with an ellipsis where it does not fit (the full address is in
+   the row above and in the notice's text). */
+.admin-notice-who { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

@@ -23,7 +23,14 @@ export type NumberRule = {
 
 /** What the field says when its text is refused, naming what is allowed. */
 export function ruleMessage(rule: NumberRule): string {
-  return `Enter ${rule.integer ? "a whole number" : "a number"} from ${rule.min} to ${rule.max}.`;
+  const places = rule.integer ? 0 : stepDecimals(rule);
+  const precision = places > 0 ? `, with up to ${places} decimal ${places === 1 ? "place" : "places"}` : "";
+  return `Enter ${rule.integer ? "a whole number" : "a number"} from ${rule.min} to ${rule.max}${precision}.`;
+}
+
+/** How many digits after the point the rule's step allows (0.01 is 2); none for a rule without a step. */
+function stepDecimals(rule: NumberRule): number {
+  return rule.step === undefined ? 0 : (String(rule.step).split(".")[1] ?? "").length;
 }
 
 /**
@@ -34,9 +41,12 @@ export function ruleMessage(rule: NumberRule): string {
 export function parseNumberText(text: string, rule: NumberRule): number | null {
   const plain = text.trim().replace(/^([+-]?\d{1,3})((?:,\d{3})+)(\.\d+)?$/, (_all, head: string, groups: string, fraction?: string) => `${head}${groups.replace(/,/g, "")}${fraction ?? ""}`);
   if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(plain)) return null;
+  // The fraction is judged on the text, before it becomes a number: 1000.00000000000001 is not 1000, and 0.0000004 is not 0. Trailing
+  // zeros say nothing (5.0 and 12.50 are fine); any other digit past what the rule allows refuses the text.
+  const fraction = (plain.split(".")[1] ?? "").replace(/0+$/, "");
+  if (fraction.length > (rule.integer ? 0 : rule.step === undefined ? Number.POSITIVE_INFINITY : stepDecimals(rule))) return null;
   const value = Number(plain);
   if (!Number.isFinite(value)) return null;
-  if (rule.integer && !Number.isInteger(value)) return null;
   if (value < rule.min || value > rule.max) return null;
   return value;
 }

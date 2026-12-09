@@ -36,6 +36,7 @@ export function PlanOverrideControl({
   note,
   action = setPlanOverrideAction,
   onNotice,
+  who,
 }: {
   userId: string;
   plan: "" | "standard" | "pro";
@@ -45,6 +46,8 @@ export function PlanOverrideControl({
   action?: (input: { userId: string; plan: string; expiresAt: string; note: string }) => Promise<AdminActionResult>;
   /** Where a failed save is worded: the table's notice row under this tenant's row. Without it, in this cell. */
   onNotice?: OnNotice;
+  /** The tenant (email or short id): part of each field's name, so rows can be told apart by form control. */
+  who?: string;
 }) {
   const router = useRouter();
   const [value, setValue] = useState<string>(plan);
@@ -88,7 +91,7 @@ export function PlanOverrideControl({
   return (
     <HStack gap={2} align="end" wrap="wrap" className="admin-inline-editor">
       <Selector
-        label="Plan override"
+        label={who ? `Plan override for ${who}` : "Plan override"}
         isLabelHidden
         width={150}
         options={PLAN_OPTIONS}
@@ -98,7 +101,7 @@ export function PlanOverrideControl({
       {value !== "" && (
         <>
           <DateInput
-            label="Override expiry (optional)"
+            label={who ? `Override expiry (optional) for ${who}` : "Override expiry (optional)"}
             isLabelHidden
             format="system_date"
             width={190}
@@ -107,7 +110,7 @@ export function PlanOverrideControl({
             onChange={(next) => setExpiry(next ?? "")}
           />
           <TextInput
-            label="Override note (optional)"
+            label={who ? `Override note (optional) for ${who}` : "Override note (optional)"}
             isLabelHidden
             placeholder="note"
             width={180}

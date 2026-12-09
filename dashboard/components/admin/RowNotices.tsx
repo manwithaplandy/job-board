@@ -7,6 +7,8 @@ import "./admin-layout.css";
 /** What a table row's editors report to the table, to be worded on the row's notice row: the kind, and a key that changes with each new event. */
 export type NoticeKind = "refusal" | "allowance" | "override";
 export type NoticeEntry = { text: string; key: number };
+/** The id of one entry of a tenant's notice row (a field that is refused points at it). */
+export const noticeEntryId = (userId: string, kind: NoticeKind) => `tenant-notice-${kind}-${userId}`;
 export type OnNotice = (userId: string, kind: NoticeKind, entry: NoticeEntry | null) => void;
 
 /** A notice for one row of a table: its element id (the control it is about points at it) and what it says. */

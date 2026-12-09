@@ -2,14 +2,14 @@
 
 import { useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Banner } from "@astryxdesign/core/Banner";
 import { Table, pixel } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { EmptyState } from "@/components/ui/SystemStates";
+import { keepFocusInView } from "./keepFocusInView";
 import { AllowanceEditor } from "./AllowanceEditor";
-import { useRowNotices, type NoticeEntry, type NoticeKind, type OnNotice, type RowNotice } from "./RowNotices";
+import { noticeEntryId, useRowNotices, type NoticeEntry, type NoticeKind, type OnNotice, type RowNotice } from "./RowNotices";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { PlanOverrideControl } from "./PlanOverrideControl";
 import "./admin-layout.css";
@@ -92,15 +92,12 @@ export function TenantsTable({
                   {NOTICE_ORDER.flatMap((kind) => {
                     const entry = kinds[kind];
                     if (!entry) return [];
-                    const text = `${who}: ${entry.text}`;
-                    // A refusal is announced by its field (once per refusal); this is the same words for the eye. A failed
-                    // save is announced by its own alert, which mounts anew with each failure.
+                    // Every entry is the alert itself (a refusal as well as a failed save): announced once when it mounts, and again
+                    // when it is a new event (its key changes), in the table's reading order, beginning with the tenant.
                     return [
-                      kind === "refusal" ? (
-                        <div key={`${kind}-${entry.key}`} aria-hidden="true"><Banner status="error" title={text} /></div>
-                      ) : (
-                        <InlineAlert key={`${kind}-${entry.key}`}>{text}</InlineAlert>
-                      ),
+                      <div key={`${kind}-${entry.key}`} id={noticeEntryId(userId, kind)}>
+                        <InlineAlert><span className="admin-notice-who">{who}:</span> {entry.text}</InlineAlert>
+                      </div>,
                     ];
                   })}
                 </VStack>
@@ -146,7 +143,7 @@ export function TenantsTable({
       header: "Override",
       width: pixel(520),
       renderCell: (t: TenantTableRow) => (
-        <PlanOverrideControl action={overrideAction} onNotice={onNotice} userId={t.userId} plan={t.overridePlan} expiresAt={t.overrideExpiresOn} note={t.overrideNote} />
+        <PlanOverrideControl action={overrideAction} onNotice={onNotice} who={t.email ?? t.userId.slice(0, 8)} userId={t.userId} plan={t.overridePlan} expiresAt={t.overrideExpiresOn} note={t.overrideNote} />
       ),
     },
     {
@@ -166,7 +163,7 @@ export function TenantsTable({
       width: pixel(280),
       align: "end" as const,
       renderCell: (t: TenantTableRow) => (
-        <AllowanceEditor action={allowanceAction} onNotice={onNotice} userId={t.userId} remaining={t.invitesRemaining} defaultAllowance={defaultAllowance} />
+        <AllowanceEditor action={allowanceAction} onNotice={onNotice} who={t.email ?? t.userId.slice(0, 8)} userId={t.userId} remaining={t.invitesRemaining} defaultAllowance={defaultAllowance} />
       ),
     },
     { key: "lastRun", header: "Last run", width: pixel(110) },
@@ -203,7 +200,7 @@ export function TenantsTable({
 
   if (rows.length === 0) return <EmptyState compact title="No tenants yet." />;
   return (
-    <div className="admin-table-box">
+    <div className="admin-table-box" onFocus={keepFocusInView}>
       <Table<TenantTableRow> aria-label="Tenant metrics table, horizontally scrollable" density="compact" verticalAlign="top" idKey="userId" data={rows} columns={columns} plugins={{ refusedNumbers: noticeRows }} />
     </div>
   );

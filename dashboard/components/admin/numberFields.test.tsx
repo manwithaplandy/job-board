@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { parseNumberText } from "./useNumberField";
+import { parseNumberText, ruleMessage } from "./useNumberField";
 
 // Every number field in the admin roots, one table: a value that is empty, not a number, not whole where a whole
 // number is required, or outside the range is never turned into another number and never sent. The field says what
@@ -55,7 +55,7 @@ const ROWS: Row[] = [
 // show is what is outside it.
 const shown = (text: string) => screen.queryAllByText(text).filter((el) => !el.closest("[data-astryx-live-region]"));
 
-const message = (r: Row) => `Enter ${r.integer ? "a whole number" : "a number"} from ${r.min} to ${r.max}.`;
+const message = (r: Row) => ruleMessage({ min: r.min, max: r.max, integer: r.integer, step: r.integer ? undefined : 0.01 });
 
 function press(r: Row, how: "button" | "Enter") {
   const input = screen.getByRole("spinbutton", { name: r.label });
@@ -125,9 +125,41 @@ describe("two ceilings: both are checked, nothing is sent unless both are good",
     fireEvent.change(screen.getByRole("spinbutton", { name: "Daily ceiling per user ($)" }), { target: { value: "4" } });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Monthly ceiling per user ($)" }), { target: { value: "-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Save agent settings" }));
-    await waitFor(() => expect(shown("Enter a number from 0 to 1000.")).toHaveLength(1));
+    await waitFor(() => expect(shown("Enter a number from 0 to 1000, with up to 2 decimal places.")).toHaveLength(1));
     expect(stub).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("spinbutton", { name: "Monthly ceiling per user ($)" })));
+  });
+});
+
+describe("the fraction is judged on the text, before it becomes a number", () => {
+  const whole = { min: 0, max: 1000, integer: true };
+  const cents = { min: 0, max: 1000, integer: false, step: 0.01 };
+  test.each(["1000.00000000000001", "5.01", "0.5", "7.0000001", "1.000000000000000000001"])("%j is no whole number", (text) => {
+    expect(parseNumberText(text, whole)).toBeNull();
+  });
+  test.each([["5.0", 5], ["5.", 5], ["1000.000", 1000]] as const)("%j is still the whole number %d", (text, n) => {
+    expect(parseNumberText(text, whole)).toBe(n);
+  });
+  test.each(["12.505", "0.0000004", "0.001", "3.141"])("%j has more than the cent", (text) => {
+    expect(parseNumberText(text, cents)).toBeNull();
+  });
+  test.each([["12.50", 12.5], ["12.500", 12.5], ["0.01", 0.01], ["7", 7], [".5", 0.5]] as const)("%j is %d to the cent", (text, n) => {
+    expect(parseNumberText(text, cents)).toBe(n);
+  });
+  test("the message says the precision in words, in one wording", () => {
+    expect(ruleMessage(cents)).toBe("Enter a number from 0 to 1000, with up to 2 decimal places.");
+    expect(ruleMessage(whole)).toBe("Enter a whole number from 0 to 1000.");
+  });
+  test("the press sends nothing for either string, and the field says why", async () => {
+    for (const [name, text, message] of [["Max uses", "1000.00000000000001", "Enter a whole number from 1 to 1000."], ["Daily ceiling per user ($)", "0.0000004", "Enter a number from 0 to 1000, with up to 2 decimal places."]] as const) {
+      const stub = makeStub();
+      const view = render(name === "Max uses" ? <InviteGenerator action={(async (input: unknown) => { stub(input); return { ok: true as const, code: "RF-1" }; }) as never} /> : <AgentSettings initial={AGENT} action={stub as never} />);
+      fireEvent.change(screen.getByRole("spinbutton", { name }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: name === "Max uses" ? "Generate invite" : "Save agent settings" }));
+      await waitFor(() => expect(shown(message)).toHaveLength(1));
+      expect(stub).not.toHaveBeenCalled();
+      view.unmount();
+    }
   });
 });
 
@@ -156,10 +188,11 @@ describe("AllowanceEditor in a table: the refusal goes to the row notice, not un
     fireEvent.click(screen.getByRole("button", { name: "Set" }));
     await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", "refusal", { text: "Enter a whole number from 0 to 1000.", key: 0 }));
     expect(stub).not.toHaveBeenCalled();
-    // The field is described by its own message (the editor's stylesheet takes it out of the cell; the notice row words it
-    // for the eye), and Astryx's own "Invalid number" is never added to it.
-    const described = (input.getAttribute("aria-describedby") ?? "").split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "");
-    expect(described.some((t) => t.includes("Enter a whole number from 0 to 1000."))).toBe(true);
+    // In the table the notice row's alert is the one place the words are shown and announced: the field is invalid and points at
+    // that alert (the table renders it with this id); its own status holds no words (Astryx would announce them a second time).
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect((input.getAttribute("aria-describedby") ?? "").split(/\s+/)).toContain("tenant-notice-refusal-u1");
+    expect(screen.queryByText("Enter a whole number from 0 to 1000.")).toBeNull();
     expect(screen.queryByText("Invalid number")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Set" }));
     await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", "refusal", { text: "Enter a whole number from 0 to 1000.", key: 1 }));

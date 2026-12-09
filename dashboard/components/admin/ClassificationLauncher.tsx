@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -62,6 +62,22 @@ const MODE_ITEMS = (counts: TargetCounts) => [
   { label: `Re-pass unknown (${counts.unknownRepass.toLocaleString()})`, value: "unknown_repass" },
   { label: `Everything (${counts.all.toLocaleString()})`, value: "all" },
 ] satisfies { label: string; value: ClassificationSelectionMode }[];
+
+/**
+ * A radio group takes all four arrow keys (the WAI-ARIA pattern; a native group does): the control handles Left and
+ * Right itself, so Up and Down are handled here, on the control's own wrapper, as the same moves: focus goes to the
+ * next (or previous, wrapping) radio and the radio is chosen, exactly as Right (or Left) does.
+ */
+function moveByUpDown(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]:not([aria-disabled="true"])')];
+  const here = radios.indexOf(document.activeElement as HTMLElement);
+  if (here < 0) return;
+  event.preventDefault();
+  const next = radios[(here + (event.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length];
+  next.focus();
+  if (next.getAttribute("aria-checked") !== "true") next.click();
+}
 
 const CAP_RULE: NumberRule = { min: 1, max: 50000, integer: true };
 
@@ -147,10 +163,10 @@ export function ClassificationLauncher({
     <VStack gap={4} className="admin-form">
       <div className="admin-fields">
         <Selector label="Model" options={CLASSIFICATION_MODELS.map((m) => ({ value: m, label: m }))} value={model} onChange={(next) => setModel(next ?? CLASSIFICATION_MODELS[0])} />
-        <NumberSlot rule={CAP_RULE} below><NumberInput label="Company cap" {...cap.inputProps} /></NumberSlot>
+        <NumberSlot rule={CAP_RULE}><NumberInput label="Company cap" {...cap.inputProps} /></NumberSlot>
       </div>
 
-      <VStack gap={1} className="admin-segments-box">
+      <VStack gap={1} className="admin-segments-box" onKeyDown={moveByUpDown}>
         <Text type="label" color="secondary">Selection</Text>
         <SegmentedControl label="Companies to classify" className="admin-segments" value={mode} onChange={(v) => setMode(v as ClassificationSelectionMode)}>
           {MODE_ITEMS(counts).map((item) => (

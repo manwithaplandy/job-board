@@ -6,7 +6,7 @@ import { offPaletteColours, unreadableText } from "./paletteSweep";
 // data and stubbed actions at /ui-gallery/secondary. A browser spec because jsdom cannot lay anything out
 // (targets, overflow, the table's scroll region), cannot press real keys into an Astryx field, and has missed
 // real-browser bugs on every earlier surface. Nothing here reaches a backend: every action is a stub that
-// records into [data-testid=posted] (see app/ui-gallery/secondary/SecondaryHarness.tsx).
+// records into [data-testid=posted] (see app/ui-gallery/secondary: page.tsx is a server component composed as the real pages are; Leaves.tsx and HarnessStubs.tsx are the client parts).
 
 const VIEWS = ["analytics", "tenants", "invites", "classification"] as const;
 const URL = (view: string, extra = "") => `/ui-gallery/secondary?view=${view}${extra}`;
@@ -315,6 +315,27 @@ for (const mode of ["light", "dark"] as const) {
     });
   });
 }
+
+// The harness page is a SERVER component, composed as the real pages are, so a client-only prop (an event handler, a
+// hook) on something the real pages render from the server fails here too. This is the only spec that loads each view
+// cold and looks at what the server answered: the status, the page's one h1, no error page, no console error.
+test.describe("every view is served by the server-rendered harness without an error", () => {
+  for (const view of VIEWS) {
+    for (const extra of ["", "&fail=1"]) {
+      test(`${view}${extra}: 200, its h1, no error page, no console error`, async ({ page }) => {
+        const errors: string[] = [];
+        page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+        page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+        const response = await page.goto(URL(view, extra), { waitUntil: "networkidle" });
+        expect(response?.status(), "HTTP status").toBe(200);
+        await expect(page.getByRole("heading", { level: 1 }), "the page's one h1").toHaveCount(1);
+        await expect(page.getByText("Something went wrong"), "the app's error page").toHaveCount(0);
+        await expect(page.getByText("An unexpected error occurred")).toHaveCount(0);
+        expect(errors, "console errors").toEqual([]);
+      });
+    }
+  }
+});
 
 test.describe("light mode: marigold is a fill only on these pages", () => {
   test.use({ colorScheme: "light" });
@@ -815,6 +836,75 @@ test.describe("a refused number at 390 keeps focus in its field, however the but
   }
 });
 
+// A refusal never takes part in the layout, at any width: nothing on the page moves when it opens or goes, so a press on
+// ANY other control straight after a bad value lands on the first press (a press moves focus off the field first, which
+// is what opens the refusal; a button that has moved by then loses the press).
+const REFUSAL_FIELDS = [
+  ["invites", "Max uses"], ["invites", "Default invites/user"], ["invites", "Daily ceiling per user ($)"], ["invites", "Monthly ceiling per user ($)"], ["classification", "Company cap"],
+] as const;
+test.describe("a number field's refusal moves nothing @size", () => {
+  const press = (page: Page, l: Locator) => (isTouch() ? l.tap() : l.click());
+  for (const width of [320, 390, 768, 1440]) {
+    for (const [view, label] of REFUSAL_FIELDS) {
+      test(`${width}: ${label}: every control keeps its box when the refusal opens and goes, the message is read in at most ${width >= 768 ? 2 : 3} lines, and no more room than it needs is kept`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await open(page, view);
+        const field = page.getByRole("spinbutton", { name: label, exact: true });
+        await field.scrollIntoViewIfNeeded();
+        const slot = field.locator("xpath=ancestor::div[contains(@class,'admin-slot')][1]");
+        const boxes = () => page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>("button, a[href], input, [role=combobox], [role=radio], [role=checkbox], [role=switch]")]
+            .filter((el) => !el.closest(".astryx-field-status") && !el.closest("[hidden]") && getComputedStyle(el).visibility !== "hidden")
+            .map((el) => { const r = el.getBoundingClientRect(); return `${el.getAttribute("aria-label") ?? el.textContent?.trim().slice(0, 12) ?? el.tagName} ${Math.round(r.x * 2) / 2},${Math.round((r.y + window.scrollY) * 2) / 2},${Math.round(r.width * 2) / 2}x${Math.round(r.height * 2) / 2}`; }));
+        const docHeight = () => page.evaluate(() => document.documentElement.scrollHeight);
+        await typeText(page, field, "3"); // a valid value first: its Clear button is then on show in both states
+        const restRoom = await slot.evaluate((el) => el.getBoundingClientRect().bottom - el.querySelector(".astryx-field")!.getBoundingClientRect().bottom);
+        const before = await boxes();
+        const heightBefore = await docHeight();
+        await typeText(page, field, "abc");
+        await page.keyboard.press("Tab"); // leaving the field is what shows its refusal
+        const alert = page.getByRole("alert").filter({ hasText: /Enter a (whole )?number from/ }).first();
+        await expect(alert).toBeVisible();
+        const shown = await slot.evaluate((el) => {
+          const f = el.querySelector(".astryx-field")!.getBoundingClientRect();
+          const status = el.querySelector(".astryx-field-status")!;
+          const m = status.getBoundingClientRect();
+          return { bottom: m.bottom - f.bottom, height: m.height, line: Number.parseFloat(getComputedStyle(status).lineHeight) };
+        });
+        expect(await boxes(), `${width} ${label}: no control moved when the refusal opened`).toEqual(before);
+        expect(await docHeight(), `${width} ${label}: the page did not grow`).toBe(heightBefore);
+        expect(restRoom, `${width} ${label}: the room kept holds the whole message`).toBeGreaterThanOrEqual(shown.bottom - 1);
+        expect(restRoom - shown.bottom, `${width} ${label}: no more room than the message needs is kept`).toBeLessThanOrEqual(8);
+        expect(shown.height / shown.line, `${width} ${label}: the message is read in a few lines`).toBeLessThanOrEqual(width >= 768 ? 2.6 : 3.6);
+        await typeText(page, field, "3");
+        await expect(alert).toHaveCount(0);
+        expect(await boxes(), `${width} ${label}: and nothing moved when it went`).toEqual(before);
+      });
+    }
+  }
+
+  for (const [view, label, other, call] of [
+    ["invites", "Default invites/user", "Save agent settings", "saveAgentSettings"],
+    ["invites", "Max uses", "Save settings", "saveInviteSettings"],
+    ["invites", "Daily ceiling per user ($)", "Generate invite", "createInvite"],
+    ["invites", "Monthly ceiling per user ($)", "Save settings", "saveInviteSettings"],
+  ] as const) {
+    for (const width of [390, 768, 1440]) {
+      test(`${width}: a bad ${label}, then ONE press on ${other}: it is sent once`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await open(page, view);
+        const field = page.getByRole("spinbutton", { name: label, exact: true });
+        await field.scrollIntoViewIfNeeded();
+        await typeText(page, field, "abc");
+        const button = page.getByRole("button", { name: other });
+        await button.scrollIntoViewIfNeeded();
+        await press(page, button);
+        await expect.poll(async () => (await named(page, call)).length, `${other} was pressed once`).toBe(1);
+      });
+    }
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // Layout the old stylesheet guaranteed (it had a test for it, app/admin/adminWrap.test.ts): the admin column is the wide
 // content width, each form is no wider than the form width and keeps its button where the old layout put it.
@@ -895,40 +985,6 @@ test.describe("the admin pages' column and forms", () => {
       const message = await box(page.getByRole("alert").filter({ hasText: /Enter a whole number/ }).first());
       const modes = await box(page.getByRole("radiogroup", { name: "Companies to classify" }));
       expect(message.y + message.height, `${width}: the message ends above the controls below it`).toBeLessThanOrEqual(modes.y);
-    }
-  });
-
-  test("at 390 and 320: a number field's refusal opens over room kept for it, so nothing below it moves, and no more room than the message needs is kept", async ({ page }) => {
-    for (const width of [390, 320]) {
-      await page.setViewportSize({ width, height: 900 });
-      for (const [view, label, button] of [["invites", "Max uses", "Generate invite"], ["invites", "Default invites/user", "Save settings"], ["invites", "Daily ceiling per user ($)", "Save agent settings"], ["invites", "Monthly ceiling per user ($)", "Save agent settings"], ["classification", "Company cap", "Launch classification"]] as const) {
-        await open(page, view);
-        const field = page.getByRole("spinbutton", { name: label, exact: true });
-        const control = page.getByRole("button", { name: button });
-        await field.scrollIntoViewIfNeeded();
-        const slot = field.locator("xpath=ancestor::div[contains(@class,'admin-slot')][1]");
-        // At rest: the room kept under the field is the height of one message, no more.
-        const rest = await slot.evaluate((el) => {
-          const f = el.querySelector(".astryx-field")!.getBoundingClientRect();
-          return { room: el.getBoundingClientRect().bottom - f.bottom };
-        });
-        const before = await box(control);
-        await typeText(page, field, "abc");
-        await page.keyboard.press("Tab"); // leaving the field is what shows its refusal
-        const alert = page.getByRole("alert").filter({ hasText: /Enter a (whole )?number from/ }).first();
-        await expect(alert).toBeVisible();
-        const shown = await slot.evaluate((el) => {
-          const f = el.querySelector(".astryx-field")!.getBoundingClientRect();
-          const m = el.querySelector(".astryx-field-status")!.getBoundingClientRect();
-          return { messageBottom: m.bottom - f.bottom, messageHeight: m.height, line: Number.parseFloat(getComputedStyle(el.querySelector(".astryx-field-status")!).lineHeight) };
-        });
-        expect(Math.abs((await box(control)).y - before.y), `${width} ${label}: ${button} does not move when the refusal opens`).toBeLessThanOrEqual(0.5);
-        expect(rest.room, `${width} ${label}: the room kept holds the whole message`).toBeGreaterThanOrEqual(shown.messageBottom - 1);
-        expect(rest.room - shown.messageBottom, `${width} ${label}: no more room than the message needs is kept`).toBeLessThanOrEqual(8);
-        expect(shown.messageHeight / shown.line, `${width} ${label}: the message is at most three lines`).toBeLessThanOrEqual(3.6);
-        await page.keyboard.press("Shift+Tab");
-        await typeText(page, field, "3");
-      }
     }
   });
 
@@ -1131,7 +1187,7 @@ test.describe("smaller items", () => {
       const setBefore = await within();
       await typeText(page, field, "abc");
       await set.click();
-      const notice = page.getByRole("alert").filter({ hasText: "Enter a whole number from 0 to 1000." });
+      const notice = page.locator(".admin-row-notice .astryx-banner").filter({ hasText: "Enter a whole number from 0 to 1000." });
       await expect(notice).toHaveCount(1);
       await expect(notice).toBeVisible();
       const nb = await box(notice);
@@ -1150,12 +1206,23 @@ test.describe("smaller items", () => {
       const setAfter = await within();
       expect(Math.abs(setAfter.x - setBefore.x) + Math.abs(setAfter.y - setBefore.y), `${width}: the Set button's box did not move in its cell`).toBeLessThanOrEqual(0.5);
       expect([setAfter.w, setAfter.h], `${width}: nor changed size`).toEqual([setBefore.w, setBefore.h]);
-      // Tied to its field, announced once, focus in the field, nothing sent.
-      const id = await noticeRow.locator("[id]").first().getAttribute("id");
-      expect(await field.getAttribute("aria-describedby"), `${width}: the field points at the notice`).toContain(id!);
+      // Tied to its field (the field's description is the message), announced once, focus in the field, nothing sent.
+      const described = await field.evaluate((el) => (el.getAttribute("aria-describedby") ?? "").split(/\s+/).map((id) => document.getElementById(id)?.textContent?.replace(/\u200b/g, "").trim() ?? ""));
+      expect(described, `${width}: the field is described by the message`).toContain("Enter a whole number from 0 to 1000.");
       await expect(field).toBeFocused();
       expect((await named(page, "setInviteAllowance")).length).toBe(0);
+      expect(await announcedCount(page, "Invalid number"), `${width}: Astryx's own "Invalid number" is not added`).toBe(0);
       expect(await announcedCount(page, "Enter a whole number from 0 to 1000."), `${width}: announced once`).toBe(1);
+      // The same refusal again is announced again, once more (button, then Enter), not silence and not twice.
+      await set.click();
+      await expect.poll(() => announcedCount(page, "Enter a whole number from 0 to 1000."), `${width}: the second refusal is announced`).toBe(2);
+      await field.press("Enter");
+      await expect.poll(() => announcedCount(page, "Enter a whole number from 0 to 1000."), `${width}: and the third, by Enter`).toBe(3);
+      await page.waitForTimeout(300);
+      expect(await announcedCount(page, "Enter a whole number from 0 to 1000."), `${width}: one announcement per refusal`).toBe(3);
+      await expect(page.locator(".admin-row-notice .astryx-banner").filter({ hasText: "Enter a whole number from 0 to 1000." }), `${width}: one notice on show`).toHaveCount(1);
+      const fieldStatus = await field.evaluate((el) => { const b = el.closest(".admin-inline-editor")!.querySelector(".astryx-field-status")!.getBoundingClientRect(); return [b.width, b.height]; });
+      expect(fieldStatus, `${width}: the field's own message takes no room in its cell`).toEqual([1, 1]);
       // Corrected: the notice goes, and the right number is sent.
       await typeText(page, field, "7");
       await expect(notice).toHaveCount(0);
@@ -1186,6 +1253,39 @@ test.describe("smaller items", () => {
       expect(r.right, `${r.name}: its right edge is inside the strip`).toBeGreaterThanOrEqual(-0.5);
     }
     expect(seen, "all six links were reached").toEqual(["Overview", "Funnel", "Health", "Trends", "Breakdowns", "Top"]);
+  });
+
+  test("the mode control takes all four arrow keys, in a row and stacked, and the stacked box is a rounded rectangle that fits its rows @size", async ({ page }) => {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "classification");
+      const group = page.getByRole("radiogroup", { name: "Companies to classify" });
+      await group.getByRole("radio", { checked: true }).focus();
+      const order = ["Re-pass unknown", "Everything", "Unclassified"];
+      for (const [i, key] of (["ArrowDown", "ArrowDown", "ArrowDown"] as const).entries()) {
+        await page.keyboard.press(key);
+        await expect(group.getByRole("radio", { name: new RegExp(`^${order[i]}`) }), `${width}: ${key} moves to ${order[i]}`).toBeChecked();
+        await expect(group.getByRole("radio", { checked: true })).toBeFocused();
+      }
+      await page.keyboard.press("ArrowUp");
+      await expect(group.getByRole("radio", { name: /^Everything/ }), `${width}: ArrowUp moves back, wrapping`).toBeChecked();
+      await page.keyboard.press("ArrowRight");
+      await expect(group.getByRole("radio", { name: /^Unclassified/ }), `${width}: ArrowRight still moves on`).toBeChecked();
+      await page.keyboard.press("ArrowLeft");
+      await expect(group.getByRole("radio", { name: /^Everything/ })).toBeChecked();
+      expect((await named(page, "launchClassificationJob")).length, "moving the selection launches nothing").toBe(0);
+    }
+    // Stacked: the container's corner radius fits the rows inside it (a pill around three rows made the selected row's
+    // corners look as if they overflowed the top).
+    await page.setViewportSize({ width: 390, height: 900 });
+    await open(page, "classification");
+    const radius = await page.getByRole("radiogroup", { name: "Companies to classify" }).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const first = el.querySelector("[role=radio]")!.getBoundingClientRect();
+      return { radius: Number.parseFloat(getComputedStyle(el).borderTopLeftRadius), pad: first.top - box.top, rowHeight: first.height };
+    });
+    expect(radius.radius, "stacked: not a pill (a radius of half the box would be 3 rows high)").toBeLessThanOrEqual(radius.rowHeight);
+    expect(radius.radius, "stacked: still rounded").toBeGreaterThan(8);
   });
 
   test("Saved. is announced once on the invite settings and once on the agent settings", async ({ page }) => {

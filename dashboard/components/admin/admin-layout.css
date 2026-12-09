@@ -60,33 +60,36 @@
 .admin-segments .astryx-segmented-control-item { height: auto; min-height: var(--size-element-md); }
 .admin-segments .astryx-segmented-control-item > span { white-space: normal; overflow: visible; text-overflow: clip; text-align: center; overflow-wrap: normal; word-break: normal; }
 @container (max-width: 440px) {
-  .admin-segments { display: flex; flex-direction: column; align-items: stretch; width: 100%; }
+  .admin-segments { display: flex; flex-direction: column; align-items: stretch; width: 100%; border-radius: var(--radius-container); }
   .admin-segments .astryx-segmented-control-item { width: 100%; }
 }
 
-/* A number field whose button is below it (components/admin/NumberSlot.tsx): its refusal opens over room kept for it, the
-   exact height of the message (the same words, invisible), so the button below never moves under a press. Where the button
-   is beside the field (a form wider than 760px) the slot is only a wrapper. The status is Astryx's own element
-   (.astryx-field-status), which has no option to leave the flow, so it is positioned over the kept room here. */
+/* A number field's refusal never takes part in the layout (components/admin/NumberSlot.tsx): a press on any button right after
+   a bad value has already moved focus, and so opened the refusal, before the press ends; a button that has moved by then
+   loses the press. The slot keeps room under the field for one message: the message's own words, invisible, where the
+   form is one column (so it wraps as the message will), and one line where the fields sit side by side. The message
+   itself is laid over that room, as wide as its words need (up to 420px) where the fields sit side by side, not squeezed
+   into the field's narrow column. The status is Astryx's own element (.astryx-field-status), which has no option to leave
+   the flow. */
 .admin-slot { min-width: 0; }
-.admin-slot--below::after {
+.admin-slot::after {
   content: attr(data-reserve); display: block; visibility: hidden; margin-top: var(--spacing-1);
   padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) calc(var(--spacing-2) + var(--spacing-1) + var(--spacing-4));
   font-size: var(--text-supporting-size); line-height: var(--text-supporting-leading); overflow-wrap: anywhere;
 }
-.admin-slot--below .astryx-field { position: relative; }
-.admin-slot--below .astryx-field-status { position: absolute; inset-inline: 0; top: 100%; z-index: 1; }
+.admin-slot .astryx-field { position: relative; }
+.admin-slot .astryx-field-status { position: absolute; inset-inline: 0; top: 100%; z-index: 1; }
+@media (min-width: 761px) {
+  .admin-slot::after { white-space: nowrap; overflow: hidden; }
+  .admin-slot .astryx-field-status { inset-inline-end: auto; width: max-content; max-width: 420px; }
+}
 @media (max-width: 760px) {
-  .admin-slot::after {
-    content: attr(data-reserve); display: block; visibility: hidden; margin-top: var(--spacing-1);
-    padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) calc(var(--spacing-2) + var(--spacing-1) + var(--spacing-4));
-    font-size: var(--text-supporting-size); line-height: var(--text-supporting-leading); overflow-wrap: anywhere;
-  }
-  .admin-slot .astryx-field { position: relative; }
-  .admin-slot .astryx-field-status { position: absolute; inset-inline: 0; top: 100%; z-index: 1; }
   /* The generator's column hugs its content (its "Use a custom code" button does): its fields take the form's full width. */
   .admin-fields--generator { align-self: stretch; }
 }
 
 /* The Invites left editor's refusal, on a row of its own under the tenant's row (the same pattern as a failed Cancel). */
 .admin-inline-editor__input { flex: 0 0 auto; }
+/* The table's editor words its refusal on the notice row; the field's own message (its words, for a screen reader and
+   for the field's description) is visually hidden, so nothing opens in the narrow cell. */
+.admin-inline-editor .astryx-field-status { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

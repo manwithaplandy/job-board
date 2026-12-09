@@ -2,12 +2,12 @@
 
 import { useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Table, pixel } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { EmptyState } from "@/components/ui/SystemStates";
-import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { AllowanceEditor, allowanceNoticeId } from "./AllowanceEditor";
 import { useRowNotices, type RowNotice } from "./RowNotices";
 import { PlanOverrideControl } from "./PlanOverrideControl";
@@ -70,7 +70,7 @@ export function TenantsTable({
   const notices = useMemo(
     () =>
       new Map<string, RowNotice>(
-        Object.entries(refused).map(([userId, n]) => [userId, { domId: allowanceNoticeId(userId), content: <InlineAlert key={n.key}>{n.text}</InlineAlert> }]),
+        Object.entries(refused).map(([userId, n]) => [userId, { domId: allowanceNoticeId(userId), content: <Banner key={n.key} status="error" title={n.text} /> }]),
       ),
     [refused],
   );

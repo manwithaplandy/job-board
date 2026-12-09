@@ -147,7 +147,7 @@ describe("the one parser", () => {
 });
 
 describe("AllowanceEditor in a table: the refusal goes to the row notice, not under the narrow cell", () => {
-  test("a refusal is handed to onNotice (text and a key), the field points at the notice and shows no message of its own, correcting clears it", async () => {
+  test("a refusal is handed to onNotice (text and a key), the field is described by the message, correcting clears it", async () => {
     const stub = makeStub();
     const onNotice = vi.fn();
     render(<AllowanceEditor userId="u1" remaining={3} defaultAllowance={3} action={stub as never} onNotice={onNotice} />);
@@ -156,8 +156,11 @@ describe("AllowanceEditor in a table: the refusal goes to the row notice, not un
     fireEvent.click(screen.getByRole("button", { name: "Set" }));
     await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", { text: "Enter a whole number from 0 to 1000.", key: 0 }));
     expect(stub).not.toHaveBeenCalled();
-    expect(input.getAttribute("aria-describedby")).toContain("allowance-refused-u1");
-    expect(shown("Enter a whole number from 0 to 1000.")).toHaveLength(0);
+    // The field is described by its own message (the editor's stylesheet takes it out of the cell; the notice row words it
+    // for the eye), and Astryx's own "Invalid number" is never added to it.
+    const described = (input.getAttribute("aria-describedby") ?? "").split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "");
+    expect(described.some((t) => t.includes("Enter a whole number from 0 to 1000."))).toBe(true);
+    expect(screen.queryByText("Invalid number")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Set" }));
     await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", { text: "Enter a whole number from 0 to 1000.", key: 1 }));
     fireEvent.change(input, { target: { value: "7" } });

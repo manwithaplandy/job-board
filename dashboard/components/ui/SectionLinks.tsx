@@ -1,3 +1,5 @@
+"use client";
+
 import type { MouseEvent, ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import "./section-links.css";
@@ -9,6 +11,7 @@ export type SectionLink = {
   /** The link to where the person is now: marked `aria-current="page"`, in the heavier weight with its underline. */
   current?: boolean;
   icon?: ReactNode;
+  /** Only from a client component: a function cannot be passed from a server component (the admin sub-nav is one). */
   onClick?: (event: MouseEvent) => void;
 };
 

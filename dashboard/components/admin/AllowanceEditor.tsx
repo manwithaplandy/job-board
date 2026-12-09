@@ -86,8 +86,7 @@ export function AllowanceEditor({
         width={136}
         {...field.inputProps}
         onEnter={() => void save()}
-        aria-describedby={onNotice && field.message ? allowanceNoticeId(userId) : undefined}
-        status={field.message ? (onNotice ? { type: "error" } : field.inputProps.status) : error ? { type: "error" } : undefined}
+        status={field.message ? field.inputProps.status : error ? { type: "error" } : undefined}
       />
       {remaining === null && (
         <Tooltip content="No allowance row yet — this tenant sees the default">

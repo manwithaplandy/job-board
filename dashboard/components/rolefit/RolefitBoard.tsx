@@ -492,8 +492,31 @@ export function RolefitBoard({
     const note = (event: FocusEvent) => {
       lastFocusedRef.current = event.target instanceof Element ? event.target : null;
     };
+    // Focus the user let go of is forgotten (Task 8 review follow-up): a blur to nowhere (a click on empty page) from an
+    // element that is still on the page and still shown. Otherwise, when that element went later for a reason of its
+    // own (the list scrolled it out, a refresh), focus the user never had would be "returned".
+    // The check waits a frame: Chromium fires focusout synchronously while it removes the focused element, when the
+    // element is still connected and still has a box, so judged at once a removal would look like a blur to nowhere.
+    // A frame later a removed control is disconnected and a hidden one has no box: both stay remembered, and the
+    // stranded case still returns focus. A blur to nowhere leaves the element on the page with `<body>` active.
+    let frame = 0;
+    const forget = (event: FocusEvent) => {
+      if (event.relatedTarget !== null) return;
+      const left = event.target;
+      if (!(left instanceof Element)) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (lastFocusedRef.current !== left || document.activeElement !== document.body) return;
+        if (left.isConnected && left.getClientRects().length > 0) lastFocusedRef.current = null;
+      });
+    };
     document.addEventListener("focusin", note);
-    return () => document.removeEventListener("focusin", note);
+    document.addEventListener("focusout", forget);
+    return () => {
+      document.removeEventListener("focusin", note);
+      document.removeEventListener("focusout", forget);
+      cancelAnimationFrame(frame);
+    };
   }, []);
   const returnFocusIfStranded = useCallback(() => {
     if (document.activeElement !== document.body) return;

@@ -43,7 +43,11 @@ let lastPressAt = Number.NEGATIVE_INFINITY;
  * second click of a double click would reverse the action or repeat it on the next role. Such a
  * press is ignored: one that the browser counts as part of a multi-click (`event.detail > 1`), or
  * one that comes within DOUBLE_PRESS_MS of the previous press on any of these buttons (taps the
- * browser does not count together). Keyboard activation and separate presses act as before.
+ * browser does not count together). That window holds for every activation, keyboard ones
+ * (`event.detail === 0`) included: a held Enter repeats, and the press replaces the control under
+ * focus (Mark as applied → Undo), so exempting keys would apply and undo on key repeat. The cost:
+ * a deliberate second action within DOUBLE_PRESS_MS of the last, by pointer or by key, needs a
+ * second press once the window has passed. A press after the window acts as usual.
  */
 export function ArmedButton({ onClick, ...props }: ComponentProps<typeof Button>) {
   return (

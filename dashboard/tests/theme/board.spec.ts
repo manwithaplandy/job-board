@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { offPaletteColours } from "./paletteSweep";
+import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // The board's list side on Astryx (Astryx plan, Task 6), on /ui-gallery/board: the production
 // RolefitBoard with forty fixed rows and stubbed actions (components/rolefit/BoardHarness.tsx).
@@ -256,6 +256,52 @@ for (const width of [1440, PHONE.width]) {
       });
       expect(where.visible, "the focused control is visible").toBe(true);
       expect(where.tag, "the search field").toBe("INPUT");
+    });
+
+    // Task 8 review follow-up (F1): focus the user gave up is not "returned". A card's control is focused, then a click
+    // on empty page leaves focus nowhere; later the card goes for a reason of its own (the list scrolls it out). The
+    // board must not pull focus to itself: focus stays on <body> and the first Tab goes on from the point clicked.
+    // At 1440 only: below 760px the list pane does not scroll on its own, so every card stays mounted.
+    if (width === 1440) test("a control left by a click on empty page, then removed, does not pull focus back to the board", async ({ page }) => {
+      await open(page, viewport);
+      const first = "Senior Product Engineer 1";
+      await cardControl(page, first).focus();
+      await expect(cardControl(page, first)).toBeFocused();
+      // Empty page: a point in the banner with nothing focusable under it (main itself takes focus, as the skip link's target).
+      const blank = await page.getByRole("banner").evaluate((banner) => {
+        const r = banner.getBoundingClientRect();
+        for (let y = r.top + 4; y < r.bottom - 4; y += 6) {
+          for (let x = r.left + 4; x < r.right - 4; x += 6) {
+            const hit = document.elementFromPoint(x, y);
+            if (hit && banner.contains(hit) && !hit.closest("a, button, input, label, select, textarea, [tabindex], [contenteditable]")) {
+              // The browser's Tab starts from the point clicked: the next control after it in document order.
+              const tabbable = [...document.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), input:not(:disabled):not([type='hidden']), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])")];
+              const next = tabbable.find((el) => hit.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden");
+              next?.setAttribute("data-next-after-blank", "");
+              return { x, y };
+            }
+          }
+        }
+        return null;
+      });
+      expect(blank, "a blank point in the banner").not.toBeNull();
+      await page.mouse.click(blank!.x, blank!.y);
+      expect(await page.evaluate(() => document.activeElement === document.body), "the click left focus nowhere").toBe(true);
+      // The card goes: the virtualized list's scroller (the card's nearest scrolling ancestor) is scrolled to its end, so
+      // the list unmounts the first card. Nothing here moves focus.
+      await card(page, first).evaluate((el) => {
+        let n: HTMLElement | null = el.parentElement;
+        while (n && !(/(auto|scroll)/.test(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight)) n = n.parentElement;
+        (n ?? document.scrollingElement!).scrollTo(0, 1e6);
+      });
+      await expect(card(page, first), "the first card is gone from the page").toHaveCount(0);
+      // Past the observer's frame.
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => document.activeElement === document.body), "focus is still nowhere").toBe(true);
+      // The first Tab carries on from where the user clicked (the browser's starting point), not from the board's
+      // fallback in main. (After a click on the page, Chromium's Tab does not start at "Skip to content".)
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement?.hasAttribute("data-next-after-blank") ?? false), "Tab reached the control after the point clicked").toBe(true);
     });
 
     test("the pay slider moves by keyboard and filters; Home clears it", async ({ page }) => {
@@ -1858,22 +1904,31 @@ for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
     test.beforeEach(async ({ context, baseURL }) => {
       await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
     });
-    test("every colour painted at rest, with the account menu open, a filter menu open, and a role open, is a palette value", async ({ page }) => {
+    test("every colour painted at rest, with the account menu open, a filter menu open, and a role open, is a palette value, and every text (field values and placeholders too) reads", async ({ page }) => {
+      // Task 8 review follow-up: the reading sweep runs here too, beside the palette sweep, so the board's fields and
+      // placeholders are read.
+      const sweeps = async (state: string) => {
+        expect(await offPaletteColours(page, m), state).toEqual([]);
+        const reading = await unreadableText(page);
+        expect(reading.failures, `${state}: reading`).toEqual([]);
+        expect(reading.unassessed, `${state}: text over a background-image`).toEqual([]);
+        expect(reading.fields, `${state}: the search field was read`).toBeGreaterThan(0);
+      };
       await open(page);
-      expect(await offPaletteColours(page, m), "at rest").toEqual([]);
+      await sweeps("at rest");
       await page.getByRole("button", { name: /^Account/ }).click();
       await expect(page.getByRole("menu")).toBeVisible();
       await page.waitForTimeout(400);
-      expect(await offPaletteColours(page, m), "with the account menu open").toEqual([]);
+      await sweeps("with the account menu open");
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: /^Category/ }).click();
       await expect(page.getByRole("menu")).toBeVisible();
       await page.waitForTimeout(400);
-      expect(await offPaletteColours(page, m), "with a filter menu open").toEqual([]);
+      await sweeps("with a filter menu open");
       await page.keyboard.press("Escape");
       await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
       await page.waitForTimeout(600);
-      expect(await offPaletteColours(page, m), "with a role open").toEqual([]);
+      await sweeps("with a role open");
     });
   });
 }

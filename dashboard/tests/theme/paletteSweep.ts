@@ -22,6 +22,9 @@ import { palette } from "../../themes/sunny/palette";
  *   transparent, so their rgb is the palette value's.
  * Not sampled: elements drawn at opacity 0 or without a box (the native inputs behind a checkbox, radio and switch,
  * which the native-input spec covers), and the focus and hover states (the caller sets them up when it wants them).
+ * Also read (Task 8 review follow-up): the stops of every background-image gradient (colours on the page like any
+ * fill), and a field's own ink, which has no text node: the value colour of a text-like input, a textarea or a select
+ * that shows a value, and the `::placeholder` colour of one that shows its placeholder.
  */
 export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: string[] = []): Promise<string[]> {
   const allowed = [...new Set([...Object.values(palette).map((pair) => pair[mode]), ...alsoAllowed].filter((c) => /^#[0-9a-f]{6}$/i.test(c)))].map((c) => {
@@ -56,6 +59,21 @@ export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: st
       found.add(`${label(el)}: ${what} ${value}`);
     };
     const colours = (value: string) => value.match(/(?:rgba?|color)\([^)]*\)/g) ?? [];
+    // Every colour function in a background-image; one that is not rgb (an oklab() a colour-mix resolved to) is
+    // reported as such by check(), not skipped.
+    const stops = (value: string) => value.replace(/url\([^)]*\)/g, "").match(/(?:rgba?|color|oklab|oklch|lab|lch|hsla?|hwb)\([^)]*\)/g) ?? [];
+    const TEXT_TYPES = ["", "text", "search", "email", "url", "tel", "password", "number"];
+    const DATE_TYPES = ["date", "datetime-local", "month", "week", "time"];
+    /** What a field shows as text: its value, its placeholder, or nothing (not a text field, or empty with no placeholder). */
+    const fieldShows = (el: Element): "value" | "placeholder" | null => {
+      if (el instanceof HTMLSelectElement) return el.selectedIndex >= 0 && (el.options[el.selectedIndex]?.text ?? "").trim() !== "" ? "value" : null;
+      let field: HTMLInputElement | HTMLTextAreaElement;
+      if (el instanceof HTMLTextAreaElement) field = el;
+      else if (el instanceof HTMLInputElement && (TEXT_TYPES.includes(el.type) || DATE_TYPES.includes(el.type))) field = el;
+      else return null;
+      if (field.value !== "" || (field instanceof HTMLInputElement && DATE_TYPES.includes(field.type))) return "value";
+      return field.placeholder.trim() !== "" ? "placeholder" : null;
+    };
     for (const el of document.querySelectorAll("body, body *")) {
       if (["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "TITLE", "HEAD"].includes(el.tagName)) continue;
       if (el.closest("nextjs-portal, [data-nextjs-toast], [data-next-badge-root], #__next-build-watcher")) continue;
@@ -77,6 +95,12 @@ export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: st
       const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? "").trim() !== "");
       // A top-layer root (a popover, a dialog) passes its text colour to whatever it holds, so it is read too.
       if (hasText || el.matches("[popover], dialog")) check(el, "color", style.color);
+      // A field's ink: its value, or its placeholder when it shows one (neither is a text node).
+      const shows = fieldShows(el);
+      if (shows === "value") check(el, "color (value)", style.color);
+      if (shows === "placeholder") check(el, "::placeholder color", getComputedStyle(el, "::placeholder").color);
+      // A gradient's stops are painted colours.
+      if (style.backgroundImage !== "none") for (const c of stops(style.backgroundImage)) check(el, "background-image", c);
       // An svg's drawn parts (its root only passes the paint on).
       if (isSvgPart) {
         if (style.fill !== "none") check(el, "fill", style.fill);
@@ -94,15 +118,48 @@ export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: st
 }
 
 /**
+ * Text the reading sweep cannot judge, looked at by hand: a background-image (a gradient or an image) lies between the
+ * text and its opaque backdrop, so the colour behind the glyphs is not one fill. Each entry is a selector the text
+ * element matches (or lies inside) and why it is fine. Anything else over an image is returned as `unassessed`, which
+ * every caller asserts is empty.
+ */
+export const UNASSESSED_ALLOWED: { selector: string; reason: string }[] = [];
+
+/**
+ * Text below the bar that a ruling has accepted. Each entry is a selector the text element matches (or lies inside),
+ * the lowest ratio seen, and the ruling. Nothing else is let through.
+ */
+export const READING_ALLOWED: { selector: string; reason: string }[] = [
+  {
+    // Board cards and the role detail's header. 3.21:1 (logo6) to 4.24:1 (logo12) seen; lib/theme/contrast.test.ts
+    // holds every disc at 3:1 or better.
+    selector: ".job-card__logo, .job-detail__logo",
+    reason: "A company badge's initials: white (logoInk) on the company's logo colour, bold, decorative (the card and the header name the company), unchanged from the old tiles. Accepted at 3:1 by the controller (Task 8 review follow-up).",
+  },
+];
+
+/**
  * The reading sweep (Task 8 fix round 4). The palette sweep above proves a colour is one of the palette's; it cannot
  * see text that is unreadable (a tooltip's ink equal to its fill, 1.00:1, passed it). This one takes every element
  * with text of its own and compares its computed text colour with the nearest opaque background behind it (the
  * element's own fill and its ancestors', composited): 4.5:1, or 3:1 for text of 24px or more, or 18.66px and bold.
- * Left out: disabled controls, the fit scale (set inline in oklch with its own ink), text with no box.
- * Returns the failures, how many text elements it read, and how many of those sit inside a tooltip.
+ * Task 8 review follow-up:
+ * - A field's text is read too, though it has no text node: a text-like input, a textarea or a select that shows a
+ *   value is judged by its `color`; one that shows its placeholder by its `::placeholder` colour (people read it too,
+ *   so the same bar).
+ * - Opacity below 1 on the element or an ancestor (a faded group) is folded in: the ink's alpha and the alpha of each
+ *   fill inside the faded group are multiplied by the group's opacity (the product of the opacities above them).
+ * - Text with a background-image (other than `none`) anywhere between it and its opaque backdrop cannot be judged from
+ *   fills: it is returned in `unassessed` (unless UNASSESSED_ALLOWED names it), never scored as if the image were not
+ *   there. The one image that is judged is a single linear gradient whose stops are all one colour (how Astryx paints
+ *   a control's hover and press tint over its fill): it paints that colour evenly, so it is composited as a fill.
+ * Left out: disabled controls, the fit scale (set inline in oklch with its own ink), text with no box, text that an
+ * ancestor at opacity 0 hides entirely, and the entries of READING_ALLOWED.
+ * Returns the failures, the text it could not judge, how many text elements it read (fields among them), and how many
+ * of those sit inside a tooltip.
  */
-export async function unreadableText(page: Page): Promise<{ failures: string[]; read: number; tooltips: number }> {
-  return page.evaluate(() => {
+export async function unreadableText(page: Page): Promise<{ failures: string[]; unassessed: string[]; read: number; fields: number; tooltips: number }> {
+  return page.evaluate(({ unassessedAllowed, readingAllowed }) => {
     type Rgba = [number, number, number, number];
     const parse = (value: string): Rgba | null => {
       const m = value.match(/^(?:rgba?|color\(srgb)\(?\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
@@ -121,46 +178,129 @@ export async function unreadableText(page: Page): Promise<{ failures: string[]; 
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
     const ratio = (a: Rgba, b: Rgba) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
-    const page: Rgba = parse(getComputedStyle(document.documentElement).backgroundColor) ?? [255, 255, 255, 1];
-    const backdrop = (el: Element): Rgba => {
+    const base: Rgba = parse(getComputedStyle(document.documentElement).backgroundColor) ?? [255, 255, 255, 1];
+    const pageBase: Rgba = base[3] >= 1 ? base : [255, 255, 255, 1];
+    const matchesAny = (el: Element, list: { selector: string }[]) => list.some((entry) => el.closest(entry.selector));
+    /** The product of the opacities of the element and its ancestors: how strongly it reaches the screen. */
+    const reach = (el: Element) => {
+      let product = 1;
+      for (let n: Element | null = el; n; n = n.parentElement) product *= Number(getComputedStyle(n).opacity);
+      return product;
+    };
+    /**
+     * The backdrop behind an element's text: its own fill and its ancestors', each at its alpha times its reach,
+     * composited up to the first that covers fully (or the page). `image` names the first element on that path with a
+     * background-image, whose colours are not known: the text is then not assessed.
+     */
+    const COLOUR = /(?:rgba?|color)\([^)]*\)/g;
+    /**
+     * A background-image that is one linear gradient whose stops are all the same colour paints that colour evenly:
+     * a fill, which is how Astryx lays its hover and press tint over a control's own fill. Its colour, or null for any
+     * other image (stops that differ, a url(), several layers), which cannot be judged.
+     */
+    const evenGradient = (value: string): Rgba | null => {
+      const m = value.match(/^linear-gradient\((.*)\)$/);
+      if (!m) return null;
+      const stops = m[1].match(COLOUR) ?? [];
+      const parts = m[1].replace(COLOUR, "C").split(",").map((part) => part.trim());
+      const shapeOnly = parts.every((part, i) => /^C(\s+-?[\d.]+(%|px))*$/.test(part) || (i === 0 && /^(to [a-z ]+|-?[\d.]+(deg|turn|rad|grad))$/.test(part)));
+      const [first] = stops;
+      if (!shapeOnly || first === undefined || new Set(stops).size !== 1) return null;
+      return parse(first);
+    };
+    const backdrop = (el: Element): { bg: Rgba; image: Element | null } => {
       const layers: Rgba[] = [];
       for (let n: Element | null = el; n; n = n.parentElement) {
-        const c = parse(getComputedStyle(n).backgroundColor);
-        if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+        const style = getComputedStyle(n);
+        // The image lies above the element's own fill.
+        const fills: Rgba[] = [];
+        if (style.backgroundImage !== "none") {
+          const even = evenGradient(style.backgroundImage);
+          if (!even) return { bg: pageBase, image: n };
+          fills.push(even);
+        }
+        const c = parse(style.backgroundColor);
+        if (c) fills.push(c);
+        let covered = false;
+        for (const fill of fills) {
+          const layer: Rgba = [fill[0], fill[1], fill[2], fill[3] * reach(n)];
+          if (layer[3] > 0) layers.push(layer);
+          if (layer[3] >= 1) { covered = true; break; }
+        }
+        if (covered) break;
       }
-      let out: Rgba = page[3] >= 1 ? page : [255, 255, 255, 1];
+      let out: Rgba = pageBase;
       for (const layer of layers.reverse()) out = over(layer, out);
-      return out;
+      return { bg: out, image: null };
+    };
+    const TEXT_TYPES = ["", "text", "search", "email", "url", "tel", "password", "number"];
+    const DATE_TYPES = ["date", "datetime-local", "month", "week", "time"];
+    /** What a field shows as text: its value, its placeholder, or nothing (not a text field, or empty with no placeholder). */
+    const fieldShows = (el: Element): "value" | "placeholder" | null => {
+      if (el instanceof HTMLSelectElement) return el.selectedIndex >= 0 && (el.options[el.selectedIndex]?.text ?? "").trim() !== "" ? "value" : null;
+      let field: HTMLInputElement | HTMLTextAreaElement;
+      if (el instanceof HTMLTextAreaElement) field = el;
+      else if (el instanceof HTMLInputElement && (TEXT_TYPES.includes(el.type) || DATE_TYPES.includes(el.type))) field = el;
+      else return null;
+      if (field.value !== "" || (field instanceof HTMLInputElement && DATE_TYPES.includes(field.type))) return "value";
+      return field.placeholder.trim() !== "" ? "placeholder" : null;
+    };
+    const describe = (el: Element) => {
+      const tag = el.tagName.toLowerCase();
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+        const name = el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent ?? el.getAttribute("placeholder") ?? el.getAttribute("name") ?? "";
+        return `${tag}[${name.trim().replace(/\s+/g, " ").slice(0, 32)}]`;
+      }
+      return `${tag} "${(el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 24)}"`;
     };
     const failures = new Set<string>();
+    const unassessed = new Set<string>();
     let read = 0;
+    let fields = 0;
     let tooltips = 0;
     for (const el of document.querySelectorAll("body *")) {
       if (["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "OPTION"].includes(el.tagName)) continue;
       if (el.closest("nextjs-portal, [data-nextjs-toast], [data-next-badge-root], #__next-build-watcher")) continue;
       if (el.closest("[style*='oklch('], [data-astryx-tooltip-description]")) continue;
       if (el.closest(":disabled, [disabled], [aria-disabled='true'], [inert]")) continue;
-      if (![...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? "").trim() !== "")) continue;
+      // What the element shows as text, and in which ink: a field's value or placeholder, or a text node of its own.
       const style = getComputedStyle(el);
+      let inkValue: string;
+      let what = "";
+      const shows = fieldShows(el);
+      if (shows === "value") { inkValue = style.color; what = " value"; }
+      else if (shows === "placeholder") { inkValue = getComputedStyle(el, "::placeholder").color; what = " placeholder"; }
+      else if (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) continue;
+      else if ([...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? "").trim() !== "")) inkValue = style.color;
+      else continue;
       if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 1 || rect.height <= 1) continue;
-      const ink = parse(style.color);
-      if (!ink) { failures.add(`${el.tagName.toLowerCase()}: colour ${style.color} not read`); continue; }
+      // Not painted at all: an ancestor at opacity 0 (a card's Reject, shown on hover) hides it as surely as its own.
+      if (reach(el) === 0) continue;
+      const ink = parse(inkValue);
+      if (!ink) { failures.add(`${el.tagName.toLowerCase()}${what}: colour ${inkValue} not read`); continue; }
       read++;
+      if (shows) fields++;
       const inTooltip = !!el.closest(".astryx-tooltip, [role='tooltip']");
       if (inTooltip) tooltips++;
-      const bg = backdrop(el);
-      const text = over(ink, bg);
+      const label = `${describe(el)}${what}${inTooltip ? "[tooltip]" : ""}`;
+      const { bg, image } = backdrop(el);
+      if (image) {
+        if (!matchesAny(el, unassessedAllowed)) unassessed.add(`${label}: a background-image on ${image.tagName.toLowerCase()} (${getComputedStyle(image).backgroundImage.slice(0, 80)}) lies under it`);
+        continue;
+      }
+      // A placeholder can be faded on its own (`::placeholder { opacity }`), on top of its field's reach.
+      const own = shows === "placeholder" ? Number(getComputedStyle(el, "::placeholder").opacity || 1) : 1;
+      const text = over([ink[0], ink[1], ink[2], ink[3] * reach(el) * own], bg);
       const size = Number.parseFloat(style.fontSize);
       const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
       const need = large ? 3 : 4.5;
       const got = ratio(text, bg);
-      if (got < need) {
-        const label = `${el.tagName.toLowerCase()}${inTooltip ? "[tooltip]" : ""} "${(el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 24)}"`;
-        failures.add(`${label}: ${got.toFixed(2)}:1 (needs ${need}) text ${style.color} on ${bg.slice(0, 3).map(Math.round).join(",")}`);
+      if (got < need && !matchesAny(el, readingAllowed)) {
+        failures.add(`${label}: ${got.toFixed(2)}:1 (needs ${need}) text ${inkValue}${reach(el) < 1 ? ` at opacity ${reach(el).toFixed(2)}` : ""} on ${bg.slice(0, 3).map(Math.round).join(",")}`);
       }
     }
-    return { failures: [...failures].sort(), read, tooltips };
-  });
+    return { failures: [...failures].sort(), unassessed: [...unassessed].sort(), read, fields, tooltips };
+  }, { unassessedAllowed: UNASSESSED_ALLOWED, readingAllowed: READING_ALLOWED });
 }

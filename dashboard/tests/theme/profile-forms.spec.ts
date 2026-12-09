@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contrast } from "../../lib/theme/contrast";
+import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // The production profile settings forms, rendered by /ui-gallery/profile-forms with fixed data
 // and a stubbed save action that writes what it received into the page (Astryx plan Task 5).
@@ -420,3 +421,26 @@ test.describe("the profile overview's readiness line", () => {
     }
   });
 });
+
+// Task 8 review follow-up: the palette and reading sweeps on every profile form, in both modes, so the forms' field
+// values and placeholders are read too.
+const SWEPT_FORMS = ["hub", "account", "resume", "billing", "details", "personalization", "job", "filters", "advanced"] as const;
+for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
+  test.describe(`the sweeps (${scheme})`, () => {
+    test.use({ colorScheme: scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
+    });
+    for (const form of SWEPT_FORMS) {
+      test(`${form}: every colour is a palette value and every text reads, field values and placeholders included`, async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(URL(form), { waitUntil: "networkidle" });
+        expect(await offPaletteColours(page, m), "palette").toEqual([]);
+        const reading = await unreadableText(page);
+        expect(reading.read, "the sweep read the form's text").toBeGreaterThan(5);
+        expect(reading.failures, "reading").toEqual([]);
+        expect(reading.unassessed, "text over a background-image").toEqual([]);
+      });
+    }
+  });
+}

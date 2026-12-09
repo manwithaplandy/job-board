@@ -1318,6 +1318,7 @@ for (const mode of MODES) {
       await page.goto(PROOF);
       const resting = await unreadableText(page);
       expect(resting.failures, "the page at rest").toEqual([]);
+      expect(resting.unassessed, "the page at rest: text over a background-image").toEqual([]);
       expect(resting.read, "the sweep read the page's text").toBeGreaterThan(50);
       const layer = async (name: string, open: () => Promise<void>, shown: Locator, tooltips = false) => {
         await open();
@@ -1325,6 +1326,7 @@ for (const mode of MODES) {
         await page.waitForTimeout(450);
         const result = await unreadableText(page);
         expect(result.failures, `with ${name} open`).toEqual([]);
+        expect(result.unassessed, `with ${name} open: text over a background-image`).toEqual([]);
         if (tooltips) expect(result.tooltips, `the sweep read the text of a tooltip (${name})`).toBeGreaterThan(0);
         await page.keyboard.press("Escape");
         await page.mouse.move(0, 0);
@@ -1344,6 +1346,7 @@ for (const mode of MODES) {
       await page.waitForTimeout(450);
       const toast = await unreadableText(page);
       expect(toast.failures, "with a toast showing").toEqual([]);
+      expect(toast.unassessed, "with a toast showing: text over a background-image").toEqual([]);
     });
 
     test("a pressed destructive toggle (Exclude) has a boundary in the error colour, 3:1 against its fill and the page, held under the pointer", async ({ page }) => {
@@ -1378,6 +1381,7 @@ for (const mode of MODES) {
         expect(hex(await rowFill(row)), `${name}: the hovered row's fill`).toBe(muted);
         const sweep = await unreadableText(page);
         expect(sweep.failures, `${name}: text on the hovered row`).toEqual([]);
+        expect(sweep.unassessed, `${name}: text over a background-image`).toEqual([]);
         expect(await offPaletteColours(page, mode.m), `${name}: every colour with a row hovered`).toEqual([]);
       };
       await page.locator('[data-proof="dropdown-trigger"]').click();
@@ -1394,6 +1398,89 @@ for (const mode of MODES) {
       // The chosen row (Senior, which the list highlights when it opens) and another row under the pointer.
       await check("the chosen row of the select list", page.getByRole("option", { name: "Senior" }));
       await check("the select list", page.getByRole("option", { name: "Junior" }));
+    });
+  });
+}
+
+// Task 8 review follow-up (F3, F4): the sweeps judge what they used to pass unseen. Nodes are put on the proof page,
+// each breaking one rule on purpose, and each must be reported (or, for the translucent tint, must not be).
+for (const mode of MODES) {
+  test.describe(`${mode.scheme}: the sweeps' blind spots`, () => {
+    // The page's content-security policy refuses inline style; the fixtures are the test's own markup.
+    test.use({ colorScheme: mode.scheme, bypassCSP: true });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode.scheme, url: baseURL! }]);
+    });
+    /** Puts the fixture's markup (and its stylesheet) at the end of the page, once the page has hydrated. */
+    const inject = async (page: Page, html: string, css = "") => {
+      await page.evaluate(({ html, css }) => {
+        const host = document.createElement("section");
+        host.setAttribute("data-sweep-fixture", "");
+        host.style.padding = "16px";
+        host.innerHTML = `${css ? `<style>${css}</style>` : ""}${html}`;
+        document.body.append(host);
+        host.scrollIntoView();
+      }, { html, css });
+      await expect(page.locator("[data-sweep-fixture]"), "the fixture is on the page").toHaveCount(1);
+    };
+
+    test("reading: dark ink on a dark gradient is not assessed, text in an opacity .2 group fails, readable text on a translucent fill passes", async ({ page }) => {
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      const ink = rgb(palette.text[mode.m]);
+      const near = rgb(palette.textSecondary[mode.m]);
+      const [r, g, b] = ink.match(/\d+/g)!;
+      await inject(page, [
+        // The gradient runs from the ink's own colour to one close to it (dark to dark in light mode, light to light in
+        // dark), over the page: unreadable, though the page behind it reads.
+        `<div style="background-image: linear-gradient(${ink}, ${near}); padding: 8px"><span style="color: ${ink}">Ink on a gradient of its own colour</span></div>`,
+        `<div style="opacity: .2"><p style="color: ${ink}">Text in a faded group</p></div>`,
+        `<div style="background-color: rgba(${r}, ${g}, ${b}, .06); padding: 8px"><p style="color: ${ink}">Readable on a translucent tint</p></div>`,
+      ].join(""));
+      const sweep = await unreadableText(page);
+      expect(sweep.unassessed.filter((line) => line.includes("Ink on a gradient")), "the gradient text is not assessed").toHaveLength(1);
+      expect(sweep.failures.filter((line) => line.includes("Ink on a gradient")), "nor scored as if the gradient were not there").toEqual([]);
+      expect(sweep.failures.filter((line) => line.includes("Text in a faded group")), "the faded text fails").toHaveLength(1);
+      expect([...sweep.failures, ...sweep.unassessed].filter((line) => line.includes("Readable on a translucent tint")), "the tinted text passes").toEqual([]);
+    });
+
+    test("reading: a field whose value ink is its fill, and a placeholder in the field's fill, are each reported", async ({ page }) => {
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      const fill = rgb(palette.field[mode.m]);
+      const ink = rgb(palette.text[mode.m]);
+      await inject(
+        page,
+        [
+          `<input aria-label="Value in its fill" value="Typed words" style="color: ${fill}; background-color: ${fill}; border: 1px solid ${ink}">`,
+          `<input aria-label="Pale placeholder" placeholder="Search roles" class="sweep-pale" style="color: ${ink}; background-color: ${fill}; border: 1px solid ${ink}">`,
+          `<textarea aria-label="Readable textarea" style="color: ${ink}; background-color: ${fill}">Readable words</textarea>`,
+        ].join(""),
+        `[data-sweep-fixture] .sweep-pale::placeholder { color: ${fill}; opacity: 1; }`,
+      );
+      const sweep = await unreadableText(page);
+      expect(sweep.failures.filter((line) => line.startsWith("input[Value in its fill] value:")), "the populated field").toHaveLength(1);
+      expect(sweep.failures.filter((line) => line.startsWith("input[Pale placeholder] placeholder:")), "the placeholder").toHaveLength(1);
+      expect(sweep.failures.filter((line) => line.includes("Readable textarea")), "a readable field passes").toEqual([]);
+      expect(sweep.fields, "the fields were read").toBeGreaterThanOrEqual(3);
+    });
+
+    test("palette: a gradient's stops, a field's value ink and a placeholder's ink must be palette values", async ({ page }) => {
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      const fill = rgb(palette.field[mode.m]);
+      const ink = rgb(palette.text[mode.m]);
+      // rgb(1, 2, 3), rgb(4, 5, 6) and rgb(7, 8, 9) are in no palette.
+      await inject(
+        page,
+        [
+          `<div style="background-image: linear-gradient(${ink}, rgb(1, 2, 3)); height: 20px"></div>`,
+          `<input aria-label="Off-palette value" value="Typed words" style="color: rgb(4, 5, 6); background-color: ${fill}; border: 1px solid ${ink}">`,
+          `<input aria-label="Off-palette placeholder" placeholder="Search roles" class="sweep-off" style="color: ${ink}; background-color: ${fill}; border: 1px solid ${ink}">`,
+        ].join(""),
+        `[data-sweep-fixture] .sweep-off::placeholder { color: rgb(7, 8, 9); }`,
+      );
+      const found = await offPaletteColours(page, mode.m);
+      expect(found.filter((line) => line.includes("background-image rgb(1, 2, 3)")), "the gradient's stop").toHaveLength(1);
+      expect(found.filter((line) => line.includes("color (value) rgb(4, 5, 6)")), "the value's ink").toHaveLength(1);
+      expect(found.filter((line) => line.includes("::placeholder color rgb(7, 8, 9)")), "the placeholder's ink").toHaveLength(1);
     });
   });
 }

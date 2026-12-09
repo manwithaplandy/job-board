@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contrast } from "../../lib/theme/contrast";
 import { palette } from "../../themes/sunny/palette";
-import { offPaletteColours } from "./paletteSweep";
+import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // The four workspace pages and the companies page (Astryx plan Task 8): the production components
 // with fixed data and stubbed actions at /ui-gallery/workspaces. A browser spec because jsdom has
@@ -1147,6 +1147,14 @@ test.describe("the tracker's date field takes a click anywhere in its box @size"
 });
 
 // Task 8 fix round 3: every colour on the five pages is a palette value, in both modes, with their popups open.
+/** The selectors each fixture holds (all visible at 1440), and what each opens. */
+const POPUP_FIELDS: Record<(typeof PAGES)[number], { name: string; count: number; popup: "listbox" | "calendar" }[]> = {
+  shortlist: [{ name: "Verdict", count: 1, popup: "listbox" }, { name: "Arrangement", count: 1, popup: "listbox" }],
+  applications: [{ name: "Stage", count: 4, popup: "listbox" }, { name: "Why it closed", count: 1, popup: "listbox" }, { name: "Next step on", count: 4, popup: "calendar" }],
+  documents: [],
+  "looking-for": [],
+  companies: [{ name: "Filter by industry", count: 1, popup: "listbox" }],
+};
 for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
   test.describe(`palette sweep (${scheme})`, () => {
     test.use({ colorScheme: scheme });
@@ -1154,19 +1162,41 @@ for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
       await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
     });
     for (const p of PAGES) {
-      test(`${p}: every colour painted at rest is a palette value, with its menus open`, async ({ page }) => {
+      test(`${p}: every colour painted at rest is a palette value and every text reads, with its menus open`, async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await open(page, p);
+        // Task 8 review follow-up: the reading sweep runs here too, so the pages' field values and placeholders are read.
+        const reads = async (state: string) => {
+          const reading = await unreadableText(page);
+          expect(reading.failures, `${state}: reading`).toEqual([]);
+          expect(reading.unassessed, `${state}: text over a background-image`).toEqual([]);
+        };
         expect(await offPaletteColours(page, m), "at rest").toEqual([]);
-        // Open every selector, so its list is read too.
-        for (const box of await page.getByRole("combobox").all()) {
-          if (!(await box.isVisible())) continue;
-          await box.scrollIntoViewIfNeeded();
-          await box.click();
-          await page.waitForTimeout(350);
-          expect(await offPaletteColours(page, m), "with a list open").toEqual([]);
-          await page.keyboard.press("Escape");
-          await page.mouse.move(0, 0);
+        await reads("at rest");
+        // Open every selector the page is expected to have, so its list is read too (Task 8 review follow-up F5: the
+        // sweep ran on whatever comboboxes it found, so a selector that went missing or did not open swept a resting
+        // page). Each is asserted present, opened, and its popup shown with a row in it before the sweep.
+        const expected = POPUP_FIELDS[p];
+        await expect(page.getByRole("combobox"), "every combobox on the page is one the sweep opens").toHaveCount(expected.reduce((n, f) => n + f.count, 0));
+        for (const field of expected) {
+          const boxes = page.getByRole("combobox", { name: field.name, exact: true });
+          await expect(boxes, `${field.name}: on the page`).toHaveCount(field.count);
+          for (let i = 0; i < field.count; i++) {
+            const box = boxes.nth(i);
+            await expect(box, `${field.name} ${i + 1}: shown`).toBeVisible();
+            await box.scrollIntoViewIfNeeded();
+            await box.click();
+            await expect(box, `${field.name} ${i + 1}: open`).toHaveAttribute("aria-expanded", "true");
+            const popup = field.popup === "listbox" ? page.getByRole("listbox").getByRole("option") : page.getByRole("dialog", { name: "Choose date" }).getByRole("gridcell");
+            await expect(popup.first(), `${field.name} ${i + 1}: its ${field.popup} shows a row`).toBeVisible();
+            // Its opening transitions have run (finite animations only), so no colour is read mid-way.
+            await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => undefined))));
+            expect(await offPaletteColours(page, m), `with ${field.name} ${i + 1} open`).toEqual([]);
+            await reads(`with ${field.name} ${i + 1} open`);
+            await page.keyboard.press("Escape");
+            await expect(box, `${field.name} ${i + 1}: closed again`).toHaveAttribute("aria-expanded", "false");
+            await page.mouse.move(0, 0);
+          }
         }
       });
     }

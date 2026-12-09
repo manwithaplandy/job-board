@@ -161,6 +161,7 @@ for (const mode of ["light", "dark"] as const) {
         const reading = await unreadableText(page);
         expect(reading.read).toBeGreaterThan(20);
         expect(reading.failures).toEqual([]);
+        expect(reading.unassessed, "text over a background-image").toEqual([]);
       });
     }
 
@@ -260,6 +261,7 @@ for (const mode of ["light", "dark"] as const) {
         expect(await offPaletteColours(page, mode === "light" ? 0 : 1), `${state}: palette`).toEqual([]);
         const reading = await unreadableText(page);
         expect(reading.failures, `${state}: reading`).toEqual([]);
+        expect(reading.unassessed, `${state}: text over a background-image`).toEqual([]);
         return reading;
       };
 

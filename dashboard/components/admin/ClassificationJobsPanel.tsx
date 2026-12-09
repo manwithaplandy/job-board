@@ -17,7 +17,7 @@ import {
 import { Announce } from "@/components/rolefit/detailControls";
 import { EmptyState } from "@/components/ui/SystemStates";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
-import { keepFocusInView } from "./keepFocusInView";
+import { focusInViewProps } from "./keepFocusInView";
 import { useRowNotices, type RowNotice } from "./RowNotices";
 import "./admin-layout.css";
 
@@ -255,7 +255,7 @@ export function ClassificationJobsPanel({
   return (
     <>
       <Announce>{cancelingId !== null ? "Canceling" : ""}</Announce>
-      <div ref={tableBox} tabIndex={-1} className="admin-table-box" onFocus={keepFocusInView}>
+      <div ref={tableBox} tabIndex={-1} className="admin-table-box" {...focusInViewProps}>
         <Table<JobTableRow>
           aria-label="Classification jobs table, horizontally scrollable"
           density="compact"

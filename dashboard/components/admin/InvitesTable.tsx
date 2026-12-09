@@ -4,7 +4,7 @@ import { Table, pixel } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { HStack } from "@astryxdesign/core/HStack";
 import { EmptyState } from "@/components/ui/SystemStates";
-import { keepFocusInView } from "./keepFocusInView";
+import { focusInViewProps } from "./keepFocusInView";
 import { CopyButton } from "./CopyButton";
 import "./admin-layout.css";
 
@@ -57,7 +57,7 @@ export function InvitesTable({ rows }: { rows: InviteTableRow[] }) {
     { key: "created", header: "Created", width: pixel(120) },
   ];
   return (
-    <div onFocus={keepFocusInView}>
+    <div {...focusInViewProps}>
       <Table<InviteTableRow> aria-label="Invite codes table, horizontally scrollable" density="compact" idKey="code" data={rows} columns={columns} />
     </div>
   );

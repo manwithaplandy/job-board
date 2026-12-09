@@ -1542,6 +1542,31 @@ test.describe("smaller items", () => {
     expect(after, "tabbed to, the button is brought fully into the region").toBeLessThanOrEqual(1);
   });
 
+  // Astra's re-review of 09e1c4d7: only a pointer press is left alone. Focus that arrives any other way (a script's
+  // focus() after a save, a screen reader moving focus, a late key release) is brought into the region too.
+  test("a half-hidden control in the tenants table that takes focus without a key press or a pointer press is brought into the region @size", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await open(page, "tenants");
+    const region = page.getByRole("group", { name: /table, horizontally scrollable$/ });
+    const hidden = await region.getByRole("button", { name: "Set", exact: true }).first().evaluate((set: HTMLElement) => {
+      const reg = set.closest<HTMLElement>("[role=group]")!;
+      const g = reg.getBoundingClientRect();
+      reg.scrollLeft += set.getBoundingClientRect().left - (g.left + reg.clientLeft + reg.clientWidth) + 16;
+      set.setAttribute("data-focused-here", "");
+      // The browser's own scroll is switched off, so only the handler can bring it in.
+      set.focus({ preventScroll: true });
+      return set.getBoundingClientRect().right - (g.left + reg.clientLeft + reg.clientWidth);
+    });
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const after = await page.locator("[data-focused-here]").evaluate((set) => {
+      const reg = set.closest<HTMLElement>("[role=group]")!;
+      const g = reg.getBoundingClientRect();
+      return set.getBoundingClientRect().right - (g.left + reg.clientLeft + reg.clientWidth);
+    });
+    expect(hidden, "the handler acted at once or within a frame").toBeDefined();
+    expect(after, "the focused button is fully inside the region").toBeLessThanOrEqual(1);
+  });
+
   test("Tab through the section strip at 390: every focused link lies inside the strip @size", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, "analytics");

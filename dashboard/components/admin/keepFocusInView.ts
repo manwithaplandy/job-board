@@ -10,24 +10,27 @@ import type { FocusEvent } from "react";
  * from scroll position 0 is scrolled to). The handler runs after the browser's own scroll, moves the region by what is
  * still hidden (and only the region, not the page), and leaves the region itself (it is a tab stop too) alone.
  *
- * Only focus that a key press caused is adjusted (Astra's re-review of round 5). Focus that a pointer press causes must
- * not move the table: the press is on a control that is at least partly in view, and scrolling between the press and
- * its release moves the control out from under the pointer, so the click is lost. A control wider than the region is
- * lined up by its leading edge (both edges cannot fit), and the second pass acts only if the control still has focus.
+ * Focus that a pointer press causes is the one kind left alone (Astra's re-reviews of round 5): the press is on a
+ * control that is at least partly in view, and scrolling between the press and its release moves the control out from
+ * under the pointer, so the click is lost. Every other focus move is adjusted: Tab and arrow keys, a script's focus()
+ * after a save, focus restored when a popup closes, a screen reader moving focus. The mark is set by the press on the
+ * table's own box (no document listener) and lasts until the release, or the end of the press's task if the release
+ * happens elsewhere; the focus a press causes arrives inside that task. A control wider than the region is lined up by
+ * its leading edge (both edges cannot fit), and the second pass acts only if the control still has focus.
  */
-let keyFocus = false;
-let keyTimer = 0;
-if (typeof document !== "undefined") {
-  // The focus move a Tab press causes happens inside that key press, before any timer: the mark lasts for it only.
-  document.addEventListener("keydown", () => {
-    keyFocus = true;
-    window.clearTimeout(keyTimer);
-    keyTimer = window.setTimeout(() => { keyFocus = false; }, 0);
-  }, true);
+let pressing = false;
+let pressTimer = 0;
+function pressStart() {
+  pressing = true;
+  window.clearTimeout(pressTimer);
+  pressTimer = window.setTimeout(() => { pressing = false; }, 0);
+}
+function pressEnd() {
+  pressing = false;
 }
 
-export function keepFocusInView(event: FocusEvent<HTMLElement>) {
-  if (!keyFocus) return;
+function keepFocusInView(event: FocusEvent<HTMLElement>) {
+  if (pressing) return;
   const target = event.target;
   const region = target.closest<HTMLElement>('[role="group"][tabindex="0"]');
   if (!region || region === target) return;
@@ -44,3 +47,6 @@ export function keepFocusInView(event: FocusEvent<HTMLElement>) {
   adjust();
   requestAnimationFrame(adjust);
 }
+
+/** Spread on the box around a table: `<div {...focusInViewProps}>`. */
+export const focusInViewProps = { onFocus: keepFocusInView, onMouseDownCapture: pressStart, onMouseUpCapture: pressEnd };

@@ -7,7 +7,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { EmptyState } from "@/components/ui/SystemStates";
-import { keepFocusInView } from "./keepFocusInView";
+import { focusInViewProps } from "./keepFocusInView";
 import { AllowanceEditor } from "./AllowanceEditor";
 import { noticeEntryId, useRowNotices, type NoticeEntry, type NoticeKind, type OnNotice, type RowNotice } from "./RowNotices";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
@@ -200,7 +200,7 @@ export function TenantsTable({
 
   if (rows.length === 0) return <EmptyState compact title="No tenants yet." />;
   return (
-    <div className="admin-table-box" onFocus={keepFocusInView}>
+    <div className="admin-table-box" {...focusInViewProps}>
       <Table<TenantTableRow> aria-label="Tenant metrics table, horizontally scrollable" density="compact" verticalAlign="top" idKey="userId" data={rows} columns={columns} plugins={{ refusedNumbers: noticeRows }} />
     </div>
   );

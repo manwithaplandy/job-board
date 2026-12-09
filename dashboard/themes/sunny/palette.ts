@@ -25,7 +25,7 @@ export const palette = {
   // Status: each colour is the text, icon and border on its own muted tint. Warning leans
   // orange-red, well away from marigold's hue; success stays green and error red.
   success: ["#3d5c1f", "#9fe0b8"], successMuted: ["#e3efd6", "#1f4336"],
-  warning: ["#a3320e", "#ffb49a"], warningMuted: ["#fde4d6", "#4a2318"],
+  warning: ["#a03a00", "#ffb49a"], warningMuted: ["#fde4d6", "#4a2318"],
   error: ["#b3261e", "#ffaeb0"], errorMuted: ["#fbe3e0", "#4d1d27"],
 
   // Six chart series, told apart by hue and readable as marks on the page and the surface

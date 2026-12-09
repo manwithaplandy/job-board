@@ -53,7 +53,11 @@ export function ArmedButton({ onClick, ...props }: ComponentProps<typeof Button>
         const now = performance.now();
         const sinceLast = now - lastPressAt;
         const tooSoon = sinceLast >= 0 && sinceLast < DOUBLE_PRESS_MS;
-        if (event.detail > 1 || tooSoon) return;
+        if (event.detail > 1 || tooSoon) {
+          // Also the press's own default: a submit button must not submit, a link must not navigate.
+          event.preventDefault();
+          return;
+        }
         lastPressAt = now;
         onClick?.(event);
       }}

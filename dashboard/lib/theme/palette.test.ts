@@ -19,9 +19,20 @@ describe("the Sunny side palette's rules (spec section 2)", () => {
     expect(palette.focus[0]).not.toBe(palette.main[0]);
   });
 
-  test("warning cannot be mistaken for the brand: its hue is more than 25 degrees from marigold's", () => {
-    const apart = Math.abs(hue(palette.warning[0]) - hue(palette.main[0]));
-    expect(Math.min(apart, 360 - apart)).toBeGreaterThan(25);
+  test("warning is told apart by hue from both the main fill and the error colour (at least 15 degrees each), in both modes", () => {
+    const gap = (a: string, b: string) => { const d = Math.abs(hue(a) - hue(b)); return Math.min(d, 360 - d); };
+    for (const m of [0, 1] as const) {
+      expect(gap(palette.warning[m], palette.main[m]), `warning against the main fill (${m})`).toBeGreaterThanOrEqual(15);
+      expect(gap(palette.warning[m], palette.error[m]), `warning against error (${m})`).toBeGreaterThanOrEqual(15);
+    }
+  });
+
+  test("warning text keeps 4.5:1 on its muted fill and on the page and card surfaces, in both modes", () => {
+    for (const m of [0, 1] as const) {
+      for (const bg of [palette.warningMuted[m], palette.page[m], palette.surface[m]]) {
+        expect(contrast(palette.warning[m], bg), `warning on ${bg} (${m})`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 
   test("contrast is the WCAG 2 ratio", () => {

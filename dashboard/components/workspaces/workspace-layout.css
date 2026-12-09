@@ -110,3 +110,8 @@
 
 /* 17. The compare checkbox sits centred on its 44px row, level with the title's first line. */
 .workspace-check { display: flex; align-items: center; min-height: var(--size-element-md); }
+
+/* 18. A job title is a 44px link whose first line is centred on that height however many lines it wraps to
+       (padding, not a minimum height that centres a tall block), so the compare checkbox beside it, centred on
+       the same 44px, stays level with the first line at every width. */
+.workspace-job-link a { align-items: flex-start; padding-block: 12px; }

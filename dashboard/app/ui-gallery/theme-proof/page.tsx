@@ -161,6 +161,11 @@ export default function ThemeProofPage() {
               <Button variant="secondary" label="Include" aria-pressed="true" data-proof="toggle-include-on" />
               <Button variant="destructive" label="Exclude" aria-pressed="true" data-proof="toggle-exclude-on" />
               <Button variant="secondary" label="Include" aria-pressed="false" data-proof="toggle-include-off" />
+              {/* The other variants a toggle can take (the board's History is a ghost one). */}
+              <Button variant="ghost" label="History" aria-pressed="true" data-proof="toggle-ghost-on" />
+              <Button variant="ghost" label="History" aria-pressed="false" data-proof="toggle-ghost-off" />
+              <Button variant="primary" label="Pinned" aria-pressed="true" data-proof="toggle-primary-on" />
+              <Button variant="primary" label="Pinned" aria-pressed="false" data-proof="toggle-primary-off" />
             </HStack>
             <div data-proof="collapsible"><Collapsible defaultIsOpen={false} trigger="More options"><Text as="p">Hidden until opened.</Text></Collapsible></div>
             <RadioList data-proof="radio-list" label="Arrangement" value={arrangement} onChange={setArrangement}>

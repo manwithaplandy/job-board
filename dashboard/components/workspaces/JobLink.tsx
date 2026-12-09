@@ -11,7 +11,7 @@ export function JobLink({ url, id, children }: { url: string; id?: string; child
   const href = safeHttpUrl(url);
   if (href === null) return <span id={id}>{children}</span>;
   return (
-    <span id={id}>
+    <span id={id} className="workspace-job-link">
       <Link href={href} target="_blank" rel="noopener noreferrer" isStandalone weight="semibold">
         {children}
       </Link>

@@ -44,3 +44,13 @@ describe("theme tokens", () => {
     }
   });
 });
+
+describe("the page's default fill for text inputs", () => {
+  // It once painted the old surface colour over the native input behind every Astryx checkbox, radio and switch
+  // (a dark square in dark mode). The rule must leave out the inputs whose box a component draws.
+  test("excludes checkbox, radio, file and hidden inputs", () => {
+    const rule = css.match(/\n\s*(input[^{]*),\s*textarea,\s*select\s*\{\s*background:/);
+    expect(rule, "the reset rule that fills inputs").not.toBeNull();
+    for (const type of ["checkbox", "radio", "file", "hidden"]) expect(rule![1]).toContain(`[type="${type}"]`);
+  });
+});

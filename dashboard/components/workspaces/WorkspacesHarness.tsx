@@ -25,7 +25,7 @@ export type HarnessPage = "shortlist" | "applications" | "documents" | "looking-
 // the same layout. Each stub records its name and arguments into [data-testid=posted], then changes the
 // harness's own copy of the data the way the real action and the refresh after it would. `fail` makes
 // every stub throw after recording; `empty` renders the empty states.
-export function WorkspacesHarness({ page, fail = false, empty = false }: { page: HarnessPage; fail?: boolean; empty?: boolean }) {
+export function WorkspacesHarness({ page, fail = false, empty = false, slow = false }: { page: HarnessPage; fail?: boolean; empty?: boolean; slow?: boolean }) {
   const initial = empty ? EMPTY_STATE_ROWS : SAMPLE;
   const [posted, setPosted] = useState<Array<{ name: string; args: unknown[] }>>([]);
   const [shortlist, setShortlist] = useState(initial.shortlist);
@@ -46,6 +46,7 @@ export function WorkspacesHarness({ page, fail = false, empty = false }: { page:
   /** Records the call, then fails or runs `apply`. */
   async function stub<T>(name: string, args: unknown[], ok: T, apply: () => void): Promise<T> {
     setPosted((all) => [...all, { name, args }]);
+    if (slow) await new Promise((done) => setTimeout(done, 700));
     if (fail) throw new Error(`${name} failed`);
     apply();
     return ok;

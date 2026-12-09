@@ -1,8 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -30,6 +29,30 @@ export interface BrowseFilters {
   verdict: "approve" | "deny" | null;
   minFit: number | null;
   remote: boolean;
+}
+
+/**
+ * ArrowUp and ArrowDown in the minimum fit field, which Astryx's number input steps from its last committed value
+ * (so a typed 150 jumped to 0). From the text on show: out of range, the value goes to the nearest bound and
+ * never wraps; empty, up gives 1 and down 0 (what a native number input with min 0, max 100, step 1 does);
+ * in range it steps by 1 and stops at 0 and 100. The text is rewritten through the input's own setter so the
+ * field's state follows, and what the form posts (the hidden field) is the number on show.
+ */
+function stepWithinRange(event: KeyboardEvent<HTMLInputElement>, commit: (value: number) => void) {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  event.preventDefault();
+  const input = event.currentTarget;
+  const text = input.value.trim();
+  const typed = text === "" ? null : Number(text);
+  const up = event.key === "ArrowUp";
+  let next: number;
+  if (typed === null || !Number.isFinite(typed)) next = up ? 1 : 0;
+  else if (typed < 0) next = 0;
+  else if (typed > 100) next = 100;
+  else next = Math.min(100, Math.max(0, Math.round(typed) + (up ? 1 : -1)));
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, String(next));
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  commit(next);
 }
 
 const VERDICTS = [
@@ -97,6 +120,7 @@ export function BrowseAll({
             value={minFit}
             onChange={(value) => setMinFit(value)}
             onEntryErrorChange={(error) => setRefused(error !== null)}
+            onKeyDown={(event) => stepWithinRange(event, setMinFit)}
           />
           <input type="hidden" name="minFit" value={minFit === null ? "" : String(minFit)} />
           <Selector
@@ -106,7 +130,7 @@ export function BrowseAll({
             value={arrangement}
             onChange={setArrangement}
           />
-          <Button type="submit" variant="secondary" label="Apply filters" />
+          <ArmedButton type="submit" variant="secondary" label="Apply filters" />
         </div>
       </form>
       {error ? (

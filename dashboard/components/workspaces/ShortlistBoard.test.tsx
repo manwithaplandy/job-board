@@ -382,7 +382,7 @@ test("each triage action announces busy, then its result, from a live region out
 test("Shortlist, Skip, Start preparing, Add to shortlist and Refresh suggestions announce their results", async () => {
   const cases: Array<[() => void, string]> = [
     [() => fireEvent.click(screen.getByRole("button", { name: "Shortlist" })), "Shortlisted Title gh:acme:1."],
-    [() => { fireEvent.click(screen.getByRole("button", { name: "Skip" })); fireEvent.click(screen.getByRole("button", { name: "Pay" })); }, "Skipped Title gh:acme:1."],
+    [() => { fireEvent.click(screen.getByRole("button", { name: "Skip" })); fireEvent.click(screen.getByRole("button", { name: "Pay" })); }, "Skipped Title gh:acme:1 (Pay)."],
   ];
   for (const [act, text] of cases) {
     const view = renderBoard([row("gh:acme:1")]);
@@ -420,4 +420,25 @@ test("text the minimum fit field refused blocks the form", () => {
   const submit = new Event("submit", { bubbles: true, cancelable: true });
   container.querySelector("form")!.dispatchEvent(submit);
   expect(submit.defaultPrevented).toBe(true);
+});
+
+test("the arrow keys in the minimum fit field start from what is typed, bring it into range and never wrap", () => {
+  const { container } = render(<ShortlistBoard rows={[]} markers={{}} browse={[]} filters={NO_FILTERS} browseError={false} />);
+  const input = screen.getByLabelText("Minimum fit") as HTMLInputElement;
+  const hidden = () => (container.querySelector('input[name="minFit"]') as HTMLInputElement).value;
+  const press = (typed: string, key: string) => {
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.keyDown(input, { key });
+    return [input.value, hidden()];
+  };
+  expect(press("150", "ArrowUp")).toEqual(["100", "100"]);
+  expect(press("150", "ArrowDown")).toEqual(["100", "100"]);
+  expect(press("1000", "ArrowUp")).toEqual(["100", "100"]);
+  expect(press("-5", "ArrowDown")).toEqual(["0", "0"]);
+  expect(press("-5", "ArrowUp")).toEqual(["0", "0"]);
+  expect(press("", "ArrowUp")).toEqual(["1", "1"]);
+  expect(press("", "ArrowDown")).toEqual(["0", "0"]);
+  expect(press("100", "ArrowUp")).toEqual(["100", "100"]);
+  expect(press("7", "ArrowUp")).toEqual(["8", "8"]);
 });

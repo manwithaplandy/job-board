@@ -38,6 +38,10 @@
   background: var(--color-border-emphasized);
   border-color: var(--color-text-secondary);
 }
+/* The hidden input draws no ring of its own (the browser's default sits on its 1px box); the pill is where
+   focus shows. */
+.resume-upload__input:focus,
+.resume-upload__input:focus-visible { outline: none; }
 .resume-upload__input:focus-visible + .resume-upload__pill {
   outline: var(--focus-outline-width) solid var(--focus-outline-color);
   outline-offset: var(--focus-outline-offset);

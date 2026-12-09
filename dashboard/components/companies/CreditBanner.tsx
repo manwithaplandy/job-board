@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Text } from "@astryxdesign/core/Text";
 import type { DiscoveryStateRow } from "@/lib/types";
 import { Announce } from "@/components/rolefit/detailControls";
 import { Alert } from "@/components/ui/SystemStates";
@@ -13,33 +13,39 @@ export function CreditBanner({
 }: { state: DiscoveryStateRow; refresh: () => Promise<void>; canRefresh: boolean }) {
   const [pending, start] = useTransition();
   const [failed, setFailed] = useState(false);
+  const [done, setDone] = useState(false);
   if (!state.halted_no_credits) return null;
   return (
     <div data-company-credit>
-      <Alert
-        tone="warning"
+      {/* A Banner, not the shared Alert: Alert makes the whole banner a live region, and its standing text would be
+          read again at every change. The standing notice is plain content; only what changes is announced, from the
+          regions beside the button ("Refreshing…", then the result). */}
+      <Banner
+        status="warning"
+        title={<>
+          Company classification paused — OpenRouter out of credits.
+          {state.backlog > 0 ? ` ${state.backlog.toLocaleString()} companies awaiting classification.` : ""}
+        </>}
         // Only admins may unhalt the SHARED discovery pipeline (the server action gates
         // this too); non-admins just see the informational paused notice.
-        action={canRefresh ? (
+        endContent={canRefresh ? (
           <span className="company-credit__action">
+            {/* Not isLoading: Astryx announces "Loading" from inside a busy button, a second voice for the same change. */}
             <Button
               variant="secondary"
               label="Refresh"
-              isLoading={pending}
+              isDisabled={pending}
               onClick={() => start(async () => {
                 setFailed(false);
-                try { await refresh(); } catch { setFailed(true); }
+                setDone(false);
+                try { await refresh(); setDone(true); } catch { setFailed(true); }
               })}
             />
-            <Announce>{pending ? "Refreshing" : ""}</Announce>
-            {/* Always mounted, so a failure is announced; the page and the button stay as they were. */}
-            <span role="alert">{failed && <Text type="supporting" color="inherit">Refresh failed. Try again.</Text>}</span>
+            <Announce>{pending ? "Refreshing…" : done ? "Refreshed." : ""}</Announce>
           </span>
         ) : undefined}
-      >
-        Company classification paused — OpenRouter out of credits.
-        {state.backlog > 0 ? ` ${state.backlog.toLocaleString()} companies awaiting classification.` : ""}
-      </Alert>
+      />
+      {failed && <Alert tone="danger">Refresh failed. Try again.</Alert>}
     </div>
   );
 }

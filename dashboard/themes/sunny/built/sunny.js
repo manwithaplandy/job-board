@@ -140,18 +140,18 @@ export const sunnyTheme = {
     "--color-on-info": "light-dark(#ffffff, #1f1431)",
     "--color-text-info": "light-dark(#685d45, #bdb1cf)",
     "--color-text-success": "light-dark(#3d5c1f, #9fe0b8)",
-    "--color-text-warning": "light-dark(#a3320e, #ffb49a)",
+    "--color-text-warning": "light-dark(#a03a00, #ffb49a)",
     "--color-text-error": "light-dark(#b3261e, #ffaeb0)",
     "--color-on-info-muted": "light-dark(#2a2417, #f7f2fb)",
     "--color-on-success-muted": "light-dark(#3d5c1f, #9fe0b8)",
-    "--color-on-warning-muted": "light-dark(#a3320e, #ffb49a)",
+    "--color-on-warning-muted": "light-dark(#a03a00, #ffb49a)",
     "--color-on-error-muted": "light-dark(#b3261e, #ffaeb0)",
     "--color-icon-accent": "light-dark(#6b3f86, #dcc8ff)",
     "--color-icon-primary": "light-dark(#2a2417, #f7f2fb)",
     "--color-icon-secondary": "light-dark(#685d45, #bdb1cf)",
     "--color-icon-disabled": "light-dark(#a89a7c, #7a6c93)",
     "--color-success": "light-dark(#3d5c1f, #9fe0b8)",
-    "--color-warning": "light-dark(#a3320e, #ffb49a)",
+    "--color-warning": "light-dark(#a03a00, #ffb49a)",
     "--color-error": "light-dark(#b3261e, #ffaeb0)",
     "--color-success-muted": "light-dark(#e3efd6, #1f4336)",
     "--color-error-muted": "light-dark(#fbe3e0, #4d1d27)",
@@ -212,19 +212,19 @@ export const sunnyTheme = {
     "--shadow-low": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 25%)), 0 4px 8px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 40%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 8%))",
     "--shadow-med": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 35%)), 0 4px 12px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 50%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 12%))",
     "--shadow-high": "0 4px 6px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 50%)), 0 12px 24px light-dark(oklch(0 0 0 / 15%), oklch(0 0 0 / 70%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 15%))",
-    "--shadow-inset-hover": "inset 0px 0px 0px 2px #0074e24D",
-    "--shadow-inset-selected": "inset 0px 0px 0px 2px #0074e280",
-    "--shadow-inset-success": "inset 0px 0px 0px 2px #2f7d334D",
-    "--shadow-inset-warning": "inset 0px 0px 0px 2px #f8d36a4D",
-    "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
+    "--shadow-inset-hover": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-interaction) 30%, transparent)",
+    "--shadow-inset-selected": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-interaction) 50%, transparent)",
+    "--shadow-inset-success": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-success) 30%, transparent)",
+    "--shadow-inset-warning": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-warning) 30%, transparent)",
+    "--shadow-inset-error": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-error) 30%, transparent)",
     "--color-track": "light-dark(#9c8758, #7d6aa3)",
     "--color-background-inverted": "light-dark(#2a2417, #f7f2fb)",
     "--color-background-error-inverted": "light-dark(#b3261e, #ffaeb0)",
     "--focus-outline-color": "light-dark(#6b3f86, #c8a9ff)",
     "--color-icon-success": "light-dark(#3d5c1f, #9fe0b8)",
     "--color-border-success": "light-dark(#3d5c1f, #9fe0b8)",
-    "--color-icon-warning": "light-dark(#a3320e, #ffb49a)",
-    "--color-border-warning": "light-dark(#a3320e, #ffb49a)",
+    "--color-icon-warning": "light-dark(#a03a00, #ffb49a)",
+    "--color-border-warning": "light-dark(#a03a00, #ffb49a)",
     "--color-icon-error": "light-dark(#b3261e, #ffaeb0)",
     "--color-border-error": "light-dark(#b3261e, #ffaeb0)",
     "--color-icon-info": "light-dark(#685d45, #bdb1cf)",
@@ -240,7 +240,7 @@ export const sunnyTheme = {
     "--size-element-lg": "48px"
   },
   localTokens: {
-    "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)",
+    "--astryx-theme-neutral-color-status-fill-accent": "var(--color-interaction)",
     "--color-interaction": "light-dark(#6b3f86, #c8a9ff)",
     "--color-main-hover": "light-dark(#e9a92b, #b896f7)",
     "--color-main-press": "light-dark(#d99a1a, #a682ec)",
@@ -432,22 +432,22 @@ export const sunnyTheme = {
     },
     "item": {
       "selected": {
-        "--color-text-secondary": "light-dark(#474747, #c6c6c6)"
+        "--color-text-secondary": "inherit"
       }
     },
     "tree-list-item": {
       "selected": {
-        "--color-text-secondary": "light-dark(#474747, #c6c6c6)"
+        "--color-text-secondary": "inherit"
       }
     },
     "file-input": {
       "mode:dropzone": {
-        "--color-text-secondary": "light-dark(#474747, #c6c6c6)"
+        "--color-text-secondary": "inherit"
       }
     },
     "citation": {
       "variant:number": {
-        "--color-text-secondary": "light-dark(#474747, #c6c6c6)"
+        "--color-text-secondary": "inherit"
       }
     },
     "button": {
@@ -486,6 +486,12 @@ export const sunnyTheme = {
         }
       },
       "variant:primary": {
+        "borderWidth": "1px",
+        "borderStyle": "solid",
+        "borderColor": "transparent",
+        ":is([aria-pressed=\"true\"])": {
+          "boxShadow": "inset 0 0 0 2px var(--color-on-accent)"
+        },
         ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "backgroundColor": "var(--color-main-hover)"
         },
@@ -512,6 +518,9 @@ export const sunnyTheme = {
         }
       },
       "variant:ghost": {
+        ":is([aria-pressed=\"true\"])": {
+          "backgroundColor": "var(--color-accent-muted)"
+        },
         ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "backgroundColor": "var(--color-background-muted)"
         },
@@ -584,12 +593,14 @@ export const sunnyTheme = {
     "segmented-control": {
       "base": {
         "padding": "var(--spacing-1)",
-        "borderRadius": "var(--radius-full)"
+        "borderRadius": "var(--radius-full)",
+        "backgroundColor": "var(--color-background-muted)"
       }
     },
     "segmented-control-item": {
       "base": {
-        "--color-text-secondary": "light-dark(#474747, #c6c6c6)",
+        "--color-text-secondary": "inherit",
+        "color": "var(--color-text-secondary)",
         "borderRadius": "var(--radius-full)",
         "minHeight": "var(--size-element-md)",
         "minWidth": "var(--size-element-md)"
@@ -604,7 +615,10 @@ export const sunnyTheme = {
         "height": "max(calc(var(--size-element-lg) - 8px), 1lh)"
       },
       "selected": {
-        "boxShadow": "none"
+        "boxShadow": "none",
+        "backgroundColor": "var(--color-accent-muted)",
+        "color": "var(--color-text-primary)",
+        "fontWeight": "700"
       }
     },
     "switch": {
@@ -623,10 +637,10 @@ export const sunnyTheme = {
     },
     "progress-bar-fill": {
       "variant:neutral": {
-        "backgroundColor": "light-dark(var(--color-text-secondary), #b9b9b9)"
+        "backgroundColor": "var(--color-text-secondary)"
       },
       "variant:disabled": {
-        "backgroundColor": "light-dark(var(--color-text-secondary), #b9b9b9)"
+        "backgroundColor": "var(--color-text-secondary)"
       },
       "variant:accent": {
         "backgroundColor": "var(--color-interaction)"
@@ -638,31 +652,31 @@ export const sunnyTheme = {
         "boxShadow": "none"
       },
       "variant:blue": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       },
       "variant:cyan": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       },
       "variant:green": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       },
       "variant:orange": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       },
       "variant:pink": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       },
       "variant:purple": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       },
       "variant:red": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       },
       "variant:teal": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       },
       "variant:yellow": {
-        "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+        "--color-text-secondary": "inherit"
       }
     },
     "section": {
@@ -677,6 +691,10 @@ export const sunnyTheme = {
         ":focus-within": {
           "borderColor": "var(--color-interaction)",
           "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
+        },
+        ":where(*) button[role=\"combobox\"]": {
+          "minHeight": "var(--size-element-md)",
+          "marginBlock": "calc((var(--size-element-md) - 20px) / -2)"
         }
       }
     },
@@ -697,6 +715,10 @@ export const sunnyTheme = {
         ":focus-within": {
           "borderColor": "var(--color-interaction)",
           "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
+        },
+        ":where(*) input": {
+          "minHeight": "var(--size-element-md)",
+          "marginBlock": "calc((var(--size-element-md) - 20px) / -2)"
         }
       }
     },
@@ -725,6 +747,10 @@ export const sunnyTheme = {
         ":focus-within": {
           "borderColor": "var(--color-interaction)",
           "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
+        },
+        ":where(*) input": {
+          "minHeight": "var(--size-element-md)",
+          "marginBlock": "calc((var(--size-element-md) - 20px) / -2)"
         }
       }
     },
@@ -735,6 +761,10 @@ export const sunnyTheme = {
         ":focus-within": {
           "borderColor": "var(--color-interaction)",
           "boxShadow": "inset 0 0 0 1px var(--color-interaction)"
+        },
+        ":where(*) input": {
+          "minHeight": "var(--size-element-md)",
+          "marginBlock": "calc((var(--size-element-md) - 20px) / -2)"
         },
         ":where(*) button[aria-label='Open calendar']": {
           "minWidth": "var(--size-element-md)",
@@ -896,7 +926,8 @@ export const sunnyTheme = {
           "margin": "0",
           "transform": "translate(-50%, -50%)",
           "appearance": "none",
-          "borderRadius": "0"
+          "borderRadius": "0",
+          "backgroundColor": "transparent"
         }
       }
     },
@@ -910,7 +941,8 @@ export const sunnyTheme = {
           "margin": "0",
           "transform": "translate(-50%, -50%)",
           "appearance": "none",
-          "borderRadius": "0"
+          "borderRadius": "0",
+          "backgroundColor": "transparent"
         }
       }
     },
@@ -925,7 +957,8 @@ export const sunnyTheme = {
           "margin": "0",
           "transform": "translate(-50%, -50%)",
           "appearance": "none",
-          "borderRadius": "0"
+          "borderRadius": "0",
+          "backgroundColor": "transparent"
         }
       }
     },

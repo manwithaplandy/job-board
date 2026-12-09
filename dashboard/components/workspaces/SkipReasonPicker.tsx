@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
+import { ArmedButton } from "@/components/rolefit/detailControls";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -47,7 +48,7 @@ export function SkipReasonPicker({
       />
       <HStack gap={2} align="center" wrap="wrap" role="group" aria-labelledby={labelId}>
         {USER_SKIP_REASON_ORDER.map((code) => (
-          <Button
+          <ArmedButton
             key={code}
             variant="secondary"
             label={USER_SKIP_REASON_LABELS[code]}

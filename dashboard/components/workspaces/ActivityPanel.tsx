@@ -3,15 +3,15 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { undoAgentAction } from "@/app/actions/agent";
-import { Announce, DetailDisclosure, useFocusReplacement } from "@/components/rolefit/detailControls";
+import { Announce, ArmedButton, DetailDisclosure, useFocusReplacement } from "@/components/rolefit/detailControls";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { UNDO_REFUSALS } from "@/components/workspaces/AgentMarker";
 import { EmptyLine } from "@/components/workspaces/WorkspaceParts";
+import { Alert } from "@/components/ui/SystemStates";
 import type { ActivityItem } from "@/lib/workspaces/activity";
 import "./workspace-layout.css";
 
@@ -25,7 +25,7 @@ function ActivityRow({ item }: { item: ActivityItem }) {
   const undoAgent = useWorkspaceActions().undoAgent ?? undoAgentAction;
   const [pending, startTransition] = useTransition();
   const [undone, setUndone] = useState(item.undone);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; refused: boolean } | null>(null);
   // The Undo button turns into "Undone": focus goes to that chip, not to <body>.
   const { arm, takeFocus } = useFocusReplacement();
   const inFlight = useRef(false);
@@ -40,9 +40,9 @@ function ActivityRow({ item }: { item: ActivityItem }) {
           arm();
           setUndone(true);
           router.refresh();
-        } else setMessage(UNDO_REFUSALS[result.reason]);
+        } else setMessage({ text: UNDO_REFUSALS[result.reason], refused: true });
       } catch {
-        setMessage("Undo failed. Try again.");
+        setMessage({ text: "Undo failed. Try again.", refused: false });
       } finally {
         inFlight.current = false;
       }
@@ -65,14 +65,12 @@ function ActivityRow({ item }: { item: ActivityItem }) {
               <Badge label="Undone" />
             </span>
           ) : (
-            <Button variant="ghost" label="Undo" isLoading={pending} onClick={undo} />
+            <ArmedButton variant="ghost" label="Undo" isLoading={pending} onClick={undo} />
           )}
           <Announce>{pending ? "Undoing" : ""}</Announce>
-          <span role="status" className="workspace-warning-text">
-            {message && <Text type="supporting" color="inherit">{message}</Text>}
-          </span>
         </HStack>
       </HStack>
+      {message && <Alert tone={message.refused ? "warning" : "danger"}>{message.text}</Alert>}
     </li>
   );
 }

@@ -8,7 +8,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { refreshSuggestedAction, setShortlistStateAction } from "@/app/actions/shortlist";
 import { setStageAction } from "@/app/actions/tracker";
-import { Announce } from "@/components/rolefit/detailControls";
+import { Announce, ArmedButton } from "@/components/rolefit/detailControls";
 import { Alert, EmptyState } from "@/components/ui/SystemStates";
 import { BrowseAll, type BrowseFilters, type BrowseRow } from "@/components/workspaces/BrowseAll";
 import { HeadingDisclosure } from "@/components/workspaces/HeadingDisclosure";
@@ -16,6 +16,7 @@ import { ShortlistRowCard } from "@/components/workspaces/ShortlistRowCard";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { EmptyLine, SectionTitle } from "@/components/workspaces/WorkspaceParts";
 import { useRestoreFocus } from "@/components/workspaces/useRestoreFocus";
+import { USER_SKIP_REASON_LABELS } from "@/lib/workspaces/labels";
 import type { ShortlistRow, ShortlistState, Stage } from "@/lib/workspaces/types";
 
 export type { BrowseFilters, BrowseRow };
@@ -76,7 +77,7 @@ export function ShortlistBoard({
     inFlight.current = true;
     startTransition(async () => {
       setFailed(null);
-      setAnnouncement("Saving");
+      setAnnouncement("");
       try {
         await work();
         router.refresh();
@@ -98,7 +99,7 @@ export function ShortlistBoard({
           ? setShortlistState(jobId, state)
           : setShortlistState(jobId, state, reasonCode, reasonText),
       "That change could not be saved. Try again.",
-      state === "skipped" ? `Skipped ${titleOf(jobId)}.` : state === "later" ? `Saved ${titleOf(jobId)} for later.` : `Shortlisted ${titleOf(jobId)}.`,
+      state === "skipped" ? `Skipped ${titleOf(jobId)} (${USER_SKIP_REASON_LABELS[reasonCode as keyof typeof USER_SKIP_REASON_LABELS] ?? "Other"}).` : state === "later" ? `Saved ${titleOf(jobId)} for later.` : `Shortlisted ${titleOf(jobId)}.`,
     );
   };
   const refresh = () => {
@@ -136,7 +137,8 @@ export function ShortlistBoard({
 
   return (
     <VStack gap={6} data-workspace-board>
-      <Announce>{announcement}</Announce>
+      {/* Busy comes from the transition (an async transition holds its own state updates until it ends), then the result. */}
+      <Announce>{pending ? "Saving" : announcement}</Announce>
       <HStack gap={3} align="center" wrap="wrap">
         {compareHref ? (
           <Button variant="primary" href={compareHref} label="Compare" />
@@ -169,7 +171,7 @@ export function ShortlistBoard({
             <SectionTitle count={list.length}>{section.title}</SectionTitle>
             {section.state === "suggested" && list.length === 0 && (
               <HStack gap={2} wrap="wrap">
-                <Button variant="secondary" label="Refresh suggestions" onClick={refresh} isLoading={pending} />
+                <ArmedButton variant="secondary" label="Refresh suggestions" onClick={refresh} isLoading={pending} />
                 <Announce>{pending ? "Refreshing suggestions" : ""}</Announce>
               </HStack>
             )}

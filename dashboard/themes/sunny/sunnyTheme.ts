@@ -74,6 +74,9 @@ const hitArea = {
   // dropping its native appearance changes only its shape.
   appearance: "none",
   borderRadius: "0",
+  // The page's default for text inputs (a fill and a text colour, in app/globals.css) must not paint over the
+  // box this input sits on: it is a hit area, never drawn.
+  backgroundColor: "transparent",
 };
 
 /** The sixteen company-badge colours, `--logo-1` to `--logo-16`. */
@@ -115,6 +118,8 @@ export const sunnyTheme = defineTheme({
     "--color-main-press": pair("mainPress"),
     "--color-on-interaction": pair("onFocus"),
     "--color-field": pair("field"),
+    // The neutral base's status accent was blue.
+    "--astryx-theme-neutral-color-status-fill-accent": "var(--color-interaction)",
     "--logo-disc": pair("logoDisc"),
     "--logo-centre": pair("logoCentre"),
     "--logo-ink": pair("logoInk"),
@@ -176,6 +181,13 @@ export const sunnyTheme = defineTheme({
     "--color-text-accent": pair("link"),
     "--color-icon-accent": pair("link"),
     "--focus-outline-color": pair("focus"),
+    // Astryx's inset hover and selected rings and the neutral status accent were blue: the interaction colour
+    // and the status colours instead (Task 8 fix round 2; builtStylesheet.test.ts keeps colours in the palette).
+    "--shadow-inset-hover": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-interaction) 30%, transparent)",
+    "--shadow-inset-selected": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-interaction) 50%, transparent)",
+    "--shadow-inset-success": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-success) 30%, transparent)",
+    "--shadow-inset-warning": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-warning) 30%, transparent)",
+    "--shadow-inset-error": "inset 0px 0px 0px 2px color-mix(in srgb, var(--color-error) 30%, transparent)",
     // Status families. Each colour is the text, icon, border and muted-tint ink; the
     // solid fill carries the surface colour (white in light, aubergine in dark) as its ink.
     ...status("success"),
@@ -226,7 +238,16 @@ export const sunnyTheme = defineTheme({
       },
       // The main fill: a step deeper under the pointer, two when pressed (palette mainHover and
       // mainPress; the label keeps 4.5:1 on both).
-      "variant:primary": pointerStates("var(--color-main-hover)", "var(--color-main-press)"),
+      // A 1px transparent border keeps a primary button the size of a secondary one (which has a
+      // border), so a button that changes variant (Save, when a proposal is waiting) does not change size.
+      // On: an inner ring in the fill's ink, so it reads as pressed without relying on colour.
+      "variant:primary": {
+        borderWidth: "1px",
+        borderStyle: "solid",
+        borderColor: "transparent",
+        ':is([aria-pressed="true"])': { boxShadow: "inset 0 0 0 2px var(--color-on-accent)" },
+        ...pointerStates("var(--color-main-hover)", "var(--color-main-press)"),
+      },
       "variant:secondary": {
         // A toggle that is on (aria-pressed): the soft highlight with the interaction colour's border, held
         // under the pointer (the hover and press rules above skip it). Task 8 fix round 1: it was a
@@ -240,13 +261,31 @@ export const sunnyTheme = defineTheme({
       },
       // Pressed takes the strong border tint, a step past the hover's muted fill in both modes
       // (the plain border tint equals the muted fill in dark).
-      "variant:ghost": pointerStates("var(--color-background-muted)", "var(--color-border-emphasized)"),
+      // On: the soft highlight, held under the pointer.
+      "variant:ghost": {
+        ':is([aria-pressed="true"])': { backgroundColor: "var(--color-accent-muted)" },
+        ...pointerStates("var(--color-background-muted)", "var(--color-border-emphasized)"),
+      },
     },
-    selector: { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
+    // The selector's trigger and the typeahead's input fill the whole 44px box (Astryx sizes them to their 20px
+    // text row inside the box's padding, so a click above or below the text did nothing).
+    selector: {
+      base: {
+        borderRadius: "var(--radius-full)",
+        ...fieldBox,
+        ':where(*) button[role="combobox"]': { minHeight: "var(--size-element-md)", marginBlock: "calc((var(--size-element-md) - 20px) / -2)" },
+      },
+    },
     "text-input": { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
     // The location picker: a Typeahead is a field like the others (pill, field fill, and the
     // interaction colour, not the marigold accent, on focus).
-    typeahead: { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
+    typeahead: {
+      base: {
+        borderRadius: "var(--radius-full)",
+        ...fieldBox,
+        ":where(*) input": { minHeight: "var(--size-element-md)", marginBlock: "calc((var(--size-element-md) - 20px) / -2)" },
+      },
+    },
     "text-area": { base: fieldBox },
     // The shell's "Skip to content" link (Astryx draws it 36px tall when it takes focus; there is no key
     // of its own, so a descendant key reaches it by its test id): a 44px control.
@@ -262,11 +301,20 @@ export const sunnyTheme = defineTheme({
     // The number and date fields are fields like the others (Task 8 fix round 1): Astryx drew their focus
     // border and ring in the marigold accent. The date's calendar button is 16px: a 44px square pulled back
     // into the field's padding (as the clear button below), so the field stays 44px tall.
-    "number-input": { base: { borderRadius: "var(--radius-full)", ...fieldBox } },
+    "number-input": {
+      base: {
+        borderRadius: "var(--radius-full)",
+        ...fieldBox,
+        // The input fills the whole 44px box (Astryx sizes it to its 20px text row, so a click above or below the
+        // text did nothing): a 44px input pulled back over the box's padding keeps the field 44px tall.
+        ":where(*) input": { minHeight: "var(--size-element-md)", marginBlock: "calc((var(--size-element-md) - 20px) / -2)" },
+      },
+    },
     "date-input": {
       base: {
         borderRadius: "var(--radius-full)",
         ...fieldBox,
+        ":where(*) input": { minHeight: "var(--size-element-md)", marginBlock: "calc((var(--size-element-md) - 20px) / -2)" },
         ":where(*) button[aria-label='Open calendar']": {
           minWidth: "var(--size-element-md)",
           minHeight: "var(--size-element-md)",
@@ -300,7 +348,13 @@ export const sunnyTheme = defineTheme({
       "variant:highlight": { backgroundColor: "var(--color-accent-muted)", color: "var(--color-text-primary)" },
     },
     // Flat: borders and tints separate surfaces; only floating layers keep a shadow.
-    card: { base: { boxShadow: "none" } },
+    card: {
+      base: { boxShadow: "none" },
+      // (the neutral theme's colour variants re-point the secondary text at greys: see the note above)
+      ...Object.fromEntries(
+        ["blue", "cyan", "green", "orange", "pink", "purple", "red", "teal", "yellow"].map((v) => [`variant:${v}`, { "--color-text-secondary": "inherit" }]),
+      ),
+    },
     // Chat bubbles: 20px corners with one 6px corner, the bottom one on the sender's side
     // (logical, so it follows reading direction). Your own message takes the soft highlight.
     "chat-message-bubble": {
@@ -312,7 +366,10 @@ export const sunnyTheme = defineTheme({
       },
     },
     tab: pill,
-    "segmented-control": pill,
+    // The track is a palette surface; the selected segment is the soft highlight with primary text and a heavier
+    // weight (so it does not rest on colour alone); the others read in the secondary text. Astryx's own rule
+    // re-points the item's secondary text at a neutral grey, so it is inherited back from the page's palette.
+    "segmented-control": { base: { borderRadius: "var(--radius-full)", backgroundColor: "var(--color-background-muted)" } },
     // The header's destinations (TopNavItem): pills, the current one on the soft highlight,
     // as in the reference (Astryx's is the neutral grey). Raised to 44px below.
     "top-nav-item": {
@@ -330,7 +387,6 @@ export const sunnyTheme = defineTheme({
     switch: { base: { backgroundColor: "var(--color-track)" }, checked: { backgroundColor: interaction } },
     "switch-thumb": { checked: { backgroundColor: onInteraction } },
     "tab-indicator": { selected: { backgroundColor: interaction } },
-    "progress-bar-fill": { "variant:accent": { backgroundColor: interaction } },
     "selector-check": { base: { color: interaction } },
     spinner: { base: { "--spinner-color": interaction } },
     // The radio's checked fill and the slider's fill and thumb paint from --color-accent
@@ -389,7 +445,27 @@ export const sunnyTheme = defineTheme({
     // A Typeahead's results (the location picker) are 32px rows.
     "typeahead-option": { base: { minHeight: "var(--size-element-md)" } },
     // A one-word segment ("All" in the board's Remote filter) was 31px wide (Task 6 fix round).
-    "segmented-control-item": { base: { borderRadius: "var(--radius-full)", minHeight: "var(--size-element-md)", minWidth: "var(--size-element-md)" } },
+    "segmented-control-item": {
+      base: {
+        "--color-text-secondary": "inherit",
+        color: "var(--color-text-secondary)",
+        borderRadius: "var(--radius-full)",
+        minHeight: "var(--size-element-md)",
+        minWidth: "var(--size-element-md)",
+      },
+      selected: { backgroundColor: "var(--color-accent-muted)", color: "var(--color-text-primary)", fontWeight: "700" },
+    },
+    // Neutral-theme rules that re-point a component's secondary text or fill at a grey outside the palette: each
+    // takes the palette's again (an inherited custom property is the page's).
+    item: { selected: { "--color-text-secondary": "inherit" } },
+    "tree-list-item": { selected: { "--color-text-secondary": "inherit" } },
+    "file-input": { "mode:dropzone": { "--color-text-secondary": "inherit" } },
+    citation: { "variant:number": { "--color-text-secondary": "inherit" } },
+    "progress-bar-fill": {
+      "variant:neutral": { backgroundColor: "var(--color-text-secondary)" },
+      "variant:disabled": { backgroundColor: "var(--color-text-secondary)" },
+      "variant:accent": { backgroundColor: interaction },
+    },
     // A checkbox or switch toggles from its 24px box and from its label, so the label is
     // the part raised to a 44px row.
     "checkbox-label": { base: { minHeight: "var(--size-element-md)", display: "flex", alignItems: "center" } },

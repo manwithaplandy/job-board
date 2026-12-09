@@ -12,6 +12,7 @@ import type { CompanyBrowseRow } from "@/lib/types";
 import { redFlagLabel } from "@/lib/redFlags";
 import { INDUSTRY_LABELS, countryLabel } from "@/lib/companyMeta";
 import { Announce, ArmedButton } from "@/components/rolefit/detailControls";
+import { Alert } from "@/components/ui/SystemStates";
 import "@/components/workspaces/workspace-layout.css";
 import "./companies-layout.css";
 
@@ -120,9 +121,7 @@ export function CompanyCard({
             />
             <Announce>{pending ? "Saving" : ""}</Announce>
           </HStack>
-          <span role="alert">
-            {failed && <Text type="supporting" color="inherit">That change could not be saved. Try again.</Text>}
-          </span>
+          {failed && <Alert tone="danger">That change could not be saved. Try again.</Alert>}
         </VStack>
       </Card>
     </div>

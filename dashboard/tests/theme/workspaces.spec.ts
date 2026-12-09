@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contrast } from "../../lib/theme/contrast";
+import { palette } from "../../themes/sunny/palette";
 
 // The four workspace pages and the companies page (Astryx plan Task 8): the production components
 // with fixed data and stubbed actions at /ui-gallery/workspaces. A browser spec because jsdom has
@@ -10,7 +11,13 @@ const URL = (p: string, extra = "") => `/ui-gallery/workspaces?page=${p}${extra}
 type Call = { name: string; args: unknown[] };
 const posted = async (page: Page): Promise<Call[]> => JSON.parse((await page.getByTestId("posted").textContent()) ?? "[]");
 const named = async (page: Page, name: string) => (await posted(page)).filter((c) => c.name === name);
-const failures = (page: Page, text: string) => expect(page.getByRole("alert").filter({ hasText: text }).first()).toBeVisible();
+// An inline failure is the shared Alert in its error tone: the banner's error status, its icon and its words, announced.
+const failures = async (page: Page, text: string) => {
+  const banner = page.locator('.astryx-banner[data-status="error"]').filter({ hasText: text }).first();
+  await expect(banner, `an error-tone alert saying "${text}"`).toBeVisible();
+  await expect(banner.locator("svg").first()).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: text }).first()).toBeAttached();
+};
 const focusIsReal = async (page: Page) => expect.poll(() => page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
 const waitArmed = (page: Page) => page.waitForTimeout(450); // ArmedButton ignores a press within 400ms of another
 
@@ -427,19 +434,35 @@ test.describe("the agent page's activity panel", () => {
 });
 
 test.describe("the skip link and the documents controls", () => {
-  test("Add a file: Tab reaches it, the focus ring is visible in the interaction colour, and Enter and Space open the chooser", async ({ page }) => {
-    await open(page, "documents");
-    const input = page.getByLabel("Add a file");
-    await input.focus();
-    await expect(input).toBeFocused();
-    const pill = page.locator("label.resume-upload__pill", { hasText: "Add a file" });
-    expect(await pill.evaluate((el) => `${getComputedStyle(el).outlineStyle} ${getComputedStyle(el).outlineWidth}`)).toBe("solid 2px");
-    for (const key of ["Enter", "Space"]) {
-      const chooser = page.waitForEvent("filechooser");
-      await page.keyboard.press(key);
-      await chooser;
-    }
-  });
+  for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
+    test(`Add a file (${scheme}): Tab reaches it, only the pill draws a ring, in the palette's focus colour, and Enter and Space open the chooser`, async ({ browser, baseURL }) => {
+      const context = await browser.newContext({ colorScheme: scheme });
+      await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
+      const page = await context.newPage();
+      await open(page, "documents");
+      const input = page.getByLabel("Add a file");
+      // Real Tab presses from the page start, until it lands there.
+      let tabs = 0;
+      while (tabs < 120 && !(await input.evaluate((el) => el === document.activeElement))) {
+        await page.keyboard.press("Tab");
+        tabs += 1;
+      }
+      await expect(input).toBeFocused();
+      const pill = page.locator("label.resume-upload__pill", { hasText: "Add a file" });
+      const ring = await pill.evaluate((el) => { const s = getComputedStyle(el); return { style: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor }; });
+      expect(ring.style).toBe("solid");
+      expect(ring.width).toBe("2px");
+      const n = Number.parseInt(palette.focus[m].slice(1), 16);
+      expect(ring.color).toBe(`rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`);
+      expect(await input.evaluate((el) => getComputedStyle(el).outlineStyle), "the hidden input draws no ring").toBe("none");
+      for (const key of ["Enter", "Space"]) {
+        const chooser = page.waitForEvent("filechooser");
+        await page.keyboard.press(key);
+        await chooser;
+      }
+      await context.close();
+    });
+  }
 
   test("the job-title links under Generated for jobs are 44px tall and underline on hover only", async ({ page }) => {
     await open(page, "documents");
@@ -574,26 +597,37 @@ test.describe("Browse all's minimum fit and what the GET form submits", () => {
     expect(submitted, "7.5 is not submitted").toBe(false);
   });
 
-  test("a number over the range is held to it, and the arrow keys step by 1 and stop at 0 and 100", async ({ page }) => {
+  test("a number over the range is held to it when the field is left", async ({ page }) => {
     await open(page, "shortlist");
     const field = minFit(page);
     await field.click();
     await page.keyboard.type("150");
     await page.keyboard.press("Tab");
     await expect(field).toHaveValue("100");
-    await field.focus();
-    await page.keyboard.press("ArrowUp");
-    await expect(field).toHaveValue("100");
-    await page.keyboard.press("ArrowDown");
-    await expect(field).toHaveValue("99");
-    await field.fill("0");
-    await page.keyboard.press("Tab");
-    await field.focus();
-    await page.keyboard.press("ArrowDown");
-    await expect(field).toHaveValue("0");
-    await page.keyboard.press("ArrowUp");
-    await expect(field).toHaveValue("1");
   });
+
+  // Without leaving the field. Out of range, the arrows bring the value to the nearest bound and never wrap;
+  // empty, they do what a native number input with min 0, max 100, step 1 does (up gives 1, down gives 0).
+  const KEYS: Array<[typed: string, key: string, shown: string]> = [
+    ["150", "ArrowUp", "100"], ["150", "ArrowDown", "100"], ["1000", "ArrowUp", "100"], ["101", "ArrowUp", "100"],
+    ["-5", "ArrowDown", "0"], ["-5", "ArrowUp", "0"], ["", "ArrowUp", "1"], ["", "ArrowDown", "0"],
+    ["100", "ArrowUp", "100"], ["0", "ArrowDown", "0"], ["7", "ArrowUp", "8"], ["7", "ArrowDown", "6"],
+  ];
+  for (const [typed, key, shown] of KEYS) {
+    test(`typed ${JSON.stringify(typed)} then ${key}, still in the field, shows ${shown}`, async ({ page }) => {
+      await open(page, "shortlist");
+      const field = minFit(page);
+      await field.click();
+      if (typed) await page.keyboard.type(typed);
+      await page.keyboard.press(key);
+      await expect(field).toHaveValue(shown);
+      // And what the form would send is that number.
+      expect(await page.locator('input[name="minFit"]').inputValue()).toBe(shown);
+      await page.keyboard.press(key);
+      expect(Number(await field.inputValue())).toBeGreaterThanOrEqual(0);
+      expect(Number(await field.inputValue())).toBeLessThanOrEqual(100);
+    });
+  }
 });
 
 test.describe("announcements, failures and one main fill", () => {
@@ -655,12 +689,13 @@ test.describe("announcements, failures and one main fill", () => {
     const box = await row.locator("input[type=checkbox]").boundingBox();
     const title = await row.getByRole("link", { name: "Engineer 2" }).boundingBox();
     expect(Math.abs((box!.y + box!.height / 2) - (title!.y + title!.height / 2))).toBeLessThanOrEqual(2);
-    for (const where of [["shortlist", "fit"], ["documents", "Cover letter"], ["applications", "Cover letter"]] as const) {
-      await open(page, where[0]);
-      const chips = page.locator(".workspace-chip", { hasText: where[1] });
-      for (const chip of await chips.all()) {
-        const lines = await chip.evaluate((el) => Math.round(el.getBoundingClientRect().height) <= 24);
-        expect(lines, `${where[1]} chip is one line`).toBe(true);
+    for (const [where, text, atLeast] of [["shortlist", "fit", 7], ["documents", "Cover letter", 1], ["applications", "Cover letter", 1]] as const) {
+      await open(page, where);
+      const chips = await page.locator(".workspace-chip", { hasText: text }).all();
+      expect(chips.length, `${where}: ${text} chips found`).toBeGreaterThanOrEqual(atLeast);
+      for (const chip of chips) {
+        const oneLine = await chip.evaluate((el) => Math.round(el.getBoundingClientRect().height) <= 24);
+        expect(oneLine, `${text} chip is one line`).toBe(true);
       }
     }
   });
@@ -679,3 +714,216 @@ test.describe("announcements, failures and one main fill", () => {
     }
   });
 });
+
+
+// ---- Fix round 2 -----------------------------------------------------------------------------------
+
+// The first suggested job has a very long title (it wraps at 390px); its row is named by it.
+const LONG_ROW = /^Principal Distributed Systems Engineer/;
+const REASONS = ["Pay", "Location", "Seniority", "Schedule", "Company", "Tech stack", "Posting too old", "Other"];
+
+test.describe("Skip", () => {
+  test("announces its busy state and its result with the chosen reason, from a live region outside the buttons", async ({ page }) => {
+    await open(page, "shortlist", "&slow=1");
+    const row = page.getByRole("article", { name: "Engineer 2" });
+    await row.getByRole("button", { name: "Skip" }).click();
+    await page.waitForTimeout(450);
+    await page.evaluate(() => {
+      (window as unknown as { __said: string[] }).__said = [];
+      new MutationObserver(() => {
+        for (const el of document.querySelectorAll("[role=status]")) {
+          const t = el.textContent?.trim();
+          if (t) (window as unknown as { __said: string[] }).__said.push(t);
+        }
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await row.getByRole("button", { name: "Pay" }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __said: string[] }).__said)).toContain("Skipped Engineer 2 (Pay).");
+    expect(await page.evaluate(() => (window as unknown as { __said: string[] }).__said)).toContain("Saving");
+  });
+
+  test("a failed reason puts focus back on the row's Skip button, with the error announced", async ({ page }) => {
+    await open(page, "shortlist", "&fail=1");
+    const row = page.getByRole("article", { name: "Engineer 2" });
+    await row.getByRole("button", { name: "Skip" }).press("Enter");
+    await page.waitForTimeout(450);
+    await row.getByRole("button", { name: "Pay" }).press("Enter");
+    await failures(page, "That change could not be saved. Try again.");
+    await expect(row.getByRole("button", { name: "Skip" })).toBeFocused();
+  });
+});
+
+test.describe("every action once more, failing: focus is still on a visible element", () => {
+  const FAILS: Array<[page: string, extra: string, name: string, act: (p: Page) => Promise<void>]> = [
+    ["shortlist", "", "Shortlist", async (p) => p.getByRole("article", { name: "Engineer 2" }).getByRole("button", { name: "Shortlist" }).press("Enter")],
+    ["shortlist", "", "Later", async (p) => p.getByRole("article", { name: "Engineer 2" }).getByRole("button", { name: "Later" }).press("Enter")],
+    ["shortlist", "", "Skip reason", async (p) => { const r = p.getByRole("article", { name: "Engineer 2" }); await r.getByRole("button", { name: "Skip" }).press("Enter"); await p.waitForTimeout(450); await r.getByRole("button", { name: "Pay" }).press("Enter"); }],
+    ["shortlist", "", "Start preparing", async (p) => p.getByRole("article", { name: "Engineer 4" }).getByRole("button", { name: "Start preparing" }).press("Enter")],
+    ["shortlist", "", "Undo", async (p) => p.getByRole("article", { name: "Engineer 6" }).getByRole("button", { name: "Undo" }).press("Enter")],
+    ["shortlist", "", "Add to shortlist", async (p) => p.getByRole("button", { name: "Add to shortlist" }).first().press("Enter")],
+    ["shortlist", "&empty=1", "Refresh suggestions", async (p) => p.getByRole("button", { name: "Refresh suggestions" }).press("Enter")],
+    ["applications", "", "Move", async (p) => { const r = p.getByRole("article", { name: "Engineer 42" }); await r.getByRole("combobox", { name: "Stage" }).click(); await p.getByRole("option", { name: "Offer", exact: true }).click(); await r.getByRole("button", { name: "Move" }).press("Enter"); }],
+    ["applications", "", "Undo", async (p) => p.getByRole("article", { name: "Engineer 43" }).getByRole("button", { name: "Undo" }).press("Enter")],
+    ["documents", "", "Delete permanently", async (p) => { const r = p.getByRole("article", { name: "cv-2026.pdf" }); await r.getByRole("button", { name: "Delete" }).press("Enter"); await p.waitForTimeout(450); await r.getByRole("button", { name: "Delete permanently" }).press("Enter"); }],
+    ["documents", "", "Replace résumé", async (p) => { const r = p.getByRole("article", { name: "cv-2026.pdf" }); await r.getByRole("button", { name: "Use as résumé" }).press("Enter"); await p.waitForTimeout(450); await r.getByRole("button", { name: "Replace résumé" }).press("Enter"); }],
+    ["looking-for", "", "Approve", async (p) => p.getByRole("button", { name: "Approve", exact: true }).press("Enter")],
+    ["looking-for", "", "Decline", async (p) => p.getByRole("button", { name: "Decline" }).press("Enter")],
+    ["looking-for", "", "Save", async (p) => { await p.getByRole("textbox", { name: /^Must-haves/ }).fill("x"); await p.getByRole("button", { name: "Save", exact: true }).press("Enter"); }],
+    ["companies", "", "Include", async (p) => p.locator("[data-company-card]").filter({ hasText: "Company 5" }).getByRole("button", { name: "Include" }).press("Enter")],
+    ["companies", "", "Refresh", async (p) => p.getByRole("button", { name: "Refresh", exact: true }).press("Enter")],
+  ];
+  for (const [pageName, extra, name, act] of FAILS) {
+    test(`${pageName}: ${name} fails`, async ({ page }) => {
+      await open(page, pageName, `${extra}&fail=1`);
+      await act(page);
+      await page.waitForTimeout(500);
+      await visibleFocus(page, `${name} (failed)`);
+    });
+  }
+});
+
+test.describe("a double tap never lands on a control that moved under the finger @size", () => {
+  async function doubleTapAt(page: Page, target: Locator) {
+    await target.scrollIntoViewIfNeeded();
+    const box = (await target.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(60);
+    await page.touchscreen.tap(x, y);
+  }
+  async function guard(page: Page) {
+    let navigated = false;
+    await page.route("**/shortlist?**", async (route) => { navigated = true; await route.fulfill({ status: 200, contentType: "text/html", body: "ok" }); });
+    return () => navigated;
+  }
+  for (const reason of REASONS) {
+    for (const rowName of [LONG_ROW, "Engineer 2"] as const) {
+      test(`Skip reason ${reason} on ${String(rowName).startsWith("/") ? "the long-titled row" : rowName}`, async ({ page }) => {
+        test.skip(test.info().project.name !== "touch", "a touch project test");
+        await open(page, "shortlist");
+        const navigated = await guard(page);
+        const r = page.getByRole("article", { name: rowName });
+        await r.getByRole("button", { name: "Skip" }).tap();
+        await page.waitForTimeout(450);
+        await doubleTapAt(page, r.getByRole("button", { name: reason, exact: true }));
+        await page.waitForTimeout(600);
+        expect(navigated(), "no navigation").toBe(false);
+        expect(page.url()).toContain("/ui-gallery/workspaces");
+        expect((await named(page, "setShortlistState")).length, "one call").toBe(1);
+      });
+    }
+  }
+  for (const label of ["Shortlist", "Later"]) {
+    for (const rowName of [LONG_ROW, "Engineer 2"] as const) {
+      test(`${label} on ${String(rowName).startsWith("/") ? "the long-titled row" : rowName}`, async ({ page }) => {
+        test.skip(test.info().project.name !== "touch", "a touch project test");
+        await open(page, "shortlist");
+        const navigated = await guard(page);
+        await doubleTapAt(page, page.getByRole("article", { name: rowName }).getByRole("button", { name: label, exact: true }));
+        await page.waitForTimeout(600);
+        expect(navigated(), "no navigation").toBe(false);
+        expect((await named(page, "setShortlistState")).length, "one call").toBe(1);
+      });
+    }
+  }
+  test("Undo on the agent's change", async ({ page }) => {
+    test.skip(test.info().project.name !== "touch", "a touch project test");
+    await open(page, "shortlist");
+    const navigated = await guard(page);
+    await doubleTapAt(page, page.getByRole("article", { name: "Engineer 6" }).getByRole("button", { name: "Undo" }));
+    await page.waitForTimeout(600);
+    expect(navigated(), "no navigation").toBe(false);
+    expect((await named(page, "undoAgent")).length, "one call").toBe(1);
+  });
+});
+
+test.describe("layout and live regions, round 2", () => {
+  for (const width of [1440, 390]) {
+    test(`the compare checkbox is level with the title's first line at ${width}px, one line or several`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "shortlist");
+      for (const name of [LONG_ROW, "Engineer 2"] as const) {
+        const row = page.getByRole("article", { name });
+        const box = (await row.locator("input[type=checkbox]").boundingBox())!;
+        const first = await row.getByRole("link").first().evaluate((a) => {
+          // The title's own text lines (the text node's rects), not its box's.
+          const text = document.createTreeWalker(a, NodeFilter.SHOW_TEXT).nextNode()!;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const rects = [...range.getClientRects()];
+          return { mid: rects[0].top + rects[0].height / 2, lines: new Set(rects.map((x) => Math.round(x.top))).size };
+        });
+        expect(Math.abs(box.y + box.height / 2 - first.mid), `${name} (${first.lines} lines) checkbox centre against the first line`).toBeLessThanOrEqual(3);
+        if (name === LONG_ROW && width === 390) expect(first.lines, "the long title wraps").toBeGreaterThan(1);
+      }
+    });
+  }
+
+  test("the credit banner's standing text is not in a live region; only the change is announced", async ({ page }) => {
+    await open(page, "companies", "&slow=1");
+    const banner = page.locator("[data-company-credit] .astryx-banner");
+    expect(await banner.evaluate((el) => Boolean(el.closest("[role=status],[role=alert],[aria-live]")))).toBe(false);
+    await page.evaluate(() => {
+      const said: string[] = [];
+      (window as unknown as { __said: string[] }).__said = said;
+      new MutationObserver((records) => {
+        for (const r of records) {
+          const el = (r.target instanceof Element ? r.target : r.target.parentElement)?.closest("[role=status],[role=alert],[aria-live]");
+          if (el?.textContent?.trim()) said.push(el.textContent.trim());
+        }
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.waitForTimeout(800);
+    const said = await page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+    expect(said.filter((t) => t.includes("Company classification paused")), "the standing text is never announced").toEqual([]);
+    expect(said).toContain("Refreshing…");
+    expect(said.filter((t) => t === "Loading"), "no second 'Loading' from inside the button").toEqual([]);
+  });
+
+  test("Save has the same box before, during and after a save, with and without a proposal waiting, and across Approve", async ({ page }) => {
+    const samples = async (act: () => Promise<void>) => {
+      await page.evaluate(() => {
+        const out: string[] = [];
+        (window as unknown as { __boxes: string[] }).__boxes = out;
+        const tick = () => {
+          const b = [...document.querySelectorAll("button")].find((x) => x.textContent?.trim() === "Save");
+          if (b) { const r = b.getBoundingClientRect(); out.push(`${r.width.toFixed(1)}x${r.height.toFixed(1)}`); }
+          requestAnimationFrame(tick);
+        };
+        tick();
+      });
+      await act();
+      await page.waitForTimeout(600);
+      return [...new Set(await page.evaluate(() => (window as unknown as { __boxes: string[] }).__boxes))];
+    };
+    // Saving with no proposal waiting.
+    await open(page, "looking-for", "&empty=1");
+    await page.getByRole("textbox", { name: /^Must-haves/ }).fill("Go");
+    expect(await samples(() => page.getByRole("button", { name: "Save", exact: true }).click()), "no proposal").toHaveLength(1);
+    // Saving with one waiting (Save is secondary), then the same button after Approve (it becomes primary).
+    await open(page, "looking-for");
+    await page.getByRole("textbox", { name: /^Must-haves/ }).fill("Go");
+    expect(await samples(() => page.getByRole("button", { name: "Save", exact: true }).click()), "a proposal waiting").toHaveLength(1);
+    await open(page, "looking-for");
+    expect(await samples(() => page.getByRole("button", { name: "Approve", exact: true }).click()), "across Approve").toHaveLength(1);
+  });
+});
+
+for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
+  test(`the board's "Include older live jobs" checkbox has no fill of its own and draws its box (${scheme})`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ colorScheme: scheme });
+    await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
+    const page = await context.newPage();
+    await page.goto("/ui-gallery/board", { waitUntil: "networkidle" });
+    const box = page.getByRole("checkbox", { name: "Include older live jobs" });
+    expect(await box.evaluate((el) => getComputedStyle(el).backgroundColor), "the native input's fill").toMatch(/rgba\(0, 0, 0, 0\)/);
+    const n = Number.parseInt(palette.focus[m].slice(1), 16);
+    await box.check({ force: true });
+    // Its fill is a transition: wait for it to arrive.
+    await expect.poll(() => box.evaluate((el) => getComputedStyle(el.closest(".astryx-checkbox-input")!.querySelector(".astryx-checkbox-indicator")!).backgroundColor), { timeout: 3000 })
+      .toBe(`rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`);
+    await context.close();
+  });
+}

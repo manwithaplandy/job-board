@@ -168,7 +168,9 @@ test("no companies shows the empty state for the filters, and the count line say
 test("the paused-classification banner is a status with a Refresh only for an admin", async () => {
   const halted = { halted_no_credits: true, resume_requested_at: null, backlog: 1200 };
   const { unmount } = renderList([company(1)], { state: halted });
-  expect(screen.getAllByRole("status").some((s) => s.textContent?.includes("Company classification paused — OpenRouter out of credits. 1,200 companies awaiting classification."))).toBe(true);
+  // The standing notice is content, not a live region (it would be read again at every change).
+  const notice = screen.getByText(/Company classification paused — OpenRouter out of credits\. 1,200 companies awaiting classification\./);
+  expect(notice.closest("[role=status],[role=alert],[aria-live]")).toBeNull();
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   unmount();
   renderList([company(1)], { state: halted, canRefresh: true });

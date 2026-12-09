@@ -135,7 +135,7 @@ async function boxes(page: Page, proof: string, within: string | undefined) {
 async function ringAfterTab(page: Page, proof: string) {
   await page.locator("body").focus();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 120; i++) {
     await page.keyboard.press("Tab");
     const inside = await page.evaluate((p) => Boolean(document.activeElement?.closest(`[data-proof="${p}"]`)), proof);
     if (inside) break;
@@ -827,12 +827,21 @@ test.describe("light mode: marigold is a fill only", () => {
   /** Every place marigold shows on the page now, except a primary button's background. */
   async function marigoldOutsideFills(page: Page, state: string): Promise<string[]> {
     const found = await page.evaluate((marigold) => {
+      // Every colour inside a box-shadow counts too (rgb, rgba and oklab serialise differently): marigold in a layer
+      // beside the right one must not hide.
+      const marigoldRgb = marigold;
+      const shadowHasMarigold = (value: string) => {
+        if (!value || value === "none") return false;
+        const rgbs = value.match(/rgba?\([^)]*\)/g) ?? [];
+        return rgbs.some((c) => c.replace(/rgba\(([^,]+,[^,]+,[^,]+),\s*1\)/, "rgb($1)") === marigoldRgb);
+      };
       const props = ["color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "fill", "stroke", "background-color", "caret-color", "text-decoration-color"];
       const out: string[] = [];
       const describe = (el: Element) => `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? `.${el.className.trim().split(/\s+/).filter((c) => c.startsWith("astryx")).join(".")}` : ""}${el.closest("[data-proof]") ? ` in ${el.closest("[data-proof]")!.getAttribute("data-proof")}` : ""}`;
       for (const el of document.querySelectorAll("*")) {
         for (const pseudo of [null, "::before", "::after"]) {
           const s = getComputedStyle(el, pseudo);
+          if (shadowHasMarigold(s.getPropertyValue("box-shadow"))) out.push(`${describe(el)}${pseudo ?? ""} box-shadow`);
           for (const prop of props) {
             if (s.getPropertyValue(prop) !== marigold) continue;
             const primaryFill = prop === "background-color" && pseudo === null && el.matches('.astryx-button[data-variant="primary"], .astryx-button:not([data-variant])');
@@ -863,10 +872,16 @@ test.describe("light mode: marigold is a fill only", () => {
     await page.mouse.move(0, 0);
 
     await page.locator("body").focus();
+    const focused = new Set<string>();
     for (let i = 0; i < 90; i++) {
       await page.keyboard.press("Tab");
       const where = await page.evaluate(() => document.activeElement?.closest("[data-proof]")?.getAttribute("data-proof") ?? document.activeElement?.tagName ?? "none");
+      focused.add(where);
       found.push(...await marigoldOutsideFills(page, `focus ${where}`));
+    }
+    // The sweep is blind to a field it never focused: every field kind the app uses was.
+    for (const kind of ["text-input", "text-area", "selector", "typeahead", "number-input", "number-plain", "date-input"]) {
+      expect(focused.has(kind), `the sweep focused ${kind}`).toBe(true);
     }
 
     await page.getByRole("combobox", { name: "Seniority" }).click();
@@ -1027,7 +1042,16 @@ for (const mode of MODES) {
         const field = page.locator(focus).locator(`xpath=ancestor-or-self::*[contains(@class,"${box.slice(1)}")]`).first();
         const want = rgb(palette.focus[mode.m]);
         await expect.poll(() => field.evaluate((el) => getComputedStyle(el).borderTopColor), { timeout: 3000 }).toBe(want);
-        expect(await field.evaluate((el) => getComputedStyle(el).boxShadow)).toContain(want.replace(/^rgb\(/, "").replace(/\)$/, ""));
+        // Every colour of the box-shadow, and of all four borders, is the interaction colour: no marigold layer beside it.
+        const colours = await field.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          const shadow = (cs.boxShadow.match(/rgba?\([^)]*\)/g) ?? []).map((c) => c.replace(/rgba\(([^,]+,[^,]+,[^,]+),\s*1\)/, "rgb($1)"));
+          return { shadow, borders: [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor], outline: cs.outlineStyle === "none" ? null : cs.outlineColor };
+        });
+        expect(colours.shadow.length, "a focus ring is drawn").toBeGreaterThan(0);
+        for (const c of colours.shadow) expect(c, "box-shadow colour").toBe(want);
+        for (const c of colours.borders) expect(c, "border colour").toBe(want);
+        if (colours.outline) expect(colours.outline).toBe(want);
       });
     }
 
@@ -1048,6 +1072,101 @@ for (const mode of MODES) {
       const before = await css(page, on, "background-color");
       await page.locator(on).hover();
       expect(await css(page, on, "background-color")).toBe(before);
+    });
+  });
+}
+
+
+// Task 8 fix round 2: segmented controls, pressed toggles of every variant, whole-box clicks, native inputs.
+for (const mode of MODES) {
+  test.describe(`${mode.scheme}: round 2 theme checks`, () => {
+    test.use({ colorScheme: mode.scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode.scheme, url: baseURL! }]);
+    });
+
+    test("a segmented control: the selected segment is the soft highlight with primary text and a heavier weight; unselected text is the secondary text; the track is a palette surface; 4.5:1 throughout", async ({ page }) => {
+      await page.goto(PROOF);
+      const items = page.locator('[data-proof="segmented-control"] .astryx-segmented-control-item');
+      expect(await items.count()).toBe(2);
+      const read = (loc: Locator) => loc.evaluate((el) => { const s = getComputedStyle(el); return { color: s.color, bg: s.backgroundColor, weight: s.fontWeight }; });
+      const selected = await read(page.locator('[data-proof="segmented-control"] .astryx-segmented-control-item[data-selected]'));
+      const unselected = await read(page.locator('[data-proof="segmented-control"] .astryx-segmented-control-item:not([data-selected])'));
+      const track = await page.locator('[data-proof="segmented-control"]').evaluate((el) => getComputedStyle(el.classList.contains("astryx-segmented-control") ? el : el.closest(".astryx-segmented-control")!).backgroundColor);
+      const m = mode.m;
+      expect(hex(selected.bg), "selected fill").toBe(palette.soft[m]);
+      expect(hex(selected.color), "selected text").toBe(palette.text[m]);
+      expect(Number(selected.weight), "selected is heavier").toBeGreaterThan(Number(unselected.weight));
+      expect(hex(unselected.color), "unselected text").toBe(palette.textSecondary[m]);
+      expect(hex(track), "track").toBe(palette.muted[m]);
+      expect(contrast(hex(selected.color), hex(selected.bg))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(hex(unselected.color), hex(track))).toBeGreaterThanOrEqual(4.5);
+    });
+
+    test("a toggle that is on differs from the same toggle off in every variant, and holds under the pointer", async ({ page }) => {
+      await page.goto(PROOF);
+      for (const variant of ["include", "ghost", "primary"]) {
+        const on = `[data-proof="toggle-${variant}-on"]`;
+        const off = `[data-proof="toggle-${variant}-off"]`;
+        if (variant === "include") continue; // covered above with the secondary variant
+        const look = async (sel: string) => ({ bg: await css(page, sel, "background-color"), shadow: await css(page, sel, "box-shadow"), border: await css(page, sel, "border-top-color"), weight: await css(page, sel, "font-weight") });
+        const a = await look(on);
+        const b = await look(off);
+        expect(JSON.stringify(a), `${variant}: pressed looks different at rest`).not.toBe(JSON.stringify(b));
+        await page.locator(on).hover();
+        expect(JSON.stringify(await look(on)), `${variant}: pressed holds under the pointer`).toBe(JSON.stringify(a));
+        await page.mouse.move(0, 0);
+        const fg = hex(await css(page, on, "color"));
+        const bgOn = hex(a.bg.startsWith("rgba(0, 0, 0, 0") ? await css(page, "body", "background-color") : a.bg);
+        expect(contrast(fg, bgOn), `${variant}: text on its pressed fill`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    // Every field kind responds across its whole 44px box, not only on its text row.
+    const BOXES: [name: string, focus: string, box: string][] = [
+      ["text input", '[data-proof="text-input"]', ".astryx-text-input"],
+      ["text area", '[data-proof="text-area"]', ".astryx-text-area"],
+      ["selector", '[data-proof="selector"]', ".astryx-selector"],
+      ["typeahead", '[data-proof="typeahead"]', ".astryx-typeahead"],
+      ["number input", '[data-proof="number-input"] input', ".astryx-number-input"],
+      ["number input without clear", '[data-proof="number-plain"] input', ".astryx-number-input"],
+      ["date input", '[data-proof="date-input"] input', ".astryx-date-input"],
+    ];
+    for (const [name, focus, box] of BOXES) {
+      test(`a click near the top and bottom edge of a ${name} focuses it`, async ({ page }) => {
+        await page.goto(PROOF);
+        const root = page.locator(focus).locator(`xpath=ancestor-or-self::*[contains(@class,"${box.slice(1)}")]`).first();
+        await root.scrollIntoViewIfNeeded();
+        const first = (await root.boundingBox())!;
+        expect(first.height, "the box is 44px").toBeGreaterThanOrEqual(43.5);
+        for (const [fx, from] of [[0.5, "top"], [0.5, "bottom"], [0.3, "top"], [0.3, "bottom"]] as const) {
+          await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+          await root.scrollIntoViewIfNeeded();
+          const r = (await root.boundingBox())!;
+          const y = from === "top" ? 3 : r.height - 3;
+          await page.mouse.click(r.x + r.width * fx, r.y + y);
+          const inside = await root.evaluate((el) => el.contains(document.activeElement));
+          expect(inside, `a click at ${fx * 100}% across and ${Math.round(y)}px down`).toBe(true);
+          await page.keyboard.press("Escape");
+        }
+      });
+    }
+
+    test("the native input behind a checkbox, a radio and a switch draws no fill of its own", async ({ page }) => {
+      await page.goto(PROOF);
+      const fills = await page.evaluate(() => [...document.querySelectorAll<HTMLInputElement>("input[type=checkbox], input[type=radio]")]
+        .map((el) => `${el.type} ${getComputedStyle(el).backgroundColor}`));
+      expect(fills.length).toBeGreaterThan(2);
+      for (const f of fills) expect(f, "native input fill").toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    });
+
+    test("the résumé upload's hidden input draws no ring of its own while its label shows the theme's", async ({ page }) => {
+      await page.goto(PROOF);
+      await page.locator('[data-proof="file-upload"] input[type="file"]').focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      const ring = await page.locator('[data-proof="file-upload"] input[type="file"]').evaluate((el) => getComputedStyle(el).outlineStyle);
+      expect(ring).toBe("none");
     });
   });
 }

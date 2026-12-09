@@ -17,13 +17,19 @@ import { ACTIVITY_LABELS, listActivity, type ActivityItem } from "@/lib/workspac
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const JOB = "greenhouse:acme:101";
 
+let now = 0; // never reset: the last press is remembered across tests
 beforeEach(() => {
+  // A press within 400ms of another on an Undo is taken for a double tap (ArmedButton).
+  vi.spyOn(performance, "now").mockImplementation(() => (now += 1000));
   actions.undoAgentAction.mockReset().mockResolvedValue({ ok: true });
   router.refresh.mockReset();
   db.actions = [];
   db.jobs = [];
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("the activity panel lists agent and unattended actions newest first and Undo calls undoAgentAction", async () => {
   // listRecentActions answers newest first; a press the user made on a surface is not the agent's.

@@ -3,12 +3,12 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
-import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { undoAgentAction } from "@/app/actions/agent";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
-import { Announce } from "@/components/rolefit/detailControls";
+import { Announce, ArmedButton } from "@/components/rolefit/detailControls";
+import { Alert } from "@/components/ui/SystemStates";
 
 /** The fixed line for each undo refusal (shared by the activity panel and the agent page's undo toast). */
 export const UNDO_REFUSALS = {
@@ -27,7 +27,7 @@ export function AgentMarker({ actionId, onUndone }: { actionId: number; onUndone
   const router = useRouter();
   const undoAgent = useWorkspaceActions().undoAgent ?? undoAgentAction;
   const [pending, startTransition] = useTransition();
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; refused: boolean } | null>(null);
   const undo = () =>
     startTransition(async () => {
       setMessage(null);
@@ -36,20 +36,20 @@ export function AgentMarker({ actionId, onUndone }: { actionId: number; onUndone
         if (result.ok) {
           onUndone?.();
           router.refresh();
-        } else setMessage(UNDO_REFUSALS[result.reason]);
+        } else setMessage({ text: UNDO_REFUSALS[result.reason], refused: true });
       } catch {
-        setMessage("Undo failed. Try again.");
+        setMessage({ text: "Undo failed. Try again.", refused: false });
       }
     });
   return (
-    <HStack gap={2} align="center" wrap="wrap">
-      <Badge variant="highlight" label="by agent" />
-      <Button variant="ghost" label="Undo" isLoading={pending} onClick={undo} />
-      <Announce>{pending ? "Undoing" : ""}</Announce>
-      {/* Always mounted, so a message that arrives is announced. */}
-      <span role="status" className="workspace-warning-text">
-        {message && <Text type="supporting" color="inherit">{message}</Text>}
-      </span>
-    </HStack>
+    <VStack gap={2}>
+      <HStack gap={2} align="center" wrap="wrap">
+        <Badge variant="highlight" label="by agent" />
+        <ArmedButton variant="ghost" label="Undo" isLoading={pending} onClick={undo} />
+        <Announce>{pending ? "Undoing" : ""}</Announce>
+      </HStack>
+      {/* An Alert: its icon and tone (an error for a failure, a warning for a refusal) and its own live region. */}
+      {message && <Alert tone={message.refused ? "warning" : "danger"}>{message.text}</Alert>}
+    </VStack>
   );
 }

@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { HStack } from "@astryxdesign/core/HStack";
 import { StackItem } from "@astryxdesign/core/Stack";
@@ -125,6 +124,8 @@ export function ShortlistRowCard({
             setPicking(false);
           }}
           onPick={(code, text) => {
+            // The picker goes: focus returns to Skip, so a failure leaves it on the row's control, not <body>.
+            armSkip();
             setPicking(false);
             onActed?.();
             onSet("skipped", code, text);
@@ -142,7 +143,7 @@ export function ShortlistRowCard({
             />
           ))}
           {row.state !== "skipped" && (
-            <Button
+            <ArmedButton
               ref={skipTakesFocus}
               variant="ghost"
               label="Skip"

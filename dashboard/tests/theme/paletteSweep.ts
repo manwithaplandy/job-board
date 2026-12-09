@@ -126,11 +126,14 @@ export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: st
 export const UNASSESSED_ALLOWED: { selector: string; reason: string }[] = [];
 
 /**
- * Text below the bar that a ruling has accepted. Each entry is a selector the text element matches (or lies inside),
- * the lowest ratio seen, and the ruling. Nothing else is let through.
+ * Text held to a lower bar by a ruling. Each entry is a selector the text element matches (or lies inside), the
+ * ratio it must still reach (`floor`), the lowest ratio seen, and the ruling. Nothing else is let through, and
+ * nothing is let through below its floor.
  */
-export const READING_ALLOWED: { selector: string; reason: string }[] = [
+export const READING_ALLOWED: { selector: string; floor: number; reason: string }[] = [
   {
+    // A lower bar, not a waiver: initials under 3:1 (the wrong token, ink equal to the fill) still fail.
+    floor: 3,
     // Board cards and the role detail's header. 3.21:1 (logo6) to 4.24:1 (logo12) seen; lib/theme/contrast.test.ts
     // holds every disc at 3:1 or better.
     selector: ".job-card__logo, .job-detail__logo",
@@ -152,9 +155,10 @@ export const READING_ALLOWED: { selector: string; reason: string }[] = [
  * - Text with a background-image (other than `none`) anywhere between it and its opaque backdrop cannot be judged from
  *   fills: it is returned in `unassessed` (unless UNASSESSED_ALLOWED names it), never scored as if the image were not
  *   there. The one image that is judged is a single linear gradient whose stops are all one colour (how Astryx paints
- *   a control's hover and press tint over its fill): it paints that colour evenly, so it is composited as a fill.
- * Left out: disabled controls, the fit scale (set inline in oklch with its own ink), text with no box, text that an
- * ancestor at opacity 0 hides entirely, and the entries of READING_ALLOWED.
+ *   a control's hover and press tint over its fill) at the default size and repeat: it paints that colour evenly over
+ *   the whole box, so it is composited as a fill.
+ * Left out: disabled controls, the fit scale (set inline in oklch with its own ink), text with no box, and text that an
+ * ancestor at opacity 0 hides entirely. The entries of READING_ALLOWED are held to their own floor.
  * Returns the failures, the text it could not judge, how many text elements it read (fields among them), and how many
  * of those sit inside a tooltip.
  */
@@ -181,6 +185,11 @@ export async function unreadableText(page: Page): Promise<{ failures: string[]; 
     const base: Rgba = parse(getComputedStyle(document.documentElement).backgroundColor) ?? [255, 255, 255, 1];
     const pageBase: Rgba = base[3] >= 1 ? base : [255, 255, 255, 1];
     const matchesAny = (el: Element, list: { selector: string }[]) => list.some((entry) => el.closest(entry.selector));
+    /** The lowest floor a ruling gives this element, or null when none names it. */
+    const ruledFloor = (el: Element): number | null => {
+      const floors = readingAllowed.filter((entry) => el.closest(entry.selector)).map((entry) => entry.floor);
+      return floors.length > 0 ? Math.min(...floors) : null;
+    };
     /** The product of the opacities of the element and its ancestors: how strongly it reaches the screen. */
     const reach = (el: Element) => {
       let product = 1;
@@ -215,7 +224,10 @@ export async function unreadableText(page: Page): Promise<{ failures: string[]; 
         // The image lies above the element's own fill.
         const fills: Rgba[] = [];
         if (style.backgroundImage !== "none") {
-          const even = evenGradient(style.backgroundImage);
+          // Even, and laid over the whole box: default size and repeat, painted normally, not clipped to the text. A
+          // one-colour gradient that covers only part of the box (a 1px tile, no-repeat) is no backdrop for the text.
+          const covers = style.backgroundSize === "auto" && style.backgroundRepeat === "repeat" && style.backgroundBlendMode === "normal" && ["border-box", "padding-box"].includes(style.backgroundClip);
+          const even = covers ? evenGradient(style.backgroundImage) : null;
           if (!even) return { bg: pageBase, image: n };
           fills.push(even);
         }
@@ -295,9 +307,9 @@ export async function unreadableText(page: Page): Promise<{ failures: string[]; 
       const text = over([ink[0], ink[1], ink[2], ink[3] * reach(el) * own], bg);
       const size = Number.parseFloat(style.fontSize);
       const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
-      const need = large ? 3 : 4.5;
+      const need = Math.min(large ? 3 : 4.5, ruledFloor(el) ?? Number.POSITIVE_INFINITY);
       const got = ratio(text, bg);
-      if (got < need && !matchesAny(el, readingAllowed)) {
+      if (got < need) {
         failures.add(`${label}: ${got.toFixed(2)}:1 (needs ${need}) text ${inkValue}${reach(el) < 1 ? ` at opacity ${reach(el).toFixed(2)}` : ""} on ${bg.slice(0, 3).map(Math.round).join(",")}`);
       }
     }

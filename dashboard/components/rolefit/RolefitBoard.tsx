@@ -499,11 +499,30 @@ export function RolefitBoard({
     // element is still connected and still has a box, so judged at once a removal would look like a blur to nowhere.
     // A frame later a removed control is disconnected and a hidden one has no box: both stay remembered, and the
     // stranded case still returns focus. A blur to nowhere leaves the element on the page with `<body>` active.
+    // A pointer press on something that takes no focus is the one blur that can be known at once: the browser blurs the
+    // focused element as that press's own default action, before any timer runs. The element is forgotten there and
+    // then, so its removal within the same frame (a refresh that lands right after the click, or a slow frame) is not
+    // mistaken for stranded focus, which the one-frame check below would do (Astra's re-review; it also made the
+    // spec fail under load). The mark lasts for that press only.
     let frame = 0;
+    let releasing: Element | null = null;
+    let releaseTimer = 0;
+    const press = (event: MouseEvent) => {
+      const target = event.target;
+      const takesFocus = target instanceof Element && target.closest("a[href], button, input, select, textarea, label, summary, [tabindex], [contenteditable]");
+      releasing = takesFocus ? null : lastFocusedRef.current;
+      window.clearTimeout(releaseTimer);
+      releaseTimer = window.setTimeout(() => { releasing = null; }, 0);
+    };
     const forget = (event: FocusEvent) => {
       if (event.relatedTarget !== null) return;
       const left = event.target;
       if (!(left instanceof Element)) return;
+      if (releasing === left) {
+        releasing = null;
+        if (lastFocusedRef.current === left) lastFocusedRef.current = null;
+        return;
+      }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (lastFocusedRef.current !== left || document.activeElement !== document.body) return;
@@ -512,10 +531,13 @@ export function RolefitBoard({
     };
     document.addEventListener("focusin", note);
     document.addEventListener("focusout", forget);
+    document.addEventListener("mousedown", press, true);
     return () => {
       document.removeEventListener("focusin", note);
       document.removeEventListener("focusout", forget);
+      document.removeEventListener("mousedown", press, true);
       cancelAnimationFrame(frame);
+      window.clearTimeout(releaseTimer);
     };
   }, []);
   const returnFocusIfStranded = useCallback(() => {

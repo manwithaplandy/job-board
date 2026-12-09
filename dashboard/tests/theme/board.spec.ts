@@ -295,13 +295,34 @@ for (const width of [1440, PHONE.width]) {
         (n ?? document.scrollingElement!).scrollTo(0, 1e6);
       });
       await expect(card(page, first), "the first card is gone from the page").toHaveCount(0);
-      // Past the observer's frame.
-      await page.waitForTimeout(300);
+      // Past the observer's frame (it acts one animation frame after the removal).
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       expect(await page.evaluate(() => document.activeElement === document.body), "focus is still nowhere").toBe(true);
       // The first Tab carries on from where the user clicked (the browser's starting point), not from the board's
       // fallback in main. (After a click on the page, Chromium's Tab does not start at "Skip to content".)
       await page.keyboard.press("Tab");
       expect(await page.evaluate(() => document.activeElement?.hasAttribute("data-next-after-blank") ?? false), "Tab reached the control after the point clicked").toBe(true);
+    });
+
+    // Astra's re-review of the follow-up: the release is known at the press itself, not a frame later. A press on empty
+    // page, the blur it causes and the control going all happen before the next animation frame (one browser task
+    // here), which the one-frame check alone read as stranded focus and "returned" to the board.
+    test("a control left by a press on empty page and gone within the same frame does not pull focus back to the board", async ({ page }) => {
+      await open(page, viewport);
+      const first = "Senior Product Engineer 1";
+      await cardControl(page, first).focus();
+      await expect(cardControl(page, first)).toBeFocused();
+      await cardControl(page, first).evaluate((control: HTMLElement) => {
+        // The press lands on the banner itself (nothing focusable), the browser's blur follows it, and the control is
+        // hidden at once: no frame passes between the three.
+        document.querySelector("header, [role='banner']")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        control.blur();
+        control.style.display = "none";
+        control.hidden = true;
+      });
+      expect(await page.evaluate(() => document.activeElement === document.body), "the press left focus nowhere").toBe(true);
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      expect(await page.evaluate(() => document.activeElement === document.body), "focus is still nowhere").toBe(true);
     });
 
     test("the pay slider moves by keyboard and filters; Home clears it", async ({ page }) => {

@@ -1443,6 +1443,23 @@ for (const mode of MODES) {
       expect([...sweep.failures, ...sweep.unassessed].filter((line) => line.includes("Readable on a translucent tint")), "the tinted text passes").toEqual([]);
     });
 
+    // Astra's re-review of the follow-up: the one-colour gradient counts as a fill only when it covers the box, and a
+    // ruling's lower bar is a floor, not a waiver.
+    test("reading: a one-colour gradient that covers a speck is not a backdrop, and ruled-in initials still fail under their floor", async ({ page }) => {
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      const ink = rgb(palette.text[mode.m]);
+      const fill = rgb(palette.field[mode.m]);
+      await inject(page, [
+        `<div style="background-image: linear-gradient(${fill}, ${fill}); background-size: 1px 1px; background-repeat: no-repeat; padding: 8px"><span style="color: ${ink}">Ink over a speck of gradient</span></div>`,
+        `<div style="background-image: linear-gradient(${fill}, ${fill}); padding: 8px"><span style="color: ${ink}">Ink over an even tint</span></div>`,
+        `<span class="job-card__logo" style="background-color: ${ink}; color: ${ink}; display: inline-block; padding: 8px">ZQ</span>`,
+      ].join(""));
+      const sweep = await unreadableText(page);
+      expect(sweep.unassessed.filter((line) => line.includes("Ink over a speck")), "the speck is not taken for a backdrop").toHaveLength(1);
+      expect([...sweep.failures, ...sweep.unassessed].filter((line) => line.includes("Ink over an even tint")), "the even tint is a fill and reads").toEqual([]);
+      expect(sweep.failures.filter((line) => line.includes('"ZQ"')), "initials in their own fill fail the 3:1 floor").toHaveLength(1);
+    });
+
     test("reading: a field whose value ink is its fill, and a placeholder in the field's fill, are each reported", async ({ page }) => {
       await page.goto(PROOF, { waitUntil: "networkidle" });
       const fill = rgb(palette.field[mode.m]);

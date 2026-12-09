@@ -63,7 +63,7 @@ const STATES = [
 ] as const;
 type State = (typeof STATES)[number];
 
-const REGIONS = [".rf-agent-threads", ".rf-agent-toolbar", ".rf-agent-transcript", ".rf-agent-composer"] as const;
+const REGIONS = ['nav[aria-label="Conversations"]', '[data-agent="toolbar"]', '[data-agent="transcript"]', '[data-agent="composer"]'] as const;
 
 /** From this width the chat and the workspace pane show side by side (SPLIT_CANVAS_MEDIA). */
 const SIDE_BY_SIDE_FROM = 1100;
@@ -88,7 +88,7 @@ const ELEMENT_FIT_WIDTHS: readonly number[] = [375, 1440];
 const PHONE_WIDTH = 375;
 
 async function assertAgentLayout(page: Page, state: State, width: number) {
-  const regions = WITH_WORKSPACE.has(state) && width >= SIDE_BY_SIDE_FROM ? [...REGIONS, ".rf-workspace"] : [...REGIONS];
+  const regions = WITH_WORKSPACE.has(state) && width >= SIDE_BY_SIDE_FROM ? [...REGIONS, 'aside[data-agent="workspace"]'] : [...REGIONS];
   const layout = await page.evaluate((selectors) => {
     const boxes = selectors.flatMap((selector) => {
       const element = document.querySelector(selector);
@@ -97,7 +97,7 @@ async function assertAgentLayout(page: Page, state: State, width: number) {
       if (rect.width === 0 || rect.height === 0) return [];
       // Below 1100px the panes are a scrolling track that clips the pane off screen: only the part
       // of a region inside the track's box is on the page.
-      const track = element.closest(".rf-agent-panes");
+      const track = element.closest('[data-agent="panes"]');
       const clip = track && getComputedStyle(track).overflowX !== "visible" ? track.getBoundingClientRect() : null;
       const left = clip ? Math.max(rect.left, clip.left) : rect.left;
       const right = clip ? Math.min(rect.right, clip.right) : rect.right;
@@ -115,13 +115,13 @@ async function assertAgentLayout(page: Page, state: State, width: number) {
         if (x > 1 && y > 1) overlaps.push(`${a.selector} overlaps ${b.selector}`);
       }
     }
-    const list = document.querySelector(".rf-agent-threads")?.getBoundingClientRect();
-    const escapedTitles = [...document.querySelectorAll(".rf-agent-threads__item")]
+    const list = document.querySelector('nav[aria-label="Conversations"]')?.getBoundingClientRect();
+    const escapedTitles = [...document.querySelectorAll(".agent-threads__item")]
       .filter((item) => list && item.getBoundingClientRect().right > list.right + 1)
       .map((item) => item.textContent?.trim().slice(0, 60) ?? "");
     // Each workspace element against its own panel, panels hidden or not mounted aside.
-    const wideElements = [...document.querySelectorAll<HTMLElement>(".rf-workspace__panel:not([hidden]) .rf-workspace__element")].flatMap((element) => {
-      const panel = element.closest(".rf-workspace__panel")!.getBoundingClientRect();
+    const wideElements = [...document.querySelectorAll<HTMLElement>('[role="tabpanel"]:not([hidden]) [data-workspace-element]')].flatMap((element) => {
+      const panel = element.closest('[role="tabpanel"]')!.getBoundingClientRect();
       const own = element.getBoundingClientRect();
       return own.width > panel.width + 1 ? [`${element.dataset.elementId}: ${own.width}px in a ${panel.width}px panel`] : [];
     });
@@ -129,10 +129,10 @@ async function assertAgentLayout(page: Page, state: State, width: number) {
       found: boxes.map((box) => box.selector),
       overlaps,
       escapedTitles,
-      viewsInTranscript: document.querySelectorAll(".rf-agent-transcript .rf-view").length,
-      workspace: document.querySelector(".rf-workspace") !== null,
-      panelViews: document.querySelectorAll(".rf-workspace__panel:not([hidden]) .rf-view").length,
-      panelElements: document.querySelectorAll(".rf-workspace__panel:not([hidden]) .rf-workspace__element").length,
+      viewsInTranscript: document.querySelectorAll('[data-agent="transcript"] [data-view]').length,
+      workspace: document.querySelector('aside[data-agent="workspace"]') !== null,
+      panelViews: document.querySelectorAll('[role="tabpanel"]:not([hidden]) [data-view]').length,
+      panelElements: document.querySelectorAll('[role="tabpanel"]:not([hidden]) [data-workspace-element]').length,
       wideElements,
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
@@ -160,9 +160,9 @@ async function assertLegacyTabs(page: Page, width: number) {
   const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
   await expect(tabs, `two tabs at ${width}px`).toHaveCount(2);
   for (const [i, selected] of [true, false].entries()) await expect(tabs.nth(i)).toHaveAttribute("aria-selected", String(selected));
-  expect(await tabs.evaluateAll((all) => all.map((t) => t.querySelector(".rf-tablist__dot") !== null)), `only the native tab is marked at ${width}px`).toEqual([false, true]);
-  const shown = page.locator(".rf-workspace__panel:not([hidden])");
-  await expect(shown.locator('.rf-view[aria-label="View: Two strong matches"]'), `the legacy view is shown at ${width}px`).toHaveCount(1);
+  expect(await tabs.evaluateAll((all) => all.map((t) => t.querySelector(".agent-ws-dot") !== null)), `only the native tab is marked at ${width}px`).toEqual([false, true]);
+  const shown = page.locator('[role="tabpanel"]:not([hidden])');
+  await expect(shown.locator('[data-view][aria-label="View: Two strong matches"]'), `the legacy view is shown at ${width}px`).toHaveCount(1);
   await expect(shown.locator("[data-native-element]"), `no native element in the legacy tab at ${width}px`).toHaveCount(0);
 }
 
@@ -171,7 +171,7 @@ async function assertWorkspaceTabs(page: Page, width: number) {
   const tabs = page.getByRole("tablist", { name: "Workspace" }).getByRole("tab");
   await expect(tabs, `three tabs at ${width}px`).toHaveCount(3);
   for (const [i, selected] of [false, false, true].entries()) await expect(tabs.nth(i)).toHaveAttribute("aria-selected", String(selected));
-  expect(await tabs.evaluateAll((all) => all.map((t) => t.querySelector(".rf-tablist__dot") !== null)), `only the second tab is marked at ${width}px`).toEqual([false, true, false]);
+  expect(await tabs.evaluateAll((all) => all.map((t) => t.querySelector(".agent-ws-dot") !== null)), `only the second tab is marked at ${width}px`).toEqual([false, true, false]);
 }
 
 /**
@@ -227,8 +227,8 @@ async function assertAskPending(page: Page, width: number) {
     return {
       textScroll: [text.scrollWidth, text.clientWidth, text.scrollHeight, text.clientHeight],
       own: { left: own.left, right: own.right, top: own.top, bottom: own.bottom },
-      header: rect(".rf-view__header"),
-      composer: rect(".rf-agent-composer"),
+      header: rect(".agent-view-heading"),
+      composer: rect('[data-agent="composer"]'),
     };
   });
   const [scrollW, clientW, scrollH, clientH] = box.textScroll;

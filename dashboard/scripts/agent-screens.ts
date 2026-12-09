@@ -95,10 +95,10 @@ async function layoutProblems(page: Page): Promise<string[]> {
     };
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1;
     const boxes = [
-      box("conversation list", ".rf-agent-threads"),
-      box("toolbar", ".rf-agent-toolbar") ?? box("variant switcher", ".rf-agent-variants"),
-      box("transcript", ".rf-agent-transcript"),
-      box("composer", ".rf-agent-composer"),
+      box("conversation list", "nav[aria-label=\"Conversations\"]"),
+      box("toolbar", "[data-agent=\"toolbar\"]"),
+      box("transcript", "[data-agent=\"transcript\"]"),
+      box("composer", "[data-agent=\"composer\"]"),
     ].filter((b): b is Box => b !== null);
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
@@ -106,9 +106,9 @@ async function layoutProblems(page: Page): Promise<string[]> {
       }
     }
     // Each thread link stays inside the conversation list.
-    const list = box("conversation list", ".rf-agent-threads");
+    const list = box("conversation list", "nav[aria-label=\"Conversations\"]");
     if (list) {
-      for (const el of document.querySelectorAll(".rf-agent-threads a, .rf-agent-threads button")) {
+      for (const el of document.querySelectorAll("nav[aria-label=\"Conversations\"] a, nav[aria-label=\"Conversations\"] button")) {
         const r = el.getBoundingClientRect();
         if (r.width === 0) continue;
         if (r.right > list.x + list.w + 1 || r.left < list.x - 1) {
@@ -122,8 +122,8 @@ async function layoutProblems(page: Page): Promise<string[]> {
       const r = el.getBoundingClientRect();
       return s.visibility !== "hidden" && s.display !== "none" && r.width > 0 && r.height > 0;
     };
-    for (const el of document.querySelectorAll("button,a[href],[role=radio],textarea,.rf-button")) {
-      if (!visible(el) || el.matches(".rf-file-upload__input")) continue;
+    for (const el of document.querySelectorAll("button,a[href],[role=radio],textarea,label.agent-attach__face")) {
+      if (!visible(el) || el.matches(".agent-attach__input")) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 44 || r.height < 44) problems.push(`target under 44px: <${el.tagName.toLowerCase()}> "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 30)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
@@ -163,9 +163,9 @@ async function main(): Promise<void> {
             const gallery = state === LIVE_FAILED ? "agent-page-conversation" : state;
             await page.goto(`${base}/ui-gallery/states/${gallery}`, { waitUntil: "networkidle" });
             if (state === LIVE_FAILED) {
-              await page.getByLabel(/^Message/).fill("Show me remote platform roles.");
+              await page.getByRole("textbox", { name: "Message" }).fill("Show me remote platform roles.");
               await page.getByRole("button", { name: "Send" }).click();
-              await page.waitForSelector(".rf-agent-turn-error, .astryx-banner", { timeout: 10_000 });
+              await page.waitForSelector("[data-agent=\"turn-error\"]", { timeout: 10_000 });
             }
             await page.waitForTimeout(150);
             const problems = await layoutProblems(page);

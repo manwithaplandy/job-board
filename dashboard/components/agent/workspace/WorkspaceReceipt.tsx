@@ -1,8 +1,11 @@
 "use client";
 
 import { useId } from "react";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { PanelRight } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import "./workspace-layout.css";
 
 // Where a view used to render in the transcript (spec 10 S9.1): one line naming what was shown,
 // with Show when that tab is still in the workspace.
@@ -19,7 +22,7 @@ export const RECEIPT_SHOWED_GONE = "Showed a view";
  */
 export function ReceiptAnnouncer({ text, seq }: { text: string; seq: number }) {
   return (
-    <span className="rf-workspace__announcement sr-only" role="status" aria-live="polite">
+    <span className="sr-only" role="status" aria-live="polite" data-workspace-part="announcement">
       {text !== "" && <span key={seq}>{text}</span>}
     </span>
   );
@@ -28,16 +31,12 @@ export function ReceiptAnnouncer({ text, seq }: { text: string; seq: number }) {
 export function WorkspaceReceipt({ text, onShow }: { text: string; onShow: (() => void) | null }) {
   const textId = useId();
   return (
-    <p className="rf-workspace-receipt">
-      <Icon name="panel-right" size={16} />
-      <span id={textId} className="rf-workspace-receipt__text">
+    <p className="agent-ws-receipt" data-receipt>
+      <Icon icon={PanelRight} size="sm" color="secondary" />
+      <Text as="span" type="supporting" color="secondary" id={textId} className="agent-ws-receipt__text" data-receipt-part="text">
         {text}
-      </span>
-      {onShow && (
-        <Button variant="ghost" size="sm" className="rf-workspace-receipt__show" aria-describedby={textId} onClick={onShow}>
-          {RECEIPT_SHOW}
-        </Button>
-      )}
+      </Text>
+      {onShow && <Button variant="ghost" size="sm" label={RECEIPT_SHOW} aria-describedby={textId} onClick={onShow} />}
     </p>
   );
 }

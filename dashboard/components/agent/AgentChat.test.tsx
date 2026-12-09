@@ -52,8 +52,10 @@ import { RECEIPT_SHOW, RECEIPT_SHOWED, RECEIPT_SHOWED_GONE } from "./workspace/W
 import { BACK_TO_CONVERSATION, REPLY_READY } from "./ExpandedStatus";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { STEPS_PENDING_LABEL, summarizeSteps } from "@/lib/agent/steps";
-import { Icon } from "@/components/ui/Icon";
 import type { ConfirmDescriptor } from "@/lib/agent/actions/intents";
+
+// A tab or segment marked as changed: its name ends with the visually hidden "updated".
+const markedDot = (el: Element | null | undefined) => (el && /\bupdated$/.test((el.textContent ?? "").trim()) ? el : null);
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
 
@@ -89,8 +91,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const composer = () => screen.getByLabelText(/Message/) as HTMLTextAreaElement;
+const composer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }) as HTMLTextAreaElement;
 const sendButton = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+// Astryx keeps a disabled control in the tab order: aria-disabled rather than the native attribute.
+const isOff = (el: HTMLTextAreaElement | HTMLButtonElement) => el.disabled || el.getAttribute("aria-disabled") === "true";
 
 function bodyOf(call: number): Record<string, unknown> {
   const init = fetchMock.mock.calls[call]?.[1];
@@ -109,11 +113,11 @@ test("renders assistant text as markdown, never as HTML or links; the user's tex
   ];
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
   expect(screen.getByText("Show me **a link**")).toBeTruthy();
-  expect(container.querySelectorAll(".rf-md li")).toHaveLength(2);
-  expect(container.querySelector(".rf-md strong")?.textContent).toBe("One");
+  expect(container.querySelectorAll('[data-part="markdown"] li')).toHaveLength(2);
+  expect(container.querySelector('[data-part="markdown"] strong')?.textContent).toBe("One");
   expect(container.querySelector('a[href="x"]')).toBeNull();
-  expect(container.querySelector(".rf-agent-transcript a")).toBeNull();
-  expect(container.querySelector(".rf-agent-transcript [href]")).toBeNull();
+  expect(container.querySelector('[data-agent="transcript"] a')).toBeNull();
+  expect(container.querySelector('[data-agent="transcript"] [href]')).toBeNull();
 });
 
 test("the transport body carries only threadId, kind, id, text", async () => {
@@ -139,17 +143,17 @@ test("a 429 response shows the budget notice and keeps the composer disabled", a
   fireEvent.change(composer(), { target: { value: "One more question" } });
   fireEvent.click(sendButton());
   await screen.findByText("Today's agent budget is used up");
-  expect(composer().disabled).toBe(true);
-  expect(sendButton().disabled).toBe(true);
+  expect(isOff(composer())).toBe(true);
+  expect(isOff(sendButton())).toBe(true);
   // The rejected text is not shown as sent, and every notice links to the workspaces.
-  expect(screen.queryByText("One more question", { selector: ".rf-agent-message__text" })).toBeNull();
+  expect(screen.queryByText("One more question", { selector: '[data-part="text"], [data-part="markdown"]' })).toBeNull();
   expect(screen.getByRole("link", { name: "Board" }).getAttribute("href")).toBe("/");
 });
 
 test("a blocking notice from the page disables the composer before any send", () => {
   render(<AgentChat threadId={THREAD} initialMessages={[]} notice="agent_disabled" />);
   expect(screen.getByText("The agent is switched off")).toBeTruthy();
-  expect(composer().disabled).toBe(true);
+  expect(isOff(composer())).toBe(true);
   expect(screen.getByRole("link", { name: "Companies" }).getAttribute("href")).toBe("/companies");
 });
 
@@ -196,7 +200,7 @@ test("Enter sends, Shift+Enter adds a line, empty text does not send", async () 
   await waitFor(() => expect(composer().value).toBe(""));
 });
 
-const sentText = (text: string) => screen.queryByText(text, { selector: ".rf-agent-message__text" });
+const sentText = (text: string) => screen.queryByText(text, { selector: '[data-part="text"], [data-part="markdown"]' });
 
 test("a 409 shows an inline Alert, takes the message back out and restores the draft", async () => {
   fetchMock.mockResolvedValue(Response.json({ error: "turn_in_progress" }, { status: 409 }));
@@ -206,7 +210,7 @@ test("a 409 shows an inline Alert, takes the message back out and restores the d
   await screen.findByText(/A reply is still being written in this conversation/);
   expect(sentText("Are you still there?")).toBeNull();
   expect(composer().value).toBe("Are you still there?");
-  expect(composer().disabled).toBe(false);
+  expect(isOff(composer())).toBe(false);
 });
 
 test("a 404 shows an inline Alert and restores the draft", async () => {
@@ -281,10 +285,11 @@ test("the transcript is not a token-by-token live region: it is marked busy whil
   fireEvent.change(composer(), { target: { value: "Stream please" } });
   fireEvent.click(sendButton());
   await screen.findByText("Partial");
-  const transcript = () => container.querySelector(".rf-agent-transcript");
+  const transcript = () => container.querySelector('[data-agent="transcript"]');
   expect(transcript()?.getAttribute("aria-busy")).toBe("true");
   act(() => release());
-  await waitFor(() => expect(transcript()?.getAttribute("aria-busy")).toBe("false"));
+  // Once the reply is done the log is no longer busy (Astryx drops the attribute rather than writing "false").
+  await waitFor(() => expect(transcript()?.getAttribute("aria-busy") ?? "false").toBe("false"));
 });
 
 test("a pending reply turns into the interrupted notice once it passes 300 s, without a reload", async () => {
@@ -329,7 +334,7 @@ test("a failed turn shows one inline error with Retry and no empty assistant bub
   fireEvent.change(composer(), { target: { value: "Which roles fit?" } });
   fireEvent.click(sendButton());
   await screen.findByText(UNAVAILABLE_PROBLEM);
-  expect(container.querySelectorAll(".rf-agent-message--assistant")).toHaveLength(0);
+  expect(container.querySelectorAll('[data-message-role="assistant"]')).toHaveLength(0);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   // The draft typed meanwhile is kept by Retry.
   fireEvent.change(composer(), { target: { value: "half-typed" } });
@@ -366,8 +371,8 @@ test("a stored failed turn (a reload after the failure) shows no empty bubble, o
     { id: "a1", role: "assistant", parts: [], metadata: { status: "failed" } },
   ];
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-  expect(container.querySelectorAll(".rf-agent-message")).toHaveLength(1);
-  expect(container.querySelectorAll(".rf-agent-message--assistant")).toHaveLength(0);
+  expect(container.querySelectorAll("[data-message-role]")).toHaveLength(1);
+  expect(container.querySelectorAll('[data-message-role="assistant"]')).toHaveLength(0);
   expect(screen.getByText("This reply was interrupted")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -408,16 +413,16 @@ test("a stored reply's tool calls fold into one steps row above the answer, with
     },
   ];
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-  const toggles = container.querySelectorAll(".rf-steps__toggle");
+  const toggles = container.querySelectorAll("[data-steps] button[aria-expanded]");
   expect(toggles).toHaveLength(1);
   expect(toggles[0].textContent).toContain("Worked through 6 steps");
   // The row comes before every part of the answer (the role label is visually hidden),
   // and no per-call tool line is drawn beside it: the message holds the row and the text.
-  const message = container.querySelector(".rf-agent-message--assistant") as HTMLElement;
-  const visible = [...message.children].filter((el) => !el.classList.contains("rf-agent-message__role"));
+  const message = container.querySelector('[data-message-role="assistant"]') as HTMLElement;
+  const visible = [...message.querySelectorAll("[data-steps], [data-part]")].filter((el) => el.getAttribute("data-part") !== "role" && !el.parentElement?.closest("[data-steps], [data-part]"));
   expect(visible).toHaveLength(2);
-  expect(visible[0].classList.contains("rf-steps")).toBe(true);
-  expect(visible[1].classList.contains("rf-md")).toBe(true);
+  expect(visible[0].hasAttribute("data-steps")).toBe(true);
+  expect(visible[1].getAttribute("data-part")).toBe("markdown");
 });
 
 test("a text-only reply has no steps row", () => {
@@ -426,7 +431,7 @@ test("a text-only reply has no steps row", () => {
     { id: "a1", role: "assistant", parts: [{ type: "text", text: "Hello." }], metadata: { status: "complete" } },
   ];
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-  expect(container.querySelector(".rf-steps")).toBeNull();
+  expect(container.querySelector("[data-steps]")).toBeNull();
   expect(screen.getByText("Hello.")).toBeTruthy();
 });
 
@@ -438,7 +443,7 @@ test("ask_user's questions stay in the answer and are not counted as a step", ()
   ];
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
   expect(stepsToggle().textContent).toContain("Worked through 1 step");
-  expect(container.querySelector(".rf-agent-message__questions")?.textContent).toBe("Remote only? (Yes, No)");
+  expect(container.querySelector('[data-part="questions"]')?.textContent).toBe("Remote only? (Yes, No)");
 });
 
 test("a stored failed reply with two steps reads Stopped after 2 steps", () => {
@@ -462,14 +467,13 @@ test("a stored reply still pending inside 300 s (a reload mid-turn) reads as sti
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
     const toggle = screen.getByRole("button", { name: STEPS_PENDING_LABEL });
     expect(screen.queryByText(/Worked through/)).toBeNull();
-    const row = container.querySelector(".rf-steps");
-    expect(row?.classList.contains("rf-steps--pending")).toBe(true);
-    expect(row?.classList.contains("rf-steps--done")).toBe(false);
+    const row = container.querySelector("[data-steps]");
+    expect(row?.getAttribute("data-steps")).toBe("pending");
+    expect(row?.getAttribute("data-steps")).not.toBe("done");
     // No check mark, and no spinner or timer: this page is not following the run.
-    const check = render(<Icon name="check" />).container.querySelector("svg")?.innerHTML;
-    expect(toggle.querySelector(".rf-steps__icon")?.innerHTML).not.toBe(check);
-    expect(container.querySelector(".rf-steps__spinner")).toBeNull();
-    expect(container.querySelector(".rf-steps__timer")).toBeNull();
+    expect(toggle.querySelector("[data-steps-icon]")?.getAttribute("data-steps-icon")).not.toBe("check");
+    expect(container.querySelector('[data-steps-part="spinner"]')).toBeNull();
+    expect(container.querySelector('[data-steps-part="timer"]')).toBeNull();
     expect(screen.queryByText("This reply was interrupted")).toBeNull();
     // Past the stale-turn window the same reply reads as stopped.
     act(() => vi.advanceTimersByTime(300_000));
@@ -516,10 +520,10 @@ test("while a turn waits for its first part, a provisional reply holds the worki
     { id: "u1", role: "user", parts: [{ type: "text", text: "Find roles" }], metadata: { status: "complete" } },
   ];
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 65_000 } }} />);
-  const provisional = container.querySelectorAll(".rf-agent-message--assistant");
+  const provisional = container.querySelectorAll('[data-message-role="assistant"]');
   expect(provisional).toHaveLength(1);
   expect(provisional[0].textContent).toContain("Thinking");
-  expect(container.querySelector(".rf-steps__timer")?.textContent).toBe("1:05");
+  expect(container.querySelector('[data-steps-part="timer"]')?.textContent).toBe("1:05");
   // The row replaces the old dashed waiting line: nothing else in the chat says "Thinking".
   expect(screen.getAllByText(/Thinking/)).toHaveLength(1);
 });
@@ -530,9 +534,9 @@ test("the working row names the running step of the last reply", () => {
     { id: "a1", role: "assistant", parts: [toolPart("search_jobs", "input-available")], metadata: { status: "pending" } },
   ];
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 5_000 } }} />);
-  expect(container.querySelectorAll(".rf-agent-message--assistant")).toHaveLength(1);
+  expect(container.querySelectorAll('[data-message-role="assistant"]')).toHaveLength(1);
   expect(stepsToggle().textContent).toContain("Searching your reviewed jobs");
-  expect(container.querySelector(".rf-steps__timer")?.textContent).toBe("0:05");
+  expect(container.querySelector('[data-steps-part="timer"]')?.textContent).toBe("0:05");
 });
 
 test("a live send shows the provisional working row until the reply arrives, then the reply alone", async () => {
@@ -556,12 +560,12 @@ test("a live send shows the provisional working row until the reply arrives, the
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
   fireEvent.change(composer(), { target: { value: "Go" } });
   fireEvent.click(sendButton());
-  await waitFor(() => expect(container.querySelector(".rf-steps__toggle")?.textContent).toContain("Thinking"));
-  expect(container.querySelector(".rf-steps__timer")?.textContent).toMatch(/^0:0\d$/);
+  await waitFor(() => expect(container.querySelector("[data-steps] button[aria-expanded]")?.textContent).toContain("Thinking"));
+  expect(container.querySelector('[data-steps-part="timer"]')?.textContent).toMatch(/^0:0\d$/);
   act(() => release());
   await screen.findByText("Done.");
-  await waitFor(() => expect(container.querySelector(".rf-steps")).toBeNull());
-  expect(container.querySelectorAll(".rf-agent-message--assistant")).toHaveLength(1);
+  await waitFor(() => expect(container.querySelector("[data-steps]")).toBeNull());
+  expect(container.querySelectorAll('[data-message-role="assistant"]')).toHaveLength(1);
 });
 
 test("a click opens the steps panel and it stays open across a re-render", () => {
@@ -571,7 +575,7 @@ test("a click opens the steps panel and it stays open across a re-render", () =>
   ];
   const props = { threadId: THREAD, initialMessages: messages, notice: null };
   const { container, rerender } = render(<AgentChat {...props} />);
-  const panel = () => container.querySelector(".rf-steps__panel") as HTMLElement;
+  const panel = () => container.querySelector('[data-steps-part="panel"]') as HTMLElement;
   expect(panel().hidden).toBe(true);
   fireEvent.click(stepsToggle());
   expect(panel().hidden).toBe(false);
@@ -596,8 +600,8 @@ test("a failed reply with no parts renders no list item", () => {
     { id: "a1", role: "assistant", parts: [], metadata: { status: "failed" } },
   ];
   const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-  expect(container.querySelectorAll(".rf-agent-transcript > li")).toHaveLength(1);
-  expect(container.querySelector(".rf-steps")).toBeNull();
+  expect(container.querySelectorAll('[data-agent="transcript"] [data-message-id]')).toHaveLength(1);
+  expect(container.querySelector("[data-steps]")).toBeNull();
 });
 
 function toolThenError(): Response {
@@ -622,8 +626,8 @@ test("a turn that fails after a tool call reads Stopped after 1 step, with no sp
   await screen.findByText(PROVIDER_DOWN_PROBLEM);
   await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped after 1 step"));
   fireEvent.click(stepsToggle());
-  expect(container.querySelector(".rf-steps__panel")?.textContent).toContain("Searched your reviewed jobs");
-  expect(container.querySelector(".rf-steps__spinner")).toBeNull();
+  expect(container.querySelector('[data-steps-part="panel"]')?.textContent).toContain("Searched your reviewed jobs");
+  expect(container.querySelector('[data-steps-part="spinner"]')).toBeNull();
 });
 
 test("the failed reply stays stopped after the next turn answers", async () => {
@@ -635,8 +639,8 @@ test("the failed reply stays stopped after the next turn answers", async () => {
   fireEvent.change(composer(), { target: { value: "Something else" } });
   fireEvent.click(sendButton());
   await screen.findByText("Here are two roles.");
-  await waitFor(() => expect(container.querySelector(".rf-steps--working")).toBeNull());
-  expect(container.querySelectorAll(".rf-steps")).toHaveLength(1);
+  await waitFor(() => expect(container.querySelector('[data-steps="working"]')).toBeNull());
+  expect(container.querySelectorAll("[data-steps]")).toHaveLength(1);
   expect(stepsToggle().textContent).toContain("Stopped after 1 step");
 });
 
@@ -683,8 +687,8 @@ test("a successful Retry of a failed reply reads done, though the server reuses 
   await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped after 1 step"));
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByText("Found them.");
-  await waitFor(() => expect(container.querySelector(".rf-steps--working")).toBeNull());
-  expect(container.querySelectorAll(".rf-steps")).toHaveLength(1);
+  await waitFor(() => expect(container.querySelector('[data-steps="working"]')).toBeNull());
+  expect(container.querySelectorAll("[data-steps]")).toHaveLength(1);
   expect(stepsToggle().textContent).toContain("Worked through 1 step");
 });
 
@@ -754,8 +758,8 @@ const sendText = (t: string) => {
   fireEvent.change(composer(), { target: { value: t } });
   fireEvent.click(sendButton());
 };
-const aside = (c: HTMLElement) => c.querySelector<HTMLElement>("aside.rf-workspace");
-const activePanel = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>(".rf-workspace__panel")].find((p) => !p.hidden) ?? null;
+const aside = (c: HTMLElement) => c.querySelector<HTMLElement>('aside[data-agent="workspace"]');
+const activePanel = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[role="tabpanel"]')].find((p) => !p.hidden) ?? null;
 
 describe("receipts and the workspace pane", () => {
   beforeEach(() => {
@@ -769,14 +773,14 @@ describe("receipts and the workspace pane", () => {
     const { container } = render(
       <AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "Top matches")), chainOf(hostSurface(V2, "Pipeline"))])} />,
     );
-    const transcript = container.querySelector(".rf-agent-transcript")!;
-    expect(transcript.querySelector(".rf-view")).toBeNull();
+    const transcript = container.querySelector('[data-agent="transcript"]')!;
+    expect(transcript.querySelector("[data-view]")).toBeNull();
     const receipt = screen.getByText(RECEIPT_SHOWED("Top matches"));
-    expect(receipt.closest("li")?.textContent).toContain("Here they are.");
+    expect(receipt.closest("[data-message-id]")?.textContent).toContain("Here they are.");
     expect(screen.getByText(RECEIPT_SHOWED("Pipeline"))).toBeTruthy();
     // The pane opened on the newest tab.
     expect(screen.getByRole("tab", { name: "Pipeline" }).getAttribute("aria-selected")).toBe("true");
-    const show = receipt.closest(".rf-workspace-receipt")!.querySelector("button")!;
+    const show = receipt.closest("[data-receipt]")!.querySelector("button")!;
     expect(show.textContent).toBe(RECEIPT_SHOW);
     fireEvent.click(show);
     expect(screen.getByRole("tab", { name: "Top matches" }).getAttribute("aria-selected")).toBe("true");
@@ -792,10 +796,10 @@ describe("receipts and the workspace pane", () => {
   test("a present part whose surface is not in the workspace says it showed a view, with no button", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [text("Here."), presentPart(V3)])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-    const receipt = screen.getByText(RECEIPT_SHOWED_GONE).closest(".rf-workspace-receipt")!;
+    const receipt = screen.getByText(RECEIPT_SHOWED_GONE).closest("[data-receipt]")!;
     expect(receipt.querySelector("button")).toBeNull();
     expect(aside(container)).toBeNull();
-    expect(container.querySelector(".rf-agent-conversation")?.hasAttribute("data-workspace-open")).toBe(false);
+    expect(container.querySelector('[data-agent="conversation"]')?.hasAttribute("data-workspace-open")).toBe(false);
   });
 
   test("a message's parts render text, receipt, text, receipt in stored order", () => {
@@ -803,45 +807,69 @@ describe("receipts and the workspace pane", () => {
     const { container } = render(
       <AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "View B"))])} />,
     );
-    const li = container.querySelectorAll(".rf-agent-transcript > li")[1];
-    const order = [...li.querySelectorAll(".rf-md, .rf-workspace-receipt")].map((el) => (el.classList.contains("rf-workspace-receipt") ? el.querySelector(".rf-workspace-receipt__text")?.textContent : el.textContent));
+    const li = container.querySelectorAll('[data-agent="transcript"] [data-message-id]')[1];
+    const order = [...li.querySelectorAll('[data-part="markdown"], [data-receipt]')].map((el) => (el.hasAttribute("data-receipt") ? el.querySelector('[data-receipt-part="text"]')?.textContent : el.textContent));
     expect(order).toEqual(["First paragraph.", RECEIPT_SHOWED("View A"), "Second paragraph.", RECEIPT_SHOWED("View B")]);
   });
 
   test("the DOM contract: toolbar, pane switch, panes holding the chat and the workspace, and the dock outside the panes", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
     const { container } = render(<AgentChat threadId={THREAD} title="A thread" initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
-    const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
+    const root = container.querySelector<HTMLElement>('[data-agent="conversation"]')!;
     expect(root.dataset.workspaceOpen).toBe("true");
     expect(root.dataset.pane).toBe("chat");
-    const children = [...root.children].map((el) => el.className.split(" ")[0]);
-    expect(children).toEqual(["rf-agent-toolbar", "rf-agent-pane-switch", "rf-agent-panes", "rf-agent-dock"]);
-    const panes = root.querySelector(".rf-agent-panes")!;
-    expect(panes.querySelector(':scope > section.rf-agent-chat[aria-label="Conversation"]')).not.toBeNull();
-    expect(panes.querySelector(':scope > aside.rf-workspace[aria-label="Workspace"]')).not.toBeNull();
-    const dock = root.querySelector(".rf-agent-dock")!;
+    const children = [...root.children].map((el) => el.getAttribute("data-agent"));
+    expect(children).toEqual(["toolbar", "pane-switch", "panes", "dock"]);
+    const panes = root.querySelector('[data-agent="panes"]')!;
+    expect(panes.querySelector(':scope > section[data-agent="chat"][aria-label="Conversation"]')).not.toBeNull();
+    expect(panes.querySelector(':scope > aside[data-agent="workspace"][aria-label="Workspace"]')).not.toBeNull();
+    const dock = root.querySelector('[data-agent="dock"]')!;
     expect(panes.contains(dock)).toBe(false);
     expect(dock.contains(composer())).toBe(true);
     const panel = activePanel(container)!;
     expect(panel.dataset.tabId).toBe(wsOf([chainOf(hostSurface(V1, "View A"))]).workspace!.tabs[0].id);
-    expect(panel.querySelector(".rf-workspace__element[data-element-id] .rf-view")).not.toBeNull();
+    expect(panel.querySelector("[data-workspace-element][data-element-id] [data-view]")).not.toBeNull();
   });
 
   test("Hide hides the pane and the toolbar offers Show workspace, which brings back the same nodes", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
-    const element = container.querySelector(".rf-workspace__element")!;
+    const element = container.querySelector("[data-workspace-element]")!;
     expect(screen.queryByRole("button", { name: SHOW_WORKSPACE })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: HIDE_WORKSPACE }));
     expect(aside(container)!.hidden).toBe(true);
-    expect(container.querySelector(".rf-agent-conversation")?.hasAttribute("data-workspace-open")).toBe(false);
+    expect(container.querySelector('[data-agent="conversation"]')?.hasAttribute("data-workspace-open")).toBe(false);
     // With no title the toolbar still renders, for the button.
     const show = screen.getByRole("button", { name: SHOW_WORKSPACE });
-    expect(show.closest(".rf-agent-toolbar")).not.toBeNull();
+    expect(show.closest('[data-agent="toolbar"]')).not.toBeNull();
     fireEvent.click(show);
     expect(aside(container)!.hidden).toBe(false);
-    expect(container.querySelector(".rf-workspace__element")).toBe(element);
+    expect(container.querySelector("[data-workspace-element]")).toBe(element);
     expect(screen.queryByRole("button", { name: SHOW_WORKSPACE })).toBeNull();
+  });
+
+  test("focus is never dropped by Hide or Show workspace: Hide moves it to Show workspace, Show moves it into the pane", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
+    const hide = screen.getByRole("button", { name: HIDE_WORKSPACE });
+    hide.focus();
+    fireEvent.click(hide);
+    const show = screen.getByRole("button", { name: SHOW_WORKSPACE });
+    expect(document.activeElement).toBe(show);
+    fireEvent.click(show);
+    expect(aside(container)!.contains(document.activeElement)).toBe(true);
+  });
+
+  test("a change elsewhere never takes focus from a control the user is on", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
+    const field = composer();
+    field.focus();
+    // A receipt's Show is pressed with the pointer while focus stays in the field (no focus move on press).
+    fireEvent.click(screen.getByRole("button", { name: HIDE_WORKSPACE }));
+    field.focus();
+    fireEvent.click(screen.getByRole("button", { name: RECEIPT_SHOW }));
+    expect(document.activeElement).toBe(field);
   });
 
   test("a receipt's Show also brings back a hidden pane", () => {
@@ -855,7 +883,7 @@ describe("receipts and the workspace pane", () => {
   test("with no workspace the conversation is the single column: no pane, no open mark", () => {
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Hello"), reply("a1", [text("Hi.")])]} notice={null} />);
     expect(aside(container)).toBeNull();
-    const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
+    const root = container.querySelector<HTMLElement>('[data-agent="conversation"]')!;
     expect(root.hasAttribute("data-workspace-open")).toBe(false);
     expect(root.hasAttribute("data-pane")).toBe(false);
   });
@@ -863,11 +891,11 @@ describe("receipts and the workspace pane", () => {
   test("a present part still being written shows nothing in the chat; the pane opens for its preview and says it is updating", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [text("Before."), presentPart(null, "input-available"), text("After.")])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />);
-    const transcript = container.querySelector(".rf-agent-transcript")!;
-    expect(transcript.querySelector(".rf-view--streaming, .rf-workspace-receipt")).toBeNull();
-    expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-workspace-open")).toBe("true");
-    expect(aside(container)?.querySelector(".rf-view--streaming")?.textContent).toContain("Building view…");
-    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_UPDATING);
+    const transcript = container.querySelector('[data-agent="transcript"]')!;
+    expect(transcript.querySelector("[data-preview-kind], [data-receipt]")).toBeNull();
+    expect(container.querySelector('[data-agent="conversation"]')?.getAttribute("data-workspace-open")).toBe("true");
+    expect(aside(container)?.querySelector("[data-preview-kind]")?.textContent).toContain("Building view…");
+    expect(aside(container)?.querySelector('[data-workspace-part="header"]')?.textContent).toContain(WORKSPACE_UPDATING);
     expect(actions.loadWorkspaceAction).not.toHaveBeenCalled();
   });
 
@@ -887,21 +915,21 @@ describe("receipts and the workspace pane", () => {
       reply("a3", [text("Full."), presentPart(null, "output-available", { variant: 1, outcome: "limit", errors: ["This turn already has 3 views. Finish the answer in text."] })]),
     ];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-    expect(container.querySelector(".rf-workspace-receipt")).toBeNull();
+    expect(container.querySelector("[data-receipt]")).toBeNull();
     expect(aside(container)).toBeNull();
   });
 
   test("a building part in a reply that is not working shows nothing anywhere", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [text("Cut off."), presentPart(null, "input-available")]), ask("u2", "Again"), reply("a2", [text("Working.")])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} fixture={{ working: { elapsedMs: 0 } }} />);
-    expect(container.querySelector(".rf-view--streaming")).toBeNull();
+    expect(container.querySelector("[data-preview-kind]")).toBeNull();
     expect(aside(container)).toBeNull();
   });
 
   test("a stored failed reply that died mid-present shows no preview, only the interruption (Important 2)", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [text("Starting."), presentPart(null, "input-available")], "failed")];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-    expect(container.querySelector(".rf-view--streaming")).toBeNull();
+    expect(container.querySelector("[data-preview-kind]")).toBeNull();
     expect(screen.getByText("This reply was interrupted")).toBeTruthy();
     expect(stepsToggle().textContent).toContain("Stopped");
   });
@@ -920,13 +948,13 @@ describe("receipts and the workspace pane", () => {
     await enqueue({ type: "text-end", id: "t1" });
     await enqueue({ type: "tool-input-available", toolCallId: "p-1", toolName: "present", input: { payload: {} } });
     // The half-written view is on screen as a preview, and the turn has not ended: nothing was read.
-    await waitFor(() => expect(aside(container)?.querySelector(".rf-view--streaming")).not.toBeNull());
+    await waitFor(() => expect(aside(container)?.querySelector("[data-preview-kind]")).not.toBeNull());
     expect(actions.loadWorkspaceAction).not.toHaveBeenCalled();
     await enqueue({ type: "error", errorText: "model_error:503" });
     await screen.findByText(PROVIDER_DOWN_PROBLEM);
     await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped"));
     expect(screen.getByText("Building it.")).toBeTruthy();
-    expect(container.querySelector(".rf-view--streaming")).toBeNull();
+    expect(container.querySelector("[data-preview-kind]")).toBeNull();
     // Only the failed turn's own end reads the workspace; the half-written view caused no read of its own.
     await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1));
     await act(async () => void (await Promise.resolve()));
@@ -949,8 +977,8 @@ describe("receipts and the workspace pane", () => {
     await screen.findByText(RECEIPT_SHOWED("New view"));
     expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD);
     expect(screen.getByRole("tab", { name: "New view" }).getAttribute("aria-selected")).toBe("true");
-    expect(activePanel(container)?.querySelector('.rf-workspace__element[data-updated="true"]')).not.toBeNull();
-    expect(container.querySelector(".rf-agent-transcript .rf-view")).toBeNull();
+    expect(activePanel(container)?.querySelector('[data-workspace-element][data-updated="true"]')).not.toBeNull();
+    expect(container.querySelector('[data-agent="transcript"] [data-view]')).toBeNull();
   });
 
   test("Review Focus 1: a failed reload shows the load line and keeps the old tab; Retry loads it, and the receipt's Show then selects the new tab", async () => {
@@ -964,15 +992,15 @@ describe("receipts and the workspace pane", () => {
     sendText("Another one");
     await screen.findByText(WORKSPACE_LOAD_FAILED);
     await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2));
-    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
+    expect(aside(container)?.querySelector('[data-workspace-part="header"]')?.textContent).toContain(WORKSPACE_LOAD_FAILED);
     expect(activePanel(container)?.textContent).toContain("View A body");
     // Not yet a tab: the new receipt has no button.
-    expect(screen.getByText(RECEIPT_SHOWED_GONE).closest(".rf-workspace-receipt")?.querySelector("button")).toBeNull();
+    expect(screen.getByText(RECEIPT_SHOWED_GONE).closest("[data-receipt]")?.querySelector("button")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: WORKSPACE_RETRY }));
     await screen.findByRole("tab", { name: "New view" });
     expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "View A" }));
-    const receipt = screen.getByText(RECEIPT_SHOWED("New view")).closest(".rf-workspace-receipt")!;
+    const receipt = screen.getByText(RECEIPT_SHOWED("New view")).closest("[data-receipt]")!;
     fireEvent.click(receipt.querySelector("button")!);
     expect(screen.getByRole("tab", { name: "New view" }).getAttribute("aria-selected")).toBe("true");
     expect(activePanel(container)?.textContent).toContain("New view body");
@@ -992,10 +1020,10 @@ describe("receipts and the workspace pane", () => {
     // The preview has ended and the reload is still in flight: the pane stays.
     await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1));
     expect(aside(container)).not.toBeNull();
-    expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-workspace-open")).toBe("true");
+    expect(container.querySelector('[data-agent="conversation"]')?.getAttribute("data-workspace-open")).toBe("true");
     await act(async () => reject(new Error("offline")));
     await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2));
-    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
+    expect(aside(container)?.querySelector('[data-workspace-part="header"]')?.textContent).toContain(WORKSPACE_LOAD_FAILED);
     fireEvent.click(screen.getByRole("button", { name: WORKSPACE_RETRY }));
     await screen.findByText(RECEIPT_SHOWED("First view"));
     expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
@@ -1010,16 +1038,16 @@ describe("receipts and the workspace pane", () => {
     const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={{ workspace: null, memo: null, failed: true }} />);
     // From the first render: the pane is there and says the load failed, with Retry.
-    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
+    expect(aside(container)?.querySelector('[data-workspace-part="header"]')?.textContent).toContain(WORKSPACE_LOAD_FAILED);
     expect(screen.getByRole("button", { name: WORKSPACE_RETRY })).toBeTruthy();
-    expect(container.querySelector(".rf-agent-conversation")?.getAttribute("data-workspace-open")).toBe("true");
+    expect(container.querySelector('[data-agent="conversation"]')?.getAttribute("data-workspace-open")).toBe("true");
     // It tried once more by itself; that try fails too.
     expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(1);
     await act(async () => reject(new Error("offline")));
     expect(screen.getByText(WORKSPACE_LOAD_FAILED)).toBeTruthy();
-    expect(screen.getByText(RECEIPT_SHOWED_GONE).closest(".rf-workspace-receipt")?.querySelector("button")).toBeNull();
+    expect(screen.getByText(RECEIPT_SHOWED_GONE).closest("[data-receipt]")?.querySelector("button")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: WORKSPACE_RETRY }));
-    const receipt = (await screen.findByText(RECEIPT_SHOWED("Top matches"))).closest(".rf-workspace-receipt")!;
+    const receipt = (await screen.findByText(RECEIPT_SHOWED("Top matches"))).closest("[data-receipt]")!;
     expect(receipt.querySelector("button")?.textContent).toBe(RECEIPT_SHOW);
     expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
     expect(activePanel(container)?.textContent).toContain("Top matches body");
@@ -1060,7 +1088,7 @@ describe("receipts and the workspace pane", () => {
       stream!.close();
     });
     await waitFor(() => expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD));
-    await waitFor(() => expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED));
+    await waitFor(() => expect(aside(container)?.querySelector('[data-workspace-part="header"]')?.textContent).toContain(WORKSPACE_LOAD_FAILED));
     expect(screen.getByRole("button", { name: WORKSPACE_RETRY })).toBeTruthy();
     expect(activePanel(container)?.textContent).toContain("Top matches body");
     expect(composer().value).toBe("Half a question I have not sent");
@@ -1087,7 +1115,7 @@ describe("receipts and the workspace pane", () => {
       await waitFor(() => expect(aside(container)).not.toBeNull());
       // The user goes to the workspace pane while the preview is written.
       fireEvent.click(screen.getByRole("radio", { name: "Workspace" }));
-      const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
+      const root = container.querySelector<HTMLElement>('[data-agent="conversation"]')!;
       expect(root.dataset.pane).toBe("workspace");
       const pane = aside(container)!;
       // Every value data-pane takes from here on, and every node taken out of the panes, even for one commit.
@@ -1121,8 +1149,8 @@ describe("receipts and the workspace pane", () => {
     fetchMock.mockImplementationOnce(async () => presentReply("a2", V2));
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} />);
     const workspaceRadio = () => screen.getByRole("radio", { name: /^Workspace/ });
-    const marked = () => workspaceRadio().querySelector(".rf-tablist__dot") !== null;
-    expect(container.querySelector<HTMLElement>(".rf-agent-conversation")?.dataset.pane).toBe("chat");
+    const marked = () => markedDot(workspaceRadio()) !== null;
+    expect(container.querySelector<HTMLElement>('[data-agent="conversation"]')?.dataset.pane).toBe("chat");
     expect(marked()).toBe(false);
     sendText("Change it");
     // The one tab, which is the selected tab, now shows the new row.
@@ -1142,7 +1170,7 @@ describe("receipts and the workspace pane", () => {
     );
     sendText("Change it");
     await waitFor(() => expect(activePanel(container)?.textContent).toContain("View A, updated body"));
-    expect(screen.getByRole("radio", { name: /^Workspace/ }).querySelector(".rf-tablist__dot")).toBeNull();
+    expect(markedDot(screen.getByRole("radio", { name: /^Workspace/ }))).toBeNull();
   });
 
   test("F6: on the workspace pane, a turn that changed the workspace ends with Reply ready and Back to conversation, never Show it", async () => {
@@ -1153,12 +1181,12 @@ describe("receipts and the workspace pane", () => {
     );
     sendText("Add another");
     await screen.findByRole("tab", { name: "New view" });
-    const dock = container.querySelector<HTMLElement>(".rf-agent-dock")!;
+    const dock = container.querySelector<HTMLElement>('[data-agent="dock"]')!;
     await waitFor(() => expect(dock.textContent).toContain(REPLY_READY));
     expect(dock.textContent).not.toContain("Show it");
     expect(dock.textContent).not.toContain("New view ready.");
     fireEvent.click(screen.getByRole("button", { name: BACK_TO_CONVERSATION }));
-    expect(container.querySelector<HTMLElement>(".rf-agent-conversation")?.dataset.pane).toBe("chat");
+    expect(container.querySelector<HTMLElement>('[data-agent="conversation"]')?.dataset.pane).toBe("chat");
   });
 
   test("Show scrolls the tab's first element into view", () => {
@@ -1169,9 +1197,9 @@ describe("receipts and the workspace pane", () => {
       const { container } = render(
         <AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A")), chainOf(hostSurface(V2, "View B"))])} />,
       );
-      fireEvent.click(screen.getByText(RECEIPT_SHOWED("View A")).closest(".rf-workspace-receipt")!.querySelector("button")!);
+      fireEvent.click(screen.getByText(RECEIPT_SHOWED("View A")).closest("[data-receipt]")!.querySelector("button")!);
       expect(scrolled).toHaveBeenCalledTimes(1);
-      expect(scrolled.mock.contexts[0]).toBe(activePanel(container)?.querySelector(".rf-workspace__element"));
+      expect(scrolled.mock.contexts[0]).toBe(activePanel(container)?.querySelector("[data-workspace-element]"));
     } finally {
       // @ts-expect-error jsdom has no scrollIntoView of its own; restore that.
       delete Element.prototype.scrollIntoView;
@@ -1182,7 +1210,7 @@ describe("receipts and the workspace pane", () => {
     const descriptor: ConfirmDescriptor = { title: "Prepare this application?", lines: ["Engineer at Acme"], proposed: [], confirmLabel: "Prepare", danger: false };
     const approvalPart = (id: string): Part =>
       ({ type: "tool-start_application_prep", toolCallId: `c-${id}`, state: "approval-requested", input: { jobId: "j" }, approval: { id } }) as Part;
-    const dock = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-dock")!;
+    const dock = (c: HTMLElement) => c.querySelector<HTMLElement>('[data-agent="dock"]')!;
     const withoutSecret = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Prepare it"), reply("a1", [approvalPart("ap-1")])]} notice={null} />);
     const alert = await screen.findByText(CONFIRMATIONS_UNAVAILABLE);
     expect(dock(withoutSecret.container).contains(alert)).toBe(true);
@@ -1202,7 +1230,7 @@ describe("receipts and the workspace pane", () => {
 
   test("a workspace with no messages still shows its pane beside the empty state", () => {
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "Earlier view"))])} />);
-    expect(container.querySelector(".rf-agent-empty")).not.toBeNull();
+    expect(container.querySelector('[data-agent="empty"]')).not.toBeNull();
     expect(aside(container)?.textContent).toContain("Earlier view body");
   });
 });
@@ -1245,7 +1273,7 @@ describe("background reloads on a conversation with no workspace (C1)", () => {
         quiet.mockRestore();
       }
     });
-  const root = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-conversation")!;
+  const root = (c: HTMLElement) => c.querySelector<HTMLElement>('[data-agent="conversation"]')!;
   /** Every value `data-workspace-open` took and every pane node added under the root, even for one commit. */
   function watchPane(c: HTMLElement) {
     const opened: string[] = [];
@@ -1253,7 +1281,7 @@ describe("background reloads on a conversation with no workspace (C1)", () => {
       for (const r of records) {
         if (r.type === "attributes" && r.attributeName === "data-workspace-open") opened.push(String(root(c).getAttribute("data-workspace-open")));
         for (const n of r.addedNodes) {
-          if (n instanceof HTMLElement && (n.matches("aside.rf-workspace, .rf-agent-pane-switch") || n.querySelector("aside.rf-workspace, .rf-agent-pane-switch"))) opened.push("pane node");
+          if (n instanceof HTMLElement && (n.matches('aside[data-agent="workspace"], [data-agent="pane-switch"]') || n.querySelector('aside[data-agent="workspace"], [data-agent="pane-switch"]'))) opened.push("pane node");
         }
       }
     });
@@ -1266,8 +1294,8 @@ describe("background reloads on a conversation with no workspace (C1)", () => {
   }
   const expectNoPane = (c: HTMLElement) => {
     expect(root(c).hasAttribute("data-workspace-open")).toBe(false);
-    expect(c.querySelector("aside.rf-workspace")).toBeNull();
-    expect(c.querySelector(".rf-agent-pane-switch")).toBeNull();
+    expect(c.querySelector('aside[data-agent="workspace"]')).toBeNull();
+    expect(c.querySelector('[data-agent="pane-switch"]')).toBeNull();
     expect(screen.queryByText(WORKSPACE_LOAD_FAILED)).toBeNull();
   };
   const textOnly = [ask("u1", "Hello"), reply("a1", [text("Hi.")])];
@@ -1337,7 +1365,7 @@ describe("background reloads on a conversation with no workspace (C1)", () => {
     await act(async () => held[0].reject(new Error("offline")));
     expect(aside(container)).toBe(pane);
     expect(root(container).getAttribute("data-workspace-open")).toBe("true");
-    expect(aside(container)?.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_LOAD_FAILED);
+    expect(aside(container)?.querySelector('[data-workspace-part="header"]')?.textContent).toContain(WORKSPACE_LOAD_FAILED);
     expect(screen.getByRole("button", { name: WORKSPACE_RETRY })).toBeTruthy();
     expect(activePanel(container)?.textContent).toContain("View A body");
   });
@@ -1382,7 +1410,7 @@ describe("a view's ask", () => {
     expect(composer().value).toBe("half typed");
     // The pending message is gone, and the sent message has its caption.
     expect(screen.queryByRole("button", { name: `Send: ${ASK_TEXT}` })).toBeNull();
-    const sent = screen.getByText(ASK_TEXT, { selector: ".rf-agent-message__text" }).closest("li")!;
+    const sent = screen.getByText(ASK_TEXT, { selector: '[data-part="text"], [data-part="markdown"]' }).closest<HTMLElement>("[data-message-id]")!;
     expect(sent.dataset.messageId).toBe(body.id);
     expect(sent.textContent).toContain("Sent from a view");
   });
@@ -1397,8 +1425,8 @@ describe("a view's ask", () => {
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
     const fromView = container.querySelector<HTMLElement>('[data-message-id="view-abc"]')!;
     const typed = container.querySelector<HTMLElement>('[data-message-id="u-abc"]')!;
-    expect(fromView.querySelector(".rf-agent-message__from-view")?.textContent).toBe("Sent from a view");
-    expect(fromView.querySelector(".rf-agent-message__bubble .rf-agent-message__text")?.textContent).toBe("From the view");
+    expect(fromView.querySelector('[data-part="from-view"]')?.textContent).toBe("Sent from a view");
+    expect(fromView.querySelector('[data-part="bubble"] [data-part="text"]')?.textContent).toBe("From the view");
     expect(typed.textContent).not.toContain("Sent from a view");
     expect(screen.getAllByText("Sent from a view")).toHaveLength(1);
   });
@@ -1432,7 +1460,7 @@ describe("a view's ask", () => {
     expect(composer().value).toBe("");
     // PR 6 review, minor 9: it goes back to its frame as the pending ask, to retry or dismiss.
     expect(askSend().disabled).toBe(false);
-    expect(container.querySelector("[data-sandbox-ask] .rf-ask__text")?.textContent).toBe(ASK_TEXT);
+    expect(container.querySelector("[data-sandbox-ask]")?.textContent).toContain(ASK_TEXT);
   });
 
   test("a network failure puts the ask back too; a failure after the server accepted it does not", async () => {
@@ -1441,7 +1469,7 @@ describe("a view's ask", () => {
       <AgentChat threadId={THREAD} initialMessages={history()} notice={null} workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />,
     );
     fireEvent.click(askSend());
-    await waitFor(() => expect(container.querySelector("[data-sandbox-ask] .rf-ask__text")?.textContent).toBe(ASK_TEXT));
+    await waitFor(() => expect(container.querySelector("[data-sandbox-ask]")?.textContent).toContain(ASK_TEXT));
     expect(composer().value).toBe("");
     unmount();
     // A 5xx may come after the server stored the message: it stays, and the ask is not shown again.

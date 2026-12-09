@@ -36,6 +36,16 @@ import { RECEIPT_SHOW } from "./WorkspaceReceipt";
 import { useWorkspace, type WorkspaceState } from "./useWorkspace";
 import { ELEMENT_UPDATED, HIDE_WORKSPACE, SHOW_WORKSPACE, WORKSPACE_LABEL, WORKSPACE_LOAD_FAILED, WORKSPACE_RETRY, WORKSPACE_UPDATING, WorkspacePane } from "./WorkspacePane";
 
+// A tab's shown label: its text without the parts hidden from view or from assistive technology
+// (an Astryx tab draws its label twice, once hidden, to hold its width when bold).
+const shownLabel = (el: Element) => {
+  const copy = el.cloneNode(true) as Element;
+  copy.querySelectorAll('[aria-hidden="true"], .sr-only').forEach((n) => n.remove());
+  return (copy.textContent ?? "").trim();
+};
+// A tab or segment marked as changed: its name ends with the visually hidden "updated".
+const markedDot = (el: Element | null | undefined) => (el && /\bupdated$/.test((el.textContent ?? "").trim()) ? el : null);
+
 const THREAD = "22222222-2222-4222-8222-222222222222";
 const S = ["aaaaaaaa-0000-4000-8000-0000000000a1", "aaaaaaaa-0000-4000-8000-0000000000a2", "aaaaaaaa-0000-4000-8000-0000000000a3"];
 
@@ -100,26 +110,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const panels = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>(".rf-workspace__panel")];
+const panels = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
 
 test("with one tab the header shows its label as a heading and there is no tab list", () => {
   const { container } = render(<Harness initial={loadOf(["Top matches"])} />);
-  const aside = container.querySelector("aside.rf-workspace")!;
+  const aside = container.querySelector('aside[data-agent="workspace"]')!;
   expect(aside.getAttribute("aria-label")).toBe(WORKSPACE_LABEL);
-  expect(aside.querySelector("header.rf-workspace__header h3.rf-workspace__title")?.textContent).toBe("Top matches");
+  expect(aside.querySelector('[data-workspace-part="header"] [data-workspace-part="title"]')?.textContent).toBe("Top matches");
   expect(screen.queryByRole("tablist")).toBeNull();
   const [panel] = panels(container);
   expect(panel.getAttribute("role")).toBe("tabpanel");
   expect(panel.hidden).toBe(false);
   expect(panel.getAttribute("aria-labelledby")).toBe(aside.querySelector("h3")?.id);
-  expect(panel.querySelector(".rf-workspace__element .rf-view")).not.toBeNull();
+  expect(panel.querySelector("[data-workspace-element] [data-view]")).not.toBeNull();
+});
+
+// Carried item (Task 10): the pane sits inside the page's main, so its header is a plain group,
+// never a second banner landmark; the view frames inside it carry no header element either.
+test("the workspace pane's header is not a banner and the pane holds no header element", () => {
+  const { container } = render(<Harness initial={loadOf(["One", "Two"])} />);
+  const aside = container.querySelector<HTMLElement>('aside[data-agent="workspace"]')!;
+  expect(within(aside).queryByRole("banner")).toBeNull();
+  expect(aside.querySelector("header")).toBeNull();
+  expect(aside.querySelector('[data-workspace-part="header"]')).not.toBeNull();
 });
 
 test("with three tabs the header has a tab list of three and one visible panel, the focused (newest) one", () => {
   const { container } = render(<Harness initial={loadOf(["One", "Two", "Three"])} />);
   expect(screen.getByRole("tablist", { name: WORKSPACE_LABEL })).toBeTruthy();
   const tabs = screen.getAllByRole("tab");
-  expect(tabs.map((t) => t.textContent)).toEqual(["One", "Two", "Three"]);
+  expect(tabs.map(shownLabel)).toEqual(["One", "Two", "Three"]);
   expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
   const panel = screen.getByRole("tabpanel");
   expect(panel.getAttribute("aria-labelledby")).toBe(tabs[2].id);
@@ -151,25 +171,25 @@ test("each element carries its element id; an updated one is marked until the ne
   actions.loadWorkspaceAction.mockResolvedValue(next);
   const handle: Handle = { refresh: async () => false };
   const { container } = render(<Harness initial={initial} onState={handleOf(handle)} />);
-  const element = container.querySelector<HTMLElement>(".rf-workspace__element")!;
+  const element = container.querySelector<HTMLElement>("[data-workspace-element]")!;
   expect(element.dataset.elementId).toBe(initial.workspace!.tabs[0].elements[0].id);
   expect(element.dataset.updated).toBeUndefined();
   await act(async () => handle.refresh());
   // The added tab is shown, and its element is marked.
-  const added = container.querySelector<HTMLElement>(`.rf-workspace__element[data-element-id="${next.workspace!.tabs[1].elements[0].id}"]`)!;
+  const added = container.querySelector<HTMLElement>(`[data-workspace-element][data-element-id="${next.workspace!.tabs[1].elements[0].id}"]`)!;
   expect(added.dataset.updated).toBe("true");
   expect(added.textContent).toContain(ELEMENT_UPDATED);
 });
 
 test("while a view is being built the header says it is updating and the preview shows in the pane", () => {
   const { container } = render(<Harness initial={loadOf(["One"])} building={{ toolName: "present", input: { payload: { title: "Fresh view" } } }} />);
-  expect(container.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_UPDATING);
-  expect(container.querySelector("aside.rf-workspace .rf-view--streaming")?.textContent).toContain("Fresh view");
+  expect(container.querySelector('[data-workspace-part="header"]')?.textContent).toContain(WORKSPACE_UPDATING);
+  expect(container.querySelector('aside[data-agent="workspace"] [data-preview-kind]')?.textContent).toContain("Fresh view");
 });
 
 test("a pane opened for a building view with no workspace yet titles itself Workspace", () => {
   const { container } = render(<Harness initial={{ workspace: null, memo: null }} building={{ toolName: "present_visual", input: {} }} />);
-  expect(container.querySelector("h3.rf-workspace__title")?.textContent).toBe(WORKSPACE_LABEL);
+  expect(container.querySelector('h3[data-workspace-part="title"]')?.textContent).toBe(WORKSPACE_LABEL);
   expect(container.querySelector("[data-preview-kind='visual']")).not.toBeNull();
 });
 
@@ -183,17 +203,17 @@ test("a failed load says so with Retry in the header and keeps the last workspac
   const handle: Handle = { refresh: async () => false };
   const { container } = render(<Harness initial={loadOf(["One"])} onState={handleOf(handle)} />);
   await act(async () => handle.refresh());
-  const header = container.querySelector(".rf-workspace__header")!;
+  const header = container.querySelector('[data-workspace-part="header"]')!;
   expect(header.textContent).toContain(WORKSPACE_LOAD_FAILED);
   // Only the sentence is the live region; Retry sits beside it, outside.
   const status = header.querySelector<HTMLElement>('[role="status"]')!;
   expect(status.textContent).toBe(WORKSPACE_LOAD_FAILED);
   const retry = screen.getByRole("button", { name: WORKSPACE_RETRY });
   expect(status.contains(retry)).toBe(false);
-  expect(container.querySelector(".rf-workspace__panel")?.textContent).toContain("One body");
+  expect(container.querySelector('[role="tabpanel"]')?.textContent).toContain("One body");
   await act(async () => void fireEvent.click(retry));
   expect(actions.loadWorkspaceAction).toHaveBeenCalledTimes(2);
-  expect(container.querySelector(".rf-workspace__header")?.textContent).not.toContain(WORKSPACE_LOAD_FAILED);
+  expect(container.querySelector('[data-workspace-part="header"]')?.textContent).not.toContain(WORKSPACE_LOAD_FAILED);
   expect(screen.getAllByRole("tab")).toHaveLength(2);
 });
 
@@ -247,10 +267,10 @@ describe("small-screen panes", () => {
     });
   }
 
-  const root = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-conversation")!;
-  const chatPane = (c: HTMLElement) => c.querySelector<HTMLElement>("section.rf-agent-chat")!;
-  const workspacePane = (c: HTMLElement) => c.querySelector<HTMLElement>("aside.rf-workspace")!;
-  const dock = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-agent-dock")!;
+  const root = (c: HTMLElement) => c.querySelector<HTMLElement>('[data-agent="conversation"]')!;
+  const chatPane = (c: HTMLElement) => c.querySelector<HTMLElement>('section[data-agent="chat"]')!;
+  const workspacePane = (c: HTMLElement) => c.querySelector<HTMLElement>('aside[data-agent="workspace"]')!;
+  const dock = (c: HTMLElement) => c.querySelector<HTMLElement>('[data-agent="dock"]')!;
   const switchRadio = (name: string) => within(screen.getByRole("radiogroup", { name: "View" })).getByRole("radio", { name: new RegExp(`^${name}`) });
 
   beforeEach(() => {
@@ -267,7 +287,7 @@ describe("small-screen panes", () => {
   test("below 1100px with a workspace the switch renders, the workspace pane is inert on the chat pane, the dock never is", () => {
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
     const group = screen.getByRole("radiogroup", { name: "View" });
-    expect(group.closest(".rf-agent-pane-switch")?.parentElement).toBe(root(container));
+    expect(group.closest('[data-agent="pane-switch"]')?.parentElement).toBe(root(container));
     expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual([PANE_CHAT, PANE_WORKSPACE]);
     expect(switchRadio(PANE_CHAT).getAttribute("aria-checked")).toBe("true");
     expect(root(container).dataset.pane).toBe("chat");
@@ -284,23 +304,23 @@ describe("small-screen panes", () => {
 
   test("the switch is the first child after the toolbar and outside the panes", () => {
     const { container } = render(<AgentChat threadId={THREAD} title="A thread" initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
-    expect([...root(container).children].map((el) => el.className.split(" ")[0])).toEqual(["rf-agent-toolbar", "rf-agent-pane-switch", "rf-agent-panes", "rf-agent-dock"]);
+    expect([...root(container).children].map((el) => el.getAttribute("data-agent"))).toEqual(["toolbar", "pane-switch", "panes", "dock"]);
   });
 
   test("an agent refresh that adds a tab leaves the chat pane showing and marks the switch", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => presentReply("a2", S[1])));
     actions.loadWorkspaceAction.mockResolvedValue(loadOf(["Top matches", "Pipeline"]));
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />);
-    expect(switchRadio(PANE_WORKSPACE).querySelector(".rf-tablist__dot")).toBeNull();
-    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: "Add the pipeline" } });
+    expect(markedDot(switchRadio(PANE_WORKSPACE))).toBeNull();
+    fireEvent.change(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }), { target: { value: "Add the pipeline" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
     expect(root(container).dataset.pane).toBe("chat");
-    expect(switchRadio(PANE_WORKSPACE).querySelector(".rf-tablist__dot")).not.toBeNull();
+    expect(markedDot(switchRadio(PANE_WORKSPACE))).not.toBeNull();
     // Showing the workspace clears the mark.
     fireEvent.click(switchRadio(PANE_WORKSPACE));
     fireEvent.click(switchRadio(PANE_CHAT));
-    expect(switchRadio(PANE_WORKSPACE).querySelector(".rf-tablist__dot")).toBeNull();
+    expect(markedDot(switchRadio(PANE_WORKSPACE))).toBeNull();
   });
 
   test("a receipt's Show moves to the workspace pane", () => {
@@ -345,18 +365,18 @@ describe("small-screen panes", () => {
     const { container, unmount } = render(
       <AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ ...SMALL, working: { elapsedMs: 5_000 } }} />,
     );
-    expect(dock(container).querySelector(".rf-expanded-status")).toBeNull();
+    expect(dock(container).querySelector('[data-agent="expanded-status"]')).toBeNull();
     fireEvent.click(switchRadio(PANE_WORKSPACE));
-    expect(dock(container).querySelector(".rf-expanded-status")?.textContent).toContain("0:05");
+    expect(dock(container).querySelector('[data-agent="expanded-status"]')?.textContent).toContain("0:05");
     unmount();
 
     vi.stubGlobal("fetch", vi.fn(async () => textReply("Done.")));
     const second = render(<AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={{ ...SMALL, pane: "workspace" }} />);
-    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: "Thanks" } });
+    fireEvent.change(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }), { target: { value: "Thanks" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(await screen.findByRole("button", { name: BACK_TO_CONVERSATION }));
     expect(root(second.container).dataset.pane).toBe("chat");
-    expect(dock(second.container).querySelector(".rf-expanded-status")).toBeNull();
+    expect(dock(second.container).querySelector('[data-agent="expanded-status"]')).toBeNull();
   });
 
   test("the fixture can start on the workspace pane", () => {
@@ -375,7 +395,7 @@ describe("small-screen panes", () => {
     const chat = chatPane(container);
     const control = screen.getByRole("radiogroup", { name: "View" });
     const dockNode = dock(container);
-    const status = dockNode.querySelector(".rf-expanded-status");
+    const status = dockNode.querySelector('[data-agent="expanded-status"]');
     expect(status).not.toBeNull();
     const dockHtml = dockNode.innerHTML;
     rerender(at(true));
@@ -383,19 +403,19 @@ describe("small-screen panes", () => {
     expect(chatPane(container)).toBe(chat);
     expect(screen.getByRole("radiogroup", { name: "View" })).toBe(control);
     expect(dock(container)).toBe(dockNode);
-    expect(dockNode.querySelector(".rf-expanded-status")).toBe(status);
+    expect(dockNode.querySelector('[data-agent="expanded-status"]')).toBe(status);
     expect(dockNode.innerHTML).toBe(dockHtml);
     expect(container.querySelector("[inert]")).toBeNull();
     rerender(at(false));
     expect(workspacePane(container)).toBe(aside);
-    expect(dockNode.querySelector(".rf-expanded-status")).toBe(status);
+    expect(dockNode.querySelector('[data-agent="expanded-status"]')).toBe(status);
     expect(chat.hasAttribute("inert")).toBe(true);
   });
 
   test("with no workspace no switch renders and nothing is inert", () => {
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[ask("u1", "Hello")]} notice={null} fixture={SMALL} />);
     expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull();
-    expect(container.querySelector(".rf-agent-pane-switch")).toBeNull();
+    expect(container.querySelector('[data-agent="pane-switch"]')).toBeNull();
     expect(container.querySelector("[inert]")).toBeNull();
   });
 
@@ -405,7 +425,7 @@ describe("small-screen panes", () => {
         <AgentChat threadId={THREAD} initialMessages={ONE_VIEW} notice={null} workspace={loadOf(["Top matches"])} fixture={SMALL} />
       </AgentPageView>,
     );
-    const nav = container.querySelector<HTMLElement>("nav.rf-agent-threads")!;
+    const nav = container.querySelector<HTMLElement>('nav[aria-label="Conversations"]')!;
     const toggle = within(nav).getByRole("button", { name: /sidebar/ });
     expect(nav.dataset.collapsed).toBe("true");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -420,7 +440,7 @@ describe("small-screen panes", () => {
         <AgentChat threadId={THREAD} initialMessages={[ask("u1", "Hello")]} notice={null} fixture={SMALL} />
       </AgentPageView>,
     );
-    const nav = container.querySelector<HTMLElement>("nav.rf-agent-threads")!;
+    const nav = container.querySelector<HTMLElement>('nav[aria-label="Conversations"]')!;
     expect(nav.dataset.collapsed).toBeUndefined();
     expect(within(nav).getByRole("button", { name: /sidebar/ }).getAttribute("aria-expanded")).toBe("true");
   });
@@ -485,7 +505,7 @@ describe("a code view edit in the pane (Task 4.3)", () => {
     actions.loadWorkspaceAction.mockResolvedValue(editLoad(2));
     const handle: Handle = { refresh: async () => false };
     const { container } = render(<Harness initial={editLoad(1)} onState={handleOf(handle)} />);
-    const element = (id: string) => container.querySelector<HTMLElement>(`.rf-workspace__element[data-element-id="${id}"]`)!;
+    const element = (id: string) => container.querySelector<HTMLElement>(`[data-workspace-element][data-element-id="${id}"]`)!;
     const rowOf = (id: string) => element(id).querySelector<HTMLElement>("[data-surface-id]")?.dataset.surfaceId;
     const frameOf = (id: string) => element(id).querySelector("iframe");
     const [editedNode, otherNode] = [element("cv-1"), element("cv-2")];
@@ -580,7 +600,7 @@ describe("the code view flag in the pane (Task 3.8)", () => {
   test("behaviour 4: with codeViewsEnabled false a CodeView element mounts no iframe and shows its row's fallback blocks", () => {
     const { container } = render(<Harness initial={codeViewLoad(false)} />);
     expect(container.querySelector("iframe")).toBeNull();
-    const element = container.querySelector(".rf-workspace__element")!;
+    const element = container.querySelector("[data-workspace-element]")!;
     expect(element.querySelector('[data-surface-view="blocks"]')).not.toBeNull();
     expect(element.textContent).toContain(FALLBACK_TEXT);
   });
@@ -597,7 +617,7 @@ describe("the code view flag in the pane (Task 3.8)", () => {
 
     expect(container.querySelector("iframe")).toBeNull();
     expect(frame.isConnected).toBe(false);
-    expect(container.querySelector(".rf-workspace__element")!.textContent).toContain(FALLBACK_TEXT);
+    expect(container.querySelector("[data-workspace-element]")!.textContent).toContain(FALLBACK_TEXT);
     // Teardown of the removed frame (port closed, handler cleared, nothing sent to the server after) is
     // covered by SandboxFrame.test.tsx "unmounting removes the frame and stops listening". A frame never
     // finishes its handshake in jsdom, so a count taken here would observe nothing.
@@ -609,7 +629,7 @@ describe("the code view flag in the pane (Task 3.8)", () => {
     actions.loadWorkspaceAction.mockResolvedValue(codeViewLoad(true, 2, "Pay calculator"));
     const handle: Handle = { refresh: async () => false };
     const { container } = render(<Harness initial={codeViewLoad(true)} onState={handleOf(handle)} />);
-    const heading = () => container.querySelector(".rf-workspace__element h3.rf-view__title")?.textContent;
+    const heading = () => container.querySelector('[data-workspace-element] h3[data-view-part="title"]')?.textContent;
     expect(heading()).toBe("Picks");
     const frame = container.querySelector("iframe")!;
     expect(frame).not.toBeNull();
@@ -619,8 +639,8 @@ describe("the code view flag in the pane (Task 3.8)", () => {
     expect(heading()).toBe("Pay calculator");
     expect(container.querySelector("iframe")).toBe(frame);
     expect(frame.isConnected).toBe(true);
-    expect(container.querySelector<HTMLElement>(".rf-workspace__element")!.dataset.updated).toBe("true");
-    expect(container.querySelector("header.rf-workspace__header h3.rf-workspace__title")?.textContent).toBe("Picks");
+    expect(container.querySelector<HTMLElement>("[data-workspace-element]")!.dataset.updated).toBe("true");
+    expect(container.querySelector('[data-workspace-part="header"] [data-workspace-part="title"]')?.textContent).toBe("Picks");
   });
 
   test("the round trip: switched off then on again, the same stored row shows its frame again, and nothing was rewritten", async () => {

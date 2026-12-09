@@ -144,3 +144,7 @@
 .workspace-contents {
   display: contents;
 }
+
+/* A memo proposal waiting on the user (MemoDiffCard, on /looking-for and in the agent's views): its card is
+   edged in the accent colour so it reads as pending, apart from the cards around it. */
+.workspace-proposal-card { border: 1px solid var(--color-accent); }

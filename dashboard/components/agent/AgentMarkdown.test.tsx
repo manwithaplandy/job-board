@@ -18,7 +18,7 @@ test("headings, lists, bold, inline code and tables are drawn as elements", () =
   expect(container.querySelector("strong")?.textContent).toBe("SuperDial");
   expect(container.querySelectorAll("ol > li")).toHaveLength(2);
   expect(container.querySelector("code")?.textContent).toBe("fit");
-  expect(container.querySelector(".rf-md__table-wrap table td")?.textContent).toBe("A");
+  expect(container.querySelector("table td")?.textContent).toBe("A");
   // No raw markdown marks are left in the text.
   expect(container.textContent).not.toContain("**");
   expect(container.textContent).not.toContain("## ");

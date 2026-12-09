@@ -1,7 +1,6 @@
 "use client";
 
-import type { CSSProperties } from "react";
-import { toast } from "sonner";
+import type { AppToast, AppToastAction } from "@/components/ui/useAppToast";
 import { undoAgentAction } from "@/app/actions/agent";
 import { UNDO_REFUSALS } from "@/components/workspaces/AgentMarker";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
@@ -57,61 +56,49 @@ export function intentViewHref(intent: ActionIntent): string | null {
 /** Where a toast's View button goes, and how to get there (the caller's router). */
 export type ToastView = { href: string; go: (href: string) => void };
 
-const VIEW_LABEL = "View";
-
-// View rides in sonner's secondary (cancel) slot beside Undo. Sonner's default cancel colours
-// assume a light toast; this one sits on the dark --toast-bg, so it is drawn as an outlined
-// button in the toast's own text colour.
-const SECONDARY_BUTTON_STYLE: CSSProperties = {
-  background: "transparent",
-  color: "var(--text-on-accent)",
-  boxShadow: "inset 0 0 0 1px currentColor",
-  fontWeight: 700,
-};
+const viewAction = (view: ToastView): AppToastAction => ({ label: "View", onAction: () => view.go(view.href) });
 
 /**
- * A sonner toast with a one-tap Undo of one agent write, up for 10 seconds, and a View
- * beside it when the change has a page to show it. Undo calls undoAgentAction; the server
- * re-reads the live row and refuses when it moved on since.
+ * A toast with a one-tap Undo of one agent write, up for 10 seconds, and a View beside it
+ * when the change has a page to show it. Undo calls undoAgentAction; the server re-reads the
+ * live row and refuses when it moved on since. The toast is the app's one toast (useAppToast).
  */
-export function showUndoToast({
-  text,
-  actionId,
-  onUndone,
-  view,
-}: {
-  text: string;
-  actionId: number;
-  onUndone?: () => void;
-  view?: ToastView | null;
-}): void {
-  toast(text, {
-    duration: UNDO_TOAST_MS,
-    ...(view
-      ? { cancel: { label: VIEW_LABEL, onClick: () => view.go(view.href) }, cancelButtonStyle: SECONDARY_BUTTON_STYLE }
-      : {}),
-    action: {
-      label: "Undo",
-      onClick: () => {
-        void undoAgentAction(actionId).then(
-          (result) => {
-            if (result.ok) {
-              toast("Undone.");
-              onUndone?.();
-            } else toast(UNDO_REFUSALS[result.reason]);
-          },
-          () => toast("Undo failed. Try again."),
-        );
-      },
+export function showUndoToast(
+  toast: AppToast,
+  {
+    text,
+    actionId,
+    onUndone,
+    view,
+  }: {
+    text: string;
+    actionId: number;
+    onUndone?: () => void;
+    view?: ToastView | null;
+  },
+): void {
+  const undo: AppToastAction = {
+    label: "Undo",
+    onAction: () => {
+      void undoAgentAction(actionId).then(
+        (result) => {
+          if (result.ok) {
+            toast.info("Undone.");
+            onUndone?.();
+          } else toast.info(UNDO_REFUSALS[result.reason]);
+        },
+        () => toast.error("Undo failed. Try again."),
+      );
     },
-  });
+  };
+  toast.info(text, view ? [undo, viewAction(view)] : [undo], { durationMs: UNDO_TOAST_MS });
 }
 
 /** A toast with only a View (a change with nothing to undo); a plain toast without one. */
-export function showViewToast({ text, view }: { text: string; view?: ToastView | null }): void {
+export function showViewToast(toast: AppToast, { text, view }: { text: string; view?: ToastView | null }): void {
   if (!view) {
-    toast(text);
+    toast.info(text);
     return;
   }
-  toast(text, { duration: UNDO_TOAST_MS, action: { label: VIEW_LABEL, onClick: () => view.go(view.href) } });
+  toast.info(text, [viewAction(view)], { durationMs: UNDO_TOAST_MS });
 }

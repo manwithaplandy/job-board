@@ -1,12 +1,14 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { Text } from "@astryxdesign/core/Text";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import type { HostWorkspaceElement } from "@/lib/agent/workspace/host";
 import { ViewFrame } from "../ViewFrame";
 import type { ViewHost } from "../ViewHostContext";
 import { NativeElement } from "./NativeElement";
+import "./workspace-layout.css";
 
 // One element of a workspace tab (spec 10 S11). The pane keys it by element id, never by row id,
 // so an edit that swaps its row keeps this node, its scroll and its frame chrome; ViewFrame then
@@ -49,8 +51,12 @@ export function WorkspaceElementView({
   native,
 }: WorkspaceElementViewProps) {
   return (
-    <div className="rf-workspace__element" data-element-id={element.id} data-updated={updated ? "true" : undefined}>
-      {updated && <p className="rf-workspace__updated">{ELEMENT_UPDATED}</p>}
+    <div className="agent-ws-element" data-workspace-element data-element-id={element.id} data-updated={updated ? "true" : undefined}>
+      {updated && (
+        <Text as="p" type="supporting" weight="bold" color="accent" className="agent-ws-updated">
+          {ELEMENT_UPDATED}
+        </Text>
+      )}
       {element.kind === "native" ? (
         <NativeElement element={element} {...native} />
       ) : (

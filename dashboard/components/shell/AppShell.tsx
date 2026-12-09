@@ -14,7 +14,7 @@ import { AppShell as AstryxAppShell } from "@astryxdesign/core/AppShell";
  * to the viewport with the content scrolling inside it. The root carries it as
  * `data-height`. A page that fills only in some states narrows it in its own CSS through
  * its className: the agent page fills at 900px and up or with a workspace open, and
- * scrolls as a document otherwise (components/agent/agent.css).
+ * scrolls as a document otherwise (components/agent/agent-layout.css).
  */
 export function AppShell({
   header,

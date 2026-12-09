@@ -60,7 +60,8 @@ export function MemoDiffCard({
   const titleId = useId();
   return (
     <article aria-labelledby={titleId} data-workspace-proposal>
-      <Card padding={4} variant="default">
+      {/* A proposal waits on the user: its card is edged in the accent colour, as it was before Astryx. */}
+      <Card padding={4} variant="default" className="workspace-proposal-card">
         <VStack gap={3}>
           <HStack justify="between" align="center" wrap="wrap" gap={2}>
             <Text as="p" id={titleId} weight="bold">

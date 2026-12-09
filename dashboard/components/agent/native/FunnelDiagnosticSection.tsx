@@ -1,14 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { CHART_COLOR } from "@/components/analytics/chartColors";
 import { pinTile } from "@/components/agent/blocks/MetricChartBlock";
 import { metricValue } from "@/components/agent/blocks/metricLabels";
 import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { CHART_FAILED } from "./liveStates";
+import { NativeEmpty, NativeSection, NativeVerdict } from "./NativeParts";
 
 const STAGES = ["preparing", "ready", "applied", "interviewing", "offer", "closed"] as const;
 
@@ -25,13 +30,14 @@ const STAGE_LABELS: Record<ApplicationStage, string> = {
   closed: "Closed",
 };
 
-const STAGE_BAR_CLASS: Record<ApplicationStage, string> = {
-  preparing: "rf-native-funnel__seg--preparing",
-  ready: "rf-native-funnel__seg--ready",
-  applied: "rf-native-funnel__seg--applied",
-  interviewing: "rf-native-funnel__seg--interviewing",
-  offer: "rf-native-funnel__seg--offer",
-  closed: "rf-native-funnel__seg--closed",
+/** Each stage's data colour (the theme's categorical series, as before: amber, amber, stage, violet, good, muted). */
+const STAGE_COLOR: Record<ApplicationStage, string> = {
+  preparing: CHART_COLOR.amber,
+  ready: CHART_COLOR.amber,
+  applied: CHART_COLOR.stage,
+  interviewing: CHART_COLOR.violet,
+  offer: CHART_COLOR.good,
+  closed: CHART_COLOR.muted,
 };
 
 const STALE_DAYS = 10;
@@ -90,53 +96,48 @@ export function FunnelDiagnosticSection({
   const visibleApps = gathered.applications.filter((a) => activeStage === "all" || a.stage === activeStage);
 
   return (
-    <section className="rf-native-section rf-native-funnel" aria-label="Search funnel diagnostic">
-      <div className="rf-native-funnel__kpis">
-        {stageFailed && <p className="rf-native-empty">{CHART_FAILED}</p>}
+    <NativeSection label="Search funnel diagnostic">
+      <div className="native-funnel__kpis">
+        {stageFailed && <NativeEmpty>{CHART_FAILED}</NativeEmpty>}
         {!stageFailed && activeStages.map((stage) => {
           const count = counts.get(stage) ?? 0;
           const selected = activeStage === stage;
           return (
             <Button
               key={stage}
-              variant={selected ? "primary" : "outline"}
+              variant="secondary"
               size="sm"
-              className="rf-native-funnel__kpi"
+              className="native-funnel__kpi"
+              label={`${STAGE_LABELS[stage]} ${count}`}
               aria-pressed={selected}
               onClick={() => onStateChange({ activeStage: selected ? "all" : stage })}
             >
-              <span className="rf-native-funnel__kpi-label">
-                <span className={`rf-native-funnel__dot rf-native-funnel__dot--${stage}`} aria-hidden="true" />
-                <span>{STAGE_LABELS[stage]}</span>
-              </span>
-              <span className="rf-native-funnel__kpi-val">{count}</span>
+              <VStack as="span" gap={0.5} align="start">
+                <HStack as="span" gap={1.5} vAlign="center">
+                  <span className="native-funnel__dot" data-ui-contract-geometry="data-viz" style={{ background: STAGE_COLOR[stage] }} aria-hidden="true" />
+                  <Text type="supporting" weight="semibold" color="inherit">{STAGE_LABELS[stage]}</Text>
+                </HStack>
+                <span className="native-funnel__val">{count}</span>
+              </VStack>
             </Button>
           );
         })}
         {responseMetric && (
-          <div className="rf-native-funnel__rate">
-            <span className="rf-native-funnel__kpi-label">Response rate</span>
-            {responseFailed ? (
-              <span className="rf-native-empty">{CHART_FAILED}</span>
-            ) : (
-              <span className="rf-native-funnel__kpi-val">{metricValue(responseMetric)}</span>
-            )}
+          <div className="native-funnel__rate" role="group" aria-label="Response rate">
+            <Text type="supporting" weight="semibold" color="secondary">Response rate</Text>
+            {responseFailed ? <NativeEmpty>{CHART_FAILED}</NativeEmpty> : <span className="native-funnel__val">{metricValue(responseMetric)}</span>}
           </div>
         )}
         {trendMetric && (
-          <div className="rf-native-funnel__rate">
-            <span className="rf-native-funnel__kpi-label">Recent activity</span>
-            {trendFailed ? (
-              <span className="rf-native-empty">{CHART_FAILED}</span>
-            ) : (
-              <span className="rf-native-funnel__kpi-val">{metricValue(trendMetric)}</span>
-            )}
+          <div className="native-funnel__rate" role="group" aria-label="Recent activity">
+            <Text type="supporting" weight="semibold" color="secondary">Recent activity</Text>
+            {trendFailed ? <NativeEmpty>{CHART_FAILED}</NativeEmpty> : <span className="native-funnel__val">{metricValue(trendMetric)}</span>}
           </div>
         )}
       </div>
 
       {!stageFailed && totalCount > 0 && (
-        <div className="rf-native-funnel__bar" role="img" aria-label={`Pipeline distribution across ${totalCount} applications`}>
+        <div className="native-funnel__bar" role="img" aria-label={`Pipeline distribution across ${totalCount} applications`}>
           {activeStages.map((stage) => {
             const count = counts.get(stage) ?? 0;
             if (count === 0) return null;
@@ -144,9 +145,9 @@ export function FunnelDiagnosticSection({
             return (
               <span
                 key={stage}
-                className={`rf-native-funnel__seg ${STAGE_BAR_CLASS[stage]}`}
+                className="native-funnel__seg"
                 data-ui-contract-geometry="data-viz"
-                style={{ width: `${pct}%` }}
+                style={{ width: `${pct}%`, background: STAGE_COLOR[stage] }}
                 title={`${STAGE_LABELS[stage]}: ${count}`}
               />
             );
@@ -155,53 +156,48 @@ export function FunnelDiagnosticSection({
       )}
 
       {activeStage !== "all" && (
-        <div className="rf-native-funnel__filterbar">
-          <span className="rf-native-funnel__filter-label">
+        <HStack gap={2} vAlign="center" className="native-funnel__filterbar">
+          <Text type="supporting" weight="semibold" color="accent">
             Filtered: {STAGE_LABELS[activeStage as ApplicationStage] ?? activeStage} ({visibleApps.length})
-          </span>
-          <Button variant="ghost" size="sm" onClick={() => onStateChange({ activeStage: "all" })}>
-            Clear
-          </Button>
-        </div>
+          </Text>
+          <Button variant="ghost" size="sm" label="Clear" onClick={() => onStateChange({ activeStage: "all" })} />
+        </HStack>
       )}
 
       {visibleApps.length > 0 ? (
-        <ul className="rf-native-funnel__list">
+        <ul className="native-funnel__list">
           {visibleApps.slice(0, 10).map((app) => {
             const days = daysSince(app.updatedAt, nowMs);
             const stale = app.stage === "applied" && days >= STALE_DAYS;
             return (
-              <li key={app.jobId} className="rf-native-funnel__row">
-                <div className="rf-native-funnel__row-main">
-                  <span className="rf-native-funnel__row-title">{`${app.job.title} · ${app.job.company}`}</span>
-                  <div className="rf-native-funnel__row-meta">
-                    <Badge tone={stale ? "warning" : "neutral"}>{STAGE_LABELS[app.stage]}</Badge>
-                    <span>{stale ? `${days}d without reply` : `Updated ${days}d ago`}</span>
-                  </div>
-                </div>
-                <Button variant="ghost" size="sm" onClick={() => onIntent({ name: "open", target: "applications" })}>
-                  Open tracker
-                </Button>
-              </li>
+              <HStack as="li" key={app.jobId} gap={2} wrap="wrap" justify="between" vAlign="center" className="native-funnel__row">
+                <VStack gap={1} className="native-plain-text">
+                  <Text weight="semibold">{`${app.job.title} · ${app.job.company}`}</Text>
+                  <HStack gap={2} wrap="wrap" vAlign="center">
+                    <Badge variant={stale ? "warning" : "neutral"} label={STAGE_LABELS[app.stage]} />
+                    <Text type="supporting" color="secondary">{stale ? `${days}d without reply` : `Updated ${days}d ago`}</Text>
+                  </HStack>
+                </VStack>
+                <Button variant="ghost" size="sm" label="Open tracker" onClick={() => onIntent({ name: "open", target: "applications" })} />
+              </HStack>
             );
           })}
         </ul>
       ) : activeStage !== "all" ? (
-        <p className="rf-native-empty">{`No tracked applications currently in ${STAGE_LABELS[activeStage as ApplicationStage] ?? activeStage}.`}</p>
+        <NativeEmpty>{`No tracked applications currently in ${STAGE_LABELS[activeStage as ApplicationStage] ?? activeStage}.`}</NativeEmpty>
       ) : null}
 
-      <div className="rf-native-funnel__footer">
-        {section.takeaway && <p className="rf-native-verdict">{section.takeaway}</p>}
+      <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+        {section.takeaway && <NativeVerdict>{section.takeaway}</NativeVerdict>}
         {stageMetric && !stageFailed && (
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
+            label="Pin to Analytics"
             onClick={() => onIntent({ name: "analytics.pin", tile: pinTile(stageMetric.spec, "bar", "Applications by stage") })}
-          >
-            Pin to Analytics
-          </Button>
+          />
         )}
-      </div>
-    </section>
+      </HStack>
+    </NativeSection>
   );
 }

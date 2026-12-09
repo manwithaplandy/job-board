@@ -1,12 +1,15 @@
 "use client";
 
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { resumeChecks } from "@/lib/rolefit/resumeChecks";
 import { packageFields } from "./packageFields";
 import { EVIDENCE_STALE } from "@/components/agent/native/liveStates";
-import { AgentText, BlockFrame, Unavailable, own } from "./shared";
+import { badgeVariant } from "../tones";
+import { AgentText, BlockFrame, BlockNote, Labelled, Unavailable, own } from "./shared";
 import type { BlockRows } from "./types";
 
 type EvidenceMap = Extract<V1Block, { type: "EvidenceMap" }>;
@@ -23,15 +26,15 @@ export function EvidenceMapBlock({ block, gathered, rows }: { block: EvidenceMap
   const review = own(gathered.reviews, block.jobId);
   if (!job || !review) {
     return (
-      <BlockFrame title="Requirements and evidence" className="rf-block-evidence">
+      <BlockFrame title="Requirements and evidence">
         <Unavailable />
       </BlockFrame>
     );
   }
   if (rows.staleEvidence?.includes(block.jobId)) {
     return (
-      <BlockFrame title={`Requirements and evidence for ${job.title}`} className="rf-block-evidence">
-        <p className="rf-block__unavailable">{EVIDENCE_STALE}</p>
+      <BlockFrame title={`Requirements and evidence for ${job.title}`}>
+        <BlockNote>{EVIDENCE_STALE}</BlockNote>
       </BlockFrame>
     );
   }
@@ -40,39 +43,38 @@ export function EvidenceMapBlock({ block, gathered, rows }: { block: EvidenceMap
   const failed = checks ? checks.checks.filter((c) => !c.pass) : [];
   const gaps = block.rows.filter((r) => r.gap).length;
   return (
-    <BlockFrame title={`Requirements and evidence for ${job.title}`} className="rf-block-evidence">
-      <p className="rf-block-evidence__summary">
-        {gaps === 0 ? "No gaps noted." : gaps === 1 ? "1 gap noted." : `${gaps} gaps noted.`}
-      </p>
-      <ol className="rf-block-evidence__list">
+    <BlockFrame title={`Requirements and evidence for ${job.title}`}>
+      <BlockNote>{gaps === 0 ? "No gaps noted." : gaps === 1 ? "1 gap noted." : `${gaps} gaps noted.`}</BlockNote>
+      <ol className="agent-block-evidence">
         {block.rows.map((row, i) => {
           const requirement = review.requirements[row.requirementIndex];
           if (!requirement) return null;
           return (
-            <li key={i} className={["rf-block-evidence__row", row.gap ? "rf-block-evidence__row--gap" : ""].filter(Boolean).join(" ")}>
-              <div className="rf-block-evidence__head">
-                <span className="rf-block-evidence__requirement">{requirement.text}</span>
-                <Badge tone={row.gap ? "warning" : "success"}>{row.gap ? "Gap" : "Evidence"}</Badge>
-              </div>
+            <li key={i} data-gap={row.gap ? "true" : undefined}>
+              <HStack gap={2} align="start" justify="between">
+                <Text weight="semibold" className="agent-block-wrap">
+                  {requirement.text}
+                </Text>
+                <Badge variant={badgeVariant(row.gap ? "warning" : "success")} label={row.gap ? "Gap" : "Evidence"} />
+              </HStack>
               <AgentText text={row.evidence} />
-              {!row.gap && !requirement.met && <p className="rf-block-evidence__note">The review marked this requirement as not met.</p>}
+              {!row.gap && !requirement.met && <BlockNote>The review marked this requirement as not met.</BlockNote>}
             </li>
           );
         })}
       </ol>
       {checks && (
-        <div className="rf-block__labelled">
-          <p className="rf-block__label">Résumé checks</p>
+        <Labelled label="Résumé checks">
           {failed.length === 0 ? (
-            <p className="rf-block-evidence__summary">{`All ${checks.total} checks pass.`}</p>
+            <BlockNote>{`All ${checks.total} checks pass.`}</BlockNote>
           ) : (
-            <ul className="rf-block-evidence__checks" aria-label="Failed résumé checks">
+            <ul className="agent-block-bullets agent-block-meta" aria-label="Failed résumé checks">
               {failed.map((c) => (
                 <li key={c.id}>{c.detail ? `${c.label} (${c.detail})` : c.label}</li>
               ))}
             </ul>
           )}
-        </div>
+        </Labelled>
       )}
     </BlockFrame>
   );

@@ -41,6 +41,11 @@ import { NO_PROFILE_TEXT } from "./ProfileReadbackBlock";
 import { NO_APPLICATIONS_TEXT, STALE_NO_CLOCK_TEXT } from "./StaleListBlock";
 import { UNAVAILABLE_TEXT, type BlockRows, type PackageView } from "./types";
 
+/** A button that takes no press: the native disabled attribute or aria-disabled (Astryx keeps a disabled button focusable). */
+/** What the page's live status regions hold (a component library may keep empty ones of its own, one per button). */
+const announced = () => screen.getAllByRole("status").map((el) => el.textContent ?? "").filter((t) => t !== "");
+const isDisabled = (el: Element) => (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true";
+
 afterEach(() => {
   cleanup();
   trackerHolder.current = null;
@@ -105,7 +110,7 @@ describe("job blocks", () => {
     // The queue keeps its fixed Compare control (disabled); no job has a button.
     const buttons = screen.queryAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual(["Compare selected"]);
-    expect((buttons[0] as HTMLButtonElement).disabled).toBe(true);
+    expect(isDisabled(buttons[0])).toBe(true);
     expect(container.querySelectorAll("a")).toHaveLength(0);
   });
 
@@ -163,13 +168,13 @@ describe("job blocks", () => {
     fireEvent.click(selectButton("Staff Platform Engineer"));
     fireEvent.click(selectButton("Backend Engineer"));
     const compare = () => screen.getByRole("button", { name: "Compare selected" });
-    expect(compare().hasAttribute("disabled")).toBe(false);
+    expect(isDisabled(compare())).toBe(false);
     // A refresh: JOB_B is now excluded, so the live data no longer holds it.
     const live = gathered();
     delete live.jobs[JOB_B];
     delete live.reviews[JOB_B];
     rerender(<BlockList surfaceKey={SURFACE} payload={payload(...blocks)} gathered={live} onIntent={onIntent} rows={{ missingJobs: [JOB_B] }} />);
-    expect(compare().hasAttribute("disabled")).toBe(true);
+    expect(isDisabled(compare())).toBe(true);
     fireEvent.click(compare());
     expect(onIntent).not.toHaveBeenCalled();
   });
@@ -188,7 +193,7 @@ describe("job blocks", () => {
     fireEvent.click(selectButton("Data Engineer"));
     expect(selectButton("Staff Platform Engineer").getAttribute("aria-pressed")).toBe("true");
     const compare = screen.getByRole("button", { name: "Compare selected" });
-    expect(compare.hasAttribute("disabled")).toBe(false);
+    expect(isDisabled(compare)).toBe(false);
     fireEvent.click(compare);
     expect(emitted(onIntent)).toEqual([{ name: "compare", jobIds: [JOB_A, C] }]);
   });
@@ -256,7 +261,7 @@ describe("agent text", () => {
     expect(screen.getAllByText(hostile)).toHaveLength(5);
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(hostile);
     // The chart title is also the section's accessible name, as a plain attribute.
-    expect(container.querySelector(".rf-block-chart")!.getAttribute("aria-label")).toBe(hostile);
+    expect(screen.getByRole("region", { name: hostile }).getAttribute("aria-label")).toBe(hostile);
     const hrefs = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(hrefs.some((h) => h?.includes("evil") || h?.includes("e.example"))).toBe(false);
     expect(container.innerHTML).toContain("&lt;a href=");
@@ -277,13 +282,13 @@ describe("intake", () => {
       },
     ]);
     const send = screen.getByRole("button", { name: "Send answers" }) as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
+    expect(isDisabled(send)).toBe(true);
     fireEvent.change(screen.getByLabelText("What is your pay floor?"), { target: { value: " $180k base " } });
     fireEvent.change(screen.getByLabelText("Where can you work?"), { target: { value: "Remote US\n\nAustin, TX\n" } });
     fireEvent.click(screen.getByRole("button", { name: "Staff" }));
     fireEvent.click(screen.getByRole("button", { name: "On-call" }));
     fireEvent.click(screen.getByRole("button", { name: "Travel" }));
-    expect(send.disabled).toBe(false);
+    expect(isDisabled(send)).toBe(false);
     fireEvent.click(send);
 
     expect(emitted(onIntent)).toEqual([
@@ -314,7 +319,7 @@ describe("surface updates", () => {
     fireEvent.click(screen.getByRole("button", { name: "Staff" }));
     fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
     selectButtons().forEach((b) => fireEvent.click(b));
-    expect((screen.getByRole("button", { name: "Compare selected" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(isDisabled(screen.getByRole("button", { name: "Compare selected" }))).toBe(false);
 
     // The same surface re-rendered keeps its state.
     rerender(ui("surface-1"));
@@ -323,10 +328,10 @@ describe("surface updates", () => {
     // A new surface row starts fresh.
     rerender(ui("surface-2"));
     expect(screen.queryByRole("button", { name: "Answers sent" })).toBeNull();
-    expect((screen.getByRole("button", { name: "Send answers" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(isDisabled(screen.getByRole("button", { name: "Send answers" }))).toBe(true);
     expect(screen.getByRole("button", { name: "Staff" }).getAttribute("aria-pressed")).toBe("false");
     expect(selectButtons().map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
-    expect((screen.getByRole("button", { name: "Compare selected" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(isDisabled(screen.getByRole("button", { name: "Compare selected" }))).toBe(true);
   });
 });
 
@@ -652,7 +657,9 @@ describe("prep blocks", () => {
       { packages: { [JOB_A]: pkg() } },
     );
     // Requirement text comes from the review, by index.
-    const items = screen.getAllByRole("listitem").filter((li) => li.className.includes("rf-block-evidence__row"));
+    // The evidence rows are the block's one unnamed list (the failed checks list is named).
+    const evidenceList = screen.getAllByRole("list").find((l) => !l.hasAttribute("aria-label"))!;
+    const items = within(evidenceList).getAllByRole("listitem");
     expect(items.map((li) => within(li).getByText(/^Requirement \d$/).textContent)).toEqual(["Requirement 0", "Requirement 1", "Requirement 2"]);
     expect(within(items[1]).getByText("Gap")).toBeTruthy();
     expect(within(items[0]).getByText("Evidence")).toBeTruthy();
@@ -719,7 +726,7 @@ describe("prep blocks", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await act(async () => {});
     expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("Copied to the clipboard.");
+    expect(announced()).toEqual(["Copied to the clipboard."]);
     expect(writeText).toHaveBeenCalledWith(composeCoverLetterText(COVER));
     await act(async () => {
       vi.advanceTimersByTime(COPIED_RESET_MS - 1);
@@ -729,7 +736,7 @@ describe("prep blocks", () => {
       vi.advanceTimersByTime(1);
     });
     expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("");
+    expect(announced()).toEqual([]);
   });
 
   test("only a rate in StatRow shows n; other counts say what they count; a null rate shows 'not enough data yet'", () => {
@@ -771,7 +778,7 @@ describe("prep blocks", () => {
     expect(within(items[2]).getByText("9")).toBeTruthy();
     expect(within(items[2]).getByText("9 applications in all · Last 90 days")).toBeTruthy();
     // The chart's subtitle uses the same wording.
-    const chart = document.querySelector(".rf-block-chart") as HTMLElement;
+    const chart = screen.getByRole("region", { name: "Days in stage" });
     expect(within(chart).getByText(NO_SINGLE_FIGURE)).toBeTruthy();
     expect(within(chart).getByText("Median days in each stage · All time · from 14 stage moves")).toBeTruthy();
     expect(document.body.textContent).not.toContain("n =");
@@ -882,13 +889,13 @@ describe("prep blocks", () => {
       { spec: { metric: "skip_reasons", groupBy: "reason", window: "30d" }, n: 4, kind: "rows", columns: ["reason", "count"], rows: [["pay", 3], ["location", 1]] },
       VALUE_METRIC,
     ];
-    const { container } = renderBlocks([
+    renderBlocks([
       { type: "MetricChart", metricRef: 0, viz: "line", title: "Applications" },
       { type: "MetricChart", metricRef: 1, viz: "table", title: "Skips" },
       { type: "MetricChart", metricRef: 1, viz: "funnel", title: "Skips as bars" },
       { type: "MetricChart", metricRef: 2, viz: "stat", title: "Responses" },
     ], g);
-    const charts = [...container.querySelectorAll(".rf-block-chart")];
+    const charts = ["Applications", "Skips", "Skips as bars", "Responses"].map((name) => screen.getByRole("region", { name }));
     expect(charts).toHaveLength(4);
     for (const chart of charts) {
       const visual = chart.querySelector('[data-ui-visual="data-viz"]');

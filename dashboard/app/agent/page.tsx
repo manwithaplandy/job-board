@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Text } from "@astryxdesign/core/Text";
 import { requireUserId, getUserClaims } from "@/lib/auth";
 import { isAdmin } from "@/lib/admin";
 import { getViewerPlan } from "@/lib/subscriptions";
@@ -132,7 +133,7 @@ export default async function AgentPage({
   ) : (
     <>
       <AgentNotice kind={notice} />
-      <p className="rf-agent-chat__empty">Start a new conversation, or pick one from the list.</p>
+      <Text as="p" color="secondary">Start a new conversation, or pick one from the list.</Text>
     </>
   );
 

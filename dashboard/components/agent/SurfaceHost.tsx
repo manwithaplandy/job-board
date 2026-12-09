@@ -1,6 +1,7 @@
 "use client";
 
 import { Component, useCallback, type ReactNode } from "react";
+import { Text } from "@astryxdesign/core/Text";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
@@ -9,6 +10,7 @@ import { BlockList } from "./blocks/BlockList";
 import { NativeSurfaceRenderer } from "./native/NativeSurfaceRenderer";
 import { TreeRenderer } from "./tree/TreeRenderer";
 import { SandboxFrame, type SandboxSurface } from "./sandbox/SandboxFrame";
+import "./workspace/workspace-layout.css";
 
 // The agent page's surface host (plan Tasks 1.20 and 2.8). The page renders a surface only
 // here: the payload and gathered data were total-parsed on the server
@@ -28,7 +30,9 @@ class SurfaceBoundary extends Component<{ children: ReactNode }, { failed: boole
     console.error("agent: a surface failed to render", error instanceof Error ? error.name : typeof error);
   }
   render() {
-    return this.state.failed ? <p className="rf-agent-surface__failed">{SURFACE_FAILED_TEXT}</p> : this.props.children;
+    return this.state.failed ? <Text as="p" color="secondary" data-surface-failed>
+        {SURFACE_FAILED_TEXT}
+      </Text> : this.props.children;
   }
 }
 
@@ -61,30 +65,7 @@ export function withBlocksView(chains: readonly HostChain[], surfaceId: string):
   });
 }
 
-/**
- * A sandbox surface as a one-row chain, for the gallery pages that render SandboxFrame
- * themselves (the enforcement harness, the replay page) inside a ViewFrame.
- */
-export function sandboxChain(surface: SandboxSurface): HostChain {
-  return {
-    chainId: surface.id,
-    memberIds: [surface.id],
-    surface: {
-      id: surface.id,
-      threadId: surface.threadId,
-      supersedes: null,
-      rerenderOf: null,
-      createdAt: "1970-01-01T00:00:00.000Z",
-      variant: 3,
-      view: { kind: "sandbox", document: surface.payload },
-      payload: surface.fallback,
-      gathered: surface.gathered,
-      rows: surface.rows,
-      degraded: false,
-      outcome: "valid",
-    },
-  };
-}
+export { sandboxChain } from "./sandboxChain";
 
 function toSandboxSurface(surface: HostSurface, document: SurfacePayloadV3): SandboxSurface {
   return {
@@ -133,7 +114,7 @@ export function SurfaceHost({
   const fellBack = useCallback(() => onFallback?.(id), [onFallback, id]);
   const view = surface.view;
   return (
-    <div className="rf-agent-surface" data-surface-id={id} data-surface-view={view.kind}>
+    <div className="agent-view-surface" data-surface-id={id} data-surface-view={view.kind}>
       <SurfaceBoundary key={id}>
         {view.kind === "reactive" ? (
           <NativeSurfaceRenderer

@@ -459,8 +459,37 @@ outlived it:
   label drawn as the secondary pill (44px, outline `--color-border-emphasized`, theme focus ring when the
   input is focused). On the proof page as `file-upload`; the spec measures the pill and its ring. The
   input carries `data-ui-contract-composite` (the scanner's per-node mechanism) for `raw-control`.
-- `components/agent/agent.css`: `.agent-page-frame` below 900px with no workspace open
-  (the agent page's conditional fill; see "Composition" above).
+- `components/agent/agent.css`: deleted in Task 10. Its `.agent-page-frame` rule (below 900px with no workspace open,
+  the agent page's conditional fill; see "Composition" above) lives on in `components/agent/agent-layout.css`.
+- `components/agent/agent-layout.css` (Astryx tokens only, Task 10; in `MIGRATED_ROOTS`): the agent page's layout.
+  The page frame's conditional fill (`.agent-page-frame` below 900px unless the workspace is open); the shell's two
+  columns (the conversation list at 268px, a 56px rail when collapsed, from 900px; a compact list capped at 148px
+  above the chat below it); the list's footer (one hairline above the test-data chip and the activity, the activity
+  list capped at 30dvh); the conversation's grid (toolbar, pane switch, panes, dock) by `[data-agent]` hooks; the
+  transcript's 780px reading column (`.agent-transcript > div`) and its scrolling from 900px; the user's plain text
+  (`pre-wrap`, long words wrapped); the assistant's markdown (long words wrapped, a wide table scrolling inside
+  itself, Astryx's code block wrapping its lines) and its code block's syntax colours from the theme's text tokens
+  (`--color-syntax-*`: the theme sets none, and Astryx's own were off the palette and a near-black block in dark);
+  the dock; the expanded status line; the steps row's panel; the composer (the text area's own border dropped, the
+  box drawing the theme's focus ring with `:focus-within`); the attach control (the visually hidden file input and
+  its 44px paperclip label with the theme's ring when the input is focused); the confirm card; the swipe track of
+  the two panes below 1100px and the two columns from 1100px.
+- `components/agent/workspace/workspace-layout.css` (Astryx tokens only, Task 10): the workspace pane (a column whose
+  panels scroll inside it, the `workspace` container its views size against), the header's wrapping row, an
+  unselected tab's hover (Astryx's tab has none), the Updated highlight, the view frame's spacing, the preview
+  skeleton's grids, the marked dot, the sideways-touch rules.
+- `components/agent/blocks/blocks-layout.css` (Astryx tokens only, Task 10): the variant 1 blocks' rules no Astryx
+  part can say: stored text's line breaks and long words, the hairlines of labelled parts and list rows, the
+  comparison table scrolling inside its block (with row headers), the evidence rows' 3px tone rule, list bullets,
+  the résumé facts' two columns (one in a narrow pane), headline figures' auto-fit columns, a document page's box.
+- `components/agent/native/native-layout.css` (Astryx tokens only, Task 10): the Reactive Native sections' container
+  query on the pane, the weight sliders' grid, the ranked rows' hairlines, the company monogram's sixteen logo
+  colours, the pay band's and the funnel bar's tracks (widths and colours from the data, inline), the evidence rows'
+  tone rule, a scrolling document box, the funnel tiles' two-line buttons.
+- `components/agent/tree/tree-layout.css` (Astryx tokens only, Task 10): the variant 2 tree's Grid stacking at 760px,
+  a Card's tone as a 3px start rule, a Text's tone colour, shrinking children and wrapped agent text, the stat's `dd`.
+- `components/workspaces/workspace-layout.css` gains `.workspace-proposal-card` (Task 10): a pending memo proposal's
+  accent border (`--color-accent`), lost in Task 8.
 - `components/profile/profile-layout.css` (Astryx tokens only, Task 5): the profile page's padding
   (32 / 20 / 64px, tighter below 720px; the shell moved the old `.profile-settings-page` padding
   away), the two-column `.profile-grid` (one column below 720px), and the sticky save bar
@@ -1051,3 +1080,44 @@ These supersede the round-1 and round-2 notes above where they differ.
 - **R5:** where any row of a stat list or funnel panel has an info tip, every row (or the funnel row's label) is at least 44px, centred.
 - **R6:** the jobs panel's notice row spans `columns.length`, not a literal 8.
 - **R7, Tab focus in a table:** `components/admin/keepFocusInView.ts`, a `focusin` handler on the three tables' boxes that moves the scroll region by what is still hidden. Browser behaviour, not the app's CSS: the harness at 320, 330 and 360 leaves stops partly outside the region (a Set button 26px past the right edge); the cell's `overflow: hidden` was ruled out, and the same control focused directly from scroll 0 is scrolled to.
+
+## Agent chat and generated-UI renderers (Task 10)
+
+- **Roots in `MIGRATED_ROOTS`:** `app/agent`, `components/agent` and `app/ui-gallery/agent`, with `MIGRATED_EXCEPT =
+  ["components/agent/sandbox"]` (Task 11's). `components/agent/agent.css`, `workspace/workspace.css`,
+  `blocks/blocks.css`, `native/native.css` and `tree/tree.css` are deleted, and their `@import`s in `app/globals.css`
+  (`sandbox.css` stays). Surviving CSS: see "Surviving CSS" above.
+- **Chat:** Astryx `ChatMessageList` (the transcript: a polite `role="log"`, `aria-busy` while a reply streams),
+  `ChatMessage` and `ChatMessageBubble` (a message sent from a view carries its "From the view" line in the bubble's
+  metadata slot), and `ChatComposer` holding an Astryx `TextArea` (a real textarea: native `maxlength`, Enter sends,
+  Shift+Enter adds a line), the attach control in its footer and a submit `Button`. `ChatLayout`,
+  `ChatComposerInput` and `ChatToolCalls` are not used: the dock serves both panes, the text box keeps its native
+  limits, and the steps row keeps its own disclosure. The model's markdown is Astryx `Markdown` with raw HTML dropped.
+- **Page shape:** no `<main>` of its own (the shell has the one) and no second banner (the workspace pane's header row
+  is a plain element). Thread links are Astryx link `Button`s with `aria-current="page"` and a tooltip for the full
+  title; the toolbar title truncates to one line with a tooltip.
+- **Toasts:** every agent toast goes through `useAppToast` (sonner is out of `components/agent`). `useAppToast`'s
+  `info` and `error` take one action or several (`AppToastActions`); a toast's actions run once between them, so
+  Undo and View sit side by side and the first pressed wins.
+- **Failures and focus:** a failed send is one Astryx `Alert` (danger) above the composer with Retry; a refused
+  upload is one `InlineAlert` after the attach control; neither raises a toast. Focus is never dropped to the page:
+  `useFocusRescue` (in `AgentChat.tsx`) moves it to the composer when an answered approval card or a Retry goes, to
+  Show workspace when Hide hides the pane, and into the pane's selected tab when Show workspace goes; the file input
+  says it is off with `aria-disabled` (not the native `disabled`, which dropped focus) and is cleared in place, and
+  Remove hands focus to it.
+- **Renderers:** blocks, native and tree renderers draw with Astryx `Card`, `Heading`, `Text`, `Badge`, `Button`,
+  `Table`, `Slider` and the analytics `Chart` cards; chips use the Astryx `Badge` through the `TONES` mapping; data
+  colours are `var(--color-data-categorical-*)` (no `--chart-*` left under `components/agent` outside the sandbox).
+  The node names and enums the renderers accept are unchanged.
+- **Harness:** `/ui-gallery/agent?state=<state>[&fail=1]` (public; a SERVER component composed as `app/agent/page.tsx`
+  is; plain-module fixture data in `components/agent/agentPageFixtureData.ts`; the client stubs in
+  `app/ui-gallery/agent/AgentHarnessStubs.tsx` answer the chat, upload and review routes in the browser, so nothing
+  reaches a model or a database). States: every `agent-page-*` gallery state plus `agent-page-long` (every message
+  kind and renderer family, a 300-character token, a wide table, a long code block), `agent-page-streaming` and
+  `agent-page-approval`. Driven by `tests/theme/agent.spec.ts`.
+- **`paletteSweep.ts`:** `READING_ALLOWED`'s company-badge ruling (3:1 floor) also names `.native-logo`, the same
+  monogram in the trade-off matrix (3.95:1 and 4.24:1 seen).
+- **Left behind:** no dictation or Stop control exists in the agent today (`useChat`'s `stop` is unused), so there is
+  none to restyle or test; a code view's sandboxed iframe paints its own dark fill (`#1a1f2a`, from
+  `lib/agent/surfaces/v3/kitTokens.ts`) and the kit inside the frame still uses `--chart-*` (Task 11's);
+  `components/ui/ui.css`'s `.rf-visual-bars` still reads `--chart-stage` (Task 13's).

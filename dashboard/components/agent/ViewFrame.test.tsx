@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The view frame (spec 08 S5; spec 10 plan Task 1.5): the chrome of a stored view inside a
 // workspace element, with hostActions, the requests portal, and iframe non-reparenting.
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef, useContext } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -49,7 +49,7 @@ function frame(shown: HostSurface, extra: Partial<ViewFrameProps> = {}) {
 }
 
 const original = (): HostSurface => surface(S1, 1, "Original view");
-const section = (c: HTMLElement) => c.querySelector<HTMLElement>("section.rf-view");
+const section = (c: HTMLElement) => c.querySelector<HTMLElement>("section[data-view]");
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -67,7 +67,7 @@ test("the title is the payload's title, labels the section, and falls back to Vi
   expect(s.getAttribute("aria-label")).toBe("View: Top matches");
   expect(s.getAttribute("data-variant")).toBe("1");
   const title = screen.getByRole("heading", { level: 3, name: "Top matches" });
-  expect(title.className).toContain("rf-view__title");
+  expect(title.getAttribute("data-view-part")).toBe("title");
   expect(title.getAttribute("tabindex")).toBe("-1");
   expect(screen.queryByText("Generated view")).toBeNull();
   expect(screen.queryByText(DEGRADED_CAPTION)).toBeNull();
@@ -85,9 +85,9 @@ test.each([1, 2] as const)("a variant %s view has exactly one title heading, the
   const titled = screen.getAllByRole("heading", { name: "Two strong matches" });
   expect(titled).toHaveLength(1);
   expect(titled[0].tagName).toBe("H3");
-  expect(titled[0].className).toContain("rf-view__title");
-  expect(container.querySelector(".rf-blocks__title, .rf-tree__title")).toBeNull();
-  expect(container.querySelector(".rf-view__body h1, .rf-view__body h2")).toBeNull();
+  expect(titled[0].getAttribute("data-view-part")).toBe("title");
+  expect(within(container.querySelector<HTMLElement>('[data-view-part="body"]')!).queryByText("Two strong matches")).toBeNull();
+  expect(container.querySelector('[data-view-part="body"] h1, [data-view-part="body"] h2')).toBeNull();
 });
 
 test("the header ref reaches the title", () => {
@@ -102,10 +102,10 @@ test("a variant 3 view mounts its iframe with unified chrome and portals its chi
   const s = section(container)!;
   expect(s.getAttribute("data-variant")).toBe("3");
   expect(s.getAttribute("aria-label")).toBe("View: Picks");
-  expect(container.querySelector(".rf-view__kind")).toBeNull();
-  const requests = container.querySelector(".rf-view__requests")!;
+  expect(screen.queryByText("Generated view")).toBeNull();
+  const requests = container.querySelector('[data-view-part="requests"]')!;
   await waitFor(() => expect(requests.querySelector('[role="region"]')).not.toBeNull());
-  expect(container.querySelector(".rf-view__body iframe")).not.toBeNull();
+  expect(container.querySelector('[data-view-part="body"] iframe')).not.toBeNull();
 });
 
 test("a variant 3 row stored as its fallback shows the degraded caption", () => {

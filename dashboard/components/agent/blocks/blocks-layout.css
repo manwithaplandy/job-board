@@ -1,0 +1,57 @@
+/* The variant 1 blocks' layout rules that Astryx parts cannot express (plan Task 10, "Surviving CSS"). Astryx tokens
+   only; every control, card, heading and badge is an Astryx component. */
+
+/* Agent-written and stored text: the model's line breaks kept, long unbroken words wrapped inside the column. */
+.agent-block-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-block-wrap { min-width: 0; overflow-wrap: anywhere; }
+
+/* A labelled part of a block (Recommendation, a job's actions, Résumé checks): a hairline above it. */
+.agent-block-labelled { min-width: 0; border-top: 1px solid var(--color-border); padding-top: var(--spacing-3); }
+
+/* Rows of a list inside a block (the queue, the prep checklist, stale applications): a hairline under each. */
+.agent-block-list { display: grid; gap: var(--spacing-3); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.agent-block-list > li { min-width: 0; border-bottom: 1px solid var(--color-border); padding-bottom: var(--spacing-3); }
+
+/* The comparison: a real table (row headers that name each agent-ordered row; Astryx Table draws no row headers),
+   scrolling sideways inside its block so a long title never widens the page. */
+.agent-block-compare { min-width: 0; overflow-x: auto; }
+.agent-block-compare table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--text-supporting-size); }
+.agent-block-compare th,
+.agent-block-compare td { border-bottom: 1px solid var(--color-border); padding: var(--spacing-2); text-align: start; vertical-align: top; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.agent-block-compare thead th { font-weight: 600; }
+.agent-block-compare tbody th { color: var(--color-text-secondary); font-weight: 600; }
+.agent-block-compare ul { display: grid; gap: var(--spacing-1); margin: var(--spacing-1) 0 0; padding-inline-start: var(--spacing-4); list-style: disc; color: var(--color-text-secondary); }
+
+/* An evidence row: a 3px rule at its start, the success colour for evidence and the warning colour for a gap. */
+.agent-block-evidence { display: grid; gap: var(--spacing-3); margin: 0; padding: 0; list-style: none; }
+.agent-block-evidence > li { display: grid; gap: var(--spacing-1); min-width: 0; border-inline-start: 3px solid var(--color-border-success); padding-inline-start: var(--spacing-3); }
+.agent-block-evidence > li[data-gap="true"] { border-inline-start-color: var(--color-border-warning); }
+
+/* Bulleted lists of stored text (failed résumé checks, a résumé role's bullets): the reset removes list styles. */
+.agent-block-bullets { display: grid; gap: var(--spacing-1); margin: 0; padding-inline-start: var(--spacing-4); list-style: disc; overflow-wrap: anywhere; }
+
+/* The facts the résumé read gave: two columns, one in a narrow workspace pane (its container query). */
+.agent-block-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--spacing-3); margin: 0; }
+.agent-block-facts > div { display: grid; gap: var(--spacing-1); min-width: 0; }
+.agent-block-facts dd { margin: 0; overflow-wrap: anywhere; }
+@container workspace (max-width: 760px) {
+  .agent-block-facts { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Headline figures: as many 10rem columns as fit. */
+.agent-block-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--spacing-3); margin: 0; }
+.agent-block-stats > div { display: grid; gap: var(--spacing-1); align-content: start; min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-element); padding: var(--spacing-3); }
+.agent-block-stats dd { margin: 0; }
+.agent-block-figure { font-size: var(--text-heading-2-size); font-weight: 700; line-height: 1.1; color: var(--color-text-primary); }
+
+/* A generated document's page: the muted surface, scrolling inside itself past 28rem. */
+.agent-block-page { display: grid; gap: var(--spacing-2); max-height: 28rem; overflow: auto; min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-element); padding: var(--spacing-4); background: var(--color-background-muted); }
+
+/* A status note in the warning tone (prep status could not be read; a generation's own error). */
+.agent-block-warning { color: var(--color-text-warning); overflow-wrap: anywhere; }
+
+/* A chart block's visual takes the column's width, never more. */
+.agent-block-visual { min-width: 0; }
+
+/* Supporting text on an element Astryx Text cannot be (a dd): the secondary colour at the supporting size. */
+.agent-block-meta { color: var(--color-text-secondary); font-size: var(--text-supporting-size); line-height: var(--text-supporting-leading); overflow-wrap: anywhere; }

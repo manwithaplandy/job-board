@@ -1,10 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
-import { SegmentedControl } from "@/components/ui/Navigation";
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { Check, Copy, Download, Sparkles } from "lucide-react";
+import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { applyLabel, COPIED_RESET_MS } from "@/components/agent/blocks/DocumentPreviewBlock";
 import { packageFields } from "@/components/agent/blocks/packageFields";
 import { JobHeadline, Unavailable, own } from "@/components/agent/blocks/shared";
@@ -17,6 +22,12 @@ import { renderResumePdf } from "@/lib/rolefit/resumePdf";
 import { composeResumeText } from "@/lib/rolefit/resumeText";
 import { parsePrefilledAnswers } from "@/lib/rolefit/packageCodec";
 import { EVIDENCE_STALE, POSTING_CLOSED, POSTING_GONE } from "./liveStates";
+import { NativeEmpty, NativeSection } from "./NativeParts";
+
+/** A steering prompt's button: the agent rewrites the document from it (Tighten summary, Shorter, ...). */
+function SteerButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return <Button variant="secondary" size="sm" label={label} icon={<Icon icon={Sparkles} size="sm" />} onClick={onClick} />;
+}
 
 type ApplicationWorkspace = Extract<ReactiveSection, { type: "ApplicationWorkspace" }>;
 
@@ -56,16 +67,16 @@ export function ApplicationWorkspaceSection({
   // Gone wins over stale: a deleted job whose review changed shows only that it is gone.
   if (rows.missingJobs?.includes(section.jobId)) {
     return (
-      <section className="rf-native-section" aria-label="Application workspace">
-        <p className="rf-native-empty">{POSTING_GONE}</p>
-      </section>
+      <NativeSection label="Application workspace">
+        <NativeEmpty>{POSTING_GONE}</NativeEmpty>
+      </NativeSection>
     );
   }
   if (!job) {
     return (
-      <section className="rf-native-section" aria-label="Application workspace">
+      <NativeSection label="Application workspace">
         <Unavailable />
-      </section>
+      </NativeSection>
     );
   }
   const closed = job.closed;
@@ -96,40 +107,40 @@ export function ApplicationWorkspaceSection({
     await downloadPdf(fileSafe(`Resume - ${job.company} - ${job.title}.pdf`), (doc) => renderResumePdf(doc, resume), resumeText);
   };
 
+  const copyLabel = (key: string, idle: string) => (copiedKey === key ? "Copied" : idle);
+  const tabs: Array<{ value: PrepTab; label: string }> = [
+    { value: "resume", label: "Tailored résumé" },
+    { value: "evidence", label: reqs.length > 0 ? `Evidence (${metCount}/${reqs.length})` : "Evidence" },
+    { value: "cover", label: "Cover letter" },
+    { value: "answers", label: "ATS answers" },
+  ];
+  // The one main fill here is the first step still to take: Prepare package while there is none, else Apply.
+  const preparing = !closed && !fields.resume;
+
   return (
-    <section className="rf-native-section rf-native-prep" aria-label={`Application workspace for ${job.title}`}>
-      <div className="rf-native-prep__head">
+    <NativeSection label={`Application workspace for ${job.title}`}>
+      <VStack gap={3}>
         <JobHeadline job={job} review={review} />
-        {closed && <p className="rf-native-empty">{POSTING_CLOSED}</p>}
-        <div className="rf-native-prep__toolbar">
-          <div className="rf-native-prep__tabs">
-            <SegmentedControl
-              label="Application workspace sections"
-              value={activeTab}
-              onChange={(v) => onStateChange({ activePrepTab: v as PrepTab })}
-              items={[
-                { value: "resume", label: "Tailored résumé" },
-                { value: "evidence", label: reqs.length > 0 ? `Evidence (${metCount}/${reqs.length})` : "Evidence" },
-                { value: "cover", label: "Cover letter" },
-                { value: "answers", label: "ATS answers" },
-              ]}
-            />
+        {closed && <NativeEmpty>{POSTING_CLOSED}</NativeEmpty>}
+        <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+          <div className="native-prep__tabs">
+            <SegmentedControl label="Application workspace sections" value={activeTab} onChange={(v) => onStateChange({ activePrepTab: v as PrepTab })}>
+              {tabs.map((t) => (
+                <SegmentedControlItem key={t.value} value={t.value} label={t.label} />
+              ))}
+            </SegmentedControl>
           </div>
-          <div className="rf-native-actions">
-            {!closed && !fields.resume && (
-              <Button size="sm" onClick={() => onIntent({ name: "application.prepare", jobId: section.jobId })}>
-                Prepare package
-              </Button>
-            )}
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            {preparing && <Button variant="primary" size="sm" label="Prepare package" onClick={() => onIntent({ name: "application.prepare", jobId: section.jobId })} />}
             {!closed && applyHref && (
-              <ButtonLink href={applyHref} size="sm" target="_blank" rel="noopener noreferrer">
-                {applyLabel(pkg?.ats ?? null)}
-              </ButtonLink>
+              <Button variant={preparing ? "secondary" : "primary"} size="sm" label={applyLabel(pkg?.ats ?? null)} href={applyHref} target="_blank" rel="noopener noreferrer" />
             )}
             {!closed && (
               <Button
-                variant={markedApplied ? "primary" : "outline"}
+                variant="secondary"
                 size="sm"
+                label={markedApplied ? "Marked applied" : "Mark applied"}
+                icon={markedApplied ? <Icon icon={Check} size="sm" /> : undefined}
                 onClick={() => {
                   setMarkedAgainst(gathered);
                   const carried = onIntent({ name: "application.set_stage", jobId: section.jobId, stage: "applied" });
@@ -137,26 +148,32 @@ export function ApplicationWorkspaceSection({
                   if (carried) void carried.then((ok) => ok || setMarkedAgainst((prev) => (prev === gathered ? null : prev)));
                 }}
               >
-                {markedApplied ? "Marked applied" : "Mark applied"}
+                <StableLabel shown={markedApplied ? "Marked applied" : "Mark applied"} all={["Mark applied", "Marked applied"]} />
               </Button>
             )}
-          </div>
-        </div>
-      </div>
+          </HStack>
+        </HStack>
+      </VStack>
+      {/* A copy is announced once, from outside the button that did it. */}
+      <Announce>{copiedKey ? "Copied" : ""}</Announce>
 
       {activeTab === "resume" && (
-        <div className="rf-native-prep__panel">
-          {section.highlights && section.highlights.length > 0 && stale && <p className="rf-native-empty">{EVIDENCE_STALE}</p>}
+        <VStack gap={3}>
+          {section.highlights && section.highlights.length > 0 && stale && <NativeEmpty>{EVIDENCE_STALE}</NativeEmpty>}
           {section.highlights && section.highlights.length > 0 && !stale && (
-            <div className="rf-native-highlights">
-              <p className="rf-native-highlights__title">
-                <Icon name="sparkles" size={16} />
-                <span>Tailoring highlights</span>
-              </p>
-              <ul className="rf-native-highlights__list">
+            <div className="native-soft-panel">
+              <HStack as="p" gap={2} vAlign="center">
+                <Icon icon={Sparkles} size="sm" color="accent" />
+                <Text type="supporting" weight="bold" color="accent">
+                  Tailoring highlights
+                </Text>
+              </HStack>
+              <ul className="native-soft-panel__list">
                 {section.highlights.map((h, i) => (
                   <li key={i}>
-                    <strong>{h.section}:</strong> {h.rationale}
+                    <Text type="supporting" className="native-plain-text">
+                      <strong>{h.section}:</strong> {h.rationale}
+                    </Text>
                   </li>
                 ))}
               </ul>
@@ -164,170 +181,137 @@ export function ApplicationWorkspaceSection({
           )}
 
           {fields.resume ? (
-            <div className="rf-block-doc__page">
-              <p className="rf-block-doc__name">{fields.resume.name}</p>
-              {fields.resume.headline && <p className="rf-block-doc__headline">{fields.resume.headline}</p>}
-              {fields.resume.contact && <p className="rf-block-doc__muted">{fields.resume.contact}</p>}
-              {fields.resume.summary && <p className="rf-block-doc__text">{fields.resume.summary}</p>}
-              {fields.resume.skills.length > 0 && <p className="rf-block-doc__text">{fields.resume.skills.join(" · ")}</p>}
+            <div className="native-doc">
+              <Text as="p" weight="bold">{fields.resume.name}</Text>
+              {fields.resume.headline && <Text as="p" weight="semibold" color="secondary">{fields.resume.headline}</Text>}
+              {fields.resume.contact && <Text as="p" type="supporting" color="secondary">{fields.resume.contact}</Text>}
+              {fields.resume.summary && <Text as="p" type="supporting">{fields.resume.summary}</Text>}
+              {fields.resume.skills.length > 0 && <Text as="p" type="supporting">{fields.resume.skills.join(" · ")}</Text>}
               {fields.resume.experience.map((e, i) => (
-                <div key={i} className="rf-block-doc__role">
-                  <p className="rf-block-doc__role-title">{`${e.role} · ${e.company}`}</p>
-                  {e.dates && <p className="rf-block-doc__muted">{e.dates}</p>}
-                  <ul className="rf-block-doc__bullets">
+                <VStack key={i} gap={1}>
+                  <Text as="p" type="supporting" weight="semibold">{`${e.role} · ${e.company}`}</Text>
+                  {e.dates && <Text as="p" type="supporting" color="secondary">{e.dates}</Text>}
+                  <ul className="native-doc__bullets">
                     {e.bullets.map((b, k) => (
-                      <li key={k}>{b}</li>
+                      <li key={k}>
+                        <Text type="supporting">{b}</Text>
+                      </li>
                     ))}
                   </ul>
-                </div>
+                </VStack>
               ))}
             </div>
           ) : (
-            <p className="rf-native-empty">{closed ? "No tailored résumé was generated for this role." : "No tailored résumé has been generated for this role yet. Press Prepare package to generate one."}</p>
+            <NativeEmpty>{closed ? "No tailored résumé was generated for this role." : "No tailored résumé has been generated for this role yet. Press Prepare package to generate one."}</NativeEmpty>
           )}
 
-          <div className="rf-native-prep__footer">
-            <div className="rf-native-actions">
-              {resumeText && (
-                <>
-                  <Button variant="outline" size="sm" onClick={() => void downloadResume()}>
-                    <Icon name="download" size={16} />
-                    <span>Download PDF</span>
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={() => void copyString("resume", resumeText)}>
-                    <Icon name="copy" size={16} />
-                    <span>{copiedKey === "resume" ? "Copied" : "Copy text"}</span>
-                  </Button>
-                </>
-              )}
-            </div>
-            {onSteer && !closed && fields.resume && (
-              <div className="rf-native-steer-row">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="rf-native-steer-chip"
-                  onClick={() => onSteer(`Tighten the tailored résumé summary for ${job.company} to be more concise.`)}
-                >
-                  <Icon name="sparkles" size={16} />
-                  <span>Tighten summary</span>
+          <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+            {resumeText && (
+              <HStack gap={2} wrap="wrap" vAlign="center">
+                <Button variant="secondary" size="sm" label="Download PDF" icon={<Icon icon={Download} size="sm" />} onClick={() => void downloadResume()} />
+                <Button variant="secondary" size="sm" label={copyLabel("resume", "Copy text")} icon={<Icon icon={Copy} size="sm" />} onClick={() => void copyString("resume", resumeText)}>
+                  <StableLabel shown={copyLabel("resume", "Copy text")} all={["Copy text", "Copied"]} />
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="rf-native-steer-chip"
-                  onClick={() => onSteer(`Lead with my strongest quantified impact and most relevant achievements for ${job.company}.`)}
-                >
-                  <Icon name="sparkles" size={16} />
-                  <span>Lead with top impact</span>
-                </Button>
-              </div>
+              </HStack>
             )}
-          </div>
-        </div>
+            {onSteer && !closed && fields.resume && (
+              <HStack gap={2} wrap="wrap">
+                <SteerButton label="Tighten summary" onClick={() => onSteer(`Tighten the tailored résumé summary for ${job.company} to be more concise.`)} />
+                <SteerButton label="Lead with top impact" onClick={() => onSteer(`Lead with my strongest quantified impact and most relevant achievements for ${job.company}.`)} />
+              </HStack>
+            )}
+          </HStack>
+        </VStack>
       )}
 
       {activeTab === "evidence" && (
-        <div className="rf-native-prep__panel">
+        <VStack gap={3}>
           {section.evidenceRows && section.evidenceRows.length > 0 && stale ? (
-            <p className="rf-native-empty">{EVIDENCE_STALE}</p>
+            <NativeEmpty>{EVIDENCE_STALE}</NativeEmpty>
           ) : section.evidenceRows && section.evidenceRows.length > 0 ? (
-            <ul className="rf-native-evidence-list">
+            <ul className="native-evidence-list">
               {section.evidenceRows.map((row, idx) => {
                 const req = reqs[row.requirementIndex];
                 return (
-                  <li key={idx} className={`rf-native-evidence-row ${row.gap ? "rf-native-evidence-row--gap" : ""}`}>
-                    <div className="rf-native-evidence-row__head">
-                      <span className="rf-native-evidence-row__req">{req?.text ?? `Requirement #${row.requirementIndex + 1}`}</span>
-                      <Badge tone={row.gap ? "warning" : "success"}>{row.gap ? "Honest gap" : "Grounded"}</Badge>
-                    </div>
-                    <p className="rf-native-evidence-row__text">{row.evidence}</p>
+                  <li key={idx} className="native-evidence-row" data-tone={row.gap ? "gap" : "met"}>
+                    <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+                      <Text weight="semibold" className="native-plain-text">{req?.text ?? `Requirement #${row.requirementIndex + 1}`}</Text>
+                      <Badge variant={row.gap ? "warning" : "success"} label={row.gap ? "Honest gap" : "Grounded"} />
+                    </HStack>
+                    <Text as="p" type="supporting" color="secondary" className="native-plain-text">{row.evidence}</Text>
                   </li>
                 );
               })}
             </ul>
           ) : reqs.length > 0 ? (
-            <ul className="rf-native-evidence-list">
+            <ul className="native-evidence-list">
               {reqs.map((r, idx) => (
-                <li key={idx} className={`rf-native-evidence-row ${r.met ? "" : "rf-native-evidence-row--gap"}`}>
-                  <div className="rf-native-evidence-row__head">
-                    <span className="rf-native-evidence-row__req">{r.text}</span>
-                    <Badge tone={r.met ? "success" : "warning"}>{r.met ? "Met" : "Gap"}</Badge>
-                  </div>
+                <li key={idx} className="native-evidence-row" data-tone={r.met ? "met" : "gap"}>
+                  <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+                    <Text weight="semibold" className="native-plain-text">{r.text}</Text>
+                    <Badge variant={r.met ? "success" : "warning"} label={r.met ? "Met" : "Gap"} />
+                  </HStack>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="rf-native-empty">No requirement breakdown is available for this job yet.</p>
+            <NativeEmpty>No requirement breakdown is available for this job yet.</NativeEmpty>
           )}
-        </div>
+        </VStack>
       )}
 
       {activeTab === "cover" && (
-        <div className="rf-native-prep__panel">
+        <VStack gap={3}>
           {fields.coverText ? (
             <>
-              <div className="rf-block-doc__page">
-                <p className="rf-block-doc__text">{fields.coverText}</p>
+              <div className="native-doc">
+                <Text as="p" type="supporting">{fields.coverText}</Text>
               </div>
-              <div className="rf-native-prep__footer">
-                <div className="rf-native-actions">
-                  <Button variant="outline" size="sm" onClick={() => void copyString("cover", fields.coverText!)}>
-                    <Icon name="copy" size={16} />
-                    <span>{copiedKey === "cover" ? "Copied" : "Copy cover letter"}</span>
-                  </Button>
-                </div>
+              <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label={copyLabel("cover", "Copy cover letter")}
+                  icon={<Icon icon={Copy} size="sm" />}
+                  onClick={() => void copyString("cover", fields.coverText!)}
+                >
+                  <StableLabel shown={copyLabel("cover", "Copy cover letter")} all={["Copy cover letter", "Copied"]} />
+                </Button>
                 {onSteer && !closed && (
-                  <div className="rf-native-steer-row">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="rf-native-steer-chip"
-                      onClick={() => onSteer(`Make the cover letter for ${job.company} shorter and punchier.`)}
-                    >
-                      <Icon name="sparkles" size={16} />
-                      <span>Shorter</span>
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="rf-native-steer-chip"
-                      onClick={() => onSteer(`Make the cover letter for ${job.company} more specific to the role requirements.`)}
-                    >
-                      <Icon name="sparkles" size={16} />
-                      <span>More specific</span>
-                    </Button>
-                  </div>
+                  <HStack gap={2} wrap="wrap">
+                    <SteerButton label="Shorter" onClick={() => onSteer(`Make the cover letter for ${job.company} shorter and punchier.`)} />
+                    <SteerButton label="More specific" onClick={() => onSteer(`Make the cover letter for ${job.company} more specific to the role requirements.`)} />
+                  </HStack>
                 )}
-              </div>
+              </HStack>
             </>
           ) : (
-            <p className="rf-native-empty">No cover letter draft is stored for this job yet.</p>
+            <NativeEmpty>No cover letter draft is stored for this job yet.</NativeEmpty>
           )}
-        </div>
+        </VStack>
       )}
 
       {activeTab === "answers" && (
-        <div className="rf-native-prep__panel">
+        <VStack gap={3}>
           {prefilled && prefilled.length > 0 ? (
-            <ul className="rf-native-evidence-list">
+            <ul className="native-evidence-list">
               {prefilled.map((a, i) => (
-                <li key={i} className="rf-native-answer-row">
-                  <div className="rf-native-evidence-row__head">
-                    <span className="rf-native-evidence-row__req">{a.question}</span>
-                    <Button variant="ghost" size="sm" onClick={() => void copyString(`ans-${i}`, a.answer)}>
-                      {copiedKey === `ans-${i}` ? "Copied" : "Copy"}
+                <li key={i} className="native-evidence-row" data-tone="answer">
+                  <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+                    <Text weight="semibold" className="native-plain-text">{a.question}</Text>
+                    <Button variant="ghost" size="sm" label={copyLabel(`ans-${i}`, "Copy")} onClick={() => void copyString(`ans-${i}`, a.answer)}>
+                      <StableLabel shown={copyLabel(`ans-${i}`, "Copy")} all={["Copy", "Copied"]} />
                     </Button>
-                  </div>
-                  <p className="rf-native-evidence-row__text">{a.answer}</p>
+                  </HStack>
+                  <Text as="p" type="supporting" color="secondary" className="native-plain-text">{a.answer}</Text>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="rf-native-empty">No prefilled ATS screening answers are stored for this job yet.</p>
+            <NativeEmpty>No prefilled ATS screening answers are stored for this job yet.</NativeEmpty>
           )}
-        </div>
+        </VStack>
       )}
-    </section>
+    </NativeSection>
   );
 }

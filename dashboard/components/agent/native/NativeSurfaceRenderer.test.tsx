@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import type { BlockRows } from "@/components/agent/blocks/types";
@@ -130,6 +130,16 @@ function fixtureGathered(): GatheredData {
   };
 }
 
+/**
+ * Moves a weight slider to `value` the way a keyboard user does: Home to 0, then one ArrowRight per 5-point step
+ * (the sliders' step). The thumbs are Astryx's (div role="slider"), which take no `value` from a change event.
+ */
+function setSlider(name: string, value: number) {
+  const thumb = screen.getByRole("slider", { name });
+  fireEvent.keyDown(thumb, { key: "Home" });
+  for (let v = 0; v < value; v += 5) fireEvent.keyDown(thumb, { key: "ArrowRight" });
+}
+
 describe("NativeSurfaceRenderer", () => {
   test("TradeoffMatrix re-ranks locally on slider change, filters remote-only, and runs optimistic shortlist", () => {
     const onIntent = vi.fn();
@@ -149,8 +159,13 @@ describe("NativeSurfaceRenderer", () => {
     expect(ordered()).toEqual([CHRONO, ACME]);
 
     // Shift Remote slider up by 70 points -> Acme moves to #1 and memo bridge appears.
-    fireEvent.change(screen.getByLabelText("Remote flexibility"), { target: { value: "80" } });
-    fireEvent.change(screen.getByLabelText("Compensation"), { target: { value: "10" } });
+    setSlider("Remote flexibility", 80);
+    setSlider("Compensation", 10);
+    expect(screen.getByRole("slider", { name: "Remote flexibility" }).getAttribute("aria-valuenow")).toBe("80");
+    expect(screen.getByRole("slider", { name: "Compensation" }).getAttribute("aria-valuenow")).toBe("10");
+    // Steps of 5 from 0 to 100, read out as a percentage.
+    const remote = screen.getByRole("slider", { name: "Remote flexibility" });
+    expect([remote.getAttribute("aria-valuemin"), remote.getAttribute("aria-valuemax"), remote.getAttribute("aria-valuetext")]).toEqual(["0", "100", "80%"]);
     expect(ordered()).toEqual([ACME, CHRONO]);
     expect(screen.getByRole("button", { name: "Ask agent to save priorities" })).toBeTruthy();
 
@@ -231,20 +246,18 @@ describe("NativeSurfaceRenderer", () => {
       version: 2,
       sections: [{ type: "TradeoffMatrix", jobIds: [ACME, CHRONO], showWeightSliders: true }],
     };
-    const { container } = render(
-      <NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} surfaceKey="s1" onIntent={vi.fn()} />,
-    );
+    render(<NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} surfaceKey="s1" onIntent={vi.fn()} />);
 
     const toggle = screen.getByRole("button", { name: TRADEOFF_ADJUST });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    const group = container.querySelector(".rf-native-sliders");
+    // The toggle controls the group that holds the sliders, which stays in the DOM while collapsed.
+    const group = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
     expect(group).toBeTruthy();
-    expect(screen.getByLabelText("Remote flexibility")).toBeTruthy();
-    expect(toggle.getAttribute("aria-controls")).toBe(group?.id);
+    expect(within(group!).getByLabelText("Remote flexibility")).toBeTruthy();
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(container.querySelector(".rf-native-controls")?.getAttribute("data-expanded")).toBe("true");
+    expect(group!.closest("[data-expanded]")?.getAttribute("data-expanded")).toBe("true");
   });
 
   test("TradeoffMatrix renders no adjust toggle when the sliders are off", () => {
@@ -372,9 +385,10 @@ describe("live states (S8.1): gone, closed, failed and stale are shown as such",
       live,
       { missingJobs: [CHRONO] },
     );
-    const rows = [...container.querySelectorAll("li.rf-native-job-row")];
+    const rows = [...container.querySelectorAll("li[data-job-id]")];
     expect(rows).toHaveLength(3);
-    expect(rows.filter((r) => r.querySelector(".rf-native-rank"))).toHaveLength(2);
+    // Ranked rows carry their rank ("#1", "#2"); the gone row has none.
+    expect(rows.filter((r) => within(r as HTMLElement).queryByText(/^#\d+$/) !== null)).toHaveLength(2);
     const gone = rows[2];
     expect(gone.getAttribute("data-job-id")).toBe(CHRONO);
     expect(gone.textContent).toContain(POSTING_GONE);
@@ -387,7 +401,12 @@ describe("live states (S8.1): gone, closed, failed and stale are shown as such",
   test("a closed job in the matrix shows POSTING_CLOSED beside its title and has no Prepare action; Shortlist stays", () => {
     const { container } = draw(sections({ type: "TradeoffMatrix", jobIds: [ACME, CHRONO], showWeightSliders: false }), closed(fixtureGathered(), CHRONO));
     const row = container.querySelector(`li[data-job-id="${CHRONO}"]`)!;
-    expect(row.querySelector(".rf-native-job-row__title-line")!.textContent).toContain(POSTING_CLOSED);
+    // Beside its title: the smallest box holding both the title link and the closed line holds no action.
+    let titleLine: HTMLElement | null = within(row as HTMLElement).getByRole("link", { name: /Staff Workflow Engineer/ });
+    while (titleLine && !titleLine.textContent?.includes(POSTING_CLOSED)) titleLine = titleLine.parentElement;
+    expect(titleLine).not.toBeNull();
+    expect(row.contains(titleLine)).toBe(true);
+    expect(titleLine!.querySelector("button")).toBeNull();
     expect(row.textContent).not.toContain("Prepare application");
     expect(row.querySelector("button")).not.toBeNull();
     expect(screen.getAllByRole("button", { name: "Prepare application" })).toHaveLength(1);
@@ -451,11 +470,11 @@ describe("live states (S8.1): gone, closed, failed and stale are shown as such",
   test("FunnelDiagnostic shows CHART_FAILED for a failed stage metric, with no stage tiles, bar or Pin button", () => {
     const g = fixtureGathered();
     g.metrics = [{ spec: { metric: "applications_by_stage", window: "all" }, n: 0, kind: "value", value: null }];
-    const { container } = draw(sections({ type: "FunnelDiagnostic", stageMetricRef: 0 }), g, { metricErrors: [0], now: "2026-10-15T00:00:00.000Z" });
+    draw(sections({ type: "FunnelDiagnostic", stageMetricRef: 0 }), g, { metricErrors: [0], now: "2026-10-15T00:00:00.000Z" });
     expect(screen.getByText(CHART_FAILED)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pin to Analytics" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Interviewing/ })).toBeNull();
-    expect(container.querySelector(".rf-native-funnel__bar")).toBeNull();
+    expect(screen.queryByRole("img", { name: /Pipeline distribution/ })).toBeNull();
   });
 
   test("FunnelDiagnostic ignores a persisted stage filter when the stage metric failed, since no tile is left to clear it", () => {

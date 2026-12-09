@@ -80,8 +80,8 @@ describe("AppShell", () => {
   // (the old shell's rule). jsdom has no layout, so this covers the rule's two halves: the
   // stylesheet scopes it, and its selector matches the frame only with no workspace open.
   test("the agent page frame drops the fill below 900px unless a workspace is open", () => {
-    const css = readFileSync("components/agent/agent.css", "utf8");
-    const rule = /@media \(max-width: 899\.98px\)\s*\{\s*(\.agent-page-frame:not\(:has\(\.rf-agent-conversation\[data-workspace-open="true"\]\)\))\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*100dvh/s.exec(css);
+    const css = readFileSync("components/agent/agent-layout.css", "utf8");
+    const rule = /@media \(max-width: 899\.98px\)\s*\{\s*(\.agent-page-frame:not\(:has\(\.agent-conversation\[data-workspace-open="true"\]\)\))\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*100dvh/s.exec(css);
     expect(rule).not.toBeNull();
     for (const file of ["app/agent/page.tsx", "components/agent/AgentPageFixture.tsx"]) {
       expect(readFileSync(file, "utf8"), file).toContain('<AppShell height="fill" className="agent-page-frame"');
@@ -89,7 +89,7 @@ describe("AppShell", () => {
 
     const page = (open: boolean) => (
       <AppShell header={<div>Header</div>} height="fill" className="agent-page-frame">
-        <div className="rf-agent-conversation" data-workspace-open={open ? "true" : "false"}>Chat</div>
+        <div className="agent-conversation" data-workspace-open={open ? "true" : "false"}>Chat</div>
       </AppShell>
     );
     const { rerender } = render(page(false));

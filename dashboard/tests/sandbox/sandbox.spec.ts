@@ -1322,7 +1322,7 @@ test.describe("workspace pane (plan Task 1.9)", () => {
     test(`[${lane}] hide-no-reload: Hide, then Show workspace: one load, the count is still 2`, async ({ page, request, browserName }) => {
       const run = await startCase(page, request, browserName, "hide-no-reload", lane);
       const frame = await startCounter(run, lane, "hide-no-reload");
-      const pane = page.locator("aside.rf-workspace");
+      const pane = page.locator('aside[data-agent="workspace"]');
       await page.getByRole("button", { name: HIDE_WORKSPACE, exact: true }).click();
       await expect(pane, `${run.at}: hidden`).toBeHidden();
       await expect(page.locator("[data-sandbox-surface] iframe"), `${run.at}: the frame stays in the DOM while hidden`).toHaveCount(1);

@@ -4,12 +4,16 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import type { HostWorkspaceElement } from "@/lib/agent/workspace/host";
-import { Button } from "@/components/ui/Button";
-import { TabList } from "@/components/ui/Navigation";
+import { Button } from "@astryxdesign/core/Button";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { Text } from "@astryxdesign/core/Text";
 import { pendingTabsOf, StreamingSurfacePreview, type PreviewToolName } from "../StreamingSurfacePreview";
 import type { ViewHost } from "../ViewHostContext";
 import type { WorkspaceState } from "./useWorkspace";
+import { MarkedDot } from "./MarkedDot";
 import { WorkspaceElementView } from "./WorkspaceElementView";
+import "./workspace-layout.css";
 
 export { ELEMENT_UPDATED } from "./WorkspaceElementView";
 
@@ -29,7 +33,9 @@ export const WORKSPACE_UPDATING = "Updating…";
 export const WORKSPACE_LOAD_FAILED = "The workspace could not be loaded.";
 export const WORKSPACE_RETRY = "Retry";
 
-export const workspacePanelId = (tabId: string) => `rf-workspace-panel-${tabId}`;
+export const workspacePanelId = (tabId: string) => `agent-workspace-panel-${tabId}`;
+/** The id of a tab in the pane's tab list; its panel is labelled by it. */
+export const workspaceTabId = (tabId: string) => `tab-${tabId}`;
 
 function isPreviewTool(name: string): name is PreviewToolName {
   return name === "present" || name === "present_visual" || name === "edit_workspace";
@@ -101,7 +107,7 @@ export function WorkspacePane({
     shownRequest.current = shown.request;
     const first = shown.elementIds[0];
     if (!first) return;
-    const target = [...(asideRef.current?.querySelectorAll<HTMLElement>(".rf-workspace__element") ?? [])].find((el) => el.dataset.elementId === first);
+    const target = [...(asideRef.current?.querySelectorAll<HTMLElement>("[data-workspace-element]") ?? [])].find((el) => el.dataset.elementId === first);
     if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
   }, [shown]);
 
@@ -112,10 +118,15 @@ export function WorkspacePane({
 
   const editing = building?.toolName === "edit_workspace";
   const pending = editing ? pendingTabsOf(building.input) : [];
-  const items = [
+  const items: Array<{ id: string; label: string; marked?: boolean; pending?: boolean }> = [
     ...tabs.map((t) => ({ id: t.id, label: t.label, marked: state.markedTabIds.includes(t.id) })),
     ...pending.map((p) => ({ id: p.id, label: p.label, pending: true })),
   ];
+  const pendingIds = new Set(pending.map((p) => p.id));
+  // A pending tab is not there yet: it cannot be chosen, by click or by key.
+  const selectTab = (id: string) => {
+    if (!pendingIds.has(id)) state.selectTab(id);
+  };
   const single = items.length < 2;
   const title = items.length === 1 ? items[0].label : WORKSPACE_LABEL;
   const previewTool = building && isPreviewTool(building.toolName) ? building.toolName : "present";
@@ -125,39 +136,40 @@ export function WorkspacePane({
   const workspaceId = workspace?.surfaceId ?? null;
 
   return (
-    <aside ref={asideRef} className="rf-workspace" aria-label={WORKSPACE_LABEL} hidden={state.hidden} inert={inert}>
-      <header className="rf-workspace__header">
+    <aside ref={asideRef} className="agent-ws" data-agent="workspace" aria-label={WORKSPACE_LABEL} hidden={state.hidden} inert={inert}>
+      {/* A plain group, not a header: the pane sits inside the page's main and is no banner. */}
+      <div className="agent-ws-header" data-workspace-part="header">
         {single ? (
-          <h3 id={titleId} className="rf-workspace__title">
+          <Heading level={3} id={titleId} className="agent-ws-title" data-workspace-part="title">
             {title}
-          </h3>
+          </Heading>
         ) : (
-          <TabList
-            label={WORKSPACE_LABEL}
-            className="rf-workspace__tabs"
-            items={items}
-            value={active ?? ""}
-            onChange={state.selectTab}
-            panelId={workspacePanelId}
-          />
+          <TabList role="tablist" aria-label={WORKSPACE_LABEL} className="agent-ws-tabs" value={active ?? ""} onChange={selectTab} overflow="scroll">
+            {items.map((item) => (
+              <Tab
+                key={item.id}
+                id={workspaceTabId(item.id)}
+                value={item.id}
+                label={item.label}
+                panelId={workspacePanelId(item.id)}
+                aria-disabled={item.pending ? "true" : undefined}
+                data-pending={item.pending ? "true" : undefined}
+                endContent={item.marked ? <MarkedDot /> : undefined}
+              />
+            ))}
+          </TabList>
         )}
-        <div className="rf-workspace__status">
+        <div className="agent-ws-status">
           {/* Only the text is the live region; Retry sits beside it. */}
-          <span className={loadFailed ? "rf-workspace__status-text rf-workspace__status-text--error" : "rf-workspace__status-text"} role="status">
+          <Text as="span" type="supporting" weight="semibold" color="secondary" className="agent-ws-status__text" data-error={loadFailed ? "true" : undefined} role="status">
             {loadFailed ? WORKSPACE_LOAD_FAILED : building !== null ? WORKSPACE_UPDATING : ""}
-          </span>
-          {loadFailed && (
-            <Button variant="outline" size="sm" onClick={() => void state.refresh()}>
-              {WORKSPACE_RETRY}
-            </Button>
-          )}
+          </Text>
+          {loadFailed && <Button variant="secondary" size="sm" label={WORKSPACE_RETRY} onClick={() => void state.refresh()} />}
         </div>
-        <Button variant="ghost" size="sm" className="rf-workspace__hide" onClick={() => state.setHidden(true)}>
-          {HIDE_WORKSPACE}
-        </Button>
-      </header>
+        <Button variant="ghost" size="sm" className="agent-ws-hide" label={HIDE_WORKSPACE} onClick={() => state.setHidden(true)} />
+      </div>
       {showSkeleton && (
-        <div className="rf-workspace__building">
+        <div className="agent-ws-building">
           <StreamingSurfacePreview toolName={previewTool} input={building.input} />
         </div>
       )}
@@ -168,9 +180,9 @@ export function WorkspacePane({
             <div
               key={tab.id}
               id={workspacePanelId(tab.id)}
-              className="rf-workspace__panel rf-scroll"
+              className="agent-ws-panel"
               role="tabpanel"
-              aria-labelledby={single ? titleId : `tab-${tab.id}`}
+              aria-labelledby={single ? titleId : workspaceTabId(tab.id)}
               hidden={tab.id !== active}
               data-tab-id={tab.id}
             >

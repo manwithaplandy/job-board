@@ -6,7 +6,8 @@ import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { ageLabel } from "@/components/workspaces/ShortlistRowCard";
 import { JobLink } from "@/components/workspaces/JobLink";
 import type { JobFacts, ReviewFacts } from "@/lib/workspaces/types";
-import { AgentText, BlockFrame, JobActions, Unavailable, own, payLabel } from "./shared";
+import { Text } from "@astryxdesign/core/Text";
+import { AgentText, BlockFrame, JobActions, Labelled, Unavailable, own, payLabel } from "./shared";
 import type { OnIntent } from "./types";
 
 type JobComparison = Extract<V1Block, { type: "JobComparison" }>;
@@ -51,7 +52,7 @@ function cell(row: ComparisonRow, job: JobFacts, review: ReviewFacts | null): Re
         <>
           <span>{`${review.requirements.length - unmet.length} of ${review.requirements.length} met`}</span>
           {unmet.length > 0 && (
-            <ul className="rf-block-compare__list" aria-label="Not met">
+            <ul aria-label="Not met">
               {unmet.map((r, i) => (
                 <li key={i}>{r.text}</li>
               ))}
@@ -69,7 +70,7 @@ function cell(row: ComparisonRow, job: JobFacts, review: ReviewFacts | null): Re
       return review.redFlags.length === 0 ? (
         "None noted"
       ) : (
-        <ul className="rf-block-compare__list">
+        <ul>
           {review.redFlags.map((flag, i) => (
             <li key={i}>{flag}</li>
           ))}
@@ -95,7 +96,7 @@ export function JobComparisonBlock({ block, gathered, onIntent }: { block: JobCo
   const [a, b] = jobs;
   if (!a || !b) {
     return (
-      <BlockFrame title="Comparison" className="rf-block-compare">
+      <BlockFrame title="Comparison">
         <Unavailable />
       </BlockFrame>
     );
@@ -105,16 +106,18 @@ export function JobComparisonBlock({ block, gathered, onIntent }: { block: JobCo
     { job: b, review: own(gathered.reviews, b.jobId) },
   ];
   return (
-    <BlockFrame title="Comparison" className="rf-block-compare">
-      <div className="rf-block-compare__scroll">
-        <table className="rf-block-compare__table">
+    <BlockFrame title="Comparison">
+      <div className="agent-block-compare">
+        <table>
           <thead>
             <tr>
               <th scope="col">What matters</th>
               {pair.map(({ job }) => (
                 <th key={job.jobId} scope="col">
                   <JobLink url={job.url}>{job.title}</JobLink>
-                  <span className="rf-block-compare__company">{job.company}</span>
+                  <Text as="span" display="block" type="supporting" color="secondary">
+                    {job.company}
+                  </Text>
                 </th>
               ))}
             </tr>
@@ -131,15 +134,13 @@ export function JobComparisonBlock({ block, gathered, onIntent }: { block: JobCo
           </tbody>
         </table>
       </div>
-      <div className="rf-block__labelled">
-        <p className="rf-block__label">Recommendation</p>
+      <Labelled label="Recommendation">
         <AgentText text={block.verdict} />
-      </div>
+      </Labelled>
       {pair.map(({ job }) => (
-        <div key={job.jobId} className="rf-block__labelled">
-          <p className="rf-block__label">{job.title}</p>
+        <Labelled key={job.jobId} label={job.title}>
           <JobActions jobId={job.jobId} title={job.title} onIntent={onIntent} prepare closed={job.closed} />
-        </div>
+        </Labelled>
       ))}
     </BlockFrame>
   );

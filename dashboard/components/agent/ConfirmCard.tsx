@@ -1,6 +1,10 @@
 "use client";
 
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
 import type { ConfirmDescriptor } from "@/lib/agent/actions/intents";
 
 /**
@@ -24,33 +28,36 @@ export function ConfirmCard({
 }) {
   const proposed = descriptor.proposed ?? [];
   return (
-    <section className="rf-agent-confirm" role="group" aria-label={descriptor.title}>
-      <h2 className="rf-agent-confirm__title">{descriptor.title}</h2>
+    <Card padding={4} className="agent-confirm" role="group" aria-label={descriptor.title} data-agent="confirm">
+      <Heading level={2} className="agent-confirm__title">{descriptor.title}</Heading>
       {descriptor.lines.length > 0 && (
-        <ul className="rf-agent-confirm__lines">
+        <ul className="agent-confirm__lines">
           {descriptor.lines.map((line, i) => (
             <li key={i}>{line}</li>
           ))}
         </ul>
       )}
       {proposed.length > 0 && (
-        <div className="rf-agent-confirm__proposed">
-          <p className="rf-agent-confirm__label">Proposed</p>
-          <ul className="rf-agent-confirm__lines">
+        <div className="agent-confirm__proposed">
+          <Text as="p" type="supporting" color="secondary" weight="semibold">Proposed</Text>
+          <ul className="agent-confirm__lines">
             {proposed.map((line, i) => (
               <li key={i}>{line}</li>
             ))}
           </ul>
         </div>
       )}
-      <div className="rf-agent-confirm__actions">
-        <Button variant={descriptor.danger ? "destructive" : "primary"} onClick={onApprove} disabled={busy} loading={busy} loadingLabel="Working">
-          {descriptor.confirmLabel}
-        </Button>
-        <Button variant="outline" onClick={onDeny} disabled={busy}>
-          Cancel
-        </Button>
-      </div>
-    </section>
+      <HStack gap={2} wrap="wrap">
+        <Button
+          label={descriptor.confirmLabel}
+          aria-label={busy ? "Working" : undefined}
+          variant={descriptor.danger ? "destructive" : "primary"}
+          onClick={onApprove}
+          isDisabled={busy}
+          isLoading={busy}
+        />
+        <Button label="Cancel" variant="secondary" onClick={onDeny} isDisabled={busy} />
+      </HStack>
+    </Card>
   );
 }

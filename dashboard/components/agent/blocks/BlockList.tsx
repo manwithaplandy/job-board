@@ -1,6 +1,8 @@
 "use client";
 
 import { useContext } from "react";
+import { Heading } from "@astryxdesign/core/Heading";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { SurfacePayloadV1, V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { CalloutBlock } from "./CalloutBlock";
@@ -18,6 +20,7 @@ import { StaleListBlock } from "./StaleListBlock";
 import { StatRowBlock } from "./StatRowBlock";
 import type { BlockRows, OnIntent } from "./types";
 import { ViewHostContext } from "../ViewHostContext";
+import "./blocks-layout.css";
 
 const NO_ROWS: BlockRows = {};
 
@@ -98,8 +101,12 @@ export function BlockList({
 }) {
   const inFrame = useContext(ViewHostContext) !== null;
   return (
-    <div className="rf-blocks">
-      {payload.title && !inFrame && <h2 className="rf-blocks__title">{payload.title}</h2>}
+    <VStack gap={4} className="agent-block-wrap">
+      {payload.title && !inFrame && (
+        <Heading level={2} className="agent-block-wrap">
+          {payload.title}
+        </Heading>
+      )}
       {payload.blocks.map((block, i) => (
         <Block
           key={`${surfaceKey}:${i}:${block.type}`}
@@ -110,6 +117,6 @@ export function BlockList({
           onPrepSettled={onPrepSettled}
         />
       ))}
-    </div>
+    </VStack>
   );
 }

@@ -4,8 +4,10 @@
 // 7.2): the first child of an assistant message, before every text and view. One toggle
 // says what the turn is doing or did; its panel lists the steps grouped by kind. It reads
 // as chrome, not as part of the answer.
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { AlertTriangle, Check, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { formatElapsed, stepsHeadline, type StepSummary, type StepsState } from "@/lib/agent/steps";
 
 export function StepsRow({
@@ -32,39 +34,59 @@ export function StepsRow({
   // it is the only sign the reply is still on its way.
   if (state !== "working" && state !== "pending" && summary.total === 0) return null;
   const panelId = `${id}-panel`;
+  const label = state === "working" ? currentLabel : stepsHeadline(summary, state);
+  // Pending is neutral: no check (it is not done) and no warning (nothing went wrong).
+  const iconName = state === "done" ? "check" : state === "pending" ? "refresh" : "warning";
+  const stateIcon =
+    state === "working" ? (
+      <span className="agent-steps__spinner" data-steps-part="spinner">
+        <Spinner size="sm" aria-hidden="true" />
+      </span>
+    ) : (
+      <span className="agent-steps__icon" data-steps-icon={iconName}>
+        <Icon icon={iconName === "check" ? Check : iconName === "refresh" ? RefreshCw : AlertTriangle} size="sm" color={state === "done" ? "success" : state === "stopped" ? "warning" : "inherit"} />
+      </span>
+    );
   return (
-    <div className={`rf-steps rf-steps--${state}`}>
-      <Button variant="ghost" size="sm" className="rf-steps__toggle" aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
-        {state === "working" ? (
-          <span className="rf-steps__spinner" aria-hidden="true" />
-        ) : (
-          // Pending is neutral: no check (it is not done) and no warning (nothing went wrong).
-          <Icon name={state === "done" ? "check" : state === "pending" ? "refresh" : "warning"} size={16} className="rf-steps__icon" />
-        )}
-        <span className="rf-steps__label">{state === "working" ? currentLabel : stepsHeadline(summary, state)}</span>
-        {/* The Send button's status announces the wait; the ticking time is for the eye only. */}
+    <div className="agent-steps" data-steps={state}>
+      {/* The label names the toggle; the time beside it is for the eye only (the Send button's
+          status announces the wait). */}
+      <Button
+        variant="ghost"
+        label={label}
+        className="agent-steps__toggle"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={onToggle}
+        icon={stateIcon}
+        endContent={<Icon icon={open ? ChevronUp : ChevronDown} size="sm" />}
+      >
+        <span className="agent-steps__label">{label}</span>
         {state === "working" && (
-          <span className="rf-steps__timer" aria-hidden="true">
+          <span className="agent-steps__timer" aria-hidden="true" data-steps-part="timer">
             {formatElapsed(elapsedMs)}
           </span>
         )}
-        <Icon name={open ? "chevron-up" : "chevron-down"} size={16} className="rf-steps__chevron" />
       </Button>
-      <ul id={panelId} className="rf-steps__panel" hidden={!open}>
+      <ul id={panelId} className="agent-steps__panel" hidden={!open} data-steps-part="panel">
         {summary.groups.map((g) => (
-          <li key={g.key} className="rf-steps__item">
+          <li key={g.key}>
             {g.count > 1 ? `${g.label} (${g.count} times)` : g.label}
             {/* Only a working row spins: a call left without a result in a stopped turn never finishes. */}
-            {g.running && state === "working" && <span className="rf-steps__spinner rf-steps__spinner--small" aria-hidden="true" />}
+            {g.running && state === "working" && (
+              <span className="agent-steps__spinner agent-steps__spinner--inline" data-steps-part="spinner">
+                <Spinner size="sm" aria-hidden="true" />
+              </span>
+            )}
           </li>
         ))}
         {summary.failures.map((line, i) => (
-          <li key={`failed-${i}`} className="rf-steps__item rf-steps__item--failed">
+          <li key={`failed-${i}`} data-step="failed">
             {line}
           </li>
         ))}
         {summary.declined.map((line, i) => (
-          <li key={`declined-${i}`} className="rf-steps__item rf-steps__item--declined">
+          <li key={`declined-${i}`} data-step="declined">
             {line}
           </li>
         ))}

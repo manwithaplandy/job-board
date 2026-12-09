@@ -1,0 +1,361 @@
+/* The agent page's layout (Astryx tokens only; the components are Astryx). What stays here is what
+   no component prop expresses: the page grid at its breakpoints, the swipe track, the viewport lock,
+   the transcript's reading column, truncation and the visually hidden file input.
+   (spec 09 full-viewport locked-sidebar paradigm; spec 10 S10.1, S10.2)
+   - below 900px: single-column document flow; compact thread list above the chat. With a
+     workspace the page is one viewport tall too, and the thread list shrinks to its head row.
+   - 900px and up: edge-to-edge viewport-locked page with a flush-left collapsible sidebar
+     (268px expanded / 56px icon rail), an independently scrollable centred chat (780px prose),
+     and a bottom-pinned dock.
+   - below 1100px with a workspace: the chat and the workspace are two panes in one horizontal
+     scroll-snap track, with a Chat | Workspace switch above them and the dock below both.
+   - 1100px and up with a workspace: the conversation and the workspace pane side by side,
+     5fr / 7fr (workspace/workspace-layout.css styles the pane itself). */
+
+/* The page frame (AppShell height="fill", className agent-page-frame) holds the viewport at
+   900px and up, and below it while a workspace is open. Below 900px with no workspace the frame
+   takes its content's height, so the document scrolls. */
+@media (max-width: 899.98px) {
+  .agent-page-frame:not(:has(.agent-conversation[data-workspace-open="true"])) {
+    height: auto;
+    min-height: 100dvh;
+  }
+}
+
+.agent-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-4);
+  width: 100%;
+  min-width: 0;
+  padding: var(--spacing-4);
+}
+.agent-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-4); min-width: 0; }
+
+/* The left sidebar (conversations, then the test-data badge and the activity footer). */
+.agent-threads { display: flex; flex-direction: column; gap: var(--spacing-2); min-width: 0; }
+.agent-threads__head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-2); min-width: 0; }
+.agent-threads__toggle { flex: none; }
+.agent-threads__heading { margin: var(--spacing-2) 0 0; }
+.agent-threads__list { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--spacing-1); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.agent-threads__list > li { min-width: 0; }
+/* A conversation link fills the column and starts at its edge; its title is cut with an ellipsis. */
+.agent-threads__item { width: 100%; min-width: 0; justify-content: flex-start; }
+.agent-threads__item > * { min-width: 0; }
+.agent-threads__item[aria-current="page"] { color: var(--color-text-accent); background: var(--color-accent-muted); }
+.agent-threads__title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One rule above the footer: the activity panel's own top rule and inset are dropped inside it. */
+.agent-threads__footer { display: grid; gap: var(--spacing-2); justify-items: start; min-width: 0; padding-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
+.agent-threads__footer > * { max-width: 100%; }
+.agent-threads__footer .workspace-activity { justify-self: stretch; border-top: 0; padding-top: 0; }
+.agent-threads__footer .workspace-activity__list { max-height: 30dvh; overflow-y: auto; }
+
+/* Below 900px: a compact list above the chat. The toggle shows only where there is something to
+   toggle: while a workspace is shown (the list starts collapsed to its head row) or once the list
+   is collapsed. */
+@media (max-width: 899px) {
+  .agent-threads__toggle { display: none; }
+  .agent-shell:has(.agent-conversation[data-workspace-open="true"]) .agent-threads__toggle,
+  .agent-threads[data-collapsed="true"] .agent-threads__toggle { display: inline-flex; }
+  .agent-threads .agent-threads__list { max-height: 148px; overflow-y: auto; }
+  .agent-threads[data-collapsed="true"] > :not(.agent-threads__head) { display: none; }
+}
+
+/* 900px and up: the edge-to-edge page with the sidebar locked to the left edge. */
+@media (min-width: 900px) {
+  .agent-shell {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    padding: 0;
+    gap: 0;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .agent-threads {
+    width: 268px;
+    height: 100%;
+    min-height: 0;
+    padding: var(--spacing-3);
+    border-inline-end: 1px solid var(--color-border);
+    background: var(--color-background-surface);
+    overflow: hidden;
+  }
+  .agent-threads__list { flex: 1; min-height: 0; overflow-y: auto; }
+  .agent-threads__footer { margin-top: auto; }
+  /* The 56px icon rail (the user's toggle, or by default while the workspace pane shows). */
+  .agent-threads[data-collapsed="true"] { width: 56px; padding: var(--spacing-1); align-items: center; }
+  .agent-threads[data-collapsed="true"] .agent-threads__head { flex-direction: column; }
+  .agent-threads[data-collapsed="true"] .agent-threads__brand {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .agent-threads[data-collapsed="true"] .agent-threads__heading,
+  .agent-threads[data-collapsed="true"] .agent-threads__list,
+  .agent-threads[data-collapsed="true"] .agent-threads__footer { display: none; }
+  .agent-main { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 0; overflow: hidden; }
+}
+
+/* Below 900px with a workspace (spec 10 S10.2): the page is one viewport tall, as it is from 900px,
+   so the two panes do not stretch to the taller one's height and each scrolls inside itself. */
+@media (max-width: 899px) {
+  .agent-shell:has(.agent-conversation[data-workspace-open="true"]) {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .agent-shell:has(.agent-conversation[data-workspace-open="true"]) > .agent-main {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .agent-conversation[data-workspace-open="true"] { flex: 1; height: 100%; min-height: 0; overflow: hidden; }
+}
+
+/* The conversation (spec 10 S10.1): every child is placed by grid-area, never by source order.
+   The rows are the toolbar, the pane switch, the panes, and the dock. The dock is a sibling of
+   the panes, never inside one. */
+.agent-conversation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "toolbar" "switch" "chat" "dock";
+  gap: 0;
+  min-width: 0;
+}
+.agent-conversation > [data-agent="toolbar"] { grid-area: toolbar; }
+.agent-conversation > [data-agent="pane-switch"] { grid-area: switch; }
+.agent-conversation > [data-agent="panes"] { grid-area: chat; }
+.agent-conversation > [data-agent="dock"] { grid-area: dock; }
+.agent-panes { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--spacing-4); min-width: 0; min-height: 0; }
+.agent-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2) var(--spacing-4);
+  min-width: 0;
+  padding-bottom: var(--spacing-3);
+  border-bottom: 1px solid var(--color-border);
+}
+.agent-toolbar__title { flex: 1 1 14rem; min-width: 0; }
+.agent-toolbar__show { flex: none; margin-inline-start: auto; }
+/* The Chat | Workspace switch: above the panes below 1100px, hidden from 1100px where both panes
+   show (it stays in the DOM, so crossing 1100px changes only CSS). */
+.agent-conversation > [data-agent="pane-switch"] { min-width: 0; padding-bottom: var(--spacing-3); }
+@media (max-width: 899px) {
+  .agent-conversation > [data-agent="toolbar"] { margin-bottom: var(--spacing-4); }
+  .agent-conversation > [data-agent="dock"] { margin-top: var(--spacing-4); }
+}
+@media (min-width: 900px) {
+  .agent-conversation { flex: 1; min-height: 0; height: 100%; }
+  .agent-panes { grid-template-rows: minmax(0, 1fr); gap: 0; }
+  .agent-toolbar { min-height: 48px; padding: var(--spacing-2) var(--spacing-5); background: var(--color-background-surface); }
+  .agent-conversation > [data-agent="pane-switch"] {
+    padding: var(--spacing-2) var(--spacing-5);
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-background-surface);
+  }
+}
+
+/* The chat: the transcript (an Astryx ChatMessageList), the notices under it, or the empty state. */
+.agent-chat { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-4); min-width: 0; }
+.agent-notices { display: grid; gap: var(--spacing-3); min-width: 0; }
+.agent-empty { display: grid; align-content: start; gap: var(--spacing-4); min-width: 0; }
+/* The transcript's own scroll box keeps its tab stop's ring inside the box. */
+.agent-transcript { min-width: 0; }
+/* A message's parts stack evenly; the steps row reads as chrome above the answer. */
+.agent-message { min-width: 0; max-width: 100%; }
+.agent-message--assistant { width: 100%; }
+.agent-message--assistant > div, .agent-message--assistant > div > div { width: 100%; min-width: 0; }
+.agent-message--assistant > div > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-4); }
+/* Plain text, as the user wrote it: line breaks kept, long words wrapped. */
+.agent-message__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-message__questions { display: grid; gap: var(--spacing-1); margin: 0; padding-inline-start: var(--spacing-5); overflow-wrap: anywhere; }
+/* The assistant's markdown: a long word or URL wraps, a wide table scrolls inside itself, and a code block
+   wraps its lines (Astryx's own code block). */
+.agent-markdown { min-width: 0; overflow-wrap: anywhere; }
+.agent-markdown pre, .agent-markdown table { display: block; max-width: 100%; overflow-x: auto; }
+/* A code block's syntax colours. The Sunny theme sets no --color-syntax-* tokens, so Astryx fell back to its own
+   (off the palette, and a near-black block in dark mode): here they come from the theme's text and fill tokens. */
+.agent-markdown,
+.agent-markdown .astryx-code-block {
+  --color-syntax-background: var(--color-background-muted);
+  --color-syntax-keyword: var(--color-text-accent);
+  --color-syntax-tag: var(--color-text-accent);
+  --color-syntax-function: var(--color-text-info);
+  --color-syntax-type: var(--color-text-info);
+  --color-syntax-attribute: var(--color-text-info);
+  --color-syntax-property: var(--color-text-info);
+  --color-syntax-string: var(--color-text-primary);
+  --color-syntax-number: var(--color-text-primary);
+  --color-syntax-constant: var(--color-text-primary);
+  --color-syntax-variable: var(--color-text-primary);
+  --color-syntax-comment: var(--color-text-secondary);
+  --color-syntax-operator: var(--color-text-secondary);
+  --color-syntax-punctuation: var(--color-text-secondary);
+}
+
+@media (min-width: 900px) {
+  .agent-chat { height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); gap: 0; }
+  .agent-chat:has(> .agent-notices) { grid-template-rows: minmax(0, 1fr) auto; }
+  .agent-chat:has(> .agent-empty) { grid-template-rows: auto; align-content: center; padding: var(--spacing-6); }
+  .agent-chat:has(> .agent-empty) > * { width: min(100%, 780px); margin-inline: auto; }
+  /* The transcript scrolls inside itself; its messages sit in a centred 780px reading column. */
+  .agent-transcript { min-height: 0; overflow-y: auto; }
+  .agent-transcript > div { box-sizing: border-box; max-width: calc(780px + 2 * var(--spacing-5)); margin-inline: auto; padding: var(--spacing-5) var(--spacing-5) var(--spacing-6); }
+  .agent-notices { width: min(100%, 780px); margin-inline: auto; padding: var(--spacing-2) var(--spacing-5) 0; box-sizing: border-box; }
+  .agent-dock {
+    position: relative;
+    width: min(100%, 780px);
+    margin-inline: auto;
+    padding: var(--spacing-2) var(--spacing-5) var(--spacing-4);
+    box-sizing: border-box;
+    background: var(--color-background-body);
+  }
+}
+/* With a workspace the chat scrolls inside itself at every width (spec 10 S10.2). */
+.agent-conversation[data-workspace-open="true"] .agent-chat { height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.agent-conversation[data-workspace-open="true"] .agent-chat:has(> .agent-notices) { grid-template-rows: minmax(0, 1fr) auto; }
+.agent-conversation[data-workspace-open="true"] .agent-transcript { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+
+/* The dock (spec 10 S10.2): the status line, the approval alert, the confirm card and the composer. */
+.agent-dock { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-3); min-width: 0; }
+/* The turn status line, only on the workspace pane below 1100px. */
+.agent-expanded-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-3);
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-semibold);
+}
+.agent-expanded-status[data-outcome="error"] { color: var(--color-text-error); }
+.agent-expanded-status__text { min-width: 0; }
+.agent-expanded-status__timer { font-variant-numeric: tabular-nums; font-weight: var(--font-weight-normal); }
+
+/* The steps row (spec 08 section 7.2): chrome above the answer, not part of it. */
+.agent-steps { display: grid; min-width: 0; border-radius: var(--radius-element); background: var(--color-background-muted); color: var(--color-text-secondary); }
+.agent-steps__toggle { justify-content: flex-start; width: 100%; height: auto; min-height: var(--size-element-md); white-space: normal; text-align: start; }
+.agent-steps__toggle > :last-child { margin-inline-start: auto; }
+.agent-steps__label { min-width: 0; overflow-wrap: anywhere; }
+.agent-steps__timer { margin-inline-start: var(--spacing-2); font-variant-numeric: tabular-nums; font-weight: var(--font-weight-normal); }
+.agent-steps__spinner, .agent-steps__icon { display: inline-flex; flex: none; }
+.agent-steps__spinner--inline { margin-inline-start: var(--spacing-2); vertical-align: middle; }
+.agent-steps__panel {
+  display: grid;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0 var(--spacing-3) var(--spacing-3) var(--spacing-8);
+  list-style: disc;
+  font-size: var(--text-supporting-size);
+  overflow-wrap: anywhere;
+}
+.agent-steps__panel[hidden] { display: none; }
+.agent-steps__panel [data-step="failed"] { color: var(--color-text-error); }
+
+/* The composer: Astryx's ChatComposer shell around a TextArea that grows to a few lines. The
+   field's own border is dropped (the composer draws the box) and the box shows the focus ring. */
+.agent-composer { display: grid; gap: var(--spacing-1); min-width: 0; }
+.agent-composer__field { min-width: 0; }
+.agent-composer__control { border-color: transparent; background: transparent; box-shadow: none; }
+.agent-composer__control textarea { min-height: var(--size-element-md); max-height: 192px; resize: none; field-sizing: content; }
+.agent-composer__box:focus-within { outline: var(--focus-outline-width) solid var(--focus-outline-color); outline-offset: var(--focus-outline-offset); }
+.agent-composer__hint { margin: 0; padding-inline: var(--spacing-2); }
+
+/* The upload target in the composer's footer: the real file input is visually hidden but focusable;
+   the round paperclip label after it is its 44px face and shows its focus. */
+.agent-attach { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-1) var(--spacing-2); min-width: 0; }
+.agent-attach__input { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.agent-attach__face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--size-element-md);
+  block-size: var(--size-element-md);
+  border-radius: var(--radius-full);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.agent-attach__face:hover { background: var(--color-background-muted); color: var(--color-text-primary); }
+.agent-attach__face[data-disabled="true"] { color: var(--color-text-disabled); cursor: default; background: transparent; }
+.agent-attach__input:focus, .agent-attach__input:focus-visible { outline: none; }
+.agent-attach__input:focus-visible + .agent-attach__face {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+/* The note, the attached files and any upload error each take a full-width row after the control. */
+.agent-attach > :not(.agent-attach__input):not(.agent-attach__face) { flex: 1 0 100%; min-width: 0; }
+.agent-attach__note { margin: 0; }
+.agent-attach__list { display: grid; gap: var(--spacing-1); margin: 0; padding: 0; list-style: none; }
+.agent-attach__item { display: flex; align-items: center; gap: var(--spacing-2); min-width: 0; }
+.agent-attach__name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+/* The confirm card: its parts stack; the lines keep the descriptor's line breaks. */
+.agent-confirm { display: grid; gap: var(--spacing-3); min-width: 0; }
+.agent-confirm__lines { display: grid; gap: var(--spacing-1); margin: 0; padding-inline-start: var(--spacing-5); overflow-wrap: anywhere; white-space: pre-wrap; }
+.agent-confirm__proposed { display: grid; gap: var(--spacing-1); }
+
+.agent-notice-actions { margin-top: var(--spacing-3); }
+
+/* Small screens (spec 10 S10.2): with a workspace, the panes are a horizontal scroll-snap track,
+   each pane the track's full width and height, each scrolling inside itself. usePanes keeps the
+   track and the switch in step; the pane off screen is inert. */
+@media (max-width: 1099px) {
+  .agent-conversation[data-workspace-open="true"] > .agent-panes {
+    grid-template-columns: none;
+    grid-template-rows: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: 100%;
+    align-content: stretch;
+    /* As wide as the page's side gutter below 900px, so the pane off screen lies wholly past the
+       viewport's edge rather than peeking into the gutter. */
+    gap: var(--spacing-4);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+    /* The containing block of anything absolutely positioned in the panes (a marked tab's sr-only
+       text), so the track's overflow clips it and the pane off screen never widens the page. */
+    position: relative;
+  }
+  .agent-conversation[data-workspace-open="true"] > .agent-panes::-webkit-scrollbar { display: none; }
+  .agent-conversation[data-workspace-open="true"] > .agent-panes > * {
+    height: 100%;
+    min-height: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+}
+@media (max-width: 1099px) and (prefers-reduced-motion: reduce) {
+  .agent-conversation[data-workspace-open="true"] > .agent-panes { scroll-behavior: auto; }
+}
+@media (min-width: 1100px) {
+  .agent-conversation > [data-agent="pane-switch"],
+  .agent-dock > [data-agent="expanded-status"] { display: none; }
+}
+
+/* Large screens (spec 10 S10.1): with a workspace, the conversation is two columns. The chat and
+   its dock take the first, the workspace the second, the full height below the toolbar. */
+@media (min-width: 1100px) {
+  .agent-conversation[data-workspace-open="true"] {
+    grid-template-columns: minmax(380px, 5fr) minmax(480px, 7fr);
+    grid-template-areas: "toolbar toolbar" "switch switch" "chat workspace" "dock workspace";
+  }
+  .agent-conversation[data-workspace-open="true"] > .agent-panes { display: contents; }
+  .agent-conversation[data-workspace-open="true"] > .agent-panes > .agent-chat { grid-area: chat; min-height: 0; }
+  .agent-conversation[data-workspace-open="true"] > .agent-panes > [data-agent="workspace"] { grid-area: workspace; }
+}

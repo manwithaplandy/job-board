@@ -1,20 +1,25 @@
 "use client";
 
 import { useId, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { TextArea } from "@/components/ui/FormControls";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { ChatComposer } from "@astryxdesign/core/Chat";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { AGENT_TEXT_MAX } from "@/lib/agent/request";
 
 export const COMPOSER_HINT = "Enter to send, Shift+Enter for a new line.";
 export const COMPOSER_PLACEHOLDER = "Ask about your jobs, companies or profile";
 
 /**
- * The message box: one compact bar with the attach control, a text box that grows to a
- * few lines, and Send. Enter sends, Shift+Enter adds a line, blank text never sends. The
- * "Message" label is kept for assistive technology but hidden; the key hint is a small
- * line under the bar that the text box names as its description.
- * `attachments` is the upload target (AttachButton): its control sits at the start of the
- * bar and its file list and errors on the row below (agent.css).
+ * The message box: Astryx's ChatComposer shell holding a text box that grows to a few lines,
+ * the attach control and Send. Enter sends, Shift+Enter adds a line, blank text never sends.
+ * The "Message" label is kept for assistive technology but hidden; the key hint is a small line
+ * under the box that the text box names as its description.
+ *
+ * The input is Astryx's TextArea rather than ChatComposerInput: the composer keeps a real
+ * textarea (its native maxlength, its value, Enter and Shift+Enter as today). The form owns
+ * the submit, so Send is a submit button and Enter goes through the same path.
+ * `attachments` is the upload target (AttachButton), in the composer's footer row.
  */
 export function Composer({
   value,
@@ -47,29 +52,47 @@ export function Composer({
     send();
   };
   return (
-    <form className="rf-agent-composer" onSubmit={onSubmit}>
-      <div className={attachments ? "rf-agent-composer__bar rf-agent-composer__bar--attach" : "rf-agent-composer__bar"}>
-        {attachments}
-        <TextArea
-          label="Message"
-          visuallyHideLabel
-          placeholder={COMPOSER_PLACEHOLDER}
-          aria-describedby={hintId}
-          className="rf-agent-composer__input"
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={onKeyDown}
-          maxLength={AGENT_TEXT_MAX}
-          rows={1}
-          disabled={disabled}
-        />
-        <Button type="submit" className="rf-agent-composer__send" disabled={blocked || value.trim() === ""} loading={busy} loadingLabel="Waiting for the reply">
-          Send
-        </Button>
-      </div>
-      <p id={hintId} className="rf-agent-composer__hint">
+    <form className="agent-composer" data-agent="composer" onSubmit={onSubmit}>
+      <ChatComposer
+        elevation="none"
+        density="compact"
+        value={value}
+        onChange={onChange}
+        onSubmit={send}
+        isDisabled={disabled}
+        className="agent-composer__box"
+        input={
+          <TextArea
+            label="Message"
+            isLabelHidden
+            placeholder={COMPOSER_PLACEHOLDER}
+            aria-describedby={hintId}
+            value={value}
+            onChange={(next) => onChange(next)}
+            onKeyDown={onKeyDown}
+            htmlMaxLength={AGENT_TEXT_MAX}
+            rows={1}
+            isDisabled={disabled}
+            containerClassName="agent-composer__field"
+            controlClassName="agent-composer__control"
+          />
+        }
+        footerActions={attachments}
+        sendButton={
+          <Button
+            type="submit"
+            label="Send"
+            // While a reply streams the button keeps its face (no width change) and says why it waits.
+            aria-label={busy ? "Waiting for the reply" : undefined}
+            variant="primary"
+            isDisabled={blocked || value.trim() === ""}
+            isLoading={busy}
+          />
+        }
+      />
+      <Text as="p" type="supporting" color="secondary" id={hintId} className="agent-composer__hint">
         {COMPOSER_HINT}
-      </p>
+      </Text>
     </form>
   );
 }

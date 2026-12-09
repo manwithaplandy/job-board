@@ -15,6 +15,13 @@ function status(props: Partial<Props> = {}) {
   return { ...utils, ...handlers };
 }
 
+// The status line itself (an Astryx Button carries a status region of its own for its busy state).
+const statusLine = () => {
+  const el = document.querySelector<HTMLElement>('[data-agent="expanded-status"]')!;
+  expect(el.getAttribute("role")).toBe("status");
+  return el;
+};
+
 test("renders nothing while the workspace pane is not the one on screen, whatever the turn did", () => {
   for (const outcome of ["none", "reply", "error"] as const) {
     const { container, unmount } = status({ active: false, outcome, errorText: "It failed." });
@@ -27,7 +34,7 @@ test("renders nothing while the workspace pane is not the one on screen, whateve
 
 test("working: the steps row's working label and its timer", () => {
   status({ working: { label: "Searching your reviewed jobs", elapsedMs: 65_000 } });
-  const line = screen.getByRole("status");
+  const line = statusLine();
   expect(line.textContent).toContain("Searching your reviewed jobs");
   expect(line.textContent).toContain("1:05");
   // The ticking time is for the eye only, as in the steps row.
@@ -37,7 +44,7 @@ test("working: the steps row's working label and its timer", () => {
 
 test('a finished turn, whatever it changed: "Reply ready." and "Back to conversation", never "Show it"', () => {
   const { onBack } = status({ outcome: "reply" });
-  expect(screen.getByRole("status").textContent).toContain("Reply ready.");
+  expect(statusLine().textContent).toContain("Reply ready.");
   fireEvent.click(screen.getByRole("button", { name: "Back to conversation" }));
   expect(onBack).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("button", { name: "Show it" })).toBeNull();
@@ -50,17 +57,17 @@ test("no turn has ended: nothing", () => {
 
 test("a failed turn: the error sentence and Retry, or no Retry when the turn cannot be resent", () => {
   const { onRetry, unmount } = status({ outcome: "error", errorText: "The agent could not answer. Try again." });
-  expect(screen.getByRole("status").textContent).toContain("The agent could not answer. Try again.");
+  expect(statusLine().textContent).toContain("The agent could not answer. Try again.");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(onRetry).toHaveBeenCalledTimes(1);
   unmount();
   status({ outcome: "error", errorText: "Refused.", onRetry: null });
-  expect(screen.getByRole("status").textContent).toContain("Refused.");
+  expect(statusLine().textContent).toContain("Refused.");
   expect(screen.queryByRole("button")).toBeNull();
 });
 
 test("a running turn wins over the last turn's outcome", () => {
   status({ outcome: "reply", working: { label: "Thinking", elapsedMs: 0 } });
-  expect(screen.getByRole("status").textContent).toContain("Thinking");
+  expect(statusLine().textContent).toContain("Thinking");
   expect(screen.queryByText("Reply ready.")).toBeNull();
 });

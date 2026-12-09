@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
-import { BlockFrame, JobActions, JobHeadline, Unavailable, own } from "./shared";
+import { BlockActions, BlockFrame, JobActions, JobHeadline, Unavailable, own } from "./shared";
 import type { OnIntent } from "./types";
 
 type ShortlistQueue = Extract<V1Block, { type: "ShortlistQueue" }>;
@@ -26,13 +27,13 @@ export function ShortlistQueueBlock({ block, gathered, onIntent }: { block: Shor
   const live = selected.filter(available);
   const pair: [string, string] | null = live.length === 2 ? [live[0], live[1]] : null;
   return (
-    <BlockFrame title="Jobs to triage" className="rf-block-queue">
-      <ol className="rf-block-queue__list">
+    <BlockFrame title="Jobs to triage">
+      <ol className="agent-block-list">
         {block.jobIds.map((jobId) => {
           const job = own(gathered.jobs, jobId);
           if (!job) {
             return (
-              <li key={jobId} className="rf-block-queue__item">
+              <li key={jobId}>
                 <Unavailable />
               </li>
             );
@@ -40,24 +41,22 @@ export function ShortlistQueueBlock({ block, gathered, onIntent }: { block: Shor
           const on = selected.includes(jobId);
           const compareText = on ? "Selected to compare" : "Select to compare";
           return (
-            <li key={jobId} className="rf-block-queue__item">
-              <JobHeadline job={job} review={own(gathered.reviews, jobId)} />
-              <div className="rf-block__actions">
-                {/* The name starts with the words on the button, so speech control can press it by what it shows. */}
-                <Button variant="ghost" size="sm" aria-pressed={on} aria-label={`${compareText}: ${job.title}`} onClick={() => toggle(jobId)}>
-                  {compareText}
-                </Button>
-              </div>
-              <JobActions jobId={jobId} title={job.title} onIntent={onIntent} />
+            <li key={jobId}>
+              <VStack gap={2}>
+                <JobHeadline job={job} review={own(gathered.reviews, jobId)} />
+                <BlockActions>
+                  {/* The name starts with the words on the button, so speech control can press it by what it shows. */}
+                  <Button variant="ghost" label={compareText} aria-pressed={on} aria-label={`${compareText}: ${job.title}`} onClick={() => toggle(jobId)} />
+                </BlockActions>
+                <JobActions jobId={jobId} title={job.title} onIntent={onIntent} />
+              </VStack>
             </li>
           );
         })}
       </ol>
-      <div className="rf-block__actions">
-        <Button variant="outline" size="sm" disabled={pair === null} onClick={() => pair && onIntent({ name: "compare", jobIds: pair })}>
-          Compare selected
-        </Button>
-      </div>
+      <BlockActions>
+        <Button variant="secondary" label="Compare selected" isDisabled={pair === null} onClick={() => pair && onIntent({ name: "compare", jobIds: pair })} />
+      </BlockActions>
     </BlockFrame>
   );
 }

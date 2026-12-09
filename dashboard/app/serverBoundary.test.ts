@@ -19,6 +19,9 @@ const PAGES = [
   "app/admin/classification/page.tsx",
   "app/analytics/page.tsx",
   "app/ui-gallery/secondary/page.tsx",
+  // Task 10: the agent page and its harness.
+  "app/agent/page.tsx",
+  "app/ui-gallery/agent/page.tsx",
 ];
 
 const isClient = (source: string) => /^\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*["']use client["']/.test(source);

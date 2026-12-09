@@ -34,6 +34,30 @@ export function isAgentPageFixtureState(state: string): state is AgentPageFixtur
 }
 
 /**
+ * The agent harness's states (app/ui-gallery/agent, driven by tests/theme/agent.spec.ts): every gallery
+ * state, and three only the harness draws (they are not in the visual-regression suite):
+ * - agent-page-long: a long conversation with every message kind (the user's words, a message sent from
+ *   a view, markdown with a 300-character token, a wide table and a long code block, steps done and
+ *   failed, receipts, the question and memo cards) and a workspace holding every renderer family
+ *   (native elements, a blocks view, a tree view and a code view);
+ * - agent-page-streaming: a reply streaming in (its text so far, the working steps row);
+ * - agent-page-approval: a tool waiting on the user's approval, its confirm card in the dock.
+ */
+export const AGENT_HARNESS_ONLY_STATES = ["agent-page-long", "agent-page-streaming", "agent-page-approval"] as const;
+export const AGENT_HARNESS_STATES = [...AGENT_PAGE_FIXTURE_STATES, ...AGENT_HARNESS_ONLY_STATES] as const;
+export type AgentHarnessState = (typeof AGENT_HARNESS_STATES)[number];
+
+export function isAgentHarnessState(state: string): state is AgentHarnessState {
+  return (AGENT_HARNESS_STATES as readonly string[]).includes(state);
+}
+
+/** agent-page-long's unbroken token: 300 characters with no break opportunity. */
+export const LONG_TOKEN = "Rolefit".repeat(43).slice(0, 300);
+
+/** agent-page-approval's card, as describeApprovalAction builds it from the stored part. */
+export const APPROVAL_TITLE = "Start preparing your Acme application?";
+
+/**
  * agent-page-ask-pending (PR 6, spec 08 S10.2): what the code view asks, at the 280-character
  * cap. The second half has no space, so at 375 px the pending message has to wrap inside a
  * word (overflow-wrap: anywhere) and still show every character. Here, in the plain module,

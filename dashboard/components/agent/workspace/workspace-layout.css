@@ -1,0 +1,126 @@
+/* The workspace pane, its view frames and the transcript's receipts (spec 10 S9.1, S10, S11), Astryx tokens
+   only. Components say what a prop can say; what is here is what no Astryx part offers: the pane's own
+   column and its scrolling panels, the `workspace` container the views size against, the header's
+   wrapping row, the Updated highlight, the view frame's spacing around a portalled requests region, the
+   preview skeleton's grids, the marked dot, and the sideways-touch rules. Where the pane sits on the page
+   (the column from 1100px, the swipe track below it) is the page layout's, not this file's. */
+
+/* The pane: a column whose panels scroll inside it. Hide only hides; every panel stays mounted. */
+.agent-ws {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+}
+.agent-ws[hidden] { display: none; }
+
+/* The header row: the title or tab list, the status line with Retry, and Hide at the end. */
+.agent-ws-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-3);
+  min-width: 0;
+  padding: var(--spacing-2) var(--spacing-4);
+  border-bottom: 1px solid var(--color-border);
+}
+.agent-ws-title { flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The tab list scrolls sideways inside the header when the tabs do not fit (TabList overflow="scroll"). */
+.agent-ws-tabs { flex: 1 1 16rem; min-width: 0; }
+/* An unselected tab answers the pointer: Astryx's tab draws no hover of its own (carried from Task 8: the
+   workspace tabs showed no hover change). The selected tab keeps its indicator. */
+.agent-ws-tabs [role="tab"][aria-selected="false"]:hover { color: var(--color-text-primary); background-color: var(--color-overlay-hover); }
+.agent-ws-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); min-width: 0; }
+.agent-ws-status__text { min-width: 0; }
+.agent-ws-status__text[data-error="true"] { color: var(--color-text-error); }
+.agent-ws-hide { flex: none; margin-inline-start: auto; }
+
+.agent-ws-building { min-width: 0; padding: var(--spacing-4) var(--spacing-4) 0; }
+
+/* Each tab's panel. Views respond to the pane's width, not the window's (spec 10 S10.3): the
+   native, blocks and tree layouts query this `workspace` container. */
+.agent-ws-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--spacing-4);
+  min-width: 0;
+  padding: var(--spacing-4);
+  container: workspace / inline-size;
+}
+.agent-ws-panel[hidden] { display: none; }
+
+/* Shown beside the chat, the pane is as tall as its place and its panel scrolls inside it. */
+[data-workspace-open="true"] .agent-ws { height: 100%; overflow: hidden; }
+[data-workspace-open="true"] .agent-ws-panel { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+@media (min-width: 1100px) {
+  [data-workspace-open="true"] .agent-ws { border-width: 0 0 0 1px; border-radius: 0; }
+  [data-workspace-open="true"] .agent-ws-header { min-height: 48px; padding: var(--spacing-1) var(--spacing-5); }
+  [data-workspace-open="true"] .agent-ws-building { padding: var(--spacing-5) var(--spacing-5) 0; }
+  [data-workspace-open="true"] .agent-ws-panel { padding: var(--spacing-5); }
+}
+
+/* One element: the Updated marker above its frame, and the frame's highlight until the next turn. */
+.agent-ws-element { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-2); min-width: 0; }
+.agent-ws-updated { justify-self: start; }
+.agent-ws-element[data-updated="true"] > .agent-view > .agent-view-card { border-color: var(--color-accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-ws-element[data-updated="true"] > .agent-view > .agent-view-card { animation: agent-ws-updated 1.2s ease-out; }
+}
+@keyframes agent-ws-updated { from { background: var(--color-accent-muted); } to { background: var(--color-background-surface); } }
+
+/* Sideways touches inside the pane belong to its controls, not to the swipe between panes (spec 10
+   S10.2): sliders keep vertical panning only, sideways scrollers keep their overscroll. */
+.agent-ws [role="slider"] { touch-action: pan-y; }
+.agent-ws [role="tablist"],
+.agent-ws [role="radiogroup"],
+.agent-ws pre,
+.agent-ws table { overscroll-behavior-x: contain; }
+
+/* A marked tab or segment: a small accent dot after its label. */
+.agent-ws-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-start: var(--spacing-1);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  vertical-align: middle;
+}
+/* A marked segment's face sits in the segment's icon slot, which is sized for an icon. */
+.agent-ws-segment--marked > span:has(> .agent-ws-segment__face) { width: auto; height: auto; }
+.agent-ws-segment__face { display: inline-flex; align-items: center; white-space: nowrap; }
+
+/* The Chat | Workspace switch spans the width it is given. */
+.agent-ws-switch { min-width: 0; }
+
+/* The receipt: one line in the transcript where a view used to render. */
+.agent-ws-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-1) var(--spacing-2); min-width: 0; margin: 0; }
+.agent-ws-receipt__text { min-width: 0; overflow-wrap: anywhere; }
+
+/* The view frame: the card's parts stacked, a long title wrapping, and the requests region (where a
+   sandbox view's chip is portalled, a live region that must stay rendered) taking no room while empty. */
+.agent-view { min-width: 0; }
+.agent-view-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.agent-view-card > * + * { margin-top: var(--spacing-3); }
+.agent-view-card > .agent-view-requests:not(:has(button)) { margin-top: 0; }
+.agent-view-heading { display: grid; gap: var(--spacing-1); min-width: 0; }
+.agent-view-title { min-width: 0; overflow-wrap: anywhere; }
+.agent-view-title:focus { outline: none; }
+.agent-view-title:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+  border-radius: var(--radius-element);
+}
+.agent-view-body,
+.agent-view-requests,
+.agent-view-surface { min-width: 0; }
+.agent-view-actions { padding-top: var(--spacing-3); border-top: 1px solid var(--color-border); }
+
+/* The preview skeleton's cells, two or three to a row. */
+.agent-view-skeleton-grid { display: grid; grid-template-columns: repeat(var(--agent-view-columns, 3), minmax(0, 1fr)); gap: var(--spacing-3); }
+.agent-view-skeleton-grid[data-columns="2"] { --agent-view-columns: 2; }

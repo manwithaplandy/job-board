@@ -1,9 +1,16 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Slider } from "@astryxdesign/core/Slider";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { Check, SlidersHorizontal, Star, TriangleAlert } from "lucide-react";
+import { CHART_COLOR } from "@/components/analytics/chartColors";
+import { StableLabel } from "@/components/rolefit/detailControls";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
 import { ageLabel, fitLabel } from "@/components/workspaces/ShortlistRowCard";
@@ -18,6 +25,7 @@ import {
 } from "@/lib/agent/surfaces/native/ranking";
 import type { ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { POSTING_CLOSED, POSTING_GONE } from "./liveStates";
+import { NativeEmpty, NativeSection, NativeVerdict } from "./NativeParts";
 
 type TradeoffMatrix = Extract<ReactiveSection, { type: "TradeoffMatrix" }>;
 
@@ -36,11 +44,15 @@ function companyMonogram(name: string): string {
   return name.slice(0, 2).toUpperCase() || "JB";
 }
 
-function logoClass(name: string): string {
+/** Which of the sixteen logo colours (--logo-1 to --logo-16) a company's monogram takes. */
+function logoIndex(name: string): number {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return `rf-native-logo--${(h % 16) + 1}`;
+  return (h % 16) + 1;
 }
+
+/** A weight as the slider shows and speaks it ("80%"). */
+const percent = (value: number) => `${value}%`;
 
 const NO_OPTIMISTIC: Record<string, "shortlisted" | "later" | "skipped"> = {};
 
@@ -140,84 +152,67 @@ export function TradeoffMatrixSection({
   };
 
   return (
-    <section className="rf-native-section rf-native-matrix" aria-label="Job comparison matrix">
+    <NativeSection label="Job comparison matrix">
       {showSliders && (
-        <div className="rf-native-controls" data-expanded={slidersOpen ? "true" : "false"}>
-          <div className="rf-native-controls__head">
-            <span className="rf-native-controls__title">
-              <Icon name="sliders" size={16} />
-              <span>Priority weights</span>
-            </span>
-            <div className="rf-native-controls__toggles">
-              {/* Shown only in a narrow pane (container query in native.css); the sliders stay in the DOM. */}
+        <div className="native-controls" data-expanded={slidersOpen ? "true" : "false"}>
+          <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+            <HStack as="span" gap={2} vAlign="center">
+              <Icon icon={SlidersHorizontal} size="sm" color="secondary" />
+              <Text type="label" color="secondary">
+                Priority weights
+              </Text>
+            </HStack>
+            <HStack gap={2} wrap="wrap">
+              {/* Shown only in a narrow pane (container query in native-layout.css); the sliders stay in the DOM. */}
               <Button
-                variant="outline"
+                variant="secondary"
                 size="sm"
-                className="rf-native-controls__adjust"
+                className="native-controls__adjust"
+                label={TRADEOFF_ADJUST}
                 aria-expanded={slidersOpen}
                 aria-controls={slidersId}
                 onClick={() => setSlidersOpen((open) => !open)}
-              >
-                {TRADEOFF_ADJUST}
-              </Button>
+              />
               <Button
-                variant={remoteOnly ? "primary" : "outline"}
+                variant="secondary"
                 size="sm"
+                label="Remote only"
                 aria-pressed={remoteOnly}
                 onClick={() => onStateChange({ remoteOnly: !remoteOnly })}
-              >
-                Remote only
-              </Button>
+              />
               <Button
-                variant={hideFlagged ? "primary" : "outline"}
+                variant="secondary"
                 size="sm"
+                label="Exclude red flags"
                 aria-pressed={hideFlagged}
                 onClick={() => onStateChange({ hideFlagged: !hideFlagged })}
-              >
-                Exclude red flags
-              </Button>
-              {shifted && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onStateChange({ weights: { ...initialWeights } })}
-                >
-                  Reset weights
-                </Button>
-              )}
-            </div>
-          </div>
-          <div id={slidersId} className="rf-native-sliders">
+              />
+              {shifted && <Button variant="ghost" size="sm" label="Reset weights" onClick={() => onStateChange({ weights: { ...initialWeights } })} />}
+            </HStack>
+          </HStack>
+          <div id={slidersId} className="native-sliders">
             {WEIGHT_FIELDS.map(({ key, label }) => (
-              <div key={key} className="rf-native-slider" data-ui-contract-composite="true">
-                <div className="rf-native-slider__top">
-                  <label htmlFor={`${sliderIdPrefix}-${key}`} className="rf-native-slider__label">
-                    {label}
-                  </label>
-                  <span className="rf-native-slider__val">{`${weights[key]}%`}</span>
-                </div>
-                <input
-                  id={`${sliderIdPrefix}-${key}`}
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={weights[key]}
-                  aria-valuetext={`${weights[key]} percent`}
-                  className="rf-native-slider__input"
-                  onChange={(e) => setWeight(key, Number(e.target.value))}
-                />
-              </div>
+              <Slider
+                key={key}
+                label={label}
+                min={0}
+                max={100}
+                step={5}
+                value={weights[key]}
+                valueDisplay="text"
+                formatValue={percent}
+                onChange={(value: number) => setWeight(key, value)}
+              />
             ))}
           </div>
         </div>
       )}
 
       {ranked.length === 0 && goneJobIds.length === 0 && (
-        <p className="rf-native-empty">No jobs match the active filters. Turn off a filter to see all compared roles.</p>
+        <NativeEmpty>No jobs match the active filters. Turn off a filter to see all compared roles.</NativeEmpty>
       )}
       {(ranked.length > 0 || goneJobIds.length > 0) && (
-        <ol className="rf-native-matrix__list">
+        <ol className="native-matrix__list">
           {ranked.map((row, idx) => {
             const pay = payLabel(row.review);
             const baseFit = fitLabel(row.review?.fitScore ?? null);
@@ -225,88 +220,93 @@ export function TradeoffMatrixSection({
             const isShortlisted = currentState === "shortlisted";
             const review = own(gathered.reviews, row.jobId);
             const reqs = review?.requirements ?? [];
+            const shortlistLabel = isShortlisted ? "Shortlisted" : "Shortlist";
+            const laterLabel = currentState === "later" ? "Saved for later" : "Later";
             return (
-              <li key={row.jobId} className="rf-native-job-row" data-job-id={row.jobId}>
-                <div className="rf-native-job-row__top">
-                  <div className="rf-native-job-row__id">
-                    <span className={`rf-native-logo ${logoClass(row.job.company)}`} aria-hidden="true">
+              <li key={row.jobId} className="native-job-row" data-job-id={row.jobId}>
+                <HStack gap={3} wrap="wrap" justify="between" align="start">
+                  <HStack gap={3} align="start" className="native-job-row__id">
+                    <span className="native-logo" data-logo={logoIndex(row.job.company)} aria-hidden="true">
                       {companyMonogram(row.job.company)}
                     </span>
-                    <div className="rf-native-job-row__meta-wrap">
-                      <div className="rf-native-job-row__title-line">
-                        <span className="rf-native-rank" data-rank={idx + 1}>{`#${idx + 1}`}</span>
+                    <VStack gap={1} className="native-plain-text">
+                      <HStack gap={2} wrap="wrap" vAlign="center">
+                        <Badge variant={idx === 0 ? "highlight" : "neutral"} label={`#${idx + 1}`} data-rank={idx + 1} />
                         <JobLink url={row.job.url}>{row.job.title}</JobLink>
-                        {row.job.closed && <Badge tone="warning">{POSTING_CLOSED}</Badge>}
-                      </div>
-                      <p className="rf-native-job-row__meta">
-                        <span>{row.job.company}</span>
-                        {row.job.location && <span>{row.job.location}</span>}
+                        {row.job.closed && <Badge variant="warning" label={POSTING_CLOSED} />}
+                      </HStack>
+                      <HStack gap={3} wrap="wrap">
+                        <Text type="supporting" color="secondary">{row.job.company}</Text>
+                        {row.job.location && <Text type="supporting" color="secondary">{row.job.location}</Text>}
                         {review?.workArrangement &&
                           review.workArrangement.trim().toLowerCase() !== (row.job.location ?? "").trim().toLowerCase() && (
-                            <span>{review.workArrangement}</span>
+                            <Text type="supporting" color="secondary">{review.workArrangement}</Text>
                           )}
-                        <span>{ageLabel(row.job.ageDays)}</span>
-                        {row.totalReqs > 0 && <span>{`${row.metCount}/${row.totalReqs} requirements`}</span>}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="rf-native-job-row__right">
-                    <div className="rf-native-score-cluster">
-                      <span className="rf-native-score-cluster__composite">{`${row.compositeScore} score`}</span>
-                      {baseFit && <span className="rf-native-score-cluster__base">{`Base ${baseFit}`}</span>}
-                    </div>
-                  </div>
-                </div>
+                        <Text type="supporting" color="secondary">{ageLabel(row.job.ageDays)}</Text>
+                        {row.totalReqs > 0 && <Text type="supporting" color="secondary">{`${row.metCount}/${row.totalReqs} requirements`}</Text>}
+                      </HStack>
+                    </VStack>
+                  </HStack>
+                  <VStack gap={0.5} align="end" className="native-job-row__right">
+                    <Text weight="bold" hasTabularNumbers>{`${row.compositeScore} score`}</Text>
+                    {baseFit && (
+                      <Text type="supporting" color="secondary" hasTabularNumbers>
+                        {`Base ${baseFit}`}
+                      </Text>
+                    )}
+                  </VStack>
+                </HStack>
 
                 {(pay || row.salaryBand) && (
-                  <div className="rf-native-pay-band">
-                    <div className="rf-native-pay-band__labels">
-                      <span className="rf-native-pay-band__caption">
+                  <VStack gap={1}>
+                    <HStack gap={2} wrap="wrap" justify="between">
+                      <Text type="supporting" color="secondary">
                         {section.payFloor ? `Compensation vs $${Math.round(section.payFloor / 1000)}k floor` : "Listed compensation"}
-                      </span>
-                      <span className="rf-native-pay-band__val">{pay ?? "Not listed"}</span>
-                    </div>
+                      </Text>
+                      <Text type="supporting" weight="semibold" hasTabularNumbers>
+                        {pay ?? "Not listed"}
+                      </Text>
+                    </HStack>
                     {row.salaryBand && (
-                      <div className="rf-native-pay-band__track" aria-hidden="true">
+                      <div className="native-pay-band__track" aria-hidden="true">
                         {row.salaryBand.floorPct !== null && (
-                          <span
-                            className="rf-native-pay-band__floor"
-                            data-ui-contract-geometry="data-viz"
-                            style={{ left: `${row.salaryBand.floorPct}%` }}
-                          />
+                          <span className="native-pay-band__floor" data-ui-contract-geometry="data-viz" style={{ left: `${row.salaryBand.floorPct}%` }} />
                         )}
                         <span
-                          className="rf-native-pay-band__fill"
+                          className="native-pay-band__fill"
                           data-ui-contract-geometry="data-viz"
-                          style={{ left: `${row.salaryBand.startPct}%`, width: `${row.salaryBand.widthPct}%` }}
+                          style={{ left: `${row.salaryBand.startPct}%`, width: `${row.salaryBand.widthPct}%`, background: CHART_COLOR.stage }}
                         />
                       </div>
                     )}
-                  </div>
+                  </VStack>
                 )}
 
                 {reqs.length > 0 && (
-                  <div className="rf-native-job-row__field">
-                    <span className="rf-native-job-row__label" aria-hidden="true">Requirements</span>
-                  <ul className="rf-native-pills" aria-label={`Requirements for ${row.job.title}`}>
-                    {reqs.slice(0, 5).map((q, k) => (
-                      <li key={k} className={`rf-native-pill ${q.met ? "rf-native-pill--met" : "rf-native-pill--gap"}`}>
-                        <Icon name={q.met ? "check" : "warning"} size={16} />
-                        <span>{q.text}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  </div>
+                  <VStack gap={1}>
+                    <Text type="label" color="secondary" className="native-job-row__label" aria-hidden="true">
+                      Requirements
+                    </Text>
+                    <ul className="native-pills" aria-label={`Requirements for ${row.job.title}`}>
+                      {reqs.slice(0, 5).map((q, k) => (
+                        <li key={k}>
+                          <Badge variant={q.met ? "success" : "warning"} icon={<Icon icon={q.met ? Check : TriangleAlert} size="sm" />} label={q.text} />
+                        </li>
+                      ))}
+                    </ul>
+                  </VStack>
                 )}
 
                 {review && review.redFlags.length > 0 && (
-                  <div className="rf-native-job-row__field">
-                    <span className="rf-native-job-row__label" aria-hidden="true">Red flags</span>
-                    <p className="rf-native-flags">
-                      <Icon name="alert-triangle" size={16} />
-                      <span>{review.redFlags.join(" · ")}</span>
-                    </p>
-                  </div>
+                  <VStack gap={1}>
+                    <Text type="label" color="secondary" className="native-job-row__label" aria-hidden="true">
+                      Red flags
+                    </Text>
+                    <HStack as="p" gap={2} vAlign="center" className="native-flags">
+                      <Icon icon={TriangleAlert} size="sm" color="inherit" />
+                      <Text type="supporting" color="inherit">{review.redFlags.join(" · ")}</Text>
+                    </HStack>
+                  </VStack>
                 )}
 
                 {pickingSkipFor === row.jobId ? (
@@ -318,73 +318,60 @@ export function TradeoffMatrixSection({
                     }}
                   />
                 ) : (
-                  <div className="rf-native-actions" role="group" aria-label={`Actions for ${row.job.title}`}>
+                  <HStack gap={2} wrap="wrap" vAlign="center" role="group" aria-label={`Actions for ${row.job.title}`}>
                     <Button
-                      variant={isShortlisted ? "primary" : "outline"}
+                      variant="secondary"
                       size="sm"
+                      label={shortlistLabel}
+                      icon={<Icon icon={Star} size="sm" />}
                       aria-pressed={isShortlisted}
                       onClick={() => handleShortlist(row.jobId, "shortlisted")}
                     >
-                      <Icon name="star" size={16} />
-                      <span>{isShortlisted ? "Shortlisted" : "Shortlist"}</span>
+                      <StableLabel shown={shortlistLabel} all={["Shortlist", "Shortlisted"]} />
                     </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleShortlist(row.jobId, "later")}
-                    >
-                      {currentState === "later" ? "Saved for later" : "Later"}
+                    <Button variant="secondary" size="sm" label={laterLabel} onClick={() => handleShortlist(row.jobId, "later")}>
+                      <StableLabel shown={laterLabel} all={["Later", "Saved for later"]} />
                     </Button>
-                    <Button variant="ghost" size="sm" className="rf-native-skip-btn" onClick={() => setPickingSkipFor(row.jobId)}>
-                      Skip
-                    </Button>
+                    <Button variant="ghost" size="sm" label="Skip" onClick={() => setPickingSkipFor(row.jobId)} />
                     {!row.job.closed && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => onIntent({ name: "application.prepare", jobId: row.jobId })}
-                      >
-                        Prepare application
-                      </Button>
+                      <Button variant="secondary" size="sm" label="Prepare application" onClick={() => onIntent({ name: "application.prepare", jobId: row.jobId })} />
                     )}
-                  </div>
+                  </HStack>
                 )}
               </li>
             );
           })}
           {goneJobIds.map((jobId) => (
-            <li key={jobId} className="rf-native-job-row" data-job-id={jobId}>
-              <p className="rf-native-empty">{POSTING_GONE}</p>
+            <li key={jobId} className="native-job-row" data-job-id={jobId}>
+              <NativeEmpty>{POSTING_GONE}</NativeEmpty>
             </li>
           ))}
         </ol>
       )}
 
-      {section.verdict && <p className="rf-native-verdict">{section.verdict}</p>}
+      {section.verdict && <NativeVerdict>{section.verdict}</NativeVerdict>}
 
       {shifted && !memoPromptDismissed && onSteer && (
-        <div className="rf-native-memo-bridge" role="status">
-          <p className="rf-native-memo-bridge__text">
+        <div className="native-soft-panel" role="status">
+          <Text as="p" type="supporting">
             You adjusted your priority weights. Ask the assistant to propose saving these priorities to your Search Memo?
-          </p>
-          <div className="rf-native-actions">
+          </Text>
+          <HStack gap={2} wrap="wrap">
             <Button
+              variant="secondary"
               size="sm"
+              label="Ask agent to save priorities"
               onClick={() => {
                 setMemoPromptDismissed(true);
                 onSteer(
                   `Update what I'm looking for to reflect these priorities: fit ${weights.fit}%, remote ${weights.remote}%, compensation ${weights.pay}%, requirements ${weights.requirements}%.`,
                 );
               }}
-            >
-              Ask agent to save priorities
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setMemoPromptDismissed(true)}>
-              Keep temporary
-            </Button>
-          </div>
+            />
+            <Button variant="ghost" size="sm" label="Keep temporary" onClick={() => setMemoPromptDismissed(true)} />
+          </HStack>
         </div>
       )}
-    </section>
+    </NativeSection>
   );
 }

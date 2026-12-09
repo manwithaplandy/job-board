@@ -1,0 +1,170 @@
+/* The Reactive Native sections' layout (spec 09 S4), Astryx tokens only. Everything a component prop can say is said
+   there; what is here is what no Astryx part offers: a container query on the workspace pane, the weight sliders'
+   auto-fit grid, the ranked rows' hairlines, the company monogram's sixteen logo colours, the pay band's and the
+   funnel bar's tracks (their widths and colours come from the data, inline), the evidence rows' tone rule, a
+   scrolling document box, and the funnel tiles' two-line buttons. */
+
+/* TradeoffMatrix: the weights panel. */
+.native-controls {
+  display: grid;
+  gap: var(--spacing-3);
+  min-width: 0;
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-muted);
+}
+.native-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--spacing-3); min-width: 0; }
+/* Shown only in a narrow workspace pane (below); the sliders stay in the DOM either way. */
+.native-controls__adjust { display: none; }
+
+/* TradeoffMatrix: the ranked rows. */
+.native-matrix__list { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.native-job-row { display: grid; gap: var(--spacing-3); min-width: 0; padding: var(--spacing-3) 0; border-bottom: 1px solid var(--color-border); }
+.native-job-row:last-child { padding-bottom: 0; border-bottom: 0; }
+.native-job-row__label { display: none; }
+.native-job-row__id { flex: 1 1 18rem; min-width: 0; }
+.native-job-row__right { flex: none; }
+.native-plain-text { min-width: 0; overflow-wrap: anywhere; }
+
+/* The company monogram: a disc in the company's logo colour (theme-local --logo-1 to --logo-16). */
+.native-logo {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-full);
+  color: var(--logo-ink);
+  font-size: var(--text-supporting-size);
+  font-weight: 700;
+}
+.native-logo[data-logo="1"] { background: var(--logo-1); }
+.native-logo[data-logo="2"] { background: var(--logo-2); }
+.native-logo[data-logo="3"] { background: var(--logo-3); }
+.native-logo[data-logo="4"] { background: var(--logo-4); }
+.native-logo[data-logo="5"] { background: var(--logo-5); }
+.native-logo[data-logo="6"] { background: var(--logo-6); }
+.native-logo[data-logo="7"] { background: var(--logo-7); }
+.native-logo[data-logo="8"] { background: var(--logo-8); }
+.native-logo[data-logo="9"] { background: var(--logo-9); }
+.native-logo[data-logo="10"] { background: var(--logo-10); }
+.native-logo[data-logo="11"] { background: var(--logo-11); }
+.native-logo[data-logo="12"] { background: var(--logo-12); }
+.native-logo[data-logo="13"] { background: var(--logo-13); }
+.native-logo[data-logo="14"] { background: var(--logo-14); }
+.native-logo[data-logo="15"] { background: var(--logo-15); }
+.native-logo[data-logo="16"] { background: var(--logo-16); }
+
+/* The salary band: a track, the listed range's fill and the floor's tick (positions from the data, inline). */
+.native-pay-band__track { position: relative; height: 8px; overflow: hidden; border-radius: var(--radius-full); background: var(--color-background-muted); }
+.native-pay-band__fill { position: absolute; top: 0; bottom: 0; border-radius: var(--radius-full); }
+.native-pay-band__floor { position: absolute; top: 0; bottom: 0; z-index: 1; width: 2px; background: var(--color-text-warning); }
+
+/* Requirement badges and red flags. */
+.native-pills { display: flex; flex-wrap: wrap; gap: var(--spacing-2); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.native-flags { color: var(--color-text-error); }
+
+/* A soft-highlight panel: the memo bridge and the tailoring highlights. */
+.native-soft-panel {
+  display: grid;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding: var(--spacing-3);
+  border-radius: var(--radius-container);
+  background: var(--color-accent-muted);
+}
+.native-soft-panel__list { display: grid; gap: var(--spacing-1); margin: 0; padding-inline-start: var(--spacing-4); list-style: disc; }
+
+/* ApplicationWorkspace: the section switch scrolls sideways in a narrow pane rather than widening it. */
+.native-prep__tabs { max-width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.native-prep__tabs::-webkit-scrollbar { display: none; }
+/* The stored document: a muted page that scrolls inside itself. Chrome lets a keyboard user focus a scrolling box, so
+   it takes the theme's ring. */
+.native-doc {
+  display: grid;
+  gap: var(--spacing-2);
+  min-width: 0;
+  max-height: 28rem;
+  overflow: auto;
+  padding: var(--spacing-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.native-doc:focus-visible { outline: var(--focus-outline-width) solid var(--focus-outline-color); outline-offset: var(--focus-outline-offset); }
+.native-doc__bullets { display: grid; gap: var(--spacing-1); margin: 0; padding-inline-start: var(--spacing-4); list-style: disc; }
+.native-evidence-list { display: grid; gap: var(--spacing-2); min-width: 0; margin: 0; padding: 0; list-style: none; }
+/* One row per requirement: a card whose starting edge carries its tone (met, gap, an answer). */
+.native-evidence-row {
+  display: grid;
+  gap: var(--spacing-1);
+  min-width: 0;
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-inline-start: 3px solid var(--color-border-success);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+}
+.native-evidence-row[data-tone="gap"] { border-inline-start-color: var(--color-border-warning); }
+.native-evidence-row[data-tone="answer"] { border-inline-start-color: var(--focus-outline-color); }
+
+/* FunnelDiagnostic: the stage tiles, two lines each (a dot and the stage, then the count). */
+.native-funnel__kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: var(--spacing-2); min-width: 0; }
+@container workspace (max-width: 639px) {
+  .native-funnel__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.native-funnel__kpi {
+  height: auto;
+  min-height: 58px;
+  justify-content: flex-start;
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-container);
+  text-align: start;
+}
+.native-funnel__rate {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 2px;
+  min-height: 58px;
+  padding: var(--spacing-2) var(--spacing-3);
+  border: 1px dashed var(--color-border-emphasized);
+  border-radius: var(--radius-container);
+  background: var(--color-background-muted);
+}
+.native-funnel__dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-full); }
+.native-funnel__val { font-size: var(--text-large-size); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.native-funnel__bar { display: flex; gap: 2px; height: 10px; overflow: hidden; border-radius: var(--radius-full); background: var(--color-background-muted); }
+.native-funnel__seg { height: 100%; }
+.native-funnel__filterbar {
+  justify-self: start;
+  padding: 0 var(--spacing-1) 0 var(--spacing-3);
+  border-radius: var(--radius-full);
+  background: var(--color-accent-muted);
+}
+.native-funnel__list { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--color-border); }
+.native-funnel__row { padding: var(--spacing-2) 0; border-bottom: 1px solid var(--color-border); }
+
+/* A narrow workspace pane (479px or less): job rows stack as cards, each field takes its visible label, and the
+   weight sliders sit behind the Adjust priorities toggle (hidden until it is pressed). */
+@container workspace (max-width: 479px) {
+  .native-controls__adjust { display: inline-flex; }
+  .native-controls[data-expanded="false"] .native-sliders { display: none; }
+  .native-sliders { grid-template-columns: minmax(0, 1fr); }
+  .native-matrix__list { gap: var(--spacing-3); }
+  .native-job-row,
+  .native-job-row:last-child {
+    padding: var(--spacing-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-container);
+    background: var(--color-background-surface);
+  }
+  .native-job-row__label { display: block; }
+  .native-job-row__id { flex-basis: 100%; }
+  .native-job-row__right { width: 100%; }
+}
+.native-watchout { color: var(--color-text-warning); }

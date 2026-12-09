@@ -35,6 +35,16 @@ import { useWorkspace, type WorkspaceState } from "./useWorkspace";
 import { RECEIPT_SHOW } from "./WorkspaceReceipt";
 import { ELEMENT_UPDATED, WORKSPACE_UPDATING, WorkspacePane } from "./WorkspacePane";
 
+// A tab's shown label: its text without the parts hidden from view or from assistive technology
+// (an Astryx tab draws its label twice, once hidden, to hold its width when bold).
+const shownLabel = (el: Element) => {
+  const copy = el.cloneNode(true) as Element;
+  copy.querySelectorAll('[aria-hidden="true"], .sr-only').forEach((n) => n.remove());
+  return (copy.textContent ?? "").trim();
+};
+// A tab or segment marked as changed: its name ends with the visually hidden "updated".
+const markedDot = (el: Element | null | undefined) => (el && /\bupdated$/.test((el.textContent ?? "").trim()) ? el : null);
+
 const THREAD = "22222222-2222-4222-8222-222222222222";
 const WS_ID = "bbbbbbbb-0000-4000-8000-0000000000b1";
 const STAGE: MetricSpec = { metric: "applications_by_stage", groupBy: "stage", window: "all" };
@@ -112,8 +122,14 @@ function Harness({
   );
 }
 
-const elementNode = (c: HTMLElement, id: string) => c.querySelector<HTMLElement>(`.rf-workspace__element[data-element-id="${id}"]`);
-const slider = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+const elementNode = (c: HTMLElement, id: string) => c.querySelector<HTMLElement>(`[data-workspace-element][data-element-id="${id}"]`);
+// Astryx sliders are thumbs with role="slider": read aria-valuenow, move them by keyboard (steps of 5).
+const slider = (name: string) => ({ value: screen.getByRole("slider", { name }).getAttribute("aria-valuenow") });
+function setSlider(name: string, value: number) {
+  const thumb = screen.getByRole("slider", { name });
+  fireEvent.keyDown(thumb, { key: "Home" });
+  for (let v = 0; v < value; v += 5) fireEvent.keyDown(thumb, { key: "ArrowRight" });
+}
 async function refreshWith(handle: Handle, next: WorkspaceLoad) {
   actions.loadWorkspaceAction.mockResolvedValueOnce(next);
   await act(async () => void (await handle.state!.refresh()));
@@ -136,14 +152,14 @@ describe("in-place updates", () => {
     const tabs = (over: object): Tab[] => [{ id: "compare", label: "Compare", elements: [{ ...MATRIX, ...over }] }];
     const { container } = render(<Harness initial={load(stored(1, tabs({})))} handle={handle} />);
     const node = elementNode(container, "matrix")!;
-    expect(node.querySelector(".rf-native-matrix")).not.toBeNull();
+    expect(node.querySelector('[data-native-element="matrix"]')).not.toBeNull();
     expect(node.dataset.updated).toBeUndefined();
-    fireEvent.change(slider("Compensation"), { target: { value: "70" } });
+    setSlider("Compensation", 70);
     expect(slider("Compensation").value).toBe("70");
 
     await refreshWith(handle, load(stored(2, tabs({ showWeightSliders: false }))));
     expect(elementNode(container, "matrix")).toBe(node);
-    expect(screen.queryByLabelText("Compensation")).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Compensation" })).toBeNull();
     expect(node.dataset.updated).toBe("true");
     expect(within(node).getByText(ELEMENT_UPDATED)).toBeTruthy();
 
@@ -162,7 +178,7 @@ describe("in-place updates", () => {
     await refreshWith(handle, load(stored(2, [a, b("Second.")], "notes")));
     expect(screen.getByRole("tab", { name: "Compare" }).getAttribute("aria-selected")).toBe("true");
     const notes = screen.getByRole("tab", { name: /Notes/ });
-    expect(notes.querySelector(".rf-tablist__dot")).not.toBeNull();
+    expect(markedDot(notes)).not.toBeNull();
 
     const c: Tab = { id: "more", label: "More", elements: [callout("more-note", "Third.")] };
     await refreshWith(handle, load(stored(3, [a, b("Second."), c], "more")));
@@ -174,8 +190,8 @@ describe("in-place updates", () => {
     const tab = (pay: number): Tab => ({ id: "compare", label: "Compare", state: { weights: { pay } }, elements: [MATRIX] });
     render(<Harness initial={load(stored(1, [tab(30)]))} handle={handle} />);
     expect(slider("Compensation").value).toBe("30");
-    fireEvent.change(slider("Compensation"), { target: { value: "70" } });
-    fireEvent.change(slider("Overall fit"), { target: { value: "60" } });
+    setSlider("Compensation", 70);
+    setSlider("Overall fit", 60);
     fireEvent.click(screen.getByRole("button", { name: "Remote only" }));
 
     // A reload of the same version (live data only) keeps every user value.
@@ -210,11 +226,11 @@ describe("live data", () => {
     ];
     // An application whose job no element names: the list draws it from the row's nested job.
     const gathered = { ...liveGathered(), metrics, applications: [appRow("lever:initech:303", "interviewing", "Initech platform lead")] };
-    const { container } = render(<Harness initial={load(p, { gathered })} />);
+    render(<Harness initial={load(p, { gathered })} />);
     const kpi = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
     expect(kpi("Interviewing").textContent).toContain("4");
     expect(kpi("Applied").textContent).toContain("2");
-    expect(container.querySelector(".rf-native-funnel__rate")?.textContent).toContain("25%");
+    expect(screen.getByRole("group", { name: "Response rate" }).textContent).toContain("25%");
     expect(screen.getByText(/Initech platform lead/)).toBeTruthy();
   });
 
@@ -271,18 +287,18 @@ describe("streaming (S7.7)", () => {
   test("an add_tab whose label has arrived shows a pending tab with that label, and the header says Updating", () => {
     const { container } = render(<Harness initial={load(stored(1, [{ id: "notes", label: "Notes", elements: [callout("n", "Hi.")] }]))} building={streaming("Compare")} />);
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Notes", "Compare"]);
+    expect(tabs.map(shownLabel)).toEqual(["Notes", "Compare"]);
     expect(tabs[1].getAttribute("aria-disabled")).toBe("true");
-    expect(container.querySelector(".rf-workspace__header")?.textContent).toContain(WORKSPACE_UPDATING);
+    expect(container.querySelector('[data-workspace-part="header"]')?.textContent).toContain(WORKSPACE_UPDATING);
     // A workspace already shows: no skeleton over it.
-    expect(container.querySelector(".rf-view--streaming")).toBeNull();
+    expect(container.querySelector("[data-preview-kind]")).toBeNull();
   });
 
   test("a long streamed label with a bidi override shows cleaned and capped; one of only invisible characters shows no pending tab", () => {
     const notes = load(stored(1, [{ id: "notes", label: "Notes", elements: [callout("n", "Hi.")] }]));
     const { unmount } = render(<Harness initial={notes} building={streaming(`\u202E${"y".repeat(200)}`)} />);
     const pendingTab = screen.getAllByRole("tab")[1];
-    expect(Array.from(pendingTab.textContent ?? "").length).toBeLessThanOrEqual(40);
+    expect(Array.from(shownLabel(pendingTab)).length).toBeLessThanOrEqual(40);
     expect(pendingTab.textContent).not.toContain("\u202E");
     unmount();
     render(<Harness initial={notes} building={streaming("\u200B\u202E\uFEFF")} />);
@@ -296,9 +312,9 @@ describe("streaming (S7.7)", () => {
 
   test("with no workspace yet the pane opens with the skeleton", () => {
     const { container } = render(<Harness initial={{ workspace: null, memo: null }} building={streaming("Compare")} />);
-    expect(container.querySelector("aside.rf-workspace")).not.toBeNull();
-    expect(container.querySelector(".rf-view--streaming")).not.toBeNull();
-    expect(container.querySelector(".rf-workspace__title")?.textContent).toBe("Compare");
+    expect(container.querySelector('aside[data-agent="workspace"]')).not.toBeNull();
+    expect(container.querySelector("[data-preview-kind]")).not.toBeNull();
+    expect(container.querySelector('[data-workspace-part="title"]')?.textContent).toBe("Compare");
   });
 });
 
@@ -334,8 +350,8 @@ describe("receipts and reloads, in the chat (S9.1, S11)", () => {
       },
     ];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={load(TWO_TABS)} fixture={SPLIT} />);
-    const receipts = [...container.querySelectorAll(".rf-workspace-receipt")];
-    expect(receipts.map((r) => r.querySelector(".rf-workspace-receipt__text")?.textContent)).toEqual(["Added tab Compare", "Removed tab Old"]);
+    const receipts = [...container.querySelectorAll("[data-receipt]")];
+    expect(receipts.map((r) => r.querySelector('[data-receipt-part="text"]')?.textContent)).toEqual(["Added tab Compare", "Removed tab Old"]);
     expect(within(receipts[1] as HTMLElement).queryByRole("button")).toBeNull();
     expect(screen.getByRole("tab", { name: "Notes" }).getAttribute("aria-selected")).toBe("true");
     fireEvent.click(within(receipts[0] as HTMLElement).getByRole("button", { name: RECEIPT_SHOW }));
@@ -379,7 +395,7 @@ describe("receipts and reloads, in the chat (S9.1, S11)", () => {
 
   const ONE = stored(1, [{ id: "compare", label: "Compare", elements: [{ ...MATRIX, showWeightSliders: false }] }]);
   const sendText = (text: string) => {
-    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: text } });
+    fireEvent.change(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }), { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
   };
   /** Waits for the turn to end and every reload it started to settle. */
@@ -389,7 +405,7 @@ describe("receipts and reloads, in the chat (S9.1, S11)", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
   };
-  const announcerOf = (c: HTMLElement) => c.querySelector<HTMLElement>(".rf-workspace__announcement");
+  const announcerOf = (c: HTMLElement) => c.querySelector<HTMLElement>('[data-workspace-part="announcement"]');
 
   test("an accepted edit arriving reloads the workspace, which brings its tab; the dock announces the receipt politely", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => editReply(accepted(2, "Added tab Notes", "notes", ["n"]))));
@@ -400,12 +416,12 @@ describe("receipts and reloads, in the chat (S9.1, S11)", () => {
     expect(actions.loadWorkspaceAction).toHaveBeenCalled();
     // An added tab is shown; focus is not moved into the pane.
     expect(screen.getByRole("tab", { name: "Notes" }).getAttribute("aria-selected")).toBe("true");
-    expect(container.querySelector("aside.rf-workspace")?.contains(document.activeElement)).toBe(false);
+    expect(container.querySelector('aside[data-agent="workspace"]')?.contains(document.activeElement)).toBe(false);
     const announcer = announcerOf(container)!;
     expect(announcer.getAttribute("role")).toBe("status");
     expect(announcer.getAttribute("aria-live")).toBe("polite");
     // Outside the pane, in the dock.
-    expect(announcer.closest(".rf-agent-dock")).not.toBeNull();
+    expect(announcer.closest('[data-agent="dock"]')).not.toBeNull();
     expect(announcer.closest("aside")).toBeNull();
     await waitFor(() => expect(announcer.textContent).toBe("Added tab Notes"));
   });
@@ -463,15 +479,15 @@ describe("receipts and reloads, in the chat (S9.1, S11)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => editReply(accepted(2, "Added tab Notes", "notes", ["n"]))));
     actions.loadWorkspaceAction.mockResolvedValue(load(TWO_TABS));
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={load(ONE)} fixture={{ splitViewport: false }} />);
-    const root = container.querySelector<HTMLElement>(".rf-agent-conversation")!;
+    const root = container.querySelector<HTMLElement>('[data-agent="conversation"]')!;
     const workspaceRadio = () => within(screen.getByRole("radiogroup", { name: "View" })).getByRole("radio", { name: /^Workspace/ });
-    expect(workspaceRadio().querySelector(".rf-tablist__dot")).toBeNull();
+    expect(markedDot(workspaceRadio())).toBeNull();
     sendText("Add notes");
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
     expect(root.dataset.pane).toBe("chat");
-    expect(workspaceRadio().querySelector(".rf-tablist__dot")).not.toBeNull();
+    expect(markedDot(workspaceRadio())).not.toBeNull();
     // The pane is inert while off screen; the announcer is not inside it.
-    expect(container.querySelector("aside.rf-workspace")?.hasAttribute("inert")).toBe(true);
+    expect(container.querySelector('aside[data-agent="workspace"]')?.hasAttribute("inert")).toBe(true);
     const announcer = announcerOf(container)!;
     expect(announcer.closest("[inert], [hidden]")).toBeNull();
     await waitFor(() => expect(announcer.textContent).toBe("Added tab Notes"));

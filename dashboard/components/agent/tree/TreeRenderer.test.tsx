@@ -3,7 +3,7 @@
 // primitives, bound atoms read from the gathered data by job id, agent text as text
 // nodes, buttons that emit only their own closed-enum intent, and a fixed placeholder
 // (never a crash) for a bind that no longer resolves.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
@@ -30,6 +30,21 @@ function gathered(): GatheredData {
   g.jobs[JOB_B] = { ...jobFacts(JOB_B), title: "Backend Engineer", url: "https://jobs.example.com/globex/202" };
   g.reviews[JOB_A] = { ...reviewFacts(JOB_A, 3), fitScore: 87, payMin: 180000, payMax: 210000, payCurrency: "USD", payPeriod: "year" };
   return g;
+}
+
+/** Picks an option of a Select node: Astryx's Selector opens a listbox popover (never shown by jsdom, so its rows are queried hidden). */
+async function choose(name: string, option: string) {
+  const control = screen.getByRole("combobox", { name });
+  fireEvent.click(control);
+  const popup = await waitFor(() => {
+    const id = control.getAttribute("aria-controls");
+    const found = id ? document.getElementById(id) : null;
+    if (!found) throw new Error("no popup");
+    return found;
+  });
+  const row = await within(popup).findByRole("option", { name: option, hidden: true });
+  fireEvent.mouseDown(row);
+  fireEvent.click(row);
 }
 
 const tree = (root: V2Node, title?: string): SurfacePayloadV2 => ({ variant: 2, ...(title ? { title } : {}), root });
@@ -113,7 +128,7 @@ describe("TreeRenderer", () => {
     expect(onIntent).toHaveBeenCalledWith(action);
   });
 
-  test("Field and Select values go with the next answer button, then clear", () => {
+  test("Field and Select values go with the next answer button, then clear", async () => {
     const action: ActionIntent = { name: "answer", questionId: "intake", value: "send" };
     const { onIntent } = draw(
       tree({ type: "Stack", gap: "1", children: [
@@ -124,7 +139,7 @@ describe("TreeRenderer", () => {
       ] }),
     );
     fireEvent.change(screen.getByLabelText("Pay floor"), { target: { value: "180000" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Where" }), { target: { value: "Austin" } });
+    await choose("Where", "Austin");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onIntent.mock.calls.map((c) => c[0])).toEqual([
       { name: "answer", questionId: "floor", value: "180000" },

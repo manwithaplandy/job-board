@@ -1,9 +1,9 @@
 "use client";
 
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
 import { MemoDiffCard } from "@/components/workspaces/MemoDiffCard";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
-import { BlockFrame, own } from "./shared";
+import { BlockFrame, BlockNote, own } from "./shared";
 import type { BlockRows, OnIntent } from "./types";
 
 type MemoDiff = Extract<V1Block, { type: "MemoDiff" }>;
@@ -22,8 +22,8 @@ export function MemoDiffBlock({ block, rows, onIntent }: { block: MemoDiff; rows
   const proposal = rows.memo ? own(rows.memo.proposals, block.proposalId) : null;
   if (!rows.memo || !proposal || proposal.status !== "pending") {
     return (
-      <BlockFrame title="Proposed memo change" className="rf-block-memo">
-        <p className="rf-block__unavailable">{MEMO_GONE_TEXT}</p>
+      <BlockFrame title="Proposed memo change">
+        <BlockNote>{MEMO_GONE_TEXT}</BlockNote>
       </BlockFrame>
     );
   }
@@ -31,7 +31,7 @@ export function MemoDiffBlock({ block, rows, onIntent }: { block: MemoDiff; rows
   const review = () => onIntent({ name: "memo.review", proposalId: block.proposalId });
   return (
     // The workspace card draws its own frame, so this wrapper has none.
-    <div className="rf-block-memo">
+    <div className="agent-block-wrap">
       <MemoDiffCard
         proposal={proposal}
         current={rows.memo.current}
@@ -41,12 +41,8 @@ export function MemoDiffBlock({ block, rows, onIntent }: { block: MemoDiff; rows
         actions={
           outdated ? (
             <>
-              <p className="rf-block__unavailable" role="note">
-                {MEMO_OUTDATED_TEXT}
-              </p>
-              <Button size="sm" onClick={review}>
-                Review this change
-              </Button>
+              <BlockNote role="note">{MEMO_OUTDATED_TEXT}</BlockNote>
+              <Button variant="secondary" label="Review this change" onClick={review} />
             </>
           ) : undefined
         }

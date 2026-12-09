@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Task 2.5 (spec 10 S8.2, S11): the moments the agent page reloads the workspace. The server
-// actions, the router, sonner and the generation tracker are mocks; the workspace pane, the views
+// actions, the router, the app toast and the generation tracker are mocks; the workspace pane, the views
 // and the hook are real.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -29,8 +29,20 @@ const actions = vi.hoisted(() => ({
 vi.mock("@/app/actions/agent", () => actions);
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-const sonner = vi.hoisted(() => ({ toast: vi.fn() }));
-vi.mock("sonner", () => sonner);
+// Toasts go through the app's one toast interface (useAppToast), never sonner directly.
+const appToast = vi.hoisted(() => ({
+  info: vi.fn((..._args: unknown[]) => () => {}),
+  error: vi.fn((..._args: unknown[]) => () => {}),
+}));
+vi.mock("@/components/ui/useAppToast", () => ({ useAppToast: () => appToast }));
+type ToastAction = { label: string; onAction: () => void };
+const toastCall = (text: string) => [...appToast.info.mock.calls, ...appToast.error.mock.calls].find((c) => c[0] === text);
+const toasted = (text: string) => toastCall(text) !== undefined;
+const toastActions = (text: string): ToastAction[] => {
+  const a = toastCall(text)?.[1];
+  return (Array.isArray(a) ? a : a ? [a] : []) as ToastAction[];
+};
+const toastAction = (text: string, label: string) => toastActions(text).find((a) => a.label === label)!;
 vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));
 type Tracker = {
   pending: GenerationJobView[];
@@ -94,7 +106,7 @@ const chainOf = (s: HostSurface): HostChain => ({ chainId: s.id, memberIds: [s.i
 const wsOf = (...surfaces: HostSurface[]): WorkspaceLoad => ({ workspace: projectLegacyWorkspace(surfaces.map(chainOf), { codeViewsEnabled: true }), memo: null });
 const jobsA = () => ({ ...gatheredFixture() });
 
-const composer = () => screen.getByLabelText(/Message/) as HTMLTextAreaElement;
+const composer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }) as HTMLTextAreaElement;
 const sendText = (t: string) => {
   fireEvent.change(composer(), { target: { value: t } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -122,7 +134,8 @@ beforeEach(() => {
   actions.undoAgentAction.mockResolvedValue({ ok: true });
   actions.loadWorkspaceAction.mockResolvedValue({ workspace: null, memo: null });
   router.refresh.mockReset();
-  sonner.toast.mockReset();
+  appToast.info.mockClear();
+  appToast.error.mockClear();
   tracker.value = null;
   agentReply = () => stream(textReply());
   fetchMock.mockReset().mockImplementation(async (input) => (String(input).startsWith("/api/review/request") ? Response.json({ status: null }) : agentReply()));
@@ -303,15 +316,10 @@ describe("reload moments", () => {
     const s = { ...surface(S1, jobsA()), payload: { variant: 1, title: "x", blocks } as never };
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(s)} />);
     fireEvent.click(await screen.findByRole("button", { name: /Shortlist/ }));
-    await waitFor(() => expect(sonner.toast).toHaveBeenCalledWith("Shortlist updated.", expect.anything()));
-    const options = sonner.toast.mock.calls.find((c) => c[0] === "Shortlist updated.")?.[1] as {
-      action: { label: string };
-      cancel: { label: string; onClick: () => void };
-    };
-    expect(options.action.label).toBe("Undo");
-    expect(options.cancel.label).toBe("View");
+    await waitFor(() => expect(toasted("Shortlist updated.")).toBe(true));
+    expect(toastActions("Shortlist updated.").map((a) => a.label)).toEqual(["Undo", "View"]);
     router.push.mockClear();
-    options.cancel.onClick();
+    toastAction("Shortlist updated.", "View").onAction();
     expect(router.push).toHaveBeenCalledWith("/shortlist");
   });
 
@@ -321,7 +329,8 @@ describe("reload moments", () => {
     const s = { ...surface(S1, jobsA()), payload: { variant: 1, title: "x", blocks } as never };
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(s)} />);
     fireEvent.click(await screen.findByRole("button", { name: /Shortlist/ }));
-    await waitFor(() => expect(sonner.toast).toHaveBeenCalledWith("That change isn't allowed here."));
+    await waitFor(() => expect(toasted("That change isn't allowed here.")).toBe(true));
+    expect(toastActions("That change isn't allowed here.")).toEqual([]);
   });
 
   test("an intent that failed or was dropped reloads, so a view's optimistic state gives way to the database", async () => {
@@ -340,15 +349,15 @@ describe("reload moments", () => {
     agentReply = () => stream(toolReply("set_shortlist_state", { status: "done", actionId: 42 }));
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(surface(S1, jobsA()))} />);
     sendText("Shortlist it");
-    await waitFor(() => expect(sonner.toast).toHaveBeenCalledWith("The agent updated your shortlist.", expect.anything()));
+    await waitFor(() => expect(toasted("The agent updated your shortlist.")).toBe(true));
     await waitFor(() => expect(loads()).toBe(1)); // the turn end
-    const options = sonner.toast.mock.calls.find((c) => c[0] === "The agent updated your shortlist.")?.[1] as { action: { onClick: () => void } };
+    const undo = toastAction("The agent updated your shortlist.", "Undo");
     actions.undoAgentAction.mockResolvedValueOnce({ ok: false, reason: "changed" });
-    options.action.onClick();
+    undo.onAction();
     await waitFor(() => expect(actions.undoAgentAction).toHaveBeenCalledTimes(1));
     await settle();
     expect(loads()).toBe(1);
-    options.action.onClick();
+    undo.onAction();
     await waitFor(() => expect(router.refresh).toHaveBeenCalled());
     await waitFor(() => expect(loads()).toBe(2));
   });
@@ -456,11 +465,13 @@ describe("a reload keeps what the user is doing", () => {
     actions.loadWorkspaceAction.mockResolvedValue(wsOf(other(), matrix(195_000)));
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf(other(), matrix(185_000))} fixture={{ splitViewport: true }} />);
     // The matrix is the last tab, so it opens first.
-    const slider = screen.getByLabelText("Remote flexibility") as HTMLInputElement;
-    const panelA = slider.closest(".rf-workspace__panel") as HTMLElement;
-    const elementA = panelA.querySelector(".rf-workspace__element");
-    fireEvent.change(slider, { target: { value: "55" } });
-    expect(slider.value).toBe("55");
+    const slider = screen.getByRole("slider", { name: "Remote flexibility" });
+    const panelA = slider.closest('[role="tabpanel"]') as HTMLElement;
+    const elementA = panelA.querySelector("[data-workspace-element]");
+    // An Astryx slider thumb moves by keyboard, in steps of 5.
+    fireEvent.keyDown(slider, { key: "Home" });
+    for (let v = 0; v < 55; v += 5) fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider.getAttribute("aria-valuenow")).toBe("55");
     expect(panelA.textContent).toContain("185");
     // The user moves to the other tab before the reload.
     const otherTab = screen.getAllByRole("tab")[0];
@@ -470,11 +481,11 @@ describe("a reload keeps what the user is doing", () => {
     await waitFor(() => expect(panelA.textContent).toContain("195"));
     expect(panelA.textContent).not.toContain("185");
     expect(otherTab.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByLabelText("Remote flexibility")).toBe(slider);
-    expect(slider.value).toBe("55");
-    expect(slider.closest(".rf-workspace__panel")).toBe(panelA);
-    expect(panelA.querySelector(".rf-workspace__element")).toBe(elementA);
-    expect(container.querySelectorAll(".rf-workspace__panel")).toHaveLength(2);
+    expect(screen.getByRole("slider", { name: "Remote flexibility", hidden: true })).toBe(slider);
+    expect(slider.getAttribute("aria-valuenow")).toBe("55");
+    expect(slider.closest('[role="tabpanel"]')).toBe(panelA);
+    expect(panelA.querySelector("[data-workspace-element]")).toBe(elementA);
+    expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(2);
   });
 });
 

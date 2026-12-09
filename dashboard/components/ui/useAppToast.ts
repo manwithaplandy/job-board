@@ -1,6 +1,6 @@
 "use client";
 
-import { createElement, useMemo } from "react";
+import { createElement, Fragment, useMemo } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { useToast } from "@astryxdesign/core/Toast";
 
@@ -19,12 +19,17 @@ export interface AppToastOptions {
   onHide?: () => void;
 }
 
+/** One action, or several side by side in the order given (Undo, then View). */
+export type AppToastActions = AppToastAction | readonly AppToastAction[];
+
 export interface AppToast {
-  /** A neutral message, optionally with one action (Undo, View). */
-  info(body: string, action?: AppToastAction, options?: AppToastOptions): DismissToast;
+  /** A neutral message, optionally with actions (Undo, View). */
+  info(body: string, action?: AppToastActions, options?: AppToastOptions): DismissToast;
   /** A failure, announced assertively. Astryx keeps an error up until it is dismissed. */
-  error(body: string, action?: AppToastAction, options?: AppToastOptions): DismissToast;
+  error(body: string, action?: AppToastActions, options?: AppToastOptions): DismissToast;
 }
+
+const isActionList = (a: AppToastActions): a is readonly AppToastAction[] => Array.isArray(a);
 
 // A toast that carries an action stays up long enough to reach it (the old sonner action
 // toasts ran 10 seconds); Astryx pauses the timer while the toast is hovered or focused.
@@ -38,22 +43,30 @@ const ACTION_TOAST_MS = 10_000;
 export function useAppToast(): AppToast {
   const showToast = useToast();
   return useMemo(() => {
-    const show = (type: "info" | "error", body: string, action?: AppToastAction, options: AppToastOptions = {}): DismissToast => {
+    const show = (type: "info" | "error", body: string, action?: AppToastActions, options: AppToastOptions = {}): DismissToast => {
       const onHide = options.onHide ? () => options.onHide?.() : undefined;
-      if (!action) return showToast({ type, body, onHide });
+      const list: readonly AppToastAction[] = action === undefined ? [] : isActionList(action) ? action : [action];
+      if (list.length === 0) return showToast({ type, body, onHide });
       let dismiss: () => void = () => {};
+      // One press per toast: the first action taken runs, the toast goes, any later press is ignored.
       let done = false;
-      const onClick = () => {
-        if (done) return;
-        done = true;
-        action.onAction();
-        dismiss();
-      };
+      const button = (a: AppToastAction) =>
+        createElement(Button, {
+          key: a.label,
+          label: a.label,
+          variant: "ghost",
+          onClick: () => {
+            if (done) return;
+            done = true;
+            a.onAction();
+            dismiss();
+          },
+        });
       dismiss = showToast({
         type,
         body,
         ...(type === "info" ? { autoHideDuration: options.durationMs ?? ACTION_TOAST_MS } : null),
-        endContent: createElement(Button, { label: action.label, variant: "ghost", onClick }),
+        endContent: list.length === 1 ? button(list[0]) : createElement(Fragment, null, ...list.map(button)),
         onHide,
       });
       return () => dismiss();

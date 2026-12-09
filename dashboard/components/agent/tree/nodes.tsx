@@ -1,10 +1,21 @@
 "use client";
 
-import { createContext, useContext, useId, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/Button";
-import { SelectField, TextField } from "@/components/ui/FormControls";
-import { SegmentedControl } from "@/components/ui/Navigation";
-import { Badge, Card } from "@/components/ui/Panel";
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Divider } from "@astryxdesign/core/Divider";
+import { Grid } from "@astryxdesign/core/Grid";
+import { Heading } from "@astryxdesign/core/Heading";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Selector } from "@astryxdesign/core/Selector";
+import { VStack } from "@astryxdesign/core/Stack";
+import { Table } from "@astryxdesign/core/Table";
+import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import { badgeVariant, buttonVariant, gapStep } from "@/components/agent/tones";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { fitLabel } from "@/components/workspaces/ShortlistRowCard";
 import { MetricVisual } from "@/components/agent/blocks/MetricChartBlock";
@@ -18,8 +29,9 @@ import type { V2Node } from "@/lib/agent/surfaces/v2/tree";
 import { intentJobIds, isApplyOrPrepIntent } from "@/lib/agent/surfaces/v2/intentJobs";
 import { resolveBind, resolveRowBind, resolveRowsBind } from "@/lib/agent/surfaces/v2/bind";
 import type { MetricResult } from "@/lib/workspaces/types";
+import "./tree-layout.css";
 
-// One component per variant 2 node (plan Task 2.2), over the shared primitives. The rules:
+// One component per variant 2 node (plan Task 2.2), over Astryx components (Task 10). The rules:
 //   - agent text (headings, text, badges, lists, labels) renders as React text nodes only;
 //   - bound atoms read the job by id from the surface's gathered data; PostingLink renders
 //     the stored url through JobLink (http and https only);
@@ -62,17 +74,17 @@ function useTree(): TreeCtx {
 
 function Gone({ type }: { type: string }) {
   return (
-    <span className="rf-tree-na" data-tree-node={type}>
+    <Text type="supporting" color="secondary" data-tree-node={type}>
       {POSTING_GONE}
-    </span>
+    </Text>
   );
 }
 
 function Na({ type }: { type?: string }) {
   return (
-    <span className="rf-tree-na" data-tree-node={type}>
+    <Text type="supporting" color="secondary" data-tree-node={type}>
       {TREE_NA_TEXT}
-    </span>
+    </Text>
   );
 }
 
@@ -118,28 +130,28 @@ function TabsNode({ node, depth }: { node: Extract<V2Node, { type: "Tabs" }>; de
   const index = Number(selected);
   const current = node.tabs[index] ?? node.tabs[0];
   return (
-    <div className="rf-tree-tabs" data-tree-node="Tabs">
-      <SegmentedControl
-        label="Sections"
-        items={node.tabs.map((t, i) => ({ label: t.label, value: String(i) }))}
-        value={selected}
-        onChange={setSelected}
-      />
+    <VStack gap={3} className="tree-tabs" data-tree-node="Tabs">
+      <SegmentedControl label="Sections" value={selected} onChange={setSelected}>
+        {node.tabs.map((t, i) => (
+          <SegmentedControlItem key={i} value={String(i)} label={t.label} />
+        ))}
+      </SegmentedControl>
       {current && (
-        <div className="rf-tree-tabs__panel" role="region" aria-label={current.label}>
+        <div className="tree-tabs__panel" role="region" aria-label={current.label}>
           <TreeNode node={current.child} depth={depth + 1} />
         </div>
       )}
-    </div>
+    </VStack>
   );
 }
 
 function HeadingNode({ node }: { node: Extract<V2Node, { type: "Heading" }> }) {
-  // The surface title is h2; tree headings start one level below it.
-  const props = { className: `rf-tree-heading rf-tree-heading--${node.level}`, "data-tree-node": "Heading" };
-  if (node.level === 1) return <h3 {...props}>{node.text}</h3>;
-  if (node.level === 2) return <h4 {...props}>{node.text}</h4>;
-  return <h5 {...props}>{node.text}</h5>;
+  // The surface title is h2; tree headings start one level below it (h3, h4, h5, as before).
+  return (
+    <Heading level={node.level === 1 ? 3 : node.level === 2 ? 4 : 5} className="tree-heading" data-tree-node="Heading">
+      {node.text}
+    </Heading>
+  );
 }
 
 /** A bind at or below one metric slot, like /metrics/0 or /metrics/0/n. */
@@ -160,62 +172,56 @@ function shiftedPosition(bind: string, shrunk: readonly LiveListName[]): boolean
   return m !== null && (m[1] === "shortlist" || m[1] === "applications") && shrunk.includes(m[1]);
 }
 
-function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
-  const { gathered, metricErrors, shrunkLists } = useTree();
-  const ref = metricRefOf(node.bind);
-  if (ref !== null && metricErrors.includes(ref)) {
-    return (
-      <dl className="rf-tree-stat" data-tree-node="Stat">
-        <dt>{node.label}</dt>
-        <dd className="rf-tree-stat__value">{CHART_FAILED}</dd>
-      </dl>
-    );
-  }
-  const v = shiftedPosition(node.bind, shrunkLists) ? undefined : resolveBind(gathered, node.bind);
-  const m = asMetric(v);
-  const shown = m ? metricValue(m) : valueText(v);
+function StatView({ label, value }: { label: string; value: string }) {
+  // Astryx Text cannot render dt or dd: the elements stay, with Text inside.
   return (
-    <dl className="rf-tree-stat" data-tree-node="Stat">
-      <dt>{node.label}</dt>
-      <dd className="rf-tree-stat__value">{shown ?? TREE_NA_TEXT}</dd>
+    <dl className="tree-stat" data-tree-node="Stat">
+      <dt>
+        <Text type="supporting" color="secondary" weight="semibold">
+          {label}
+        </Text>
+      </dt>
+      <dd>
+        <Text type="large" weight="bold">
+          {value}
+        </Text>
+      </dd>
     </dl>
   );
 }
+
+function StatNode({ node }: { node: Extract<V2Node, { type: "Stat" }> }) {
+  const { gathered, metricErrors, shrunkLists } = useTree();
+  const ref = metricRefOf(node.bind);
+  if (ref !== null && metricErrors.includes(ref)) return <StatView label={node.label} value={CHART_FAILED} />;
+  const v = shiftedPosition(node.bind, shrunkLists) ? undefined : resolveBind(gathered, node.bind);
+  const m = asMetric(v);
+  const shown = m ? metricValue(m) : valueText(v);
+  return <StatView label={node.label} value={shown ?? TREE_NA_TEXT} />;
+}
+
+type TableRow = { id: string; cells: string[] };
 
 function TableNode({ node }: { node: Extract<V2Node, { type: "Table" }> }) {
   const { gathered, metricErrors, shrunkLists } = useTree();
   const ref = metricRefOf(node.rowsBind);
   if (ref !== null && metricErrors.includes(ref)) {
     return (
-      <p className="rf-tree-na" data-tree-node="Table">
+      <Text as="p" type="supporting" color="secondary" data-tree-node="Table">
         {CHART_FAILED}
-      </p>
+      </Text>
     );
   }
   const rows = shiftedPosition(node.rowsBind, shrunkLists) ? undefined : resolveRowsBind(gathered, node.rowsBind);
   if (!Array.isArray(rows)) return <Na type="Table" />;
+  const data: TableRow[] = rows.slice(0, TABLE_ROWS_MAX).map((row, r) => ({
+    id: String(r),
+    cells: node.columns.map((c) => valueText(resolveRowBind(row, c.bind)) ?? TREE_NA_TEXT),
+  }));
+  const columns = node.columns.map((c, k) => ({ key: `c${k}`, header: c.header, renderCell: (row: TableRow) => row.cells[k] }));
   return (
-    <div className="rf-tree-table__scroll" data-tree-node="Table">
-      <table className="rf-tree-table">
-        <thead>
-          <tr>
-            {node.columns.map((c, k) => (
-              <th key={k} scope="col">
-                {c.header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.slice(0, TABLE_ROWS_MAX).map((row, r) => (
-            <tr key={r}>
-              {node.columns.map((c, k) => (
-                <td key={k}>{valueText(resolveRowBind(row, c.bind)) ?? TREE_NA_TEXT}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="tree-table" data-tree-node="Table">
+      <Table<TableRow> aria-label={node.columns.map((c) => c.header).join(", ")} density="compact" idKey="id" data={data} columns={columns} />
     </div>
   );
 }
@@ -225,23 +231,23 @@ function ChartNode({ node }: { node: Extract<V2Node, { type: "Chart" }> }) {
   const ref = metricRefOf(node.bind);
   if (ref !== null && metricErrors.includes(ref)) {
     return (
-      <section className="rf-tree-chart" aria-label={node.title} data-tree-node="Chart">
-        <p className="rf-tree-na">{CHART_FAILED}</p>
+      <section className="tree-chart" aria-label={node.title} data-tree-node="Chart">
+        <Text as="p" type="supporting" color="secondary">
+          {CHART_FAILED}
+        </Text>
       </section>
     );
   }
   const m = asMetric(resolveBind(gathered, node.bind));
   if (!m) return <Na type="Chart" />;
   return (
-    <section className="rf-tree-chart" aria-label={node.title} data-tree-node="Chart">
+    <section className="tree-chart" aria-label={node.title} data-tree-node="Chart">
       <div data-ui-visual="data-viz">
         <MetricVisual m={m} viz={node.viz} title={node.title} subtitle={metricSubtitle(m)} />
       </div>
     </section>
   );
 }
-
-const BUTTON_VARIANT = { primary: "primary", secondary: "outline", ghost: "ghost" } as const;
 
 function ButtonNode({ node }: { node: Extract<V2Node, { type: "Button" }> }) {
   const { press, gathered, missingJobs } = useTree();
@@ -251,27 +257,32 @@ function ButtonNode({ node }: { node: Extract<V2Node, { type: "Button" }> }) {
   if (ids.some((id) => missingJobs.includes(id))) return null;
   if (isApplyOrPrepIntent(node.action) && ids.some((id) => own(gathered.jobs, id)?.closed)) return null;
   return (
-    <span className="rf-tree-button" data-tree-node="Button">
-      <Button variant={BUTTON_VARIANT[node.variant] ?? "outline"} size="sm" onClick={() => press(node.action)}>
-        {node.label}
-      </Button>
+    <span className="tree-button" data-tree-node="Button">
+      <Button variant={buttonVariant(node.variant)} label={node.label} onClick={() => press(node.action)} />
     </span>
   );
 }
 
+// A number Field was a native number input: the browser took only the characters a number can hold. Astryx's text
+// field has no number type, so the same characters are the only ones accepted here; the value is still sent as typed.
+const NUMBER_CHARS_RE = /^[0-9.,eE+-]*$/;
+// Astryx has no prop for the native maxlength; its input takes it as a plain attribute (as FormFields does).
+const NATIVE_ANSWER = { maxLength: ANSWER_MAX };
+
 function FieldNode({ node }: { node: Extract<V2Node, { type: "Field" }> }) {
   const { values, setValue } = useTree();
-  const id = useId();
+  const number = node.kind === "number";
   return (
-    <div className="rf-tree-field" data-tree-node="Field">
-      <TextField
-        id={id}
+    <div className="tree-field" data-tree-node="Field">
+      <TextInput
         label={node.label}
-        type={node.kind === "number" ? "number" : "text"}
-        inputMode={node.kind === "number" ? "decimal" : undefined}
-        maxLength={ANSWER_MAX}
+        inputMode={number ? "decimal" : undefined}
+        {...NATIVE_ANSWER}
         value={values[node.id] ?? ""}
-        onChange={(e) => setValue(node.id, e.target.value)}
+        onChange={(value) => {
+          if (number && !NUMBER_CHARS_RE.test(value)) return;
+          setValue(node.id, value);
+        }}
       />
     </div>
   );
@@ -279,17 +290,11 @@ function FieldNode({ node }: { node: Extract<V2Node, { type: "Field" }> }) {
 
 function SelectNode({ node }: { node: Extract<V2Node, { type: "Select" }> }) {
   const { values, setValue } = useTree();
-  const id = useId();
+  // One row per distinct option (a repeated option chose the same value before too).
+  const options = [{ value: "", label: "Choose one" }, ...[...new Set(node.options)].map((o) => ({ value: o, label: o }))];
   return (
-    <div className="rf-tree-field" data-tree-node="Select">
-      <SelectField id={id} label={node.label} value={values[node.id] ?? ""} onChange={(e) => setValue(node.id, e.target.value)}>
-        <option value="">Choose one</option>
-        {node.options.map((o, i) => (
-          <option key={i} value={o}>
-            {o}
-          </option>
-        ))}
-      </SelectField>
+    <div className="tree-field" data-tree-node="Select">
+      <Selector label={node.label} options={options} value={values[node.id] ?? ""} onChange={(value) => setValue(node.id, value)} />
     </div>
   );
 }
@@ -302,12 +307,12 @@ function JobTitleNode({ jobId }: { jobId: string }) {
   // A closed posting says so beside its title: that is where its apply and prep buttons went.
   return (
     <>
-      <span className="rf-tree-atom rf-tree-atom--title" data-tree-node="JobTitle">
+      <Text weight="bold" className="tree-atom" data-tree-node="JobTitle">
         {job.title}
-      </span>
+      </Text>
       {job.closed && (
-        <span className="rf-tree-atom">
-          <Badge tone="warning">{POSTING_CLOSED}</Badge>
+        <span className="tree-atom">
+          <Badge variant="warning" label={POSTING_CLOSED} />
         </span>
       )}
     </>
@@ -320,8 +325,8 @@ function FitScoreNode({ jobId }: { jobId: string }) {
   const fit = fitLabel(own(gathered.reviews, jobId)?.fitScore ?? null);
   if (!own(gathered.jobs, jobId) || !fit) return <Na type="FitScore" />;
   return (
-    <span className="rf-tree-atom" data-tree-node="FitScore">
-      <Badge tone="accent">{fit}</Badge>
+    <span className="tree-atom" data-tree-node="FitScore">
+      <Badge variant={badgeVariant("accent")} label={fit} />
     </span>
   );
 }
@@ -332,9 +337,9 @@ function PayNode({ jobId }: { jobId: string }) {
   const pay = payLabel(own(gathered.reviews, jobId));
   if (!own(gathered.jobs, jobId) || !pay) return <Na type="Pay" />;
   return (
-    <span className="rf-tree-atom" data-tree-node="Pay">
+    <Text color="secondary" className="tree-atom" data-tree-node="Pay">
       {pay}
-    </span>
+    </Text>
   );
 }
 
@@ -344,9 +349,9 @@ function PostingLinkNode({ jobId }: { jobId: string }) {
   const job = own(gathered.jobs, jobId);
   if (!job) return <Na type="PostingLink" />;
   return (
-    <span className="rf-tree-atom" data-tree-node="PostingLink">
+    <span className="tree-atom" data-tree-node="PostingLink">
       <JobLink url={job.url}>
-        View posting<span className="sr-only">: {job.title}</span>
+        View posting<VisuallyHidden>: {job.title}</VisuallyHidden>
       </JobLink>
     </span>
   );
@@ -358,47 +363,49 @@ export function TreeNode({ node, depth }: { node: V2Node; depth: number }): Reac
   switch (node.type) {
     case "Stack":
       return (
-        <div className={`rf-tree-stack rf-tree-gap-${node.gap}`} data-tree-node="Stack">
+        <VStack gap={gapStep(node.gap)} className="tree-stack" data-tree-node="Stack">
           <Children nodes={node.children} depth={depth} />
-        </div>
+        </VStack>
       );
     case "Grid":
       return (
-        <div className={`rf-tree-grid rf-tree-grid--${node.columns}`} data-tree-node="Grid">
+        <Grid columns={node.columns} gap={3} className="tree-grid" data-columns={String(node.columns)} data-tree-node="Grid">
           <Children nodes={node.children} depth={depth} />
-        </div>
+        </Grid>
       );
     case "Card":
       return (
-        <Card padding="md" className={`rf-tree-card rf-tree-tone-${node.tone ?? "neutral"}`} data-tree-node="Card">
-          <Children nodes={node.children} depth={depth} />
+        <Card padding={4} className="tree-card" data-tone={node.tone ?? "neutral"} data-tree-node="Card">
+          <VStack gap={2}>
+            <Children nodes={node.children} depth={depth} />
+          </VStack>
         </Card>
       );
     case "Tabs":
       return <TabsNode node={node} depth={depth} />;
     case "Divider":
-      return <hr className="rf-tree-divider" data-tree-node="Divider" />;
+      return <Divider data-tree-node="Divider" />;
     case "Heading":
       return <HeadingNode node={node} />;
     case "Text":
       return (
-        <p className={`rf-tree-text rf-tree-text--${node.tone ?? "neutral"}`} data-tree-node="Text">
+        <Text as="p" className="tree-text" data-tone={node.tone ?? "neutral"} data-tree-node="Text">
           {node.text}
-        </p>
+        </Text>
       );
     case "Badge":
       return (
-        <span className="rf-tree-atom" data-tree-node="Badge">
-          <Badge tone={node.tone}>{node.text}</Badge>
+        <span className="tree-atom" data-tree-node="Badge">
+          <Badge variant={badgeVariant(node.tone)} label={node.text} />
         </span>
       );
     case "List":
       return (
-        <ul className="rf-tree-list" data-tree-node="List">
+        <List listStyle="disc" density="compact" className="tree-list" data-tree-node="List">
           {node.items.map((item, i) => (
-            <li key={i}>{item}</li>
+            <ListItem key={i} label={item} />
           ))}
-        </ul>
+        </List>
       );
     case "Stat":
       return <StatNode node={node} />;

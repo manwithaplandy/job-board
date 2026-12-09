@@ -136,7 +136,8 @@ export const READING_ALLOWED: { selector: string; floor: number; reason: string 
     floor: 3,
     // Board cards and the role detail's header. 3.21:1 (logo6) to 4.24:1 (logo12) seen; lib/theme/contrast.test.ts
     // holds every disc at 3:1 or better.
-    selector: ".job-card__logo, .job-detail__logo",
+    // Task 10: the agent's trade-off matrix draws the same monogram (.native-logo), 3.95:1 and 4.24:1 seen.
+    selector: ".job-card__logo, .job-detail__logo, .native-logo",
     reason: "A company badge's initials: white (logoInk) on the company's logo colour, bold, decorative (the card and the header name the company), unchanged from the old tiles. Accepted at 3:1 by the controller (Task 8 review follow-up).",
   },
 ];

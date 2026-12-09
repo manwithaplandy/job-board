@@ -1,6 +1,9 @@
 "use client";
 
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { CHART_COLOR } from "@/components/analytics/chartColors";
 import { BarsCard, HBarCard, LinesCard, SimpleTableCard } from "@/components/analytics/Chart";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
@@ -8,13 +11,13 @@ import type { TileSpec } from "@/lib/workspaces/analyticsTiles";
 import type { MetricResult, MetricSpec } from "@/lib/workspaces/types";
 import { METRIC_GONE_TEXT, METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "./metricLabels";
 import { CHART_FAILED } from "@/components/agent/native/liveStates";
-import { BlockFrame } from "./shared";
+import { BlockActions, BlockFrame, BlockNote } from "./shared";
 import type { BlockRows, OnIntent } from "./types";
 
 type MetricChart = Extract<V1Block, { type: "MetricChart" }>;
 type Viz = MetricChart["viz"];
 
-const SERIES_COLOR = "var(--chart-stage)";
+const SERIES_COLOR = CHART_COLOR.stage;
 
 /** FNV-1a, base 36: a short, stable tile id for the same metric drawn the same way. */
 function shortHash(text: string): string {
@@ -58,11 +61,15 @@ function rowBars(m: Extract<MetricResult, { kind: "rows" }>) {
 export function MetricVisual({ m, viz, title, subtitle }: { m: MetricResult; viz: Viz; title: string; subtitle: string }) {
   if (m.kind === "value" || viz === "stat") {
     return (
-      <div className="rf-block-chart__stat">
-        <p className="rf-block-chart__stat-title">{title}</p>
-        <p className="rf-block-stats__value">{metricValue(m)}</p>
-        <p className="rf-block-stats__meta">{subtitle}</p>
-      </div>
+      <VStack gap={1}>
+        <Text as="p" weight="semibold" className="agent-block-wrap">
+          {title}
+        </Text>
+        <Text as="p" className="agent-block-figure">
+          {metricValue(m)}
+        </Text>
+        <BlockNote>{subtitle}</BlockNote>
+      </VStack>
     );
   }
   if (m.kind === "series") {
@@ -87,31 +94,31 @@ export function MetricChartBlock({ block, gathered, rows, onIntent }: { block: M
   // A failed slot holds a placeholder, so only metricErrors says it failed: no chart, no Pin.
   if (rows.metricErrors?.includes(block.metricRef)) {
     return (
-      <BlockFrame title="Chart" className="rf-block-chart">
-        <p className="rf-block__unavailable">{CHART_FAILED}</p>
+      <BlockFrame title="Chart">
+        <BlockNote>{CHART_FAILED}</BlockNote>
       </BlockFrame>
     );
   }
   const m = gathered.metrics[block.metricRef];
   if (!m) {
     return (
-      <BlockFrame title="Chart" className="rf-block-chart">
-        <p className="rf-block__unavailable">{METRIC_GONE_TEXT}</p>
+      <BlockFrame title="Chart">
+        <BlockNote>{METRIC_GONE_TEXT}</BlockNote>
       </BlockFrame>
     );
   }
   const counted = countLabel(m);
   const subtitle = [METRIC_LABELS[m.spec.metric], WINDOW_LABELS[m.spec.window], counted].filter(Boolean).join(" · ");
   return (
-    <section className="rf-block rf-block-chart" aria-label={block.title}>
-      <div className="rf-block-chart__visual" data-ui-visual="data-viz">
-        <MetricVisual m={m} viz={block.viz} title={block.title} subtitle={subtitle} />
-      </div>
-      <div className="rf-block__actions">
-        <Button variant="outline" size="sm" onClick={() => onIntent({ name: "analytics.pin", tile: pinTile(m.spec, block.viz, block.title) })}>
-          Pin to Analytics
-        </Button>
-      </div>
+    <section aria-label={block.title}>
+      <VStack gap={3}>
+        <div className="agent-block-visual" data-ui-visual="data-viz">
+          <MetricVisual m={m} viz={block.viz} title={block.title} subtitle={subtitle} />
+        </div>
+        <BlockActions>
+          <Button variant="secondary" label="Pin to Analytics" onClick={() => onIntent({ name: "analytics.pin", tile: pinTile(m.spec, block.viz, block.title) })} />
+        </BlockActions>
+      </VStack>
     </section>
   );
 }

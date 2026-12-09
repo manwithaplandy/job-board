@@ -1,14 +1,22 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { StackItem } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
 import { ageLabel, fitLabel } from "@/components/workspaces/ShortlistRowCard";
 import { fmtPay } from "@/lib/rolefit/fit";
 import type { JobFacts, ReviewFacts } from "@/lib/workspaces/types";
+import { badgeVariant } from "../tones";
 import { UNAVAILABLE_TEXT, type OnIntent } from "./types";
+import "./blocks-layout.css";
 
 // Building blocks shared by the variant 1 blocks. Every displayed job field (title,
 // company, location, age, fit, pay, posting link) is read from the turn's gathered
@@ -25,21 +33,69 @@ export function payLabel(review: ReviewFacts | null): string | null {
   return fmtPay({ pay_min: review.payMin, pay_max: review.payMax, pay_currency: review.payCurrency, pay_period: review.payPeriod });
 }
 
+/** A fixed line a block shows in place of what it cannot draw (secondary text). */
+export function BlockNote({ children, role }: { children: ReactNode; role?: "note" }) {
+  return (
+    <Text as="p" type="supporting" color="secondary" className="agent-block-wrap" role={role}>
+      {children}
+    </Text>
+  );
+}
+
 /** The fixed line for a job that was not read this turn (or is no longer reachable). */
 export function Unavailable() {
-  return <p className="rf-block__unavailable">{UNAVAILABLE_TEXT}</p>;
+  return <BlockNote>{UNAVAILABLE_TEXT}</BlockNote>;
+}
+
+/** A block's card: flat, the theme's container radius, the content stacked 12px apart. */
+export function BlockCard({ children }: { children: ReactNode }) {
+  return (
+    <Card padding={4}>
+      <VStack gap={3}>{children}</VStack>
+    </Card>
+  );
 }
 
 /** One block's frame: a labelled section with a fixed heading. */
-export function BlockFrame({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+export function BlockFrame({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section className={["rf-block", className].filter(Boolean).join(" ")} aria-labelledby={id}>
-      <h3 id={id} className="rf-block__title">
-        {title}
-      </h3>
-      {children}
+    <section aria-labelledby={id} className="agent-block-wrap">
+      <BlockCard>
+        <Heading level={3} id={id} className="agent-block-wrap">
+          {title}
+        </Heading>
+        {children}
+      </BlockCard>
     </section>
+  );
+}
+
+/** A small label above a labelled part of a block (Recommendation, a job's title, Résumé checks). */
+export function BlockLabel({ children }: { children: ReactNode }) {
+  return (
+    <Text as="p" type="supporting" color="secondary" weight="semibold" className="agent-block-wrap">
+      {children}
+    </Text>
+  );
+}
+
+/** A labelled part of a block: a hairline above it, its label, then its content. */
+export function Labelled({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <VStack gap={2} className="agent-block-labelled">
+      <BlockLabel>{label}</BlockLabel>
+      {children}
+    </VStack>
+  );
+}
+
+/** A block's row of actions: wrapping, 8px apart. */
+export function BlockActions({ children, label }: { children: ReactNode; label?: string }) {
+  return (
+    <HStack gap={2} align="center" wrap="wrap" role={label ? "group" : undefined} aria-label={label}>
+      {children}
+    </HStack>
   );
 }
 
@@ -48,23 +104,27 @@ export function JobHeadline({ job, review, titleId }: { job: JobFacts; review: R
   const fit = fitLabel(review?.fitScore ?? null);
   const pay = payLabel(review);
   return (
-    <div className="rf-block-job__head">
-      <div className="rf-block-job__title">
-        <JobLink id={titleId} url={job.url}>
-          {job.title}
-        </JobLink>
-        <p className="rf-block-job__meta">
-          <span>{job.company}</span>
-          {job.location && <span>{job.location}</span>}
-          <span>{ageLabel(job.ageDays)}</span>
-          {pay && <span>{pay}</span>}
-        </p>
-      </div>
-      <div className="rf-block-job__badges">
-        {fit && <Badge tone="accent">{fit}</Badge>}
-        {job.closed && <Badge tone="warning">Closed</Badge>}
-      </div>
-    </div>
+    <HStack gap={3} align="start">
+      <StackItem size="fill">
+        <VStack gap={1} className="agent-block-wrap">
+          <JobLink id={titleId} url={job.url}>
+            {job.title}
+          </JobLink>
+          <Text as="p" type="supporting" color="secondary">
+            <HStack as="span" gap={3} wrap="wrap">
+              <span>{job.company}</span>
+              {job.location && <span>{job.location}</span>}
+              <span>{ageLabel(job.ageDays)}</span>
+              {pay && <span>{pay}</span>}
+            </HStack>
+          </Text>
+        </VStack>
+      </StackItem>
+      <HStack gap={2} wrap="wrap" justify="end">
+        {fit && <Badge variant={badgeVariant("accent")} label={fit} />}
+        {job.closed && <Badge variant={badgeVariant("warning")} label="Closed" />}
+      </HStack>
+    </HStack>
   );
 }
 
@@ -99,26 +159,20 @@ export function JobActions({
     );
   }
   return (
-    <div className="rf-block__actions" role="group" aria-label={`Actions for ${title}`}>
-      <Button variant="outline" size="sm" onClick={() => onIntent({ name: "shortlist.set", jobId, state: "shortlisted" })}>
-        Shortlist
-      </Button>
-      <Button variant="outline" size="sm" onClick={() => onIntent({ name: "shortlist.set", jobId, state: "later" })}>
-        Later
-      </Button>
-      <Button variant="ghost" size="sm" onClick={() => setPicking(true)}>
-        Skip
-      </Button>
-      {prepare && !closed && (
-        <Button size="sm" onClick={() => onIntent({ name: "application.prepare", jobId })}>
-          Prepare application
-        </Button>
-      )}
-    </div>
+    <BlockActions label={`Actions for ${title}`}>
+      <Button variant="secondary" label="Shortlist" onClick={() => onIntent({ name: "shortlist.set", jobId, state: "shortlisted" })} />
+      <Button variant="secondary" label="Later" onClick={() => onIntent({ name: "shortlist.set", jobId, state: "later" })} />
+      <Button variant="ghost" label="Skip" onClick={() => setPicking(true)} />
+      {prepare && !closed && <Button variant="secondary" label="Prepare application" onClick={() => onIntent({ name: "application.prepare", jobId })} />}
+    </BlockActions>
   );
 }
 
 /** Agent-written text: a plain paragraph, line breaks kept, never markup or links. */
-export function AgentText({ text, className }: { text: string; className?: string }) {
-  return <p className={["rf-block__agent-text", className].filter(Boolean).join(" ")}>{text}</p>;
+export function AgentText({ text }: { text: string; className?: string }) {
+  return (
+    <Text as="p" className="agent-block-text">
+      {text}
+    </Text>
+  );
 }

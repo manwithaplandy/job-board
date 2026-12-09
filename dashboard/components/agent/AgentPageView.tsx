@@ -4,6 +4,7 @@ import { createContext, useMemo, useState, type ReactNode } from "react";
 import { Alert } from "@/components/ui/SystemStates";
 import { ThreadList, type ThreadSummary } from "@/components/agent/ThreadList";
 import { ActivityPanel } from "@/components/workspaces/ActivityPanel";
+import "./agent-layout.css";
 import type { ActivityItem } from "@/lib/workspaces/activity";
 
 /**
@@ -50,12 +51,13 @@ export function AgentPageView({
     ) : null;
 
   return (
-    <main className="rf-agent-shell">
+    // Not a <main>: AppShell already renders the page's one main landmark around this.
+    <div className="agent-shell" data-agent="shell">
       <ThreadList threads={threads} currentId={currentId} collapsed={collapsed} onToggleCollapse={() => setSidebarPref(!collapsed)} footer={footer} />
-      <div className="rf-agent-main">
+      <div className="agent-main">
         {notFound && <Alert tone="warning">This conversation was not found. Pick one from the list or start a new one.</Alert>}
         <AgentShellContext.Provider value={shell}>{children}</AgentShellContext.Provider>
       </div>
-    </main>
+    </div>
   );
 }

@@ -1,10 +1,13 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { TextArea, TextField } from "@/components/ui/FormControls";
+import { Button } from "@astryxdesign/core/Button";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
-import { BlockFrame } from "./shared";
+import { BlockActions, BlockFrame } from "./shared";
 import type { OnIntent } from "./types";
 
 type IntakeQuestions = Extract<V1Block, { type: "IntakeQuestions" }>;
@@ -49,32 +52,32 @@ function OptionGroup({
   const many = question.kind === "multi";
   const picked = Array.isArray(value) ? value : typeof value === "string" && value !== "" ? [value] : [];
   return (
-    <div className="rf-block-intake__options">
-      <p id={labelId} className="rf-block-intake__label">
+    <VStack gap={2} className="agent-block-wrap">
+      <Text as="p" id={labelId} weight="semibold" className="agent-block-wrap">
         {question.label}
-      </p>
-      <div className="rf-block__actions" role="group" aria-labelledby={labelId}>
+      </Text>
+      <div role="group" aria-labelledby={labelId} className="agent-block-wrap">
+        <BlockActions>
         {/* The grammar refuses duplicate options; the index keeps keys unique regardless. */}
         {(question.options ?? []).map((option, i) => {
           const on = picked.includes(option);
           return (
             <Button
               key={`${i}:${option}`}
-              variant={on ? "secondary" : "outline"}
-              size="sm"
+              variant="secondary"
+              label={option}
               aria-pressed={on}
-              disabled={disabled}
+              isDisabled={disabled}
               onClick={() => {
                 if (!many) onChange(on ? "" : option);
                 else onChange(on ? picked.filter((p) => p !== option) : [...picked, option].slice(0, VALUES_MAX));
               }}
-            >
-              {option}
-            </Button>
+            />
           );
         })}
+        </BlockActions>
       </div>
-    </div>
+    </VStack>
   );
 }
 
@@ -128,8 +131,8 @@ export function IntakeQuestionsBlock({
     setSent(true);
   };
   return (
-    <BlockFrame title="A few questions" className="rf-block-intake">
-      <div className="rf-block-intake__questions">
+    <BlockFrame title="A few questions">
+      <VStack gap={4}>
         {block.questions.map((q) => {
           const raw = values[q.id];
           const id = `${formId}-${q.id}`;
@@ -144,31 +147,30 @@ export function IntakeQuestionsBlock({
                 label={q.label}
                 description="One place per line."
                 rows={3}
-                maxLength={INTAKE_ANSWER_MAX}
-                disabled={sent}
+                htmlMaxLength={INTAKE_ANSWER_MAX}
+                isDisabled={sent}
                 value={typeof raw === "string" ? raw : ""}
-                onChange={(e) => set(q.id, e.currentTarget.value)}
+                onChange={(value) => set(q.id, value)}
               />
             );
           }
           return (
-            <TextField
+            <TextInput
               key={q.id}
               id={id}
               label={q.label}
-              maxLength={INTAKE_ANSWER_MAX}
-              disabled={sent}
+              // TextInput has no maxLength prop; the native attribute caps typing (answerOf caps again).
+              {...{ maxLength: INTAKE_ANSWER_MAX }}
+              isDisabled={sent}
               value={typeof raw === "string" ? raw : ""}
-              onChange={(e) => set(q.id, e.currentTarget.value)}
+              onChange={(value) => set(q.id, value)}
             />
           );
         })}
-      </div>
-      <div className="rf-block__actions">
-        <Button disabled={!complete || sent} onClick={submit}>
-          {sentShown ? "Answers sent" : "Send answers"}
-        </Button>
-      </div>
+      </VStack>
+      <BlockActions>
+        <Button variant="primary" label={sentShown ? "Answers sent" : "Send answers"} isDisabled={!complete || sent} onClick={submit} />
+      </BlockActions>
     </BlockFrame>
   );
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The agent page chrome (plan Task 1.20): surface host, fixed confirm cards, undo toasts,
 // uploads, the empty state, ?compare and the test-data badge. fetch is stubbed per URL;
-// the server actions, the router, sonner and the generation tracker are mocks.
+// the server actions, the router, the app toast and the generation tracker are mocks.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createUIMessageStreamResponse, type UIMessage, type UIMessageChunk } from "ai";
@@ -30,8 +30,20 @@ const shortlist = vi.hoisted(() => ({ refreshSuggestedAction: vi.fn() }));
 vi.mock("@/app/actions/shortlist", () => shortlist);
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-const sonner = vi.hoisted(() => ({ toast: vi.fn() }));
-vi.mock("sonner", () => sonner);
+// Toasts go through the app's one toast interface (useAppToast), never sonner directly.
+const appToast = vi.hoisted(() => ({
+  info: vi.fn((..._args: unknown[]) => () => {}),
+  error: vi.fn((..._args: unknown[]) => () => {}),
+}));
+vi.mock("@/components/ui/useAppToast", () => ({ useAppToast: () => appToast }));
+type ToastAction = { label: string; onAction: () => void };
+const toastCall = (text: string) => [...appToast.info.mock.calls, ...appToast.error.mock.calls].find((c) => c[0] === text);
+const toasted = (text: string) => toastCall(text) !== undefined;
+const toastActions = (text: string): ToastAction[] => {
+  const a = toastCall(text)?.[1];
+  return (Array.isArray(a) ? a : a ? [a] : []) as ToastAction[];
+};
+const toastAction = (text: string, label: string) => toastActions(text).find((a) => a.label === label)!;
 const tracker = vi.hoisted(() => ({ value: null as null | { notifyStarted: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn> } }));
 vi.mock("@/components/generation/GenerationToastProvider", () => ({ useGenerationTracker: () => tracker.value }));
 
@@ -119,7 +131,8 @@ beforeEach(() => {
   router.replace.mockReset();
   router.push.mockReset();
   router.refresh.mockReset();
-  sonner.toast.mockReset();
+  appToast.info.mockClear();
+  appToast.error.mockClear();
   tracker.value = null;
   agentReply = () => stream(textReply("Done."));
   uploadReply = () => Response.json({ error: "too_large" }, { status: 413 });
@@ -138,7 +151,7 @@ afterEach(() => {
 
 const agentCalls = () => fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/agent");
 const agentBody = (i: number) => JSON.parse(String(agentCalls()[i]?.[1]?.body)) as Record<string, unknown>;
-const composer = () => screen.getByLabelText(/^Message/) as HTMLTextAreaElement;
+const composer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }) as HTMLTextAreaElement;
 const sendButton = () => screen.getByRole("button", { name: "Send" });
 
 describe("SurfaceHost", () => {
@@ -152,11 +165,11 @@ describe("SurfaceHost", () => {
     // The server folded S1 and S2 into one chain at S2.
     const chains: HostChain[] = [{ chainId: S1, memberIds: [S1, S2], surface: surface(S2, "Version two", S1) }];
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf(chains)} />);
-    expect(container.querySelectorAll(".rf-agent-surface")).toHaveLength(1);
+    expect(container.querySelectorAll("[data-surface-view]")).toHaveLength(1);
     expect(screen.getByText("Version two")).toBeTruthy();
     // The tool part's own payload is never rendered.
     expect(screen.queryByText("MODEL PAYLOAD TEXT")).toBeNull();
-    const element = container.querySelector(".rf-workspace__element");
+    const element = container.querySelector("[data-workspace-element]");
 
     // A live update of the same chain: the reloaded workspace swaps the row in place, in the same element.
     actions.loadWorkspaceAction.mockResolvedValue(wsOf([{ chainId: S1, memberIds: [S1, S2, S3], surface: surface(S3, "Version three", S2) }]));
@@ -166,8 +179,8 @@ describe("SurfaceHost", () => {
     await screen.findByText("Version three");
     expect(actions.loadWorkspaceAction).toHaveBeenCalledWith(THREAD);
     expect(screen.queryByText("Version two")).toBeNull();
-    expect(container.querySelectorAll(".rf-agent-surface")).toHaveLength(1);
-    expect(container.querySelector(".rf-workspace__element")).toBe(element);
+    expect(container.querySelectorAll("[data-surface-view]")).toHaveLength(1);
+    expect(container.querySelector("[data-workspace-element]")).toBe(element);
   });
 
   test("a block that throws while rendering shows the fixed line, and the page stays up", () => {
@@ -178,7 +191,7 @@ describe("SurfaceHost", () => {
     render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([{ chainId: S1, memberIds: [S1], surface: broken }])} />);
     spy.mockRestore();
     expect(screen.getByText(SURFACE_FAILED_TEXT)).toBeTruthy();
-    expect(screen.getByLabelText(/^Message/)).toBeTruthy();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" })).toBeTruthy();
   });
 });
 
@@ -270,7 +283,8 @@ describe("confirm cards", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Prepare" }));
     await waitFor(() => expect(tracker.value?.notifyStarted).toHaveBeenCalledWith(generation));
     expect(actions.confirmIntentAction).toHaveBeenCalledWith("tok");
-    expect(sonner.toast).toHaveBeenCalledWith("Preparing your application.");
+    expect(toasted("Preparing your application.")).toBe(true);
+    expect(toastActions("Preparing your application.")).toEqual([]);
 
     actions.confirmIntentAction.mockResolvedValue({ kind: "done", toast: "You've used this month's allowance for that." });
     fireEvent.click(screen.getByRole("button", { name: "Prepare application" }));
@@ -339,14 +353,10 @@ describe("undo and uploads", () => {
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
     fireEvent.change(composer(), { target: { value: "Shortlist it" } });
     fireEvent.click(sendButton());
-    await waitFor(() => expect(sonner.toast).toHaveBeenCalledWith("The agent updated your shortlist.", expect.anything()));
-    const options = sonner.toast.mock.calls.find((c) => c[0] === "The agent updated your shortlist.")?.[1] as {
-      duration: number;
-      action: { label: string; onClick: () => void };
-    };
-    expect(options.duration).toBe(10_000);
-    expect(options.action.label).toBe("Undo");
-    options.action.onClick();
+    await waitFor(() => expect(toasted("The agent updated your shortlist.")).toBe(true));
+    expect(toastCall("The agent updated your shortlist.")?.[2]).toMatchObject({ durationMs: 10_000 });
+    expect(toastActions("The agent updated your shortlist.")[0].label).toBe("Undo");
+    toastAction("The agent updated your shortlist.", "Undo").onAction();
     await waitFor(() => expect(actions.undoAgentAction).toHaveBeenCalledWith(42));
     await waitFor(() => expect(router.refresh).toHaveBeenCalled());
   });
@@ -356,13 +366,10 @@ describe("undo and uploads", () => {
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
     fireEvent.change(composer(), { target: { value: "Shortlist it" } });
     fireEvent.click(sendButton());
-    await waitFor(() => expect(sonner.toast).toHaveBeenCalledWith("The agent updated your shortlist.", expect.anything()));
-    const options = sonner.toast.mock.calls.find((c) => c[0] === "The agent updated your shortlist.")?.[1] as {
-      cancel: { label: string; onClick: () => void };
-    };
-    expect(options.cancel.label).toBe("View");
+    await waitFor(() => expect(toasted("The agent updated your shortlist.")).toBe(true));
+    expect(toastActions("The agent updated your shortlist.").map((a) => a.label)).toEqual(["Undo", "View"]);
     router.push.mockClear();
-    options.cancel.onClick();
+    toastAction("The agent updated your shortlist.", "View").onAction();
     expect(router.push).toHaveBeenCalledWith("/shortlist");
     expect(actions.undoAgentAction).not.toHaveBeenCalled();
   });
@@ -376,7 +383,8 @@ describe("undo and uploads", () => {
       },
     ];
     render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
-    expect(sonner.toast).not.toHaveBeenCalled();
+    expect(appToast.info).not.toHaveBeenCalled();
+    expect(appToast.error).not.toHaveBeenCalled();
   });
 
   test("an upload error shows the fixed message for its code", async () => {
@@ -411,9 +419,9 @@ describe("undo and uploads", () => {
 describe("empty state, compare and the test-data badge", () => {
   test("the empty state has exactly one sentence, the composer and an upload target", () => {
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
-    const empty = container.querySelector(".rf-agent-empty") as HTMLElement;
+    const empty = container.querySelector('[data-agent="empty"]') as HTMLElement;
     expect(empty).toBeTruthy();
-    const sentences = empty.querySelectorAll("p.rf-agent-empty__sentence");
+    const sentences = empty.querySelectorAll('p[data-agent="empty-sentence"]');
     expect(sentences).toHaveLength(1);
     expect(sentences[0].textContent).toBe(EMPTY_SENTENCE.profile);
     expect(sentences[0].textContent?.match(/[.!?](\s|$)/g)).toHaveLength(1);
@@ -421,7 +429,7 @@ describe("empty state, compare and the test-data badge", () => {
     expect((within(empty).getByLabelText("Attach a file") as HTMLInputElement).type).toBe("file");
     cleanup();
     const again = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} hasProfile={false} />);
-    expect(again.container.querySelector(".rf-agent-empty__sentence")?.textContent).toBe(EMPTY_SENTENCE.noProfile);
+    expect(again.container.querySelector('[data-agent="empty-sentence"]')?.textContent).toBe(EMPTY_SENTENCE.noProfile);
   });
 
   test("no open thread: the empty state has the composer and upload target, and the first send creates exactly one thread", async () => {
@@ -430,9 +438,9 @@ describe("empty state, compare and the test-data badge", () => {
     actions.newThread.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
     uploadReply = () => Response.json({ document: { id: DOC, filename: "resume.pdf", kind: "resume" } });
     const { container } = render(<StartConversation hasProfile={false} />);
-    const empty = container.querySelector(".rf-agent-empty") as HTMLElement;
-    expect(empty.querySelectorAll("p.rf-agent-empty__sentence")).toHaveLength(1);
-    expect(empty.querySelector(".rf-agent-empty__sentence")?.textContent).toBe(EMPTY_SENTENCE.noProfile);
+    const empty = container.querySelector('[data-agent="empty"]') as HTMLElement;
+    expect(empty.querySelectorAll('p[data-agent="empty-sentence"]')).toHaveLength(1);
+    expect(empty.querySelector('[data-agent="empty-sentence"]')?.textContent).toBe(EMPTY_SENTENCE.noProfile);
     expect(within(empty).getByLabelText(/^Message/)).toBeTruthy();
     // Nothing is created on render.
     expect(actions.newThread).not.toHaveBeenCalled();
@@ -499,7 +507,7 @@ test("a surface no loaded message names still renders once, in the workspace pan
   const { container } = render(
     <AgentChat threadId={THREAD} initialMessages={[]} notice={null} workspace={wsOf([{ chainId: S1, memberIds: [S1], surface: orphan }])} />,
   );
-  expect(container.querySelector("aside.rf-workspace .rf-agent-surface")).not.toBeNull();
+  expect(container.querySelector('aside[data-agent="workspace"] [data-surface-view]')).not.toBeNull();
   expect(screen.getByText("Earlier view")).toBeTruthy();
-  expect(container.querySelectorAll(".rf-agent-surface")).toHaveLength(1);
+  expect(container.querySelectorAll("[data-surface-view]")).toHaveLength(1);
 });

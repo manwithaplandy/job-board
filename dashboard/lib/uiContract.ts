@@ -35,7 +35,12 @@ export const MIGRATED_ROOTS: string[] = [
   "app/ui-gallery/workspaces",
   // Task 9: analytics and admin (CopyButton, listed above, is part of components/admin), and the harness that drives them.
   "components/analytics", "components/admin", "app/analytics", "app/admin", "app/ui-gallery/secondary",
+  // Task 10: the agent page, its chat and the generated-UI renderers (blocks, native, tree, workspace). The sandbox
+  // kit's host (components/agent/sandbox) is Task 11's and stays out (MIGRATED_EXCEPT).
+  "app/agent", "components/agent", "app/ui-gallery/agent",
 ];
+// Paths under a migrated root that a later task migrates; the legacy-ui rule skips them until then.
+export const MIGRATED_EXCEPT: string[] = ["components/agent/sandbox"];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names
 // (--logo-*, --status-*, --fit-tint-*, --content-*). app/ui-contract.test.ts holds the two
@@ -119,7 +124,8 @@ function renderScope(node: ts.Node, sourceFile: ts.SourceFile): string {
   return "module";
 }
 
-function underMigratedRoot(file: string): boolean { return MIGRATED_ROOTS.some((root) => file === root || file.startsWith(`${root}/`)); }
+const underPath = (file: string, root: string) => file === root || file.startsWith(`${root}/`);
+function underMigratedRoot(file: string): boolean { return MIGRATED_ROOTS.some((root) => underPath(file, root)) && !MIGRATED_EXCEPT.some((root) => underPath(file, root)); }
 
 /** The ratchet: the old UI layer (classes, tokens, primitives, sonner) under a migrated root. */
 function auditLegacyUi(file: string, source: string): UiContractViolation[] {

@@ -8,7 +8,8 @@
 //   already looking at the workspace, so there is no view to show them (F6);
 // - "none": nothing to say (no turn has ended yet);
 // - "error": the turn's error sentence and Retry, when the turn can be resent.
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { formatElapsed } from "@/lib/agent/steps";
 
 export const REPLY_READY = "Reply ready.";
@@ -38,11 +39,11 @@ export function ExpandedStatus({
   if (!active) return null;
   if (working) {
     return (
-      <div className="rf-expanded-status" role="status">
-        <span className="rf-steps__spinner" aria-hidden="true" />
-        <span className="rf-expanded-status__text">{working.label}</span>
+      <div className="agent-expanded-status" role="status" data-agent="expanded-status">
+        <Spinner size="sm" aria-hidden="true" />
+        <span className="agent-expanded-status__text">{working.label}</span>
         {/* The Send button's status announces the wait; the ticking time is for the eye only. */}
-        <span className="rf-expanded-status__timer" aria-hidden="true">
+        <span className="agent-expanded-status__timer" aria-hidden="true">
           {formatElapsed(working.elapsedMs)}
         </span>
       </div>
@@ -52,13 +53,9 @@ export function ExpandedStatus({
   const [text, action, onAction] =
     outcome === "reply" ? [REPLY_READY, BACK_TO_CONVERSATION, onBack] : [errorText ?? "", onRetry ? "Retry" : null, onRetry];
   return (
-    <div className={`rf-expanded-status rf-expanded-status--${outcome}`} role="status">
-      <span className="rf-expanded-status__text">{text}</span>
-      {action && onAction && (
-        <Button size="sm" variant="outline" onClick={onAction}>
-          {action}
-        </Button>
-      )}
+    <div className="agent-expanded-status" data-outcome={outcome} role="status" data-agent="expanded-status">
+      <span className="agent-expanded-status__text">{text}</span>
+      {action && onAction && <Button label={action} variant="secondary" onClick={onAction} />}
     </div>
   );
 }

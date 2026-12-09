@@ -66,6 +66,9 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // actions (Astryx plan Task 8), driven by tests/theme/workspaces.spec.ts: each row action, the memo's typing,
   // status changes, failure and Undo, no overflow at 390px, every control 44px, every chip 4.5:1.
   { id: "workspaces-harness", path: "/ui-gallery/workspaces", access: "public", family: "workspaces", state: "harness", shell: "none", source: "app/ui-gallery/workspaces/page.tsx", harness: "tests/theme/workspaces.spec.ts" },
+  // The agent page's harness (Astryx plan Task 10): the real page tree from a server component with stubbed routes,
+  // driven by its browser spec (every state, both modes, 320 to 1440, focus after each action, long content).
+  { id: "agent-harness", path: "/ui-gallery/agent", access: "public", family: "agent", state: "harness", shell: "none", source: "app/ui-gallery/agent/page.tsx", harness: "tests/theme/agent.spec.ts" },
   { id: "secondary-harness", path: "/ui-gallery/secondary", access: "public", family: "analytics", state: "harness", shell: "none", source: "app/ui-gallery/secondary/page.tsx", harness: "tests/theme/secondary.spec.ts" },
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.

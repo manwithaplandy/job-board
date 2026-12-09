@@ -39,7 +39,7 @@ function paneRadio(page: Page, name: "Chat" | "Workspace") {
  * and the page is one viewport tall.
  */
 async function expectOnScreen(page: Page, shown: "chat" | "workspace", viewport: { width: number; height: number }) {
-  const panes = { chat: page.locator("section.rf-agent-chat"), workspace: page.locator("aside.rf-workspace") };
+  const panes = { chat: page.locator('section[data-agent="chat"]'), workspace: page.locator('aside[data-agent="workspace"]') };
   const off = shown === "chat" ? "workspace" : "chat";
   await expect(panes[shown]).toBeInViewport({ ratio: 0.99 });
   await expect.poll(async () => {
@@ -48,9 +48,9 @@ async function expectOnScreen(page: Page, shown: "chat" | "workspace", viewport:
   }, `the ${off} pane lies outside the viewport`).toBe(true);
   await expect(panes[off]).toHaveAttribute("inert", "");
   await expect(panes[shown]).not.toHaveAttribute("inert");
-  await expect(page.locator(".rf-agent-dock")).not.toHaveAttribute("inert");
-  await expect(page.locator(".rf-agent-dock [inert]")).toHaveCount(0);
-  const composer = page.getByLabel(/^Message/);
+  await expect(page.locator('[data-agent="dock"]')).not.toHaveAttribute("inert");
+  await expect(page.locator('[data-agent="dock"] [inert]')).toHaveCount(0);
+  const composer = page.getByRole("textbox", { name: "Message" });
   await expect(composer).toBeInViewport();
   await composer.focus();
   await expect(composer).toBeFocused();
@@ -136,7 +136,7 @@ for (const viewport of VIEWPORTS) {
       const toggle = page.getByRole("button", { name: /Searching your reviewed jobs/ });
       await expect(toggle).toBeVisible();
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await expect(page.locator(".rf-steps--working .rf-steps__timer")).toHaveText("1:05");
+      await expect(page.locator('[data-steps="working"] [data-steps-part="timer"]')).toHaveText("1:05");
     });
 
     if (viewport.width < 1100) {
@@ -146,7 +146,7 @@ for (const viewport of VIEWPORTS) {
       test(`a swipe from the chat to the workspace moves the switch, and each pane is the one on screen w${viewport.width}`, async ({ page }) => {
         await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
         await expectOnScreen(page, "chat", viewport);
-        const track = await page.locator(".rf-agent-panes").boundingBox();
+        const track = await page.locator('[data-agent="panes"]').boundingBox();
         expect(track, "the track is laid out").not.toBeNull();
         // A finger drag as real touch events. Input.synthesizeScrollGesture with a touch source moves
         // nothing in the pinned Linux Chromium (found on PR 85's first CI run; it works on macOS), while
@@ -167,7 +167,7 @@ for (const viewport of VIEWPORTS) {
 
       test(`the composer takes text on both panes w${viewport.width}`, async ({ page }) => {
         await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
-        const composer = page.getByLabel(/^Message/);
+        const composer = page.getByRole("textbox", { name: "Message" });
         await composer.click();
         await composer.pressSequentially("Typed on the chat");
         await expect(composer).toHaveValue("Typed on the chat");
@@ -264,14 +264,14 @@ for (const viewport of VIEWPORTS) {
         await paneRadio(page, "Workspace").click();
         await expectOnScreen(page, "workspace", viewport);
         await page.setViewportSize({ width: 1280, height: viewport.height });
-        const chat = page.locator("section.rf-agent-chat");
-        const workspace = page.locator("aside.rf-workspace");
+        const chat = page.locator('section[data-agent="chat"]');
+        const workspace = page.locator('aside[data-agent="workspace"]');
         await expect(chat).toBeInViewport({ ratio: 0.99 });
         await expect(workspace).toBeInViewport({ ratio: 0.99 });
         const [c, w] = [await chat.boundingBox(), await workspace.boundingBox()];
         expect(c!.x + c!.width, "the chat is left of the workspace").toBeLessThanOrEqual(w!.x + 1);
         await expect(page.locator("[inert]"), "nothing is inert side by side").toHaveCount(0);
-        await expect(page.locator(".rf-agent-pane-switch")).toBeHidden();
+        await expect(page.locator('[data-agent="pane-switch"]')).toBeHidden();
         await page.setViewportSize(viewport);
         await expectOnScreen(page, "workspace", viewport);
       });
@@ -287,7 +287,7 @@ for (const viewport of VIEWPORTS) {
       await expect(text).toBeVisible();
       const fit = await text.evaluate((el) => {
         const own = el.getBoundingClientRect();
-        const holder = el.closest(".rf-view")!.getBoundingClientRect();
+        const holder = el.closest("[data-view]")!.getBoundingClientRect();
         return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: own.right, holderRight: holder.right, pageScroll: document.documentElement.scrollWidth, inner: window.innerWidth };
       });
       expect(fit.scrollWidth, `the ask text is not clipped: ${JSON.stringify(fit)}`).toBeLessThanOrEqual(fit.clientWidth);
@@ -303,7 +303,7 @@ for (const viewport of VIEWPORTS) {
       if (viewport.width < 1100) await expectOnScreen(page, "workspace", viewport);
       const pending = page.locator("[data-sandbox-ask]");
       await expect(pending).toHaveCount(1);
-      const composer = page.getByLabel(/^Message/);
+      const composer = page.getByRole("textbox", { name: "Message" });
       await composer.click();
       await composer.pressSequentially("A draft I am still writing");
       await expect(composer).toHaveValue("A draft I am still writing");
@@ -328,10 +328,10 @@ for (const viewport of VIEWPORTS) {
 
     test(`only the pane off screen is ever inert w${viewport.width}`, async ({ page }) => {
       await page.goto(routePath("agent-page-steps-done"), { waitUntil: "networkidle" });
-      await expect(page.locator(".rf-view")).toHaveCount(1);
+      await expect(page.locator("[data-view]")).toHaveCount(1);
       // From 1100px both panes show and nothing is inert; below it the workspace waits off screen.
       await expect(page.locator("[inert]")).toHaveCount(viewport.width < 1100 ? 1 : 0);
-      if (viewport.width < 1100) await expect(page.locator("aside.rf-workspace")).toHaveAttribute("inert", "");
+      if (viewport.width < 1100) await expect(page.locator('aside[data-agent="workspace"]')).toHaveAttribute("inert", "");
     });
 
     // Final review C1 (spec 10 S10.1): a text-only conversation has no pane, and the reload a window
@@ -339,18 +339,18 @@ for (const viewport of VIEWPORTS) {
     // session, so that reload is a failed read: it must not show the load line either.
     test(`a window blur and focus on a text-only conversation never opens the workspace pane w${viewport.width}`, async ({ page }) => {
       await page.goto(routePath("agent-page-conversation"), { waitUntil: "networkidle" });
-      await expect(page.locator(".rf-agent-conversation")).toBeVisible();
-      await expect(page.locator("aside.rf-workspace")).toHaveCount(0);
+      await expect(page.locator('[data-agent="conversation"]')).toBeVisible();
+      await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
       // Every value the open mark takes and every pane node mounted, even for one commit.
       await page.evaluate(() => {
         const seen: string[] = [];
         (window as unknown as { __paneSeen: string[] }).__paneSeen = seen;
-        const root = document.querySelector(".rf-agent-conversation")!;
+        const root = document.querySelector('[data-agent="conversation"]')!;
         new MutationObserver((records) => {
           for (const r of records) {
             if (r.type === "attributes") seen.push(`data-workspace-open=${root.getAttribute("data-workspace-open")}`);
             for (const n of r.addedNodes) {
-              if (n instanceof HTMLElement && (n.matches("aside.rf-workspace, .rf-agent-pane-switch") || n.querySelector("aside.rf-workspace, .rf-agent-pane-switch"))) seen.push("pane node");
+              if (n instanceof HTMLElement && (n.matches('aside[data-agent="workspace"], [data-agent="pane-switch"]') || n.querySelector('aside[data-agent="workspace"], [data-agent="pane-switch"]'))) seen.push("pane node");
             }
           }
         }).observe(root, { attributes: true, attributeFilter: ["data-workspace-open"], childList: true, subtree: true });
@@ -364,9 +364,9 @@ for (const viewport of VIEWPORTS) {
       await page.waitForLoadState("networkidle");
       await page.waitForTimeout(300);
       expect(await page.evaluate(() => (window as unknown as { __paneSeen: string[] }).__paneSeen), "the pane never opened").toEqual([]);
-      await expect(page.locator(".rf-agent-conversation")).not.toHaveAttribute("data-workspace-open");
-      await expect(page.locator("aside.rf-workspace")).toHaveCount(0);
-      await expect(page.locator(".rf-agent-pane-switch")).toHaveCount(0);
+      await expect(page.locator('[data-agent="conversation"]')).not.toHaveAttribute("data-workspace-open");
+      await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
+      await expect(page.locator('[data-agent="pane-switch"]')).toHaveCount(0);
       await expect(page.getByText("The workspace could not be loaded.")).toHaveCount(0);
     });
   });

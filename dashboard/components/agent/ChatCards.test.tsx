@@ -32,6 +32,9 @@ import { AGENT_TEXT_MAX } from "@/lib/agent/request";
 import { INTAKE_ANSWER_MAX } from "./blocks/IntakeQuestionsBlock";
 import { MemoProposalCard } from "./MemoProposalCard";
 
+// Astryx controls say disabled through aria-disabled; native ones through the property.
+const isDisabled = (el: Element) => (el as HTMLButtonElement).disabled === true || el.getAttribute("aria-disabled") === "true";
+
 const THREAD = "22222222-2222-4222-8222-222222222222";
 const PROPOSAL_ID = "55555555-5555-4555-8555-555555555555";
 
@@ -76,7 +79,7 @@ describe("AskUserCard", () => {
         { questionId: "q2", value: "Remote" },
       ]),
     );
-    expect(screen.getByRole("button", { name: "Answers sent" })).toHaveProperty("disabled", true);
+    expect(isDisabled(screen.getByRole("button", { name: "Answers sent" }))).toBe(true);
   });
 
   test("two clicks in one tick through the same handler call onSend once", () => {
@@ -94,8 +97,8 @@ describe("AskUserCard", () => {
   test("disabled disables the button and the controls, and nothing is sent", () => {
     const onSend = vi.fn();
     render(<AskUserCard questions={QUESTIONS} disabled followed={false} takenBack={0} onSend={onSend} />);
-    expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
+    expect(isDisabled(screen.getByRole("button", { name: "Send answers" }))).toBe(true);
+    expect(isDisabled(screen.getByLabelText("Where do you want to work?"))).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -116,15 +119,15 @@ describe("AskUserCard: answers over the message limit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
     expect(onSend).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toContain(ANSWERS_TOO_LONG(over));
-    expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", false);
-    expect(screen.getByLabelText("Question 1")).toHaveProperty("disabled", false);
+    expect(isDisabled(screen.getByRole("button", { name: "Send answers" }))).toBe(false);
+    expect(isDisabled(screen.getByLabelText("Question 1"))).toBe(false);
     // Shortened enough, the same card sends.
     fireEvent.change(screen.getByLabelText("Question 1"), { target: { value: "x".repeat(INTAKE_ANSWER_MAX - over) } });
     fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
     expect(onSend).toHaveBeenCalledTimes(1);
     expect((onSend.mock.calls[0]?.[0] as string).length).toBe(AGENT_TEXT_MAX);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "Answers sent" })).toHaveProperty("disabled", true);
+    expect(isDisabled(screen.getByRole("button", { name: "Answers sent" }))).toBe(true);
   });
 
   test("the message is in sentence case with no em dash, and counts one character in the singular", () => {
@@ -275,8 +278,8 @@ describe("ask_user in the chat", () => {
 
   test("a later user message disables the card", () => {
     render(<AgentChat threadId={THREAD} initialMessages={[user("u1", "Find roles"), askMessage(), user("u2", "Actually, never mind")]} notice={null} />);
-    expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
+    expect(isDisabled(screen.getByRole("button", { name: "Send answers" }))).toBe(true);
+    expect(isDisabled(screen.getByLabelText("Where do you want to work?"))).toBe(true);
   });
 
   test("an earlier ask in a longer history is disabled; only the last assistant message's is live", () => {
@@ -288,7 +291,7 @@ describe("ask_user in the chat", () => {
         notice={null}
       />,
     );
-    expect(screen.getByRole("button", { name: "Send answers" })).toHaveProperty("disabled", true);
+    expect(isDisabled(screen.getByRole("button", { name: "Send answers" }))).toBe(true);
   });
 
   test("while a turn is busy the card is disabled", async () => {
@@ -304,11 +307,11 @@ describe("ask_user in the chat", () => {
       ),
     );
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
-    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: "Find roles" } });
+    fireEvent.change(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }), { target: { value: "Find roles" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const card = await screen.findByRole("button", { name: "Send answers" });
-    expect(card).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", true);
+    expect(isDisabled(card)).toBe(true);
+    expect(isDisabled(screen.getByLabelText("Where do you want to work?"))).toBe(true);
   });
 });
 
@@ -321,7 +324,7 @@ describe("ask_user answers the route refuses", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     // The message came back out; the card is live again, not "Answers sent".
     const send = await screen.findByRole("button", { name: "Send answers" });
-    await waitFor(() => expect(send).toHaveProperty("disabled", false));
+    await waitFor(() => expect(isDisabled(send)).toBe(false));
     expect(screen.queryByRole("button", { name: "Answers sent" })).toBeNull();
     expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("value", "Berlin");
     fireEvent.click(send);
@@ -341,7 +344,7 @@ describe("ask_user answers the route refuses", () => {
     answerBoth();
     fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
     await screen.findByText("Thanks.");
-    expect(screen.getByRole("button", { name: "Answers sent" })).toHaveProperty("disabled", true);
+    expect(isDisabled(screen.getByRole("button", { name: "Answers sent" }))).toBe(true);
   });
 });
 
@@ -369,7 +372,7 @@ describe("ask_user parts that are not a finished, valid call draw no live card",
   });
   test("a valid output-available part still draws the live card", () => {
     render1(part("output-available", { questions: QUESTIONS }));
-    expect(screen.getByLabelText("Where do you want to work?")).toHaveProperty("disabled", false);
+    expect(isDisabled(screen.getByLabelText("Where do you want to work?"))).toBe(false);
   });
 });
 

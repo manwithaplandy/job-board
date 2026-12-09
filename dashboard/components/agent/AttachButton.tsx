@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { z } from "zod";
-import { Button } from "@/components/ui/Button";
-import { FileUpload } from "@/components/ui/FormControls";
-import { Alert } from "@/components/ui/SystemStates";
+import { Paperclip } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { AGENT_DOCUMENTS_MAX } from "@/lib/agent/request";
 import { UPLOAD_ACCEPT, UPLOAD_FAILED, uploadErrorMessage } from "@/lib/uploadMessages";
 
@@ -34,7 +36,8 @@ export function AttachButton({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [inputKey, setInputKey] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
   const full = attached.length >= AGENT_DOCUMENTS_MAX;
 
   const upload = async (file: File | null) => {
@@ -60,41 +63,62 @@ export function AttachButton({
       setError(UPLOAD_FAILED);
     } finally {
       setBusy(false);
-      setInputKey((k) => k + 1);
+      // Cleared in place, not remounted, so a keyboard user's focus stays on it.
+      if (inputRef.current) inputRef.current.value = "";
     }
   };
 
+  const off = disabled || busy || full;
   return (
-    <div className="rf-agent-attach">
-      <FileUpload
-        key={inputKey}
-        label="Attach a file"
-        visuallyHideLabel
-        iconOnly
-        actionLabel={busy ? "Uploading" : "Attach a file"}
-        announceFilename={false}
+    <div className="agent-attach" data-agent="attach">
+      {/* The file posts from this input, visually hidden but focusable (keyboard users reach it by
+          Tab); the round paperclip after it is its label, as the résumé upload does. While it is off
+          (uploading, full, or the chat blocked) it says so with aria-disabled and refuses a press,
+          rather than taking the native disabled, which would drop a keyboard user's focus to the page. */}
+      <input
+        ref={inputRef}
+        id={inputId}
+        className="agent-attach__input"
+        data-ui-contract-composite="agent attach file input (visually hidden; the paperclip label is its face)"
+        type="file"
         accept={UPLOAD_ACCEPT}
-        disabled={disabled || busy || full}
-        onChange={(e) => void upload(e.currentTarget.files?.[0] ?? null)}
+        aria-disabled={off || undefined}
+        onClick={(e) => {
+          if (off) e.preventDefault();
+        }}
+        onChange={(e) => void upload(off ? null : (e.currentTarget.files?.[0] ?? null))}
       />
+      <label htmlFor={inputId} className="agent-attach__face" data-disabled={off ? "true" : undefined}>
+        <Icon icon={Paperclip} size="sm" />
+        <span className="sr-only">{busy ? "Uploading" : "Attach a file"}</span>
+      </label>
       {(busy || full) && (
-        <p className="rf-agent-attach__note" role="status">
+        <Text as="p" type="supporting" color="secondary" role="status" className="agent-attach__note">
           {busy ? "Uploading the file." : `Up to ${AGENT_DOCUMENTS_MAX} files per message.`}
-        </p>
+        </Text>
       )}
       {attached.length > 0 && (
-        <ul className="rf-agent-attach__list" aria-label="Attached files">
+        <ul className="agent-attach__list" aria-label="Attached files">
           {attached.map((d) => (
-            <li key={d.id} className="rf-agent-attach__item">
-              <span className="rf-agent-attach__name">{d.filename}</span>
-              <Button variant="ghost" size="sm" onClick={() => onRemove(d.id)} disabled={disabled} aria-label={`Remove ${d.filename}`}>
-                Remove
-              </Button>
+            <li key={d.id} className="agent-attach__item">
+              <Text type="supporting" className="agent-attach__name">{d.filename}</Text>
+              <Button
+                label="Remove"
+                aria-label={`Remove ${d.filename}`}
+                variant="ghost"
+                onClick={() => {
+                  // The button goes with its file: focus moves to the attach control, not the page.
+                  inputRef.current?.focus();
+                  onRemove(d.id);
+                }}
+                isDisabled={disabled}
+              />
             </li>
           ))}
         </ul>
       )}
-      {error && <Alert tone="danger">{error}</Alert>}
+      {/* A failed upload: one alert right after the control that failed; focus stays on the input. */}
+      {error && <InlineAlert>{error}</InlineAlert>}
     </div>
   );
 }

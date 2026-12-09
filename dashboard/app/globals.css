@@ -9,11 +9,6 @@
 @import "../components/rolefit/resume-upload.css";
 @import "../components/rolefit/board-layout.css";
 @import "../components/rolefit/job-detail.css";
-@import "../components/agent/agent.css";
-@import "../components/agent/workspace/workspace.css";
-@import "../components/agent/blocks/blocks.css";
-@import "../components/agent/native/native.css";
-@import "../components/agent/tree/tree.css";
 @import "../components/agent/sandbox/sandbox.css";
 
 /* Theme tokens. :root holds the light defaults; :root[data-theme="dark"] overrides

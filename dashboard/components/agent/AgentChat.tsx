@@ -3,7 +3,6 @@
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
-import { toast } from "sonner";
 import { createIdGenerator, DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
 import {
@@ -16,7 +15,12 @@ import {
 } from "@/app/actions/agent";
 import { useGenerationTracker } from "@/components/generation/GenerationToastProvider";
 import { Alert } from "@/components/ui/SystemStates";
-import { Button } from "@/components/ui/Button";
+import { useAppToast } from "@/components/ui/useAppToast";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import { Button } from "@astryxdesign/core/Button";
+import { ChatMessage, ChatMessageBubble, ChatMessageList } from "@astryxdesign/core/Chat";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
 import { AGENT_LIMITS } from "@/lib/agent/config";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { compareMessage } from "@/lib/agent/actions/compareText";
@@ -326,7 +330,7 @@ function AskUserQuestions({ part }: { part: ToolPart }) {
   const input = askUserInputSchema.safeParse(part.input);
   if (!input.success) return null;
   return (
-    <ul className="rf-agent-message__questions">
+    <ul className="agent-message__questions" data-part="questions">
       {input.data.questions.map((q, i) => (
         <li key={i}>
           {q.label}
@@ -368,7 +372,7 @@ function MessageView({
       // The user's own words stay plain text; the assistant's are drawn as markdown.
       return message.role === "assistant"
         ? [<AgentMarkdown key={i} text={part.text} />]
-        : [<p key={i} className="rf-agent-message__text">{part.text}</p>];
+        : [<Text as="p" key={i} className="agent-message__text" data-part="text">{part.text}</Text>];
     }
     if (!isToolUIPart(part)) return [];
     const name = getToolName(part);
@@ -401,19 +405,34 @@ function MessageView({
   // it, read from the id prefix, so it shows after a reload too.
   if (message.role === "user" && isViewMessageId(message.id)) {
     return (
-      <li className="rf-agent-message rf-agent-message--user rf-agent-message--from-view" data-message-id={message.id}>
-        <span className="rf-agent-message__role">{who}</span>
-        <div className="rf-agent-message__bubble">{shown}</div>
-        <p className="rf-agent-message__from-view">{SENT_FROM_VIEW}</p>
-      </li>
+      <ChatMessage sender="user" className="agent-message" data-message-id={message.id} data-message-role="user" data-from-view="true">
+        <span className="sr-only" data-part="role">{who}</span>
+        <ChatMessageBubble
+          data-part="bubble"
+          metadata={
+            <Text as="p" type="supporting" color="secondary" data-part="from-view">
+              {SENT_FROM_VIEW}
+            </Text>
+          }
+        >
+          {shown}
+        </ChatMessageBubble>
+      </ChatMessage>
     );
   }
-  return (
-    <li className={`rf-agent-message rf-agent-message--${message.role}`} data-message-id={message.id}>
-      <span className="rf-agent-message__role">{who}</span>
+  // The user's words sit in a bubble; an assistant reply has none (spec 08 section 4.2): views
+  // sit inside it, and a box in a box reads as clutter.
+  return message.role === "user" ? (
+    <ChatMessage sender="user" className="agent-message" data-message-id={message.id} data-message-role="user">
+      <span className="sr-only" data-part="role">{who}</span>
+      <ChatMessageBubble>{shown}</ChatMessageBubble>
+    </ChatMessage>
+  ) : (
+    <ChatMessage sender="assistant" className="agent-message agent-message--assistant" data-message-id={message.id} data-message-role={message.role}>
+      <span className="sr-only" data-part="role">{who}</span>
       {row}
       {shown}
-    </li>
+    </ChatMessage>
   );
 }
 
@@ -423,16 +442,10 @@ function MessageView({
  */
 function TurnError({ title, text, onRetry }: { title?: string; text: string; onRetry: (() => void) | null }) {
   return (
-    <div className="rf-agent-turn-error" role="alert">
-      <div className="rf-agent-turn-error__copy">
-        {title && <p className="rf-agent-turn-error__title">{title}</p>}
-        <p className="rf-agent-turn-error__text">{text}</p>
-      </div>
-      {onRetry && (
-        <Button size="sm" variant="outline" onClick={onRetry}>
-          Retry
-        </Button>
-      )}
+    <div className="agent-turn-error" data-agent="turn-error">
+      <Alert tone="danger" title={title} action={onRetry ? <Button label="Retry" variant="secondary" onClick={onRetry} /> : undefined}>
+        {text}
+      </Alert>
     </div>
   );
 }
@@ -465,7 +478,27 @@ export type AgentChatFixture = {
   askFor?: { surfaceId: string; text: string };
   /** agent-page-workspace-tabs: these workspace tabs start marked, as an agent change to a tab not shown leaves them. */
   markedTabIds?: readonly string[];
+  /** agent-page-approval: the waiting approval's card, as describeApprovalAction would build it, so no server read is needed. */
+  approval?: { id: string; descriptor: ConfirmDescriptor };
 };
+
+/**
+ * When `value` changes and focus has fallen to the page (the focused control was removed or
+ * hidden by the change), focus `target()`. Never on mount, and never takes focus from a real
+ * element the user is on.
+ */
+function useFocusRescue(value: unknown, target: () => HTMLElement | null) {
+  const previous = useRef(value);
+  useEffect(() => {
+    if (Object.is(previous.current, value)) return;
+    previous.current = value;
+    const active = document.activeElement;
+    // Dropped: on the page, or on an element just removed, hidden or made inert (the browser moves
+    // focus off a hidden element only at its next frame, so it can still be the active element here).
+    const dropped = active === null || active === document.body || !active.isConnected || active.closest("[hidden], [inert]") !== null;
+    if (dropped) target()?.focus();
+  });
+}
 
 // The provisional reply that holds the working row before the first part arrives.
 const PROVISIONAL_ID = "provisional";
@@ -501,6 +534,7 @@ export function AgentChat({
   fixture?: AgentChatFixture;
 }) {
   const router = useRouter();
+  const appToast = useAppToast();
   const tracker = useGenerationTracker();
   const [draft, setDraft] = useState("");
   // The toolbar's title: an untitled thread takes its first message's title at once (the
@@ -516,7 +550,9 @@ export function AgentChat({
   const ws = useWorkspace({ threadId, initial: workspace, initialMarkedTabIds: fixture?.markedTabIds });
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
-  const [approvalCards, setApprovalCards] = useState<Record<string, PendingApproval>>({});
+  const [approvalCards, setApprovalCards] = useState<Record<string, PendingApproval>>(() =>
+    fixture?.approval ? { [fixture.approval.id]: { status: "ready", descriptor: fixture.approval.descriptor } } : {},
+  );
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
@@ -837,10 +873,10 @@ export function AgentChat({
         if (!out.success) continue;
         seen.add(part.toolCallId);
         const tool = getToolName(part);
-        showUndoToast({ text: writeToastText(tool), actionId: out.data.actionId, onUndone, view: viewAt(writeViewHref(tool)) });
+        showUndoToast(appToast, { text: writeToastText(tool), actionId: out.data.actionId, onUndone, view: viewAt(writeViewHref(tool)) });
       }
     }
-  }, [messages, onUndone, viewAt]);
+  }, [messages, onUndone, viewAt, appToast]);
 
   // A prep the agent started through its approval tool (start_application_prep or
   // refine_documents, after the user approved the card) tells the generation tracker,
@@ -918,8 +954,8 @@ export function AgentChat({
     switch (outcome.kind) {
       case "done": {
         const view = intent && outcome.refused !== true ? viewAt(intentViewHref(intent)) : null;
-        if (outcome.actionId !== undefined) showUndoToast({ text: outcome.toast, actionId: outcome.actionId, onUndone, view });
-        else showViewToast({ text: outcome.toast, view });
+        if (outcome.actionId !== undefined) showUndoToast(appToast, { text: outcome.toast, actionId: outcome.actionId, onUndone, view });
+        else showViewToast(appToast, { text: outcome.toast, view });
         // The user acted in the workspace (shortlist, skip, stage change): read it again now the
         // write has returned, so every tab that shows the job agrees.
         void refreshWorkspace();
@@ -936,7 +972,7 @@ export function AgentChat({
         else if (/^https?:\/\//i.test(outcome.href)) window.open(outcome.href, "_blank", "noopener,noreferrer");
         return;
       case "dropped":
-        toast(INTENT_DROPPED);
+        appToast.info(INTENT_DROPPED);
         // Nothing was written, but a view may show a press optimistically until the next live read.
         void refreshWorkspace();
         return;
@@ -946,7 +982,7 @@ export function AgentChat({
   // Stable callbacks for the blocks (their effects depend on them); the latest handlers
   // are read through a ref.
   const handleFailure = () => {
-    toast(INTENT_FAILED);
+    appToast.error(INTENT_FAILED);
     // Whether the write landed is unknown: read again, which also ends any optimistic state.
     void refreshWorkspace();
   };
@@ -1026,7 +1062,7 @@ export function AgentChat({
         notifyPrep(outcome);
       }
     } catch {
-      toast(INTENT_FAILED);
+      appToast.error(INTENT_FAILED);
     } finally {
       setConfirmBusy(false);
       setConfirm(null);
@@ -1045,8 +1081,21 @@ export function AgentChat({
     waitingId === null ? null : !approvalsEnabled || approvalCard?.status === "unavailable" ? CONFIRMATIONS_UNAVAILABLE : approvalCard?.status === "invalid" ? APPROVAL_INVALID : approvalCard?.status === "refused" ? approvalCard.reason : null;
 
   const [reactiveStates, setReactiveStates] = useState<Record<string, ReactiveSurfaceState>>({});
-  const transcriptRef = useRef<HTMLOListElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // Focus is never dropped to the page when an action takes away the control that had it: an
+  // answered approval card or a Retry goes with its alert (focus to the composer), Hide hides the
+  // pane it sits in (focus to Show workspace), and Show workspace goes once pressed (focus to the
+  // pane's tab, or its Hide).
+  const inRoot = (selector: string) => rootRef.current?.querySelector<HTMLElement>(selector) ?? null;
+  const focusComposer = () => inRoot('[data-agent="composer"] textarea');
+  useFocusRescue(shownConfirm === null, focusComposer);
+  useFocusRescue(problem === null && !interrupted, focusComposer);
+  useFocusRescue(ws.hidden, () =>
+    ws.hidden ? inRoot(".agent-toolbar__show") : (inRoot('[data-agent="workspace"] [role="tab"][aria-selected="true"]') ?? inRoot('[data-agent="workspace"] .agent-ws-hide')),
+  );
 
   // Keep the latest reply visible above the bottom-pinned composer inside the desktop scroll pane.
   const messageCount = messages.length;
@@ -1179,7 +1228,7 @@ export function AgentChat({
         proposalId={out.data.proposalId}
         memo={ws.memo}
         onOutcome={handleOutcome}
-        onFailed={() => toast(INTENT_FAILED)}
+        onFailed={() => appToast.error(INTENT_FAILED)}
         refresh={refreshWorkspace}
       />
     );
@@ -1212,28 +1261,24 @@ export function AgentChat({
   );
 
   return (
-    <div className="rf-agent-conversation" data-workspace-open={paneShown ? "true" : undefined} data-pane={paneShown ? pane : undefined}>
+    <div ref={rootRef} className="agent-conversation" data-agent="conversation" data-workspace-open={paneShown ? "true" : undefined} data-pane={paneShown ? pane : undefined}>
       {(shownTitle || (hasPane && ws.hidden)) && (
-        <div className="rf-agent-toolbar">
+        <div className="agent-toolbar" data-agent="toolbar">
           {shownTitle && (
-            <h2 className="rf-agent-toolbar__title" title={shownTitle}>
+            <Heading level={2} className="agent-toolbar__title" maxLines={1} hasTruncateTooltip>
               {shownTitle}
-            </h2>
+            </Heading>
           )}
-          {hasPane && ws.hidden && (
-            <Button variant="outline" size="sm" className="rf-agent-toolbar__show" onClick={() => setHidden(false)}>
-              {SHOW_WORKSPACE}
-            </Button>
-          )}
+          {hasPane && ws.hidden && <Button label={SHOW_WORKSPACE} variant="secondary" className="agent-toolbar__show" onClick={() => setHidden(false)} />}
         </div>
       )}
       {paneShown && <PaneSwitch pane={pane} onChange={setPane} workspaceMarked={workspaceMarked} />}
-      <div ref={panesRef} className="rf-agent-panes">
-        <section ref={chatRef} className="rf-agent-chat" aria-label="Conversation" inert={panesEnabled && pane === "workspace"}>
+      <div ref={panesRef} className="agent-panes" data-agent="panes">
+        <section ref={chatRef} className="agent-chat" data-agent="chat" aria-label="Conversation" inert={panesEnabled && pane === "workspace"}>
           {messages.length > 0 && (
-            // aria-busy holds the live region's announcement while a reply streams, so a
-            // screen reader reads the finished reply once, not every token.
-            <ol ref={transcriptRef} className="rf-agent-transcript rf-scroll" aria-live="polite" aria-busy={busy}>
+            // A polite log; isStreaming (aria-busy) holds its announcement while a reply streams,
+            // so a screen reader reads the finished reply once, not every token.
+            <ChatMessageList ref={transcriptRef} className="agent-transcript" data-agent="transcript" align="top" isStreaming={busy}>
               {messages.map((m, i) => (
                 <MessageView
                   key={m.id}
@@ -1252,10 +1297,10 @@ export function AgentChat({
                   steps={stepsFor({ id: PROVISIONAL_ID, role: "assistant", parts: [] }, true)}
                 />
               )}
-            </ol>
+            </ChatMessageList>
           )}
           {(Boolean(problem && !blocking) || Boolean(interrupted && !blocking) || reviewWatch > 0 || Boolean(blocking)) && (
-            <div className="rf-agent-chat__notices">
+            <div className="agent-notices" data-agent="notices">
               {/* One failure line, where the answer would have been: a failed send, or else a
                   stored reply that never finished. */}
               {problem && !blocking ? (
@@ -1295,7 +1340,7 @@ export function AgentChat({
       {messages.length > 0 && (
         // The bottom of the conversation (spec 10 S10.2): a sibling of the panes, never inside
         // one, so it serves both and is never made inert with either.
-        <div ref={dockRef} className="rf-agent-dock">
+        <div ref={dockRef} className="agent-dock" data-agent="dock">
           <ReceiptAnnouncer text={announcement.text} seq={announcement.seq} />
           <ExpandedStatus
             active={paneShown && pane === "workspace"}
@@ -1364,9 +1409,10 @@ export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
     />
   );
   return (
-    <section className="rf-agent-chat" aria-label="New conversation">
-      {failed && <Alert tone="danger">A new conversation could not be started. Try again.</Alert>}
+    <section className="agent-chat" data-agent="chat" aria-label="New conversation">
       <EmptyState hasProfile={hasProfile} composer={composer} />
+      {/* The failure sits right under the composer whose Send failed; focus stays in the composer. */}
+      {failed && <InlineAlert>A new conversation could not be started. Try again.</InlineAlert>}
     </section>
   );
 }
@@ -1392,8 +1438,8 @@ export function CompareStarter({ compare }: { compare: readonly [string, string]
   return failed ? (
     <Alert tone="danger">A new conversation could not be started. Try again.</Alert>
   ) : (
-    <p className="rf-agent-chat__empty" role="status">
+    <Text as="p" color="secondary" role="status" className="agent-chat-empty">
       Starting a comparison.
-    </p>
+    </Text>
   );
 }

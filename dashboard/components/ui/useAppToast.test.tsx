@@ -57,4 +57,32 @@ describe("useAppToast", () => {
     await waitFor(() => expect(screen.getAllByRole("alert").some((alert) => alert.textContent?.includes("Failed"))).toBe(true));
     expect(screen.getAllByRole("status").some((status) => status.textContent?.includes("Failed"))).toBe(false);
   });
+
+  test("info can carry two actions side by side; the first pressed runs once and the other is ignored", async () => {
+    const undo = vi.fn();
+    const view = vi.fn();
+    function Two() {
+      const toast = useAppToast();
+      return (
+        <button type="button" onClick={() => toast.info("Changed", [{ label: "Undo", onAction: undo }, { label: "View", onAction: view }])}>
+          show two
+        </button>
+      );
+    }
+    render(<LayerProvider><Two /></LayerProvider>);
+    act(() => fireEvent.click(screen.getByRole("button", { name: "show two" })));
+    const toastRow = await waitFor(() => {
+      const row = document.querySelector<HTMLElement>("[data-toast-id]");
+      expect(row).not.toBeNull();
+      return row!;
+    });
+    const buttons = within(toastRow).getAllByRole("button", { hidden: true }).map((b) => b.textContent);
+    expect(buttons.indexOf("Undo")).toBeGreaterThanOrEqual(0);
+    expect(buttons.indexOf("View")).toBeGreaterThan(buttons.indexOf("Undo"));
+    act(() => fireEvent.click(within(toastRow).getByRole("button", { name: "View", hidden: true })));
+    expect(view).toHaveBeenCalledTimes(1);
+    const undoButton = within(toastRow).queryByRole("button", { name: "Undo", hidden: true });
+    if (undoButton) act(() => fireEvent.click(undoButton));
+    expect(undo).not.toHaveBeenCalled();
+  });
 });

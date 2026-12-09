@@ -31,7 +31,7 @@ const toggle = () => screen.getByRole("button");
 test("working: the current label and a timer that screen readers skip", () => {
   const { container } = row({ state: "working", summary: none, currentLabel: "Searching your reviewed jobs", elapsedMs: 65_000 });
   expect(toggle().textContent).toContain("Searching your reviewed jobs");
-  const timer = container.querySelector(".rf-steps__timer");
+  const timer = container.querySelector('[data-steps-part="timer"]');
   expect(timer?.textContent).toBe("1:05");
   expect(timer?.getAttribute("aria-hidden")).toBe("true");
 });
@@ -45,7 +45,7 @@ test("working with no steps yet still shows the row", () => {
 test("done: the headline, and no timer", () => {
   const { container } = row({ summary: { ...eight, failures: [], failed: 0 } });
   expect(toggle().textContent).toContain("Worked through 8 steps");
-  expect(container.querySelector(".rf-steps__timer")).toBeNull();
+  expect(container.querySelector('[data-steps-part="timer"]')).toBeNull();
 });
 
 test("one step reads 1 step", () => {
@@ -65,13 +65,13 @@ test("done with no steps renders nothing; stopped with none too", () => {
 test("failures change the headline and list in the danger style", () => {
   const { container } = row({ open: true });
   expect(toggle().textContent).toContain("Worked through 8 steps, 1 did not work");
-  const failed = container.querySelector(".rf-steps__item--failed");
+  const failed = container.querySelector('[data-step="failed"]');
   expect(failed?.textContent).toBe("Could not read a job review");
 });
 
 test("declined lines are listed after the failures", () => {
   const { container } = row({ open: true, summary: { ...eight, declined: ["You declined: updated your résumé"], total: 9 } });
-  const items = [...container.querySelectorAll(".rf-steps__panel li")].map((li) => li.textContent);
+  const items = [...container.querySelectorAll('[data-steps-part="panel"] li')].map((li) => li.textContent);
   expect(items.at(-1)).toBe("You declined: updated your résumé");
   expect(items.at(-2)).toBe("Could not read a job review");
 });
@@ -89,18 +89,18 @@ test("a click calls onToggle", () => {
 
 test("the panel is hidden when closed and lists grouped counts when open", () => {
   const { container, rerender } = row();
-  const panel = container.querySelector("ul.rf-steps__panel");
+  const panel = container.querySelector('ul[data-steps-part="panel"]');
   expect(panel?.hasAttribute("hidden")).toBe(true);
   rerender(<StepsRow id="m1-steps" summary={eight} state="done" open onToggle={() => {}} />);
   expect(panel?.hasAttribute("hidden")).toBe(false);
-  const items = [...container.querySelectorAll(".rf-steps__panel li")].map((li) => li.textContent);
+  const items = [...container.querySelectorAll('[data-steps-part="panel"] li')].map((li) => li.textContent);
   expect(items).toContain("Searched your reviewed jobs (5 times)");
   expect(items).toContain("Read a job posting");
 });
 
 test("the toggle names its panel and says whether it is open", () => {
   const { container, rerender } = row();
-  const panel = container.querySelector("ul.rf-steps__panel");
+  const panel = container.querySelector('ul[data-steps-part="panel"]');
   expect(panel?.id).toBe("m1-steps-panel");
   expect(toggle().getAttribute("aria-controls")).toBe("m1-steps-panel");
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
@@ -111,25 +111,25 @@ test("the toggle names its panel and says whether it is open", () => {
 test("a running group shows a small spinner in the open panel", () => {
   const running: StepSummary = { ...none, groups: [{ key: "search_jobs", label: "Searched your reviewed jobs", count: 2, running: true }], total: 2 };
   const { container } = row({ state: "working", summary: running, currentLabel: "Searching your reviewed jobs", elapsedMs: 0, open: true });
-  expect(container.querySelector(".rf-steps__panel .rf-steps__spinner")).not.toBeNull();
+  expect(container.querySelector('[data-steps-part="panel"] [data-steps-part="spinner"]')).not.toBeNull();
 });
 
 test("a group left running in a row that is not working shows no spinner", () => {
   const stuck: StepSummary = { ...none, groups: [{ key: "search_jobs", label: "Searched your reviewed jobs", count: 1, running: true }], total: 1 };
   const { container } = row({ state: "stopped", summary: stuck, open: true });
-  expect(container.querySelector(".rf-steps__spinner")).toBeNull();
+  expect(container.querySelector('[data-steps-part="spinner"]')).toBeNull();
   cleanup();
   const done = row({ state: "done", summary: stuck, open: true });
-  expect(done.container.querySelector(".rf-steps__spinner")).toBeNull();
+  expect(done.container.querySelector('[data-steps-part="spinner"]')).toBeNull();
 });
 
 test("pending (a reload mid-turn): a neutral row, even with no steps, with no spinner, timer or spinning step (polish M8)", () => {
   const { container } = row({ state: "pending", summary: { ...eight, groups: [{ ...eight.groups[0]!, running: true }] }, open: true });
   expect(toggle().textContent).toContain("Still working. Reload to see the reply.");
-  expect(container.querySelector(".rf-steps--pending")).not.toBeNull();
-  expect(container.querySelector(".rf-steps__spinner")).toBeNull();
-  expect(container.querySelector(".rf-steps__timer")).toBeNull();
+  expect(container.querySelector('[data-steps="pending"]')).not.toBeNull();
+  expect(container.querySelector('[data-steps-part="spinner"]')).toBeNull();
+  expect(container.querySelector('[data-steps-part="timer"]')).toBeNull();
   cleanup();
   const empty = row({ state: "pending", summary: none });
-  expect(empty.container.querySelector(".rf-steps--pending")).not.toBeNull();
+  expect(empty.container.querySelector('[data-steps="pending"]')).not.toBeNull();
 });

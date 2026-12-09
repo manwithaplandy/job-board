@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { Text } from "@astryxdesign/core/Text";
 import { refreshSuggestedAction } from "@/app/actions/shortlist";
 
 /** How often a running review is polled. */
@@ -79,8 +80,8 @@ export function ReviewProgress({ watch = 0, onSettled }: { watch?: number; onSet
         ? "Review finished. New suggestions are on your shortlist."
         : "The review could not finish. Try again later.";
   return (
-    <p className="rf-agent-review" role="status" aria-live="polite">
+    <Text as="p" type="supporting" color="secondary" role="status" aria-live="polite" data-agent="review">
       {text}
-    </p>
+    </Text>
   );
 }

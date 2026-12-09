@@ -131,6 +131,14 @@ test("the board has one main landmark around its content, one banner for its hea
   expect(document.activeElement).toBe(main);
 });
 
+test("nothing takes focus when the board loads: focus stays on <body>, so the first Tab reaches the skip link", async () => {
+  mockFetch({ status: 200, body: {} });
+  render(<RolefitBoard {...baseProps} />);
+  await screen.findByRole("main");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(document.activeElement).toBe(document.body);
+});
+
 describe("RolefitBoard — tier-gate upsell pill (/billing CTA)", () => {
   test("429 allowance_exhausted → monthly-limit message + Upgrade-to-Pro link; panes revert, no error state", async () => {
     await renderAndPrepare(429, {

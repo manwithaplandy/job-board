@@ -11,7 +11,7 @@ import { Announce, ArmedButton, DetailDisclosure, useFocusReplacement } from "@/
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { UNDO_REFUSALS } from "@/components/workspaces/AgentMarker";
 import { EmptyLine } from "@/components/workspaces/WorkspaceParts";
-import { Alert } from "@/components/ui/SystemStates";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import type { ActivityItem } from "@/lib/workspaces/activity";
 import "./workspace-layout.css";
 
@@ -70,7 +70,7 @@ function ActivityRow({ item }: { item: ActivityItem }) {
           <Announce>{pending ? "Undoing" : ""}</Announce>
         </HStack>
       </HStack>
-      {message && <Alert tone={message.refused ? "warning" : "danger"}>{message.text}</Alert>}
+      {message && <InlineAlert tone={message.refused ? "warning" : "danger"}>{message.text}</InlineAlert>}
     </li>
   );
 }

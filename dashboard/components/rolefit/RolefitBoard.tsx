@@ -484,8 +484,23 @@ export function RolefitBoard({
   // Called from the post-commit effects below (not the click handlers: at click time the
   // control still has focus, so the body-check hasn't tripped yet — only after React unmounts
   // it does focus land on <body>).
+  // "Stranded" means the element that held focus has just been removed or hidden. Focus that
+  // simply is not anywhere (a fresh load, or after a click on empty page) is left alone, so the
+  // first Tab press reaches "Skip to content" instead of leaving the document.
+  const lastFocusedRef = useRef<Element | null>(null);
+  useEffect(() => {
+    const note = (event: FocusEvent) => {
+      lastFocusedRef.current = event.target instanceof Element ? event.target : null;
+    };
+    document.addEventListener("focusin", note);
+    return () => document.removeEventListener("focusin", note);
+  }, []);
   const returnFocusIfStranded = useCallback(() => {
-    if (document.activeElement === document.body) focusFallback();
+    if (document.activeElement !== document.body) return;
+    const lost = lastFocusedRef.current;
+    if (!lost || (lost.isConnected && lost.getClientRects().length > 0)) return;
+    lastFocusedRef.current = null;
+    focusFallback();
   }, [focusFallback]);
 
   const filterState: BoardFilterState = useMemo(

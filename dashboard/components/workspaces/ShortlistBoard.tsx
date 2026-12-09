@@ -9,9 +9,10 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { refreshSuggestedAction, setShortlistStateAction } from "@/app/actions/shortlist";
 import { setStageAction } from "@/app/actions/tracker";
 import { Announce, ArmedButton } from "@/components/rolefit/detailControls";
-import { Alert, EmptyState } from "@/components/ui/SystemStates";
+import { EmptyState } from "@/components/ui/SystemStates";
 import { BrowseAll, type BrowseFilters, type BrowseRow } from "@/components/workspaces/BrowseAll";
 import { HeadingDisclosure } from "@/components/workspaces/HeadingDisclosure";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { ShortlistRowCard } from "@/components/workspaces/ShortlistRowCard";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { EmptyLine, SectionTitle } from "@/components/workspaces/WorkspaceParts";
@@ -62,7 +63,8 @@ export function ShortlistBoard({
   const setStage = actions.setStage ?? setStageAction;
   const [pending, startTransition] = useTransition();
   const [checked, setChecked] = useState<string[]>([]);
-  const [failed, setFailed] = useState<string | null>(null);
+  // A failure belongs to the row (or the Refresh button) whose action failed, and shows beside it.
+  const [failed, setFailed] = useState<{ key: string; text: string } | null>(null);
   const inFlight = useRef(false);
   // The row's controls also change when the tracker stage arrives (Start preparing), not only the rows.
   const shown = useMemo(() => ({ rows, stages }), [rows, stages]);
@@ -71,7 +73,7 @@ export function ShortlistBoard({
   const [announcement, setAnnouncement] = useState("");
 
   const titleOf = (jobId: string) => rows.find((r) => r.jobId === jobId)?.job.title ?? browse.find((b) => b.jobId === jobId)?.title ?? "the job";
-  const run = (work: () => Promise<unknown>, failure: string, done: string) => {
+  const run = (key: string, work: () => Promise<unknown>, failure: string, done: string) => {
     // One action at a time: a second press while one is in flight does nothing.
     if (inFlight.current) return;
     inFlight.current = true;
@@ -83,17 +85,18 @@ export function ShortlistBoard({
         router.refresh();
         setAnnouncement(done);
       } catch {
-        setFailed(failure);
+        setFailed({ key, text: failure });
         setAnnouncement("");
       } finally {
         inFlight.current = false;
       }
     });
   };
-  const setState = (jobId: string, state: ShortlistState, reasonCode?: string, reasonText?: string) => {
+  const setState = (jobId: string, state: ShortlistState, reasonCode?: string, reasonText?: string, key: string = jobId) => {
     // A row that goes to the collapsed Skipped section is not on screen: focus goes to its heading.
     remember(jobId, state === "skipped" ? '[data-workspace-disclosure="Skipped"]' : undefined);
     run(
+      key,
       () =>
         reasonCode === undefined
           ? setShortlistState(jobId, state)
@@ -105,10 +108,10 @@ export function ShortlistBoard({
   const refresh = () => {
     // The button goes once suggestions arrive: focus goes to the first of them.
     remember(null, '[data-workspace-section="suggested"] [data-workspace-row]');
-    run(() => refreshSuggested(), "Suggestions could not be refreshed. Try again.", "Suggestions refreshed.");
+    run("refresh", () => refreshSuggested(), "Suggestions could not be refreshed. Try again.", "Suggestions refreshed.");
   };
   const startPreparing = (jobId: string) =>
-    run(() => setStage(jobId, "preparing"), "That job could not be added to your applications. Try again.", `${titleOf(jobId)} is now on your applications at Preparing.`);
+    run(jobId, () => setStage(jobId, "preparing"), "That job could not be added to your applications. Try again.", `${titleOf(jobId)} is now on your applications at Preparing.`);
   const toggle = (jobId: string, on: boolean) =>
     setChecked((current) => (on ? [...current.filter((id) => id !== jobId), jobId] : current.filter((id) => id !== jobId)));
 
@@ -129,6 +132,7 @@ export function ShortlistBoard({
           stage={stages[row.jobId] ?? null}
           onStartPreparing={() => startPreparing(row.jobId)}
           onActed={() => remember(row.jobId)}
+          failure={failed?.key === row.jobId ? failed.text : null}
           pending={pending}
         />
       ))}
@@ -147,7 +151,6 @@ export function ShortlistBoard({
         )}
         <Text type="supporting">Check two rows to compare them with the agent.</Text>
       </HStack>
-      {failed && <Alert tone="danger">{failed}</Alert>}
       {rows.length === 0 && (
         <EmptyState
           title="Nothing on your shortlist yet"
@@ -173,6 +176,7 @@ export function ShortlistBoard({
               <HStack gap={2} wrap="wrap">
                 <ArmedButton variant="secondary" label="Refresh suggestions" onClick={refresh} isLoading={pending} />
                 <Announce>{pending ? "Refreshing suggestions" : ""}</Announce>
+                {failed?.key === "refresh" && <InlineAlert>{failed.text}</InlineAlert>}
               </HStack>
             )}
             {list.length === 0 ? <EmptyLine>{section.empty}</EmptyLine> : renderRows(list)}
@@ -186,7 +190,8 @@ export function ShortlistBoard({
           filters={filters}
           error={browseError}
           pending={pending}
-          onShortlist={(jobId) => setState(jobId, "shortlisted")}
+          failure={failed?.key.startsWith("browse:") ? { jobId: failed.key.slice(7), text: failed.text } : null}
+          onShortlist={(jobId) => setState(jobId, "shortlisted", undefined, undefined, `browse:${jobId}`)}
         />
       </VStack>
     </VStack>

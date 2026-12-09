@@ -44,6 +44,7 @@ export function ShortlistRowCard({
   stage = null,
   onStartPreparing,
   onActed,
+  failure = null,
   pending,
 }: {
   row: ShortlistRow;
@@ -57,6 +58,8 @@ export function ShortlistRowCard({
   onStartPreparing?: () => void;
   /** Called as an action on this row starts (Undo, Skip, a triage press). */
   onActed?: () => void;
+  /** The message of this row's failed action, shown after its actions. */
+  failure?: string | null;
   pending: boolean;
 }) {
   const canTrack = row.state === "shortlisted" || row.state === "later";
@@ -71,7 +74,7 @@ export function ShortlistRowCard({
     run();
   };
   return (
-    <RowCard titleId={titleId} rowId={row.jobId}>
+    <RowCard titleId={titleId} rowId={row.jobId} failure={failure}>
       <HStack gap={3} align="start">
         <div className="workspace-check">
           <CheckboxInput

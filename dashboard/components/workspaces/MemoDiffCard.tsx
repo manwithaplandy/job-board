@@ -8,6 +8,7 @@ import { Divider } from "@astryxdesign/core/Divider";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { RowActions } from "@/components/workspaces/WorkspaceParts";
 import { diffMemo } from "@/lib/workspaces/memoCompile";
 import { MEMO_SECTIONS } from "@/lib/workspaces/memoSchema";
@@ -38,6 +39,7 @@ export function MemoDiffCard({
   onDecline,
   actions,
   emphasis = "normal",
+  failure = null,
 }: {
   proposal: MemoProposal;
   current: MemoDoc;
@@ -50,6 +52,8 @@ export function MemoDiffCard({
   actions?: ReactNode;
   /** "main" gives Approve the main fill (the memo page sets it on the one proposal it leads with). The agent's renderers never do. */
   emphasis?: "normal" | "main";
+  /** What to say when approving or declining this proposal failed, shown after its buttons. */
+  failure?: string | null;
 }) {
   const changes = diffMemo(current, proposal.proposedDoc);
   // From useId, not the proposal id: the agent page can show one proposal in two surfaces.
@@ -105,6 +109,7 @@ export function MemoDiffCard({
               </>
             )}
           </RowActions>
+          {failure && <InlineAlert>{failure}</InlineAlert>}
         </VStack>
       </Card>
     </article>

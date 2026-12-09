@@ -5,6 +5,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { PageHeader } from "@/components/ui/Navigation";
 import { ActivityPanel } from "@/components/workspaces/ActivityPanel";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import type { ActivityItem } from "@/lib/workspaces/activity";
 import "./workspace-layout.css";
 
@@ -78,13 +79,16 @@ export function EmptyLine({ children }: { children: ReactNode }) {
 /**
  * One row of a list: an article named by its title (`titleId`), on a card. `rowId` marks it for
  * the focus a board puts back on a row an action has moved (the row takes focus itself, which is
- * why it has a tab index of -1).
+ * why it has a tab index of -1). `failure` is a failed action's message, shown after the row's actions.
  */
-export function RowCard({ titleId, rowId, children }: { titleId?: string; rowId?: string; children: ReactNode }) {
+export function RowCard({ titleId, rowId, failure, children }: { titleId?: string; rowId?: string; failure?: string | null; children: ReactNode }) {
   return (
     <article aria-labelledby={titleId} data-workspace-row={rowId} tabIndex={rowId ? -1 : undefined} className="workspace-row">
       <Card padding={4}>
-        <VStack gap={3}>{children}</VStack>
+        <VStack gap={3}>
+          {children}
+          {failure && <InlineAlert>{failure}</InlineAlert>}
+        </VStack>
       </Card>
     </article>
   );

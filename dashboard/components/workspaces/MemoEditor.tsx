@@ -8,6 +8,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { resolveProposalAction, restoreMemoAction, saveMemoAction, type MemoActionResult } from "@/app/actions/memo";
 import { Announce, useFocusReplacement } from "@/components/rolefit/detailControls";
 import { Alert } from "@/components/ui/SystemStates";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { MemoDiffCard } from "@/components/workspaces/MemoDiffCard";
 import { MemoVersions } from "@/components/workspaces/MemoVersions";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
@@ -51,7 +52,8 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
   const [pending, startTransition] = useTransition();
   const [draft, setDraft] = useState<MemoDoc>(memo.doc);
   const [editing, setEditing] = useState<MemoProposal | null>(null);
-  const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  // A success shows at the top of the page; a failure beside the control that failed (`from`: a proposal, Save, or a Restore).
+  const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string; from: string } | null>(null);
   const inFlight = useRef(false);
   // The proposal buttons go when a proposal is resolved, and Cancel edit goes when the edit ends:
   // focus goes to the next proposal or the first field, and to Save, rather than to <body>.
@@ -69,10 +71,11 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
   // One main fill on the page: Approve on the first proposal that can still be approved while one waits,
   // "Approve with edits" while one is being edited, and Save otherwise.
   const lead = editing ? null : (memo.pending.find((p) => p.baseVersion === memo.version)?.id ?? null);
+  const failure = message?.tone === "danger" ? message : null;
   const overflow = compiledMemoOverflow(draft);
   const dirty = !sameDoc(draft, memo.doc);
 
-  const run = (work: () => Promise<MemoActionResult>, done: (version: number) => string, after?: () => void) => {
+  const run = (from: string, work: () => Promise<MemoActionResult>, done: (version: number) => string, after?: () => void) => {
     // One change at a time: a second press while one is in flight does nothing.
     if (inFlight.current) return;
     inFlight.current = true;
@@ -81,14 +84,14 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
       try {
         const out = await work();
         if (!out.ok) {
-          setMessage({ tone: "danger", text: out.message });
+          setMessage({ tone: "danger", text: out.message, from });
           return;
         }
         after?.();
-        setMessage({ tone: "success", text: done(out.version) });
+        setMessage({ tone: "success", text: done(out.version), from });
         router.refresh();
       } catch {
-        setMessage({ tone: "danger", text: "That change could not be saved. Try again." });
+        setMessage({ tone: "danger", text: "That change could not be saved. Try again.", from });
       } finally {
         inFlight.current = false;
       }
@@ -99,11 +102,11 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
   const afterProposal = () => rememberFocus(null, "[data-workspace-proposal] button, [data-workspace-first-field]");
   const approve = (p: MemoProposal) => {
     afterProposal();
-    run(() => resolveProposal(p.id, "approve"), (v) => `Approved. Your memo is now version ${v}.`, () => setDraft(p.proposedDoc));
+    run(`proposal:${p.id}`, () => resolveProposal(p.id, "approve"), (v) => `Approved. Your memo is now version ${v}.`, () => setDraft(p.proposedDoc));
   };
   const decline = (p: MemoProposal) => {
     afterProposal();
-    run(() => resolveProposal(p.id, "decline"), () => "Declined. Your memo did not change.", () => {
+    run(`proposal:${p.id}`, () => resolveProposal(p.id, "decline"), () => "Declined. Your memo did not change.", () => {
       if (editing?.id === p.id) {
         setEditing(null);
         setDraft(memo.doc);
@@ -123,14 +126,14 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
   const approveEdited = (p: MemoProposal) => {
     afterProposal();
     // Armed right before the state change that swaps "Approve with edits" for Save.
-    run(() => resolveProposal(p.id, "approve", draft), (v) => `Approved with your edits. Your memo is now version ${v}.`, () => {
+    run("save", () => resolveProposal(p.id, "approve", draft), (v) => `Approved with your edits. Your memo is now version ${v}.`, () => {
       armSave();
       setEditing(null);
     });
   };
-  const save = () => run(() => saveMemo(draft), (v) => `Saved as version ${v}.`);
+  const save = () => run("save", () => saveMemo(draft), (v) => `Saved as version ${v}.`);
   const restore = (version: number) =>
-    run(() => restoreMemo(version), (v) => `Restored version ${version} as version ${v}.`, () => {
+    run(`restore:${version}`, () => restoreMemo(version), (v) => `Restored version ${version} as version ${v}.`, () => {
       const found = versions.find((x) => x.version === version);
       if (found) setDraft(found.doc);
       setEditing(null);
@@ -138,7 +141,7 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
 
   return (
     <VStack gap={6} data-workspace-board>
-      {message && <Alert tone={message.tone}>{message.text}</Alert>}
+      {message?.tone === "success" && <Alert tone="success">{message.text}</Alert>}
       {memo.pending.length > 0 && (
         <VStack as="section" gap={3} aria-labelledby="ws-memo-proposals">
           <SectionTitle id="ws-memo-proposals" count={memo.pending.length}>Proposed changes</SectionTitle>
@@ -150,6 +153,7 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
                 current={memo.doc}
                 outdated={p.baseVersion !== memo.version}
                 emphasis={p.id === lead ? "main" : "normal"}
+                failure={failure?.from === `proposal:${p.id}` ? failure.text : null}
                 pending={pending}
                 onApprove={() => approve(p)}
                 onEdit={() => startEdit(p)}
@@ -217,10 +221,17 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
           )}
           <Announce>{pending ? "Saving" : ""}</Announce>
         </RowActions>
+        {failure?.from === "save" && <InlineAlert>{failure.text}</InlineAlert>}
       </VStack>
       <VStack as="section" gap={3} aria-labelledby="ws-memo-versions">
         <SectionTitle id="ws-memo-versions">Versions</SectionTitle>
-        <MemoVersions versions={versions} currentVersion={memo.version} pending={pending} onRestore={restore} />
+        <MemoVersions
+          versions={versions}
+          currentVersion={memo.version}
+          pending={pending}
+          onRestore={restore}
+          failure={failure?.from.startsWith("restore:") ? { version: Number(failure.from.slice(8)), text: failure.text } : null}
+        />
       </VStack>
     </VStack>
   );

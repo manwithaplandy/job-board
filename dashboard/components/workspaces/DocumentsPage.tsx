@@ -19,6 +19,7 @@ import {
 } from "@/app/actions/documents";
 import { Announce, ArmedButton, DetailDisclosure } from "@/components/rolefit/detailControls";
 import { Alert } from "@/components/ui/SystemStates";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { EmptyLine, MetaLine, RowActions, RowCard, SectionTitle } from "@/components/workspaces/WorkspaceParts";
@@ -87,7 +88,9 @@ export function DocumentsPage({
   const restoreResumeVersion = actions.restoreResumeVersion ?? restoreResumeVersionAction;
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState<Confirming>(null);
-  const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  // A success shows at the top of the page; a failure beside the control that failed (`from`: the opener's key, or "upload").
+  const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string; from: string } | null>(null);
+  const failure = message?.tone === "danger" ? message : null;
   const [file, setFile] = useState<File | null>(null);
   const [uploadKey, setUploadKey] = useState(0);
   const inFlight = useRef(false);
@@ -115,14 +118,14 @@ export function DocumentsPage({
         const out = await work();
         setConfirming(null);
         if (!out.ok) {
-          setMessage({ tone: "danger", text: out.message });
+          setMessage({ tone: "danger", text: out.message, from: openerKey(from) });
           return;
         }
-        setMessage({ tone: "success", text: done });
+        setMessage({ tone: "success", text: done, from: openerKey(from) });
         router.refresh();
       } catch {
         setConfirming(null);
-        setMessage({ tone: "danger", text: "That change could not be saved. Try again." });
+        setMessage({ tone: "danger", text: "That change could not be saved. Try again.", from: openerKey(from) });
       } finally {
         inFlight.current = false;
       }
@@ -140,15 +143,15 @@ export function DocumentsPage({
         const res = await fetch("/api/agent/upload", { method: "POST", body });
         if (!res.ok) {
           const code = await res.json().then((j: { error?: unknown }) => j.error, () => null);
-          setMessage({ tone: "danger", text: uploadErrorMessage(code) });
+          setMessage({ tone: "danger", text: uploadErrorMessage(code), from: "upload" });
           return;
         }
         setFile(null);
         setUploadKey((k) => k + 1);
-        setMessage({ tone: "success", text: `Uploaded ${file.name}.` });
+        setMessage({ tone: "success", text: `Uploaded ${file.name}.`, from: "upload" });
         router.refresh();
       } catch {
-        setMessage({ tone: "danger", text: UPLOAD_FAILED });
+        setMessage({ tone: "danger", text: UPLOAD_FAILED, from: "upload" });
       } finally {
         inFlight.current = false;
       }
@@ -157,7 +160,7 @@ export function DocumentsPage({
 
   return (
     <VStack gap={6} data-workspace-board>
-      {message && <Alert tone={message.tone}>{message.text}</Alert>}
+      {message?.tone === "success" && <Alert tone="success">{message.text}</Alert>}
 
       <VStack as="section" gap={3} aria-labelledby="ws-docs-resume">
         <SectionTitle id="ws-docs-resume">Your résumé</SectionTitle>
@@ -199,6 +202,7 @@ export function DocumentsPage({
                       />
                     )}
                   </HStack>
+                  {failure?.from === `restore:${v.version}` && <InlineAlert>{failure.text}</InlineAlert>}
                   {asking && (
                     <Confirm text="Make this version your résumé again? Your current résumé is kept as an earlier version.">
                       <ArmedButton
@@ -245,6 +249,7 @@ export function DocumentsPage({
             <Button variant="secondary" label="Upload" isDisabled={pending || file === null} isLoading={pending && file !== null} onClick={upload} />
             <Announce>{pending && file !== null ? "Uploading" : ""}</Announce>
           </HStack>
+          {failure?.from === "upload" && <InlineAlert>{failure.text}</InlineAlert>}
           <Text id="ws-docs-file-help" type="supporting">PDF, PNG, JPEG, WebP, plain text or Markdown, up to 4 MB. Text in images is read by the agent and counts toward its budget.</Text>
         </VStack>
         {documents.length === 0 ? (
@@ -257,7 +262,7 @@ export function DocumentsPage({
               const confirmUse = confirming?.kind === "use" && confirming.id === d.id;
               const confirmDelete = confirming?.kind === "delete" && confirming.id === d.id;
               return (
-                <RowCard key={d.id} titleId={titleId} rowId={d.id}>
+                <RowCard key={d.id} titleId={titleId} rowId={d.id} failure={failure?.from === `use:${d.id}` || failure?.from === `delete:${d.id}` ? failure.text : null}>
                   <HStack gap={3} align="start">
                     <StackItem size="fill">
                       <VStack gap={1} className="workspace-plain-text">

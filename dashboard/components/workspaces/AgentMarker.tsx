@@ -3,12 +3,10 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
-import { HStack } from "@astryxdesign/core/HStack";
-import { VStack } from "@astryxdesign/core/VStack";
 import { undoAgentAction } from "@/app/actions/agent";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { Announce, ArmedButton } from "@/components/rolefit/detailControls";
-import { Alert } from "@/components/ui/SystemStates";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 
 /** The fixed line for each undo refusal (shared by the activity panel and the agent page's undo toast). */
 export const UNDO_REFUSALS = {
@@ -42,14 +40,14 @@ export function AgentMarker({ actionId, onUndone }: { actionId: number; onUndone
       }
     });
   return (
-    <VStack gap={2}>
-      <HStack gap={2} align="center" wrap="wrap">
-        <Badge variant="highlight" label="by agent" />
-        <ArmedButton variant="ghost" label="Undo" isLoading={pending} onClick={undo} />
-        <Announce>{pending ? "Undoing" : ""}</Announce>
-      </HStack>
+    // Its parts sit in the row that holds the marker (the row wraps), and the message takes a line of its own below
+    // them, so the Undo stays where it is when the message appears.
+    <div className="workspace-contents">
+      <Badge variant="highlight" label="by agent" />
+      <ArmedButton variant="ghost" label="Undo" isLoading={pending} onClick={undo} />
+      <Announce>{pending ? "Undoing" : ""}</Announce>
       {/* An Alert: its icon and tone (an error for a failure, a warning for a refusal) and its own live region. */}
-      {message && <Alert tone={message.refused ? "warning" : "danger"}>{message.text}</Alert>}
-    </VStack>
+      {message && <InlineAlert tone={message.refused ? "warning" : "danger"}>{message.text}</InlineAlert>}
+    </div>
   );
 }

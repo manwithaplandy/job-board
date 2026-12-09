@@ -21,7 +21,9 @@ const FILES = {
  */
 const LEAVE_ALONE: { pattern: RegExp; reason: string }[] = [
   { pattern: /^--color-syntax-[a-z-]+$/, reason: "code highlighting; the app shows code only as Markdown inline code, tuned by Astryx against its own background" },
-  { pattern: /^--color-(background|border|icon|text)-(red|orange|yellow|green|teal|cyan|blue|purple|pink|gray)$/, reason: "named-hue component variants the app does not use" },
+  // Not gray: the neutral Badge (every default badge) reads the gray tokens, and the theme maps them to palette values
+  // (Task 8 fix round 3; listing gray here as "unused" let the neutral theme's greys through for two rounds).
+  { pattern: /^--color-(background|border|icon|text)-(red|orange|yellow|green|teal|cyan|blue|purple|pink)$/, reason: "named-hue component variants the app does not use (the Badge and Card hue props; the app uses the status tones and the highlight)" },
   { pattern: /^--color-data-(blue|gray|orange|pink|purple|red|shamrock|teal|yellow)-[1-5]$/, reason: "sequential data scales the app does not use" },
   { pattern: /^--color-data-neutral$/, reason: "a data scale's neutral the app does not use" },
   { pattern: /^--color-data-categorical-[a-z]+$/, reason: "categorical colours; the six the app charts are checked by themeTokens.test.ts, the rest are unused" },

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { offPaletteColours } from "./paletteSweep";
 
 // The board's list side on Astryx (Astryx plan, Task 6), on /ui-gallery/board: the production
 // RolefitBoard with forty fixed rows and stubbed actions (components/rolefit/BoardHarness.tsx).
@@ -1499,10 +1500,7 @@ test.describe("the board's landmarks", () => {
       expect(await page.locator("main [data-job-card]").count()).toBeGreaterThan(0);
       await expect(page.getByRole("banner").getByRole("link", { name: "Rolefit board" })).toBeVisible();
       // The first Tab stop is "Skip to content"; it shows when focused and moves focus into main.
-      // (A freshly loaded headless page does not have window focus: its first Tab only gives the
-      // page focus, so Tab again while focus is still on <body>.)
       await page.keyboard.press("Tab");
-      if (await focusIsOnBody(page)) await page.keyboard.press("Tab");
       const skip = page.getByRole("link", { name: "Skip to content" });
       await expect(skip).toBeFocused();
       await expect(skip).toBeInViewport();
@@ -1797,3 +1795,62 @@ test.describe("signed out, the board's one main fill is Sign up", () => {
     expect(await fillsOnPage(page)).toEqual(["Sign up"]);
   });
 });
+
+
+// Task 8 fix round 3: nothing moves focus on load, so the first Tab press reaches "Skip to content".
+test.describe("focus on load", () => {
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    test(`at ${viewport.width}px: after load focus is on <body>, and the first Tab press lands on "Skip to content"`, { tag: "@size" }, async ({ page }) => {
+      await open(page, viewport);
+      // Let the board's mount effects, its first filter save and the detail fetch settle.
+      await page.waitForTimeout(800);
+      expect(await page.evaluate(() => document.activeElement === document.body), "nothing took focus on load").toBe(true);
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
+    });
+  }
+});
+
+test("the résumé dialog's hidden file input draws no ring of its own while its area shows the theme's", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Résumé" }).click();
+  const dialog = page.getByRole("dialog", { name: "Résumé" });
+  await dialog.getByText("Upload PDF", { exact: true }).click();
+  const input = dialog.getByLabel("Résumé PDF");
+  await input.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(input).toBeFocused();
+  expect(await input.evaluate((el) => getComputedStyle(el).outlineStyle), "the hidden input's outline").toBe("none");
+  const area = dialog.locator(".profile-upload__area");
+  expect(await area.evaluate((el) => getComputedStyle(el).outlineStyle), "the area's ring").toBe("solid");
+  expect(await area.evaluate((el) => getComputedStyle(el).outlineWidth)).toBe("2px");
+});
+
+
+// Task 8 fix round 3: every colour the board paints is a palette value, in both modes, with its menus open.
+for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
+  test.describe(`palette sweep (${scheme})`, () => {
+    test.use({ colorScheme: scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
+    });
+    test("every colour painted at rest, with the account menu open, a filter menu open, and a role open, is a palette value", async ({ page }) => {
+      await open(page);
+      expect(await offPaletteColours(page, m), "at rest").toEqual([]);
+      await page.getByRole("button", { name: /^Account/ }).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.waitForTimeout(400);
+      expect(await offPaletteColours(page, m), "with the account menu open").toEqual([]);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: /^Category/ }).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.waitForTimeout(400);
+      expect(await offPaletteColours(page, m), "with a filter menu open").toEqual([]);
+      await page.keyboard.press("Escape");
+      await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+      await page.waitForTimeout(600);
+      expect(await offPaletteColours(page, m), "with a role open").toEqual([]);
+    });
+  });
+}

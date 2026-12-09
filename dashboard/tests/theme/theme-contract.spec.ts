@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { palette } from "../../themes/sunny/palette";
 import { contrast } from "../../lib/theme/contrast";
+import { offPaletteColours } from "./paletteSweep";
 
 // The theme contract (Astryx plan Task 1, spec sections 2, 5 and 6): every control on
 // /ui-gallery/theme-proof is read for computed styles in light and dark, against the
@@ -1105,10 +1106,9 @@ for (const mode of MODES) {
 
     test("a toggle that is on differs from the same toggle off in every variant, and holds under the pointer", async ({ page }) => {
       await page.goto(PROOF);
-      for (const variant of ["include", "ghost", "primary"]) {
+      for (const variant of ["ghost", "primary"]) {
         const on = `[data-proof="toggle-${variant}-on"]`;
         const off = `[data-proof="toggle-${variant}-off"]`;
-        if (variant === "include") continue; // covered above with the secondary variant
         const look = async (sel: string) => ({ bg: await css(page, sel, "background-color"), shadow: await css(page, sel, "box-shadow"), border: await css(page, sel, "border-top-color"), weight: await css(page, sel, "font-weight") });
         const a = await look(on);
         const b = await look(off);
@@ -1170,3 +1170,162 @@ for (const mode of MODES) {
     });
   });
 }
+
+
+// Task 8 fix round 3: the palette sweep, the date field's whole box, the pressed toggle's boundary.
+for (const mode of MODES) {
+  test.describe(`${mode.scheme}: round 3 theme checks`, () => {
+    test.use({ colorScheme: mode.scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode.scheme, url: baseURL! }]);
+    });
+
+    test("every colour the proof page paints at rest is a palette value: text, fills, borders, rings, shadows and icons of every component and badge and alert tone", async ({ page }) => {
+      await page.goto(PROOF);
+      expect(await page.locator('[data-proof="badge-variants"] .astryx-badge').count(), "the six badge tones are on the page").toBe(6);
+      expect(await page.locator('[data-proof="alerts"] [role]').count(), "the four alert tones are on the page").toBeGreaterThanOrEqual(4);
+      expect(await offPaletteColours(page, mode.m)).toEqual([]);
+    });
+
+test("every colour of each popup layer is a palette value: the account menu, a filter menu, the popover, the selector's list, the calendar and the toast", async ({ page }) => {
+      await page.goto(PROOF);
+      const sweepWith = async (open: () => Promise<void>, shown: Locator, name: string) => {
+        await open();
+        await expect(shown.first(), name).toBeVisible();
+        await page.waitForTimeout(400);
+        expect(await offPaletteColours(page, mode.m), `with ${name} open`).toEqual([]);
+        await page.keyboard.press("Escape");
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(150);
+      };
+      await sweepWith(() => page.locator('[data-proof="dropdown-trigger"]').click(), page.getByRole("menu"), "the account menu");
+      await sweepWith(() => page.getByRole("button", { name: "Filter menu" }).click(), page.getByRole("menu"), "a filter menu");
+      await sweepWith(() => page.locator('[data-proof="popover-trigger"]').click(), page.getByRole("dialog"), "the popover");
+      await sweepWith(() => page.getByRole("combobox", { name: /Seniority/ }).click(), page.getByRole("listbox"), "the selector's list");
+      await sweepWith(() => page.locator('[data-proof="date-input"] input').click(), page.getByRole("dialog"), "the calendar");
+      await page.locator('[data-proof="toast-trigger"]').click();
+      await expect(page.locator("[data-toast-id]").first()).toBeVisible();
+      await page.waitForTimeout(400);
+      // The toast is the inverse of the page: its ink is the light-mode text colour in both modes (--color-on-light), a palette value.
+      expect(await offPaletteColours(page, mode.m, [palette.text[0]]), "with a toast showing").toEqual([]);
+    });
+
+    test("a neutral badge is the muted surface with the primary text, 4.5:1 or better; every badge tone reads at 4.5:1", async ({ page }) => {
+      await page.goto(PROOF);
+      const neutral = page.locator('[data-proof="badge-neutral"]');
+      expect(hex(await css(page, '[data-proof="badge-neutral"]', "background-color"))).toBe(palette.muted[mode.m]);
+      expect(hex(await css(page, '[data-proof="badge-neutral"]', "color"))).toBe(palette.text[mode.m]);
+      await expect(neutral).toBeVisible();
+      for (const tone of ["neutral", "info", "highlight", "success", "warning", "error"]) {
+        const sel = `[data-proof="badge-${tone}"]`;
+        const bg = await css(page, sel, "background-color");
+        const fill = bg.startsWith("rgba(0, 0, 0, 0") ? await css(page, "body", "background-color") : bg;
+        expect(contrast(hex(await css(page, sel, "color")), hex(fill)), `${tone} badge text`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    // The date field answers a click anywhere in its 44px box that is not the calendar button.
+    test("every strip of the date field's box focuses its input: the padding, the gap beside the calendar button, the gap before the clear button, the right end, and the top and bottom rows of each", async ({ page }) => {
+      test.skip(isTouch(), "a mouse field: on touch the field is the native one");
+      await page.goto(PROOF);
+      const root = page.locator('[data-proof="date-input"] .astryx-date-input');
+      await root.scrollIntoViewIfNeeded();
+      const parts = await root.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const calendar = el.querySelector<HTMLElement>("button[aria-label='Open calendar']")!.getBoundingClientRect();
+        const clear = el.querySelector<HTMLElement>(".astryx-input-clear-button")!.getBoundingClientRect();
+        return { width: r.width, height: r.height, calendar: [calendar.left - r.left, calendar.right - r.left], clear: [clear.left - r.left, clear.right - r.left] };
+      });
+      expect(parts.height).toBeGreaterThanOrEqual(43.5);
+      // Every x from the left edge to the right edge, but the two buttons, at the middle and 3px from the top and bottom.
+      const xs: number[] = [];
+      for (let x = 1; x < parts.width - 1; x += 3) {
+        const onCalendar = x >= parts.calendar[0] && x <= parts.calendar[1];
+        const onClear = x >= parts.clear[0] && x <= parts.clear[1];
+        if (!onCalendar && !onClear) xs.push(x);
+      }
+      // The four strips the field was missing, named, each with a point in it.
+      const named: Record<string, number> = {
+        "left padding": parts.calendar[0] / 2,
+        "gap after the calendar button": parts.calendar[1] + 3,
+        "gap before the clear button": parts.clear[0] - 3,
+        "right padding": (parts.clear[1] + parts.width) / 2,
+      };
+      for (const [name, x] of Object.entries(named)) expect(xs.some((p) => Math.abs(p - x) <= 3), `${name} is among the points`).toBe(true);
+      const dead: string[] = [];
+      for (const y of [3, parts.height / 2, parts.height - 3]) {
+        for (const x of xs) {
+          await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+          await page.keyboard.press("Escape");
+          const box = (await root.boundingBox())!;
+          await page.mouse.click(box.x + x, box.y + y);
+          const onInput = await root.evaluate((el) => document.activeElement === el.querySelector("input"));
+          if (!onInput) dead.push(`${Math.round(x)},${Math.round(y)}`);
+        }
+      }
+      expect(dead, "points that did not focus the date input").toEqual([]);
+    });
+
+    test("a toggle that is on has the same boundary in the selected colour in every variant, differs from the same toggle off and from it under the pointer by more than its fill, and holds under the pointer", async ({ page }) => {
+      await page.goto(PROOF);
+      const look = async (sel: string) => ({
+        bg: await css(page, sel, "background-color"),
+        shadow: await css(page, sel, "box-shadow"),
+        border: await css(page, sel, "border-top-color"),
+        weight: await css(page, sel, "font-weight"),
+      });
+      const ink = rgb(palette.focus[mode.m]);
+      for (const variant of ["include", "ghost", "primary"] as const) {
+        const on = `[data-proof="toggle-${variant}-on"]`;
+        const off = `[data-proof="toggle-${variant}-off"]`;
+        await page.mouse.move(0, 0);
+        const pressed = await look(on);
+        const rest = await look(off);
+        await page.locator(off).hover();
+        await page.waitForTimeout(250);
+        const hovered = await look(off);
+        // More than a fill change: the boundary (its ring or its border colour) is not what the rest and hover looks have.
+        const boundary = (l: { shadow: string; border: string }) => `${l.shadow} | ${l.border}`;
+        expect(boundary(pressed), `${variant}: pressed boundary differs from rest`).not.toBe(boundary(rest));
+        expect(boundary(pressed), `${variant}: pressed boundary differs from hover`).not.toBe(boundary(hovered));
+        if (variant !== "primary") {
+          // The soft highlight and a 2px ring in the selected colour (plum in light, lilac in dark).
+          expect(hex(pressed.bg), `${variant}: pressed fill`).toBe(palette.soft[mode.m]);
+          expect(pressed.shadow, `${variant}: pressed ring`).toContain(ink);
+          expect(pressed.shadow, `${variant}: pressed ring is 2px`).toMatch(/0px 0px 0px 2px/);
+          const page_ = hex(await css(page, "body", "background-color"));
+          expect(contrast(palette.focus[mode.m], palette.soft[mode.m]), `${variant}: ring on its fill`).toBeGreaterThanOrEqual(3);
+          expect(contrast(palette.focus[mode.m], page_), `${variant}: ring on the page`).toBeGreaterThanOrEqual(3);
+        }
+        await page.locator(on).hover();
+        await page.waitForTimeout(250);
+        expect(JSON.stringify(await look(on)), `${variant}: pressed holds under the pointer`).toBe(JSON.stringify(pressed));
+        await page.mouse.move(0, 0);
+      }
+    });
+  });
+}
+
+test("the calendar button of the touch date field raises the native picker: it calls showPicker on the native date input (headless Chromium draws nothing)", { tag: "@size" }, async ({ page }) => {
+  test.skip(!isTouch(), "the native field is the touch one");
+  await page.goto(PROOF);
+  await page.evaluate(() => {
+    const w = window as unknown as { __showPicker: string[] };
+    w.__showPicker = [];
+    const original = HTMLInputElement.prototype.showPicker;
+    HTMLInputElement.prototype.showPicker = function (this: HTMLInputElement) {
+      w.__showPicker.push(this.type);
+      return original.call(this);
+    };
+  });
+  const field = page.locator('[data-proof="date-input"] .astryx-date-input');
+  await field.scrollIntoViewIfNeeded();
+  expect(await field.locator("input").getAttribute("type"), "the touch field is the native date input").toBe("date");
+  const button = page.getByRole("button", { name: "Open calendar" });
+  const box = (await button.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(43.5);
+  expect(box.height).toBeGreaterThanOrEqual(43.5);
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __showPicker: string[] }).__showPicker)).toEqual(["date"]);
+  expect(await field.locator("input").evaluate((el) => el === document.activeElement), "focus is on the input").toBe(true);
+});

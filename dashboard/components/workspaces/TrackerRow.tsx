@@ -12,8 +12,8 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/VStack";
 import { addNoteAction, setNextStepAction, setStageAction } from "@/app/actions/tracker";
 import { ArmedButton, Announce } from "@/components/rolefit/detailControls";
-import { Alert } from "@/components/ui/SystemStates";
 import { AgentMarker } from "@/components/workspaces/AgentMarker";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { ageLabel } from "@/components/workspaces/ShortlistRowCard";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
@@ -66,14 +66,15 @@ export function TrackerRow({
   const addNoteFn = actions.addNote ?? addNoteAction;
   const setNextStepFn = actions.setNextStep ?? setNextStepAction;
   const [pending, startTransition] = useTransition();
-  const [failed, setFailed] = useState<string | null>(null);
+  // A failure shows beside the control that failed: under Move, Add note or Save date.
+  const [failed, setFailed] = useState<{ from: "move" | "note" | "date"; text: string } | null>(null);
   const [stage, setStage] = useState<Stage>(row.stage);
   const [reason, setReason] = useState<ClosedReason | "">("");
   const [note, setNote] = useState("");
   const [nextStep, setNextStep] = useState(row.nextStepOn ?? "");
   const inFlight = useRef(false);
 
-  const run = (work: () => Promise<unknown>, failure: string, after?: () => void, onFail?: () => void) => {
+  const run = (from: "move" | "note" | "date", work: () => Promise<unknown>, failure: string, after?: () => void, onFail?: () => void) => {
     // One action at a time: a second press while one is in flight does nothing.
     if (inFlight.current) return;
     inFlight.current = true;
@@ -85,7 +86,7 @@ export function TrackerRow({
         after?.();
         router.refresh();
       } catch {
-        setFailed(failure);
+        setFailed({ from, text: failure });
         onFail?.();
       } finally {
         inFlight.current = false;
@@ -100,6 +101,7 @@ export function TrackerRow({
   const moveDisabled = pending || stage === row.stage || (stage === "closed" && reason === "");
   const move = () =>
     run(
+      "move",
       () => (stage === "closed" && reason !== "" ? setStageFn(row.jobId, stage, reason) : setStageFn(row.jobId, stage)),
       "That move could not be saved. Try again.",
       undefined,
@@ -110,9 +112,9 @@ export function TrackerRow({
       },
     );
   const saveNote = () =>
-    run(() => addNoteFn(row.jobId, note), "That note could not be saved. Try again.", () => setNote(""));
+    run("note", () => addNoteFn(row.jobId, note), "That note could not be saved. Try again.", () => setNote(""));
   const saveNextStep = () =>
-    run(() => setNextStepFn(row.jobId, nextStep === "" ? null : nextStep), "That date could not be saved. Try again.");
+    run("date", () => setNextStepFn(row.jobId, nextStep === "" ? null : nextStep), "That date could not be saved. Try again.");
 
   const docs = row.documents;
   return (
@@ -155,54 +157,62 @@ export function TrackerRow({
           ))}
         </VStack>
       )}
-      {failed && <Alert tone="danger">{failed}</Alert>}
       <div className="workspace-tracker-controls">
-        <VStack gap={2}>
-          <Selector
-            label="Stage"
-            options={STAGE_OPTIONS}
-            value={stage}
-            isDisabled={pending}
-            onChange={(value) => setStage(value as Stage)}
-          />
-          {stage === "closed" && (
+        <div className="workspace-tracker-group">
+          <VStack gap={2}>
             <Selector
-              label="Why it closed"
-              options={REASON_OPTIONS}
-              value={reason}
+              label="Stage"
+              options={STAGE_OPTIONS}
+              value={stage}
               isDisabled={pending}
-              onChange={(value) => setReason(value as ClosedReason | "")}
+              onChange={(value) => setStage(value as Stage)}
             />
-          )}
-          <HStack gap={2} align="center">
-            <ArmedButton variant="secondary" label="Move" isDisabled={moveDisabled} onClick={move} />
-            <Announce>{pending ? "Saving" : ""}</Announce>
-          </HStack>
-        </VStack>
-        <VStack gap={2}>
-          <TextArea label="Add a note" rows={2} value={note} isDisabled={pending} onChange={setNote} />
-          <HStack gap={2}>
-            <ArmedButton variant="secondary" label="Add note" isDisabled={pending || note.trim() === ""} onClick={saveNote} />
-          </HStack>
-        </VStack>
-        <VStack gap={2}>
-          <DateInput
-            label="Next step on"
-            format="system_date"
-            value={nextStep === "" ? undefined : (nextStep as ISODateString)}
-            isDisabled={pending}
-            hasClear
-            onChange={(value) => setNextStep(value ?? "")}
-          />
-          <HStack gap={2}>
-            <ArmedButton
-              variant="secondary"
-              label="Save date"
-              isDisabled={pending || nextStep === (row.nextStepOn ?? "")}
-              onClick={saveNextStep}
+            {stage === "closed" && (
+              <Selector
+                label="Why it closed"
+                options={REASON_OPTIONS}
+                value={reason}
+                isDisabled={pending}
+                onChange={(value) => setReason(value as ClosedReason | "")}
+              />
+            )}
+            <HStack gap={2} align="center">
+              <ArmedButton variant="secondary" label="Move" isDisabled={moveDisabled} onClick={move} />
+              <Announce>{pending ? "Saving" : ""}</Announce>
+            </HStack>
+          </VStack>
+          {failed?.from === "move" && <InlineAlert>{failed.text}</InlineAlert>}
+        </div>
+        <div className="workspace-tracker-group">
+          <VStack gap={2}>
+            <TextArea label="Add a note" rows={2} value={note} isDisabled={pending} onChange={setNote} />
+            <HStack gap={2}>
+              <ArmedButton variant="secondary" label="Add note" isDisabled={pending || note.trim() === ""} onClick={saveNote} />
+            </HStack>
+          </VStack>
+          {failed?.from === "note" && <InlineAlert>{failed.text}</InlineAlert>}
+        </div>
+        <div className="workspace-tracker-group">
+          <VStack gap={2}>
+            <DateInput
+              label="Next step on"
+              format="system_date"
+              value={nextStep === "" ? undefined : (nextStep as ISODateString)}
+              isDisabled={pending}
+              hasClear
+              onChange={(value) => setNextStep(value ?? "")}
             />
-          </HStack>
-        </VStack>
+            <HStack gap={2}>
+              <ArmedButton
+                variant="secondary"
+                label="Save date"
+                isDisabled={pending || nextStep === (row.nextStepOn ?? "")}
+                onClick={saveNextStep}
+              />
+            </HStack>
+          </VStack>
+          {failed?.from === "date" && <InlineAlert>{failed.text}</InlineAlert>}
+        </div>
       </div>
     </RowCard>
   );

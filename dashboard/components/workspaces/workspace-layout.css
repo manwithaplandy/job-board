@@ -22,12 +22,21 @@
 .workspace-tracker-controls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--spacing-4);
-  align-items: end;
+  column-gap: var(--spacing-4);
+  row-gap: 0;
   border-top: 1px solid var(--color-border);
   padding-top: var(--spacing-3);
 }
-.workspace-tracker-controls > * { min-width: 0; align-content: end; }
+/* Each group spans two rows of the grid, its controls above and its failure message (when there is one) below, so
+   a message grows the second row and no control moves; the controls of the three groups end on one line. */
+.workspace-tracker-group {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.workspace-tracker-group > :first-child { align-self: end; min-width: 0; }
+.workspace-tracker-group > .workspace-inline-alert { margin-top: var(--spacing-2); }
 
 /* 4. The memo's seven sections: two columns, one at 760px; and a proposal's before / after pair. */
 .workspace-memo-grid,
@@ -46,6 +55,12 @@
   .workspace-tracker-controls,
   .workspace-memo-grid,
   .workspace-diff-pair { grid-template-columns: minmax(0, 1fr); }
+  /* One column: each group is its controls, then its message, then the next group. */
+  .workspace-tracker-controls { row-gap: var(--spacing-4); }
+  .workspace-tracker-group { display: flex; flex-direction: column; gap: var(--spacing-2); grid-row: auto; }
+  .workspace-tracker-group > .workspace-inline-alert { margin-top: 0; }
+  /* The wide layout's align-self: end would, in a column, push the controls to the right edge. */
+  .workspace-tracker-group > :first-child { align-self: stretch; }
 }
 
 /* 5. Text a row prints as the user wrote it: line breaks kept, long words broken. */
@@ -115,3 +130,15 @@
        (padding, not a minimum height that centres a tall block), so the compare checkbox beside it, centred on
        the same 44px, stays level with the first line at every width. */
 .workspace-job-link a { align-items: flex-start; padding-block: 12px; }
+
+/* 10. A failure beside the control that failed (InlineAlert): a line of its own inside a wrapping row of
+      controls, the full width in a column, so the controls above it keep their places. */
+.workspace-inline-alert {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+}
+/* The agent marker's parts sit in the row that holds it (its Alert wraps to a line below them), so
+   the Undo does not move when the Alert appears. */
+.workspace-contents {
+  display: contents;
+}

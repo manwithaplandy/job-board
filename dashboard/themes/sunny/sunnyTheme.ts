@@ -36,6 +36,19 @@ const fieldBox = {
 };
 
 /**
+ * A toggle that is on (aria-pressed), secondary or ghost (Task 8 fix round 3): the soft highlight and a 2px boundary in
+ * the interaction colour (plum in light, lilac in dark; 3:1 or better on the fill and on the page), the look of the
+ * résumé score's chosen button. A fill alone read as a hover (the hover fill is one step off the page, the soft one two).
+ * It holds under the pointer: the hover and press rules skip a pressed toggle. The primary and destructive toggles keep
+ * their own fills (marigold stays a fill only) and show the boundary as an inner ring in their ink.
+ */
+const pressedToggle = {
+  backgroundColor: "var(--color-accent-muted)",
+  borderColor: interaction,
+  boxShadow: `inset 0 0 0 2px ${interaction}`,
+};
+
+/**
  * A button's hover and press (Task 7 fix round 2): the secondary pill, the ghost, the destructive
  * button and the avatar showed no change under the pointer. The secondary pill and the ghost take
  * the muted fill on hover and the border tint on press (the pill's outline darkens too); the
@@ -175,6 +188,12 @@ export const sunnyTheme = defineTheme({
     "--color-background-inverted": pair("text"),
     "--color-background-error-inverted": pair("error"),
     "--color-on-light": palette.text[0],
+    // The neutral Badge (and any other part Astryx paints in its "gray" hue) took the neutral theme's greys
+    // (Task 8 fix round 3): the muted surface with the primary text on it, the field border, the secondary icon.
+    "--color-background-gray": pair("muted"),
+    "--color-text-gray": pair("text"),
+    "--color-border-gray": pair("border"),
+    "--color-icon-gray": pair("textSecondary"),
     "--color-accent": pair("main"),
     "--color-on-accent": pair("onMain"),
     "--color-accent-muted": pair("soft"),
@@ -252,7 +271,7 @@ export const sunnyTheme = defineTheme({
         // A toggle that is on (aria-pressed): the soft highlight with the interaction colour's border, held
         // under the pointer (the hover and press rules above skip it). Task 8 fix round 1: it was a
         // per-page rule that beat Astryx's own states.
-        ':is([aria-pressed="true"])': { backgroundColor: "var(--color-accent-muted)", borderColor: interaction },
+        ':is([aria-pressed="true"])': pressedToggle,
         backgroundColor: "transparent",
         borderWidth: "1px",
         borderStyle: "solid",
@@ -263,7 +282,7 @@ export const sunnyTheme = defineTheme({
       // (the plain border tint equals the muted fill in dark).
       // On: the soft highlight, held under the pointer.
       "variant:ghost": {
-        ':is([aria-pressed="true"])': { backgroundColor: "var(--color-accent-muted)" },
+        ':is([aria-pressed="true"])': pressedToggle,
         ...pointerStates("var(--color-background-muted)", "var(--color-border-emphasized)"),
       },
     },
@@ -315,11 +334,27 @@ export const sunnyTheme = defineTheme({
         borderRadius: "var(--radius-full)",
         ...fieldBox,
         ":where(*) input": { minHeight: "var(--size-element-md)", marginBlock: "calc((var(--size-element-md) - 20px) / -2)" },
+        // Fix round 3: on a mouse the typed-text input is the field's whole box, laid under the two buttons, so
+        // the box's padding and the gaps between the parts focus it too (they were dead strips). Its text keeps
+        // its place between the buttons through padding (8px + the 44px button + 8px each side).
+        ":where(*) input[role='combobox']": {
+          position: "absolute",
+          top: "0",
+          left: "0",
+          width: "100%",
+          height: "100%",
+          boxSizing: "border-box",
+          marginBlock: "0",
+          paddingInline: "calc(var(--spacing-2) + var(--size-element-md) + var(--spacing-2))",
+        },
         ":where(*) button[aria-label='Open calendar']": {
           minWidth: "var(--size-element-md)",
           minHeight: "var(--size-element-md)",
           marginBlock: "calc((var(--size-element-md) - 16px) / -2)",
+          position: "relative",
+          zIndex: "1",
         },
+        ":where(*) .astryx-input-clear-button": { position: "relative", zIndex: "1", marginInlineStart: "auto" },
       },
     },
     // `highlight` is the soft highlight (the current tab's tint), replacing the old

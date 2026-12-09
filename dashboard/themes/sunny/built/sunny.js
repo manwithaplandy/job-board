@@ -198,10 +198,10 @@ export const sunnyTheme = {
     "--color-border-pink": "light-dark(#ffc0d7, #fc78b1)",
     "--color-icon-pink": "light-dark(#70003f, #fd92bd)",
     "--color-text-pink": "light-dark(#70003f, #ffa9ca)",
-    "--color-background-gray": "light-dark(#e2e2e2, #303030)",
-    "--color-border-gray": "light-dark(#d4d4d4, #262626)",
-    "--color-icon-gray": "light-dark(#474747, #9e9e9e)",
-    "--color-text-gray": "light-dark(#1b1b1b, #d4d4d4)",
+    "--color-background-gray": "light-dark(#f6ecd5, #3c2b57)",
+    "--color-border-gray": "light-dark(#efe2c5, #3c2b57)",
+    "--color-icon-gray": "light-dark(#685d45, #bdb1cf)",
+    "--color-text-gray": "light-dark(#2a2417, #f7f2fb)",
     "--radius-none": "0px",
     "--radius-inner": "0.375rem",
     "--radius-element": "0.625rem",
@@ -502,7 +502,8 @@ export const sunnyTheme = {
       "variant:secondary": {
         ":is([aria-pressed=\"true\"])": {
           "backgroundColor": "var(--color-accent-muted)",
-          "borderColor": "var(--color-interaction)"
+          "borderColor": "var(--color-interaction)",
+          "boxShadow": "inset 0 0 0 2px var(--color-interaction)"
         },
         "backgroundColor": "transparent",
         "borderWidth": "1px",
@@ -519,7 +520,9 @@ export const sunnyTheme = {
       },
       "variant:ghost": {
         ":is([aria-pressed=\"true\"])": {
-          "backgroundColor": "var(--color-accent-muted)"
+          "backgroundColor": "var(--color-accent-muted)",
+          "borderColor": "var(--color-interaction)",
+          "boxShadow": "inset 0 0 0 2px var(--color-interaction)"
         },
         ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "backgroundColor": "var(--color-background-muted)"
@@ -766,10 +769,27 @@ export const sunnyTheme = {
           "minHeight": "var(--size-element-md)",
           "marginBlock": "calc((var(--size-element-md) - 20px) / -2)"
         },
+        ":where(*) input[role='combobox']": {
+          "position": "absolute",
+          "top": "0",
+          "left": "0",
+          "width": "100%",
+          "height": "100%",
+          "boxSizing": "border-box",
+          "marginBlock": "0",
+          "paddingInline": "calc(var(--spacing-2) + var(--size-element-md) + var(--spacing-2))"
+        },
         ":where(*) button[aria-label='Open calendar']": {
           "minWidth": "var(--size-element-md)",
           "minHeight": "var(--size-element-md)",
-          "marginBlock": "calc((var(--size-element-md) - 16px) / -2)"
+          "marginBlock": "calc((var(--size-element-md) - 16px) / -2)",
+          "position": "relative",
+          "zIndex": "1"
+        },
+        ":where(*) .astryx-input-clear-button": {
+          "position": "relative",
+          "zIndex": "1",
+          "marginInlineStart": "auto"
         }
       }
     },

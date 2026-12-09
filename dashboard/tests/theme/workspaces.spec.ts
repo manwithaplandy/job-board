@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contrast } from "../../lib/theme/contrast";
 import { palette } from "../../themes/sunny/palette";
+import { offPaletteColours } from "./paletteSweep";
 
 // The four workspace pages and the companies page (Astryx plan Task 8): the production components
 // with fixed data and stubbed actions at /ui-gallery/workspaces. A browser spec because jsdom has
@@ -925,5 +926,180 @@ for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
     await expect.poll(() => box.evaluate((el) => getComputedStyle(el.closest(".astryx-checkbox-input")!.querySelector(".astryx-checkbox-indicator")!).backgroundColor), { timeout: 3000 })
       .toBe(`rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`);
     await context.close();
+  });
+}
+
+// Task 8 fix round 3: a failure shows beside the control that failed, inside the viewport, and the control does not move.
+test.describe("a failed action's alert sits beside its control @size", () => {
+  const isTouch = () => test.info().project.name === "touch";
+  /** The most the alert's near edge may be from the pressed control's near edge: the alert follows its action row (a row gap, 12px, in the layouts). */
+  const NEAR = 48;
+  type Fail = {
+    page: string;
+    extra?: string;
+    name: string;
+    text: string;
+    /** Everything before the press (opening a picker, choosing a stage, choosing a file). */
+    prepare?: (p: Page) => Promise<void>;
+    /** The control that is pressed. */
+    control: (p: Page) => Locator;
+    /** The control that holds focus afterwards when the pressed one goes (a Skip reason closes its picker). */
+    after?: (p: Page) => Locator;
+  };
+  const SAVE_FAILED = "That change could not be saved. Try again.";
+  const row = (p: Page, name: string | RegExp) => p.getByRole("article", { name });
+  const FAILS: Fail[] = [
+    { page: "shortlist", name: "Shortlist", text: SAVE_FAILED, control: (p) => row(p, "Engineer 2").getByRole("button", { name: "Shortlist" }) },
+    { page: "shortlist", name: "Later", text: SAVE_FAILED, control: (p) => row(p, "Engineer 2").getByRole("button", { name: "Later" }) },
+    {
+      page: "shortlist", name: "Skip reason", text: SAVE_FAILED,
+      prepare: async (p) => { await row(p, "Engineer 2").getByRole("button", { name: "Skip" }).click(); await p.waitForTimeout(450); },
+      control: (p) => row(p, "Engineer 2").getByRole("button", { name: "Pay", exact: true }),
+      after: (p) => row(p, "Engineer 2").getByRole("button", { name: "Skip" }),
+    },
+    { page: "shortlist", name: "Start preparing", text: "That job could not be added to your applications. Try again.", control: (p) => row(p, "Engineer 4").getByRole("button", { name: "Start preparing" }) },
+    { page: "shortlist", name: "Undo (shortlist)", text: "Undo failed. Try again.", control: (p) => row(p, "Engineer 6").getByRole("button", { name: "Undo" }) },
+    { page: "shortlist", name: "Add to shortlist", text: SAVE_FAILED, control: (p) => p.getByRole("button", { name: "Add to shortlist" }).first() },
+    { page: "shortlist", extra: "&empty=1", name: "Refresh suggestions", text: "Suggestions could not be refreshed. Try again.", control: (p) => p.getByRole("button", { name: "Refresh suggestions" }) },
+    {
+      page: "applications", name: "Move", text: "That move could not be saved. Try again.",
+      prepare: async (p) => { const r = row(p, "Engineer 42"); await r.getByRole("combobox", { name: "Stage" }).click(); await p.getByRole("option", { name: "Offer", exact: true }).click(); },
+      control: (p) => row(p, "Engineer 42").getByRole("button", { name: "Move" }),
+    },
+    {
+      page: "applications", name: "Add note", text: "That note could not be saved. Try again.",
+      prepare: async (p) => { await row(p, "Engineer 42").getByRole("textbox", { name: "Add a note" }).fill("A note"); },
+      control: (p) => row(p, "Engineer 42").getByRole("button", { name: "Add note" }),
+    },
+    { page: "applications", name: "Undo (applications)", text: "Undo failed. Try again.", control: (p) => row(p, "Engineer 43").getByRole("button", { name: "Undo" }) },
+    {
+      page: "documents", name: "Upload", text: "That upload did not go through. Try again.",
+      prepare: async (p) => {
+        await p.route("**/api/agent/upload", (route) => route.fulfill({ status: 500, json: { error: "boom" } }));
+        await p.getByLabel("Add a file").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+      },
+      control: (p) => p.getByRole("button", { name: "Upload", exact: true }),
+    },
+    {
+      page: "documents", name: "Delete permanently", text: SAVE_FAILED,
+      prepare: async (p) => { await row(p, "cv-2026.pdf").getByRole("button", { name: "Delete" }).click(); await p.waitForTimeout(450); },
+      control: (p) => row(p, "cv-2026.pdf").getByRole("button", { name: "Delete permanently" }),
+      after: (p) => row(p, "cv-2026.pdf").getByRole("button", { name: "Delete", exact: true }),
+    },
+    {
+      page: "documents", name: "Restore this version", text: SAVE_FAILED,
+      prepare: async (p) => { await p.getByRole("list", { name: "Earlier résumés" }).getByRole("listitem").first().getByRole("button", { name: "Restore", exact: true }).click(); await p.waitForTimeout(450); },
+      control: (p) => p.getByRole("button", { name: "Restore this version" }),
+      after: (p) => p.getByRole("list", { name: "Earlier résumés" }).getByRole("listitem").first().getByRole("button", { name: "Restore", exact: true }),
+    },
+    { page: "looking-for", name: "Approve", text: SAVE_FAILED, control: (p) => p.getByRole("button", { name: "Approve", exact: true }) },
+    { page: "looking-for", name: "Decline", text: SAVE_FAILED, control: (p) => p.getByRole("button", { name: "Decline" }) },
+    {
+      page: "looking-for", name: "Save", text: SAVE_FAILED,
+      prepare: async (p) => { await p.getByRole("textbox", { name: /^Must-haves/ }).fill("x"); },
+      control: (p) => p.getByRole("button", { name: "Save", exact: true }),
+    },
+    {
+      page: "looking-for", name: "Restore (memo version)", text: SAVE_FAILED,
+      control: (p) => p.getByRole("list", { name: "Versions" }).getByRole("button", { name: "Restore" }).first(),
+    },
+    { page: "companies", name: "Include", text: SAVE_FAILED, control: (p) => p.locator("[data-company-card]").filter({ hasText: "Company 5" }).getByRole("button", { name: "Include" }) },
+    { page: "companies", name: "Refresh", text: "Refresh failed. Try again.", control: (p) => p.getByRole("button", { name: "Refresh", exact: true }) },
+  ];
+  for (const f of FAILS) {
+    test(`${f.page}: ${f.name}`, async ({ page }) => {
+      if (!isTouch()) await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, f.page, `${f.extra ?? ""}&fail=1`);
+      await f.prepare?.(page);
+      const control = f.control(page);
+      // In the middle of the viewport: an alert below a control at the very bottom edge could not be seen without scrolling, whatever its place.
+      await control.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(400); // the layout settles after a chosen option or a typed note
+      const before = (await control.boundingBox())!;
+      const viewport = page.viewportSize()!;
+      expect(before.y, "the pressed control starts in the viewport").toBeGreaterThanOrEqual(0);
+      expect(before.y + before.height, "the pressed control starts in the viewport").toBeLessThanOrEqual(viewport.height);
+      if (isTouch()) await page.touchscreen.tap(before.x + before.width / 2, before.y + before.height / 2);
+      else await control.click();
+      const banner = page.locator('.astryx-banner[data-status="error"]').filter({ hasText: f.text }).first();
+      await expect(banner, `an error-tone alert saying "${f.text}"`).toBeVisible();
+      await expect(page.getByRole("alert").filter({ hasText: f.text }).first()).toBeAttached();
+      await page.waitForTimeout(300);
+      const alert = (await banner.boundingBox())!;
+      // Inside the viewport without scrolling.
+      expect(alert.y, "the alert starts below the top of the viewport").toBeGreaterThanOrEqual(0);
+      expect(alert.y + alert.height, "the alert ends above the bottom of the viewport").toBeLessThanOrEqual(viewport.height);
+      // Beside the control: the gap between the nearer edges is small.
+      const anchor = f.after ? (await f.after(page).boundingBox())! : before;
+      const after = f.after ? anchor : (await control.boundingBox())!;
+      const gap = alert.y >= after.y + after.height ? alert.y - (after.y + after.height) : after.y >= alert.y + alert.height ? after.y - (alert.y + alert.height) : 0;
+      expect(gap, `the alert is ${Math.round(gap)}px from the control (at most ${NEAR})`).toBeLessThanOrEqual(NEAR);
+      // The pressed control did not move (a control the press removes is not measured; the one that takes its place is not either, its place is the row's).
+      if (!f.after) {
+        expect(after.x, "x").toBeCloseTo(before.x, 0);
+        expect(after.y, "y").toBeCloseTo(before.y, 0);
+        expect(after.width, "width").toBeCloseTo(before.width, 0);
+        expect(after.height, "height").toBeCloseTo(before.height, 0);
+        await expect(control, "focus stays on the pressed control").toBeFocused();
+      } else {
+        await expect(f.after(page), "focus is back on the control that took its place").toBeFocused();
+      }
+    });
+  }
+});
+
+test.describe("the tracker's date field takes a click anywhere in its box @size", () => {
+  test("every strip of the Next step date field focuses it (the calendar button apart)", async ({ page }) => {
+    test.skip(test.info().project.name === "touch", "a mouse field: on touch the field is the native one");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "applications");
+    const root = page.getByRole("article", { name: "Engineer 42" }).locator(".astryx-date-input");
+    await root.scrollIntoViewIfNeeded();
+    const { width, height, calendar, clear } = await root.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const c = el.querySelector("button[aria-label='Open calendar']")!.getBoundingClientRect();
+      const x = el.querySelector(".astryx-input-clear-button")?.getBoundingClientRect();
+      return { width: r.width, height: r.height, calendar: [c.left - r.left, c.right - r.left], clear: x ? [x.left - r.left, x.right - r.left] : [Infinity, Infinity] };
+    });
+    expect(height).toBeGreaterThanOrEqual(43.5);
+    const dead: string[] = [];
+    for (const y of [3, height / 2, height - 3]) {
+      for (let x = 1; x < width - 1; x += 3) {
+        if ((x >= calendar[0] && x <= calendar[1]) || (x >= clear[0] && x <= clear[1])) continue;
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await page.keyboard.press("Escape");
+        const box = (await root.boundingBox())!;
+        await page.mouse.click(box.x + x, box.y + y);
+        if (!(await root.evaluate((el) => document.activeElement === el.querySelector("input")))) dead.push(`${Math.round(x)},${Math.round(y)}`);
+      }
+    }
+    expect(dead, "points that did not focus the date input").toEqual([]);
+  });
+});
+
+// Task 8 fix round 3: every colour on the five pages is a palette value, in both modes, with their popups open.
+for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
+  test.describe(`palette sweep (${scheme})`, () => {
+    test.use({ colorScheme: scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
+    });
+    for (const p of PAGES) {
+      test(`${p}: every colour painted at rest is a palette value, with its menus open`, async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page, p);
+        expect(await offPaletteColours(page, m), "at rest").toEqual([]);
+        // Open every selector, so its list is read too.
+        for (const box of await page.getByRole("combobox").all()) {
+          if (!(await box.isVisible())) continue;
+          await box.scrollIntoViewIfNeeded();
+          await box.click();
+          await page.waitForTimeout(350);
+          expect(await offPaletteColours(page, m), "with a list open").toEqual([]);
+          await page.keyboard.press("Escape");
+          await page.mouse.move(0, 0);
+        }
+      });
+    }
   });
 }

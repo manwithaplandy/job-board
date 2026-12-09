@@ -42,6 +42,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { useTheme } from "@astryxdesign/core/theme";
 import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
 import { MENU_MAX_HEIGHT } from "@/components/ui/menuSize";
+import { Alert } from "@/components/ui/SystemStates";
 import { RangeSlider } from "@/components/ui/RangeSlider";
 
 const MARKDOWN = `## Why this role fits
@@ -242,6 +243,18 @@ export default function ThemeProofPage() {
               <Badge data-proof="badge" label="New" />
               {tokenShown ? <Token data-proof="token" label="TypeScript" onRemove={() => setTokenShown(false)} /> : null}
             </HStack>
+            {/* Every badge tone the app uses (Task 8 fix round 3): the neutral one took the neutral theme's greys.
+                The palette sweep (tests/theme/paletteSweep.ts) reads them with the alerts below. */}
+            <HStack gap={2} wrap="wrap" vAlign="center" data-proof="badge-variants">
+              {(["neutral", "info", "highlight", "success", "warning", "error"] as const).map((variant) => (
+                <Badge key={variant} variant={variant} label={variant} data-proof={`badge-${variant}`} />
+              ))}
+            </HStack>
+            <VStack gap={2} data-proof="alerts">
+              {(["info", "success", "warning", "danger"] as const).map((tone) => (
+                <Alert key={tone} tone={tone}>{`A ${tone} message`}</Alert>
+              ))}
+            </VStack>
             {/* Badges and their text (Task 7 fix round 3): one line in a wide container; one long
                 word with room, and without; several words wrapping in a narrow box; a badge in a
                 non-wrapping row beside text. */}

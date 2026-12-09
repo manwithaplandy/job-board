@@ -75,12 +75,15 @@ export function BrowseAll({
   filters,
   error,
   onShortlist,
+  failure = null,
   pending,
 }: {
   rows: BrowseRow[];
   filters: BrowseFilters;
   error: boolean;
   onShortlist: (jobId: string) => void;
+  /** The failed "Add to shortlist" press: the row it was on and what to say beside it. */
+  failure?: { jobId: string; text: string } | null;
   pending: boolean;
 }) {
   const [verdict, setVerdict] = useState<string>(filters.verdict ?? "");
@@ -143,7 +146,7 @@ export function BrowseAll({
             const fit = fitLabel(row.fitScore);
             const titleId = `ws-browse-${row.jobId.replace(/[^\w-]/g, "-")}`;
             return (
-              <RowCard key={row.jobId} titleId={titleId}>
+              <RowCard key={row.jobId} titleId={titleId} failure={failure?.jobId === row.jobId ? failure.text : null}>
                 <HStack gap={3} align="start">
                   <StackItem size="fill">
                     <VStack gap={1} className="workspace-plain-text">

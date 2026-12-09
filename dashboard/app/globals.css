@@ -450,6 +450,10 @@ body {
      @tailwind base); explicit per-element line-heights still override it. */
   line-height: 1.5;
 }
+/* A popover, menu or tooltip is drawn in the browser's top layer, whose root takes the browser's own text colour
+   (black in light, white in dark) and passes it to any text that has no colour of its own. Give it the page's
+   palette text. */
+[data-astryx-layer-root] { color: var(--color-text-primary); }
 /* Element defaults for the app's own form controls. They sit in Astryx's lowest layer
    (reset), so they still style a bare <input>, while an Astryx field's own styles, in
    the layers above, win over them. Unlayered, they would beat every Astryx field. */

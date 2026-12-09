@@ -249,6 +249,12 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* The input draws no ring of its own (the browser's default shows in its computed style even
+   when clipped); its area, below, draws the theme's. */
+.profile-upload__input:focus,
+.profile-upload__input:focus-visible {
+  outline: none;
+}
 .profile-upload__area {
   display: flex;
   flex-direction: column;

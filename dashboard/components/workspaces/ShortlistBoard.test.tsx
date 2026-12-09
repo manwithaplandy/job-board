@@ -314,6 +314,20 @@ test("a failed change says so in an alert and leaves the row where it was", asyn
   expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Shortlist" }));
 });
 
+test("the failure alert is inside the row that failed, after its buttons, and in no other row", async () => {
+  actions.setShortlistStateAction.mockRejectedValue(new Error("nope"));
+  renderBoard([row("gh:acme:1"), row("gh:acme:2")]);
+  const card = screen.getByRole("article", { name: "Title gh:acme:1" });
+  const other = screen.getByRole("article", { name: "Title gh:acme:2" });
+  const shortlist = within(card).getByRole("button", { name: "Shortlist" });
+  fireEvent.click(shortlist);
+  const alert = await within(card).findByRole("alert");
+  expect(alert.textContent).toBe("That change could not be saved. Try again.");
+  // After the action row in document order, so the buttons keep their places.
+  expect(shortlist.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(other).queryByRole("alert")).toBeNull();
+});
+
 test("Skip opens the picker with focus on its note, and Cancel puts focus back on Skip", async () => {
   renderBoard([row("gh:acme:1")]);
   const card = screen.getByRole("article", { name: "Title gh:acme:1" });

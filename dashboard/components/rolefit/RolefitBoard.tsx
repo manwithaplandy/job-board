@@ -115,18 +115,30 @@ export function RolefitBoard({
     () => ({ includeOlderLive, search: deferredSearch, cats, locs, sources, industries, sizes, countries, remote, minFit, payMin: deferredPayMin, payMax: deferredPayMax, payIncludeUndisclosed, sort }),
     [includeOlderLive, deferredSearch, cats, locs, sources, industries, sizes, countries, remote, minFit, deferredPayMin, deferredPayMax, payIncludeUndisclosed, sort],
   );
+  // Canonical key order shared by initial seed, debounced POST, pagehide beacon, and GET
+  // hydration so untouched visits never look dirty and fire a spurious sendBeacon.
+  const serializeFilters = (f: BoardFilterState) => JSON.stringify({
+    includeOlderLive: f.includeOlderLive, search: f.search, cats: f.cats, locs: f.locs,
+    sources: f.sources, industries: f.industries, sizes: f.sizes, countries: f.countries,
+    remote: f.remote, minFit: f.minFit, payMin: f.payMin, payMax: f.payMax,
+    payIncludeUndisclosed: f.payIncludeUndisclosed, sort: f.sort,
+  });
 
   // Persist filter changes (debounced) so they survive navigation/visits.
   // Skips the initial mount so the just-loaded initialFilters aren't re-saved.
   // Best-effort: failures are swallowed and never block filtering.
   const firstFilterSave = useRef(true);
-  const lastSavedRef = useRef<string | null>(null);
+  const lastSavedRef = useRef<string | null>(serializeFilters(initialFilters));
+  const includeOlderLiveRef = useRef(includeOlderLive);
+  useEffect(() => {
+    includeOlderLiveRef.current = includeOlderLive;
+  }, [includeOlderLive]);
   useEffect(() => {
     if (firstFilterSave.current) {
       firstFilterSave.current = false;
       return;
     }
-    const serialized = JSON.stringify(filterState);
+    const serialized = serializeFilters(filterState);
     if (serialized === lastSavedRef.current) return;
     const t = setTimeout(() => {
       lastSavedRef.current = serialized;
@@ -143,7 +155,7 @@ export function RolefitBoard({
   // Flush filter state on page unload via sendBeacon (no timer needed)
   useEffect(() => {
     const handlePageHide = () => {
-      const serialized = JSON.stringify(filterState);
+      const serialized = serializeFilters(filterState);
       if (serialized === lastSavedRef.current) return;
       navigator.sendBeacon("/api/board-filters", serialized);
     };
@@ -160,12 +172,7 @@ export function RolefitBoard({
       .then((raw: unknown) => {
         if (cancelled || raw == null) return;
         const f = parseBoardFilters(raw);
-        lastSavedRef.current = JSON.stringify({
-          search: f.search, cats: f.cats, locs: f.locs, sources: f.sources,
-          industries: f.industries, sizes: f.sizes, countries: f.countries, remote: f.remote,
-          minFit: f.minFit, payMin: f.payMin, payMax: f.payMax,
-          payIncludeUndisclosed: f.payIncludeUndisclosed, sort: f.sort,
-        });
+        lastSavedRef.current = serializeFilters({ ...f, includeOlderLive: includeOlderLiveRef.current });
         setSearch(f.search); setCats(f.cats); setLocs(f.locs); setSources(f.sources);
         setIndustries(f.industries); setSizes(f.sizes); setCountries(f.countries);
         setRemote(f.remote); setMinFit(f.minFit); setPayMin(f.payMin); setPayMax(f.payMax);
@@ -452,7 +459,7 @@ export function RolefitBoard({
           url.searchParams.delete("page"); router.push(url.pathname+url.search);
         }} /> Include older live jobs</label>
         {discoveryTotal !== undefined && (
-          <span>{discoveryTotal} discovery jobs · Page {discoveryPage+1} {discoveryPage>0 && <ButtonLink variant="text-link" href={pageHref(discoveryPage-1)}>Previous page</ButtonLink>} {(discoveryPage+1)*500<discoveryTotal && <ButtonLink variant="text-link" href={pageHref(discoveryPage+1)}>Next page</ButtonLink>}</span>
+          <span>{discoveryTotal} discovery jobs · Page {discoveryPage+1} {discoveryPage>0 && <ButtonLink variant="text-link" rel="nofollow" href={pageHref(discoveryPage-1)}>Previous page</ButtonLink>} {(discoveryPage+1)*500<discoveryTotal && <ButtonLink variant="text-link" rel="nofollow" href={pageHref(discoveryPage+1)}>Next page</ButtonLink>}</span>
         )}
       </div>
       <FilterBar

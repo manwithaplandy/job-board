@@ -6,7 +6,12 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { signUp } from "@/app/actions/signup";
 
 const auth = vi.hoisted(() => ({ getUserId: vi.fn(async () => "user-1") }));
+let query = new URLSearchParams();
 vi.mock("@/lib/auth", () => auth);
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn(),
+  useSearchParams: () => query,
+}));
 
 const { default: LoginPage } = await import("@/app/login/page");
 const { default: SignupPage } = await import("@/app/signup/page");
@@ -28,12 +33,14 @@ function findForm(node: ReactNode): ReactElement<{ action?: unknown; children?: 
 
 afterEach(() => {
   cleanup();
+  query = new URLSearchParams();
   vi.clearAllMocks();
 });
 
 describe("auth entry route composition", () => {
-  it("renders a login error with the sign-in action and both recovery paths", async () => {
-    const tree = await LoginPage({ searchParams: Promise.resolve({ error: "Invalid credentials" }) });
+  it("renders a login error with the sign-in action and both recovery paths", () => {
+    query = new URLSearchParams({ error: "Invalid credentials" });
+    const tree = LoginPage();
     expect(typeof findForm(tree).props.action).toBe("function");
     render(tree);
 
@@ -43,24 +50,25 @@ describe("auth entry route composition", () => {
     expect(screen.getByRole("link", { name: "Forgot password?" }).getAttribute("href")).toBe("/reset-password");
   });
 
-  it("wires the signup form to the exported signUp server action by identity", async () => {
-    const tree = await SignupPage({ searchParams: Promise.resolve({}) });
+  it("wires the signup form to the exported signUp server action by identity", () => {
+    const tree = SignupPage();
 
     expect(findForm(tree).props.action).toBe(signUp);
     render(tree);
     expect(screen.getByRole("button", { name: "Create account" })).toBeTruthy();
   });
 
-  it("renders signup confirmation as status with a route back to sign in", async () => {
-    render(await SignupPage({ searchParams: Promise.resolve({ sent: "1" }) }));
+  it("renders signup confirmation as status with a route back to sign in", () => {
+    query = new URLSearchParams({ sent: "1" });
+    render(SignupPage());
 
     expect(screen.getByRole("status").textContent).toContain("confirmation link");
     expect(screen.getByRole("link", { name: "Back to sign in" }).getAttribute("href")).toBe("/login");
   });
 
-  it("keeps the reset form wired to its email field and submit action", async () => {
-    const tree = await ResetPasswordPage({ searchParams: Promise.resolve({}) });
-    const secondTree = await ResetPasswordPage({ searchParams: Promise.resolve({}) });
+  it("keeps the reset form wired to its email field and submit action", () => {
+    const tree = ResetPasswordPage();
+    const secondTree = ResetPasswordPage();
     const action = findForm(tree).props.action;
     expect(typeof action).toBe("function");
     expect(findForm(secondTree).props.action).toBe(action);

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { addNoteAction, setNextStepAction, setStageAction } from "@/app/actions/tracker";
 import { Button } from "@/components/ui/Button";
 import { SelectField, TextArea, TextField } from "@/components/ui/FormControls";
@@ -35,7 +34,6 @@ function latestStageEvent(events: ApplicationEvent[]): ApplicationEvent | null {
  * note or set the next step. Notes and every other text field render as plain text.
  */
 export function TrackerRow({ row, actionId }: { row: ApplicationRow; actionId: number | null }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [failed, setFailed] = useState<string | null>(null);
   const [stage, setStage] = useState<Stage>(row.stage);
@@ -47,9 +45,9 @@ export function TrackerRow({ row, actionId }: { row: ApplicationRow; actionId: n
     startTransition(async () => {
       setFailed(null);
       try {
+        // Tracker actions already revalidatePath("/applications"); no redundant router.refresh().
         await work();
         after?.();
-        router.refresh();
       } catch {
         setFailed(failure);
       }

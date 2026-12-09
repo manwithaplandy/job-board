@@ -99,7 +99,7 @@ export async function getJobsPage(f: Filters, userId: string | null, page=0, his
       FROM total LEFT JOIN (${query.text}) page ON true GROUP BY total.total`,query.values as never[]);
     const raw=unwrapLifecycleJson(result[0]?.rows);
     const rows=Array.isArray(raw) ? raw.flatMap(item =>
-      item && typeof item === "object" && !Array.isArray(item) ? [toJobRow(Object.fromEntries(Object.entries(item)))] : []) : [];
+      item && typeof item === "object" && !Array.isArray(item) ? [toJobRow(item as Record<string, unknown>)] : []) : [];
     return {rows,total:typeof result[0]?.total === "number" ? result[0].total : 0,page:offset/500};
   };
   return userId ? withUserSql(userId,run) : withAnonSql(run);

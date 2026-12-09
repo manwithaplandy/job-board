@@ -3,7 +3,7 @@
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Toaster, toast } from "sonner";
 import { parseGenerationJobList, type GenerationJobView } from "@/lib/generationJobCodec";
 import {
@@ -72,8 +72,17 @@ function sameJobs(
   });
 }
 
+function isPublicOnlyPathname(pathname: string | null): boolean {
+  if (!pathname) return false;
+  if (pathname === "/login" || pathname === "/signup" || pathname === "/reset-password" || pathname === "/privacy" || pathname === "/terms" || pathname === "/board") {
+    return true;
+  }
+  return pathname.startsWith("/ui-gallery/") || pathname === "/ui-gallery";
+}
+
 export function GenerationToastProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [jobs, setJobs] = useState<Record<string, GenerationJobView>>({});
   const [settledFeed, setSettledFeed] = useState<GenerationSettledFeed | null>(null);
   // Mirror of `jobs` for the poll path (transition diffing without effect churn).
@@ -172,8 +181,18 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
     void poll();
   }, [poll]);
 
-  // Mount: one poll to resume tracking after a reload/tab-close mid-generation.
-  useEffect(() => { void poll(); }, [poll]);
+  // Mount / route arrival: one poll on authenticated surfaces to resume tracking after a
+  // reload/tab-close mid-generation. Skip known public-only routes and the anonymous public
+  // board shell (which renders at "/" via proxy rewrite) so unauthenticated traffic never
+  // triggers a wasted /api/generations invocation.
+  const polledPathRef = useRef(false);
+  useEffect(() => {
+    if (isPublicOnlyPathname(pathname)) return;
+    if (pathname === "/" && document.querySelector(".app-shell--board") !== null) return;
+    if (polledPathRef.current) return;
+    polledPathRef.current = true;
+    void poll();
+  }, [pathname, poll]);
 
   // Poll every 4s while anything is pending; go quiet when nothing is (the tick
   // that reports zero pending also carries the settles, so nothing is missed).
@@ -187,14 +206,16 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
     return () => clearInterval(t);
   }, [hasPending, poll]);
 
-  // Returning to a backgrounded tab: catch up immediately instead of on the tick.
+  // Returning to a backgrounded tab while a generation is pending: catch up immediately
+  // instead of waiting for the next 4s tick. When idle, tab switches fire no request.
   useEffect(() => {
+    if (!hasPending) return;
     const onVisible = () => {
       if (document.visibilityState === "visible") void poll();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [poll]);
+  }, [hasPending, poll]);
 
   const pending = useMemo(
     () => Object.values(jobs).filter((j) => j.status === "pending"),

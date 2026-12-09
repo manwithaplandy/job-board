@@ -6,6 +6,16 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Run on all routes except Next internals and static assets.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml)$).*)"],
+  // Run on app/API routes that need session refresh or redirects; skip Next internals,
+  // static/public assets, static public pages, Stripe webhooks, and router prefetches.
+  matcher: [
+    {
+      source:
+        "/((?!_next/static|_next/image|favicon\\.ico|\\.well-known/|privacy(?:/|$)|terms(?:/|$)|ui-gallery(?:/|$)|api/stripe/webhook(?:/|$)|login$|signup$|reset-password$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|json|webmanifest|woff2?|css|js|map)$).*)",
+      missing: [
+        { type: "header", key: "next-router-prefetch" },
+        { type: "header", key: "purpose", value: "prefetch" },
+      ],
+    },
+  ],
 };

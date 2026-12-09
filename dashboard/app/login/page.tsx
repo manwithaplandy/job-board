@@ -4,10 +4,9 @@ import { getProfile } from "@/lib/queries";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { TextField } from "@/components/ui/FormControls";
 import { Alert, EntryShell } from "@/components/ui/SystemStates";
+import { EntryErrorAlert, QueryPresenceGate } from "@/components/auth/AuthEntryQueryState";
 import { safeAuthMessage } from "@/lib/safeError";
 import { SupportLink, supportEmail } from "@/components/SupportLink";
-
-export const dynamic = "force-dynamic";
 
 async function signIn(formData: FormData) {
   "use server";
@@ -25,26 +24,21 @@ async function signIn(formData: FormData) {
   redirect("/");
 }
 
-export default async function LoginPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ error?: string; deleted?: string }>;
-}) {
-  const { error, deleted } = await searchParams;
+export default function LoginPage() {
   return (
     <EntryShell
       title="Sign in"
       footer={<><a href="/terms">Terms</a>{" · "}<a href="/privacy">Privacy</a>{supportEmail() && <>{" · "}<SupportLink label="Support" /></>}</>}
     >
-        {deleted && (
+        <QueryPresenceGate param="deleted">
           <Alert tone="success">
             Your account and data have been permanently deleted.
           </Alert>
-        )}
+        </QueryPresenceGate>
         <form action={signIn} className="rf-entry-form">
           <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
           <TextField label="Password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
-          {error && <Alert tone="danger">{error}</Alert>}
+          <EntryErrorAlert />
           <SubmitButton pendingLabel="Signing in…">Sign in</SubmitButton>
         </form>
         <div className="rf-entry-links">

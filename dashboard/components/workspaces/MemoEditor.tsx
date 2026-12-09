@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { resolveProposalAction, restoreMemoAction, saveMemoAction, type MemoActionResult } from "@/app/actions/memo";
 import { Button } from "@/components/ui/Button";
 import { TextArea } from "@/components/ui/FormControls";
@@ -38,7 +37,6 @@ function sameDoc(a: MemoDoc, b: MemoDoc): boolean {
  * editor to approve with edits, and Restore saves an old version as a new one.
  */
 export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions: MemoVersion[] }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [draft, setDraft] = useState<MemoDoc>(memo.doc);
   const [editing, setEditing] = useState<MemoProposal | null>(null);
@@ -66,7 +64,6 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
         }
         after?.();
         setMessage({ tone: "success", text: done(out.version) });
-        router.refresh();
       } catch {
         setMessage({ tone: "danger", text: "That change could not be saved. Try again." });
       }

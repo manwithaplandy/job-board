@@ -77,7 +77,8 @@ test("Approve and Decline on the page send the proposal's decision", async () =>
   await waitFor(() => expect((screen.getByRole("button", { name: "Decline" }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Decline" }));
   await waitFor(() => expect(actions.resolveProposalAction).toHaveBeenCalledWith(proposal().id, "decline"));
-  expect(actions.refresh).toHaveBeenCalled();
+  // resolveProposalAction already revalidates /looking-for; no redundant client router.refresh().
+  expect(actions.refresh).not.toHaveBeenCalled();
 });
 
 test("Edit opens the proposed text in the editor and Approve then sends the edited doc", async () => {

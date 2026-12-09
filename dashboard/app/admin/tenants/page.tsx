@@ -82,8 +82,7 @@ export default async function AdminTenantsPage() {
   // existence is not advertised.
   if (!isAdmin(claims)) notFound();
 
-  const tenants = await getTenantMetrics();
-  const settings = await loadAppSettings();
+  const [tenants, settings] = await Promise.all([getTenantMetrics(), loadAppSettings()]);
 
   return (
     <AppShell header={<SlimHeader current="admin" />}>

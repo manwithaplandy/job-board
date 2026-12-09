@@ -822,11 +822,11 @@ export function AgentChat({
 
   // A write tool's result with an actionId raises an Undo toast, once, for results that
   // arrive while the page is open (not for the stored history).
-  // An undo that succeeded changes rows the workspace reads: the page and the workspace reload.
+  // An undo that succeeded already revalidates "/" in undoAgentAction; reload the
+  // workspace pane so client-held workspace state reflects the reverted rows.
   const onUndone = useCallback(() => {
-    router.refresh();
     void refreshWorkspace();
-  }, [router, refreshWorkspace]);
+  }, [refreshWorkspace]);
   // A toast's View opens the page that shows the change (the shortlist, applications, ...).
   const viewAt = useCallback((href: string | null): ToastView | null => (href === null ? null : { href, go: (h) => router.push(h) }), [router]);
   const toasted = useRef<Set<string> | null>(null);

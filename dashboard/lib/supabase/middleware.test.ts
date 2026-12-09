@@ -62,9 +62,10 @@ describe("the public board at /board", () => {
 });
 
 describe("pages that need an account", () => {
-  test.each(["/shortlist", "/applications", "/documents", "/api/review/request"])("no session: %s redirects to /login", async (path) => {
+  test.each(["/shortlist", "/applications", "/documents", "/api/review/request", "/wp-login.php"])("no session: %s redirects to /login with no session work", async (path) => {
     const res = await updateSession(request(path));
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toBe("https://jobs.example.test/login");
+    expect(auth.created).not.toHaveBeenCalled();
   });
 });

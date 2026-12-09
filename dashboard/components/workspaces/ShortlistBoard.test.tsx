@@ -97,7 +97,7 @@ test("Shortlisted and Later rows offer Start preparing, which adds the job to th
   const first = screen.getByRole("article", { name: "Title gh:acme:1" });
   fireEvent.click(within(first).getByRole("button", { name: "Start preparing" }));
   await waitFor(() => expect(actions.setStageAction).toHaveBeenCalledWith("gh:acme:1", "preparing"));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  expect(actions.refresh).not.toHaveBeenCalled();
   const second = screen.getByRole("article", { name: "Title gh:acme:2" });
   expect(within(second).getByRole("button", { name: "Start preparing" })).toBeTruthy();
 });
@@ -181,7 +181,7 @@ test("an agent-skipped row shows the reason, the marker and Undo", async () => {
   expect(within(card).getByText("by agent")).toBeTruthy();
   fireEvent.click(within(card).getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(actions.undoAgentAction).toHaveBeenCalledWith(42));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  expect(actions.refresh).not.toHaveBeenCalled();
 });
 
 test("an undo refused because the row changed says so and leaves the row alone", async () => {
@@ -232,7 +232,7 @@ test("Refresh suggestions appears when Suggested is empty and calls the action",
   renderBoard([row("gh:acme:1", { state: "shortlisted", setBy: "user" })]);
   fireEvent.click(screen.getByRole("button", { name: "Refresh suggestions" }));
   await waitFor(() => expect(actions.refreshSuggestedAction).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  expect(actions.refresh).not.toHaveBeenCalled();
 });
 
 test("Refresh suggestions is not offered while Suggested has rows", () => {

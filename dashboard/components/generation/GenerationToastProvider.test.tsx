@@ -27,8 +27,10 @@ vi.mock("sonner", () => ({
 // Stable router object — the real useRouter is referentially stable across
 // renders, and the provider's callback chain relies on that.
 const routerStub = { push: mocks.routerPush };
+let currentPathname = "/";
 vi.mock("next/navigation", () => ({
   useRouter: () => routerStub,
+  usePathname: () => currentPathname,
 }));
 
 const pendingJob = (over: Partial<GenerationJobView> = {}): GenerationJobView => ({
@@ -83,6 +85,7 @@ beforeEach(() => {
   vi.clearAllMocks(); // the hoisted toast/router fns persist across tests
   vi.useFakeTimers();
   localStorage.clear();
+  currentPathname = "/";
   nextGenerations = [];
   nextRedirected = false;
   global.fetch = vi.fn(async () => ({
@@ -212,5 +215,32 @@ describe("GenerationToastProvider", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/generations", expect.objectContaining({ redirect: "manual" }));
     await flush(20_000);
     expect(fetchMock.mock.calls.length).toBe(1);
+  });
+
+  test("public-only routes and the anonymous public board shell skip the mount poll", async () => {
+    currentPathname = "/login";
+    renderProvider();
+    await flush(0);
+    expect((global.fetch as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
+
+    cleanup();
+    currentPathname = "/";
+    render(
+      <GenerationToastProvider>
+        <div className="app-shell app-shell--board" />
+      </GenerationToastProvider>,
+    );
+    await flush(0);
+    expect((global.fetch as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
+  });
+
+  test("visibilitychange does not poll when nothing is pending", async () => {
+    renderProvider();
+    await flush(0); // initial mount poll (empty)
+    const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(calls).toBe(1);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush(0);
+    expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls);
   });
 });

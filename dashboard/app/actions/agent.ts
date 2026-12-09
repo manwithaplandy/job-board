@@ -63,8 +63,8 @@ export async function newThread(): Promise<{ id: string }> {
   const userId = await requireUserId();
   await assertNotDeleted(userId);
   // Spec 09: all new conversations start in unified Adaptive Hybrid mode (variant 1 + present_visual).
+  // No revalidatePath("/") here: the caller immediately navigates to `/?t=<id>`, which renders fresh.
   const thread = await createThread(userId, 1);
-  revalidatePath("/");
   return { id: thread.id };
 }
 

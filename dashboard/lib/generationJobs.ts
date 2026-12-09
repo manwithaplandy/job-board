@@ -120,26 +120,42 @@ export async function settleGenerationJob(
  * allowance. An instance death therefore burns the slot — exactly as it did in
  * the old blocking model, where a killed invocation never reached its refund.
  */
+async function selectGenerationActivityRows(
+  tx: Parameters<Parameters<typeof withUserSql>[1]>[0],
+  userId: string,
+): Promise<GenerationJobView[]> {
+  const rows = await tx.unsafe(
+    `SELECT g.id, g.job_id, g.kind, g.status, g.error, g.created_at, g.updated_at,
+            j.title AS job_title, COALESCE(c.display_name, c.name) AS company
+     FROM generation_jobs g
+     LEFT JOIN jobs j ON j.id = g.job_id
+     LEFT JOIN companies c ON c.id = j.company_id
+     WHERE g.user_id = $1::uuid
+       AND (g.status = 'pending' OR g.updated_at > now() - interval '${RECENT_WINDOW}')
+     ORDER BY g.created_at`,
+    [userId],
+  );
+  return (rows as unknown as Record<string, unknown>[])
+    .map(parseGenerationJob)
+    .filter((j): j is GenerationJobView => j !== null);
+}
+
 export async function listGenerationActivity(userId: string): Promise<GenerationJobView[]> {
-  const expired = await withUserSql(userId, tx => tx`SELECT id FROM generation_jobs
-    WHERE user_id=${userId}::uuid AND status='pending' AND created_at<now()-interval '10 minutes' LIMIT 50`);
-  for (const row of expired) if (typeof row.id === "string") {
-    await settleGenerationJob(userId,row.id,{status:"failed",error:"Generation timed out — please try again."});
-  }
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx.unsafe(
-      `SELECT g.id, g.job_id, g.kind, g.status, g.error, g.created_at, g.updated_at,
-              j.title AS job_title, COALESCE(c.display_name, c.name) AS company
-       FROM generation_jobs g
-       LEFT JOIN jobs j ON j.id = g.job_id
-       LEFT JOIN companies c ON c.id = j.company_id
-       WHERE g.user_id = $1::uuid
-         AND (g.status = 'pending' OR g.updated_at > now() - interval '${RECENT_WINDOW}')
-       ORDER BY g.created_at`,
-      [userId],
-    );
-    return (rows as unknown as Record<string, unknown>[])
-      .map(parseGenerationJob)
-      .filter((j): j is GenerationJobView => j !== null);
+  // Fast path (common case): check expired rows and read activity in ONE transaction.
+  // Only if expired pending rows exist do we settle them through withUserPayloadMutation
+  // and re-read the settled list.
+  const first = await withUserSql(userId, async (tx) => {
+    const expired = await tx`SELECT id FROM generation_jobs
+      WHERE user_id=${userId}::uuid AND status='pending' AND created_at<now()-interval '10 minutes' LIMIT 50`;
+    const expiredIds = expired
+      .map((row) => row.id)
+      .filter((id): id is string => typeof id === "string");
+    if (expiredIds.length > 0) return { expiredIds, rows: null as GenerationJobView[] | null };
+    return { expiredIds: [] as string[], rows: await selectGenerationActivityRows(tx, userId) };
   });
+  if (first.rows !== null) return first.rows;
+  for (const id of first.expiredIds) {
+    await settleGenerationJob(userId, id, { status: "failed", error: "Generation timed out — please try again." });
+  }
+  return withUserSql(userId, (tx) => selectGenerationActivityRows(tx, userId));
 }

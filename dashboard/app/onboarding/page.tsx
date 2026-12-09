@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { requireUserId } from "@/lib/auth";
+import { cachedWithFallback } from "@/lib/cachedWithFallback";
 import { getProfile, getDistinctLocations } from "@/lib/queries";
 import { OnboardingForm } from "@/components/OnboardingForm";
 import { completeOnboarding } from "@/app/actions/onboarding";
@@ -15,7 +16,11 @@ export default async function OnboardingPage() {
   const existing = await getProfile(userId);
   if (existing) redirect("/");
 
-  const locations = await getDistinctLocations(userId);
+  const locations = await cachedWithFallback(
+    () => getDistinctLocations(userId),
+    ["catalog-distinct-locations"],
+    { revalidate: 600, tags: ["catalog-distinct-locations"] },
+  )();
   return (
     <EntryShell
       wide

@@ -92,6 +92,7 @@ export function AppNavMenu({ items, current }: { items: readonly NavItem[]; curr
             <Link
               key={item.key}
               href={item.href}
+              prefetch={false}
               role="menuitem"
               tabIndex={-1}
               aria-current={current === item.key ? "page" : undefined}

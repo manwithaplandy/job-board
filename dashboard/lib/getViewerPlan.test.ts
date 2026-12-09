@@ -20,7 +20,7 @@ vi.mock("@/lib/appSettings", () => ({
   loadAppSettings: vi.fn(async () => ({ inviteCompPlan: "standard", inviteDefaultAllowance: 3 })),
 }));
 vi.mock("@/lib/planOverrides", () => ({
-  getOwnPlanOverride: vi.fn(async () => state.override),
+  getOwnPlanOverrideWith: vi.fn(async () => state.override),
 }));
 
 const { getViewerPlan } = await import("@/lib/subscriptions");

@@ -104,27 +104,31 @@ export async function extractPdfItems(bytes: Uint8Array): Promise<PdfItem[]> {
   if (bytes.length === 0) return [];
   // pdf.js transfers (detaches) the buffer it's given — copy so the caller keeps ownership.
   const pdf = await getDocumentProxy(bytes.slice());
-  const items: PdfItem[] = [];
-  // A résumé is a few pages; reading only the first MAX_PDF_PAGES bounds the CPU a
-  // crafted many-page upload can burn in the extract route.
-  const numPages: number = Math.min(pdf.numPages, MAX_PDF_PAGES);
-  for (let p = 1; p <= numPages; p++) {
-    const page = await pdf.getPage(p);
-    const content = await page.getTextContent();
-    for (const raw of content.items as Array<Record<string, unknown>>) {
-      if (typeof raw.str !== "string") continue; // marked-content, not a text run
-      const t = raw.transform as number[];
-      items.push({
-        str: raw.str,
-        x: t[4],
-        y: t[5],
-        size: Math.hypot(t[0], t[1]),
-        font: typeof raw.fontName === "string" ? raw.fontName : "",
-        width: typeof raw.width === "number" ? raw.width : 0,
-      });
+  try {
+    const items: PdfItem[] = [];
+    // A résumé is a few pages; reading only the first MAX_PDF_PAGES bounds the CPU a
+    // crafted many-page upload can burn in the extract route.
+    const numPages: number = Math.min(pdf.numPages, MAX_PDF_PAGES);
+    for (let p = 1; p <= numPages; p++) {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      for (const raw of content.items as Array<Record<string, unknown>>) {
+        if (typeof raw.str !== "string") continue; // marked-content, not a text run
+        const t = raw.transform as number[];
+        items.push({
+          str: raw.str,
+          x: t[4],
+          y: t[5],
+          size: Math.hypot(t[0], t[1]),
+          font: typeof raw.fontName === "string" ? raw.fontName : "",
+          width: typeof raw.width === "number" ? raw.width : 0,
+        });
+      }
     }
+    return items;
+  } finally {
+    await (pdf as { destroy?: () => Promise<void> }).destroy?.();
   }
-  return items;
 }
 
 // ----------------------------------------------------------------------------

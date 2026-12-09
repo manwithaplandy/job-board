@@ -78,6 +78,7 @@ export function ThreadList({
             <li key={t.id}>
               <ButtonLink
                 href={`/?t=${encodeURIComponent(t.id)}`}
+                soft
                 variant="ghost"
                 className="rf-agent-threads__item"
                 aria-current={t.id === currentId ? "page" : undefined}

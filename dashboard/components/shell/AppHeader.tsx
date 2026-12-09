@@ -51,7 +51,7 @@ export interface AppHeaderProps {
 export function AppHeader({ current, email, isAdmin = false, center, actions, compact = false, showAccount = true, showNavigation = true }: AppHeaderProps) {
   return (
     <header className={["app-header", compact && "app-header--compact"].filter(Boolean).join(" ")}>
-      <Link href="/" className="app-header__brand" aria-label="Rolefit home" aria-current={current === "board" ? "page" : undefined}>
+      <Link href="/" prefetch={false} className="app-header__brand" aria-label="Rolefit home" aria-current={current === "board" ? "page" : undefined}>
         <span className="app-header__logo" aria-hidden="true"><span /></span>
         <span className="app-header__wordmark">Rolefit</span>
       </Link>
@@ -61,6 +61,7 @@ export function AppHeader({ current, email, isAdmin = false, center, actions, co
           <Link
             key={item.key}
             href={item.href}
+            prefetch={false}
             aria-current={current === item.key ? "page" : undefined}
             className="app-header__nav-link rf-focusable"
           >

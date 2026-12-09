@@ -140,5 +140,5 @@ export function TenantsTable({
       renderCell: (t: TenantTableRow) => <Text weight="semibold">{t.estCost30d}</Text>,
     },
   ];
-  return <Table<TenantTableRow> aria-label="Tenant metrics" density="compact" verticalAlign="top" idKey="userId" data={rows} columns={columns} />;
+  return <Table<TenantTableRow> aria-label="Tenant metrics table, horizontally scrollable" density="compact" verticalAlign="top" idKey="userId" data={rows} columns={columns} />;
 }

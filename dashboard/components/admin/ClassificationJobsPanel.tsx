@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
-import { Table, pixel } from "@astryxdesign/core/Table";
+import { Table, pixel, type TablePlugin } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { cancelClassificationJob } from "@/app/actions/classification";
@@ -78,6 +78,41 @@ function JobError({ error }: { error: string }) {
 }
 
 type JobTableRow = ClassificationJobRow & Record<string, unknown>;
+
+/** The id of the failure notice of a run's Cancel (the Cancel button points at it). */
+const cancelNoticeId = (id: number) => `classification-cancel-failed-${id}`;
+
+/**
+ * Puts a failed Cancel's alert on a row of its own right under the run's row, as wide as the table's visible box
+ * (not squeezed into the 130px Action cell, where it wrapped a few letters to a line). It is not an expansion: no
+ * chevron, no control, only the notice, kept at the left of a table that scrolls sideways.
+ */
+function useCancelNoticeRow(failed: { id: number; text: string } | null, columnCount: number): TablePlugin<JobTableRow> {
+  return useMemo<TablePlugin<JobTableRow>>(
+    () => ({
+      rowModel: "flat",
+      transformBodyRow: (props, item) =>
+        failed !== null && item.id === failed.id
+          ? {
+              ...props,
+              afterRow: (
+                <>
+                  {props.afterRow}
+                  <tr key={`cancel-failed-${item.id}`}>
+                    <td colSpan={columnCount} className="admin-row-notice">
+                      <div className="admin-row-notice__box" id={cancelNoticeId(item.id)}>
+                        <InlineAlert>{failed.text}</InlineAlert>
+                      </div>
+                    </td>
+                  </tr>
+                </>
+              ),
+            }
+          : props,
+    }),
+    [failed, columnCount],
+  );
+}
 
 export function ClassificationJobsPanel({
   initial,
@@ -183,6 +218,8 @@ export function ClassificationJobsPanel({
     }
   };
 
+  const noticeRow = useCancelNoticeRow(cancelFailed, 8);
+
   if (jobs.length === 0) {
     return <EmptyState compact title="No classification runs yet." />;
   }
@@ -223,17 +260,15 @@ export function ClassificationJobsPanel({
       align: "end" as const,
       renderCell: (job: JobTableRow) =>
         isLive(job.status) ? (
-          <VStack gap={1} align="end">
-            <Button
-              variant="destructive"
-              size="sm"
-              label={`Cancel`}
-              aria-label={`Cancel ${MODE_LABEL[job.selectionMode]} run`}
-              isLoading={cancelingId === job.id}
-              onClick={() => void cancel(job.id)}
-            />
-            {cancelFailed?.id === job.id && <InlineAlert>{cancelFailed.text}</InlineAlert>}
-          </VStack>
+          <Button
+            variant="destructive"
+            size="sm"
+            label={`Cancel`}
+            aria-label={`Cancel ${MODE_LABEL[job.selectionMode]} run`}
+            aria-describedby={cancelFailed?.id === job.id ? cancelNoticeId(job.id) : undefined}
+            isLoading={cancelingId === job.id}
+            onClick={() => void cancel(job.id)}
+          />
         ) : (
           "—"
         ),
@@ -245,12 +280,13 @@ export function ClassificationJobsPanel({
       <Announce>{cancelingId !== null ? "Canceling" : ""}</Announce>
       <div ref={tableBox} tabIndex={-1} className="admin-table-box">
         <Table<JobTableRow>
-          aria-label="Classification jobs"
+          aria-label="Classification jobs table, horizontally scrollable"
           density="compact"
           verticalAlign="top"
           idKey="id"
           data={jobs as JobTableRow[]}
           columns={columns}
+          plugins={{ cancelNotice: noticeRow }}
         />
       </div>
     </>

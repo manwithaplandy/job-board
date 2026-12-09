@@ -14,7 +14,10 @@ import { Announce, StableLabel, useFocusReplacement } from "@/components/rolefit
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { CopyButton } from "./CopyButton";
 import { useMirroredState } from "./useMirroredState";
+import { useNumberField, type NumberRule } from "./useNumberField";
 import "./admin-layout.css";
+
+const MAX_USES_RULE: NumberRule = { min: 1, max: 1000, integer: true };
 
 const GENERATE = "Generate invite";
 const GENERATING = "Generating…";
@@ -34,7 +37,7 @@ export function InviteGenerator({ action = createInviteAction }: {
 }) {
   const router = useRouter();
   const [note, setNote, noteRef] = useMirroredState("");
-  const [maxUses, setMaxUses, maxUsesRef] = useMirroredState<number | null>(1);
+  const maxUses = useNumberField(1, MAX_USES_RULE);
   const [expires, setExpires, expiresRef] = useMirroredState("");
   const [customCode, setCustomCode, customCodeRef] = useMirroredState("");
   const [showCustom, setShowCustom] = useState(false);
@@ -47,14 +50,17 @@ export function InviteGenerator({ action = createInviteAction }: {
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (inFlight.current) return;
+    setMinted(null);
+    // Empty, not a number, a fraction or out of range: nothing is minted, the field says what is allowed.
+    const uses = maxUses.read();
+    if (uses === null) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
-    setMinted(null);
     try {
       const res = await action({
         note: noteRef.current.trim() || undefined,
-        maxUses: maxUsesRef.current || 1, // empty / 0 → default 1 (server rejects 0)
+        maxUses: uses,
         expiresAt: expiresRef.current || null,
         code: customCodeRef.current.trim() || undefined,
       });
@@ -67,7 +73,7 @@ export function InviteGenerator({ action = createInviteAction }: {
         setNote("");
         setCustomCode("");
         setExpires("");
-        setMaxUses(1);
+        maxUses.reset(1);
         router.refresh(); // re-render the server list below with the new code
       }
     } catch {
@@ -82,9 +88,9 @@ export function InviteGenerator({ action = createInviteAction }: {
   return (
     <form onSubmit={submit}>
       <VStack gap={3} align="start">
-        <div className="admin-fields admin-fields--full">
+        <div className="admin-fields admin-fields--generator">
           <TextInput label="Note" placeholder="Who is this for?" value={note} onChange={(next) => setNote(next.slice(0, 200))} />
-          <NumberInput label="Max uses" isIntegerOnly min={1} max={1000} value={maxUses} onChange={setMaxUses} />
+          <NumberInput label="Max uses" {...maxUses.inputProps} />
           <DateInput
             label="Expires"
             format="system_date"
@@ -93,6 +99,7 @@ export function InviteGenerator({ action = createInviteAction }: {
             onChange={(next) => setExpires(next ?? "")}
           />
           <div className="admin-fields__action">
+            <Text type="label" aria-hidden="true" className="admin-fields__spacer">&nbsp;</Text>
             <Button type="submit" variant="primary" label={busy ? GENERATING : GENERATE} isLoading={busy}>
               <StableLabel shown={busy ? GENERATING : GENERATE} all={[GENERATE, GENERATING]} />
             </Button>

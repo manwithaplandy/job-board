@@ -23,9 +23,16 @@ describe("AdminNav", () => {
     render(<AdminNav active="tenants" />);
     expect(
       screen.getByRole("link", { name: "Tenants" }).getAttribute("aria-current"),
-    ).toBe("true");
+    ).toBe("page");
     expect(
       screen.getByRole("link", { name: "Invites" }).getAttribute("aria-current"),
     ).toBeNull();
+  });
+
+  test("is a navigation landmark of links: no tablist and no tab roles (there are no panels to switch)", () => {
+    render(<AdminNav active="invites" />);
+    expect(screen.getByRole("navigation", { name: "Admin sections" })).toBeTruthy();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 });

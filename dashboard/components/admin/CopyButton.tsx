@@ -4,14 +4,17 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
+import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 
 // Tiny client leaf so server-rendered admin tables (and the board's invite dialog) can offer a
 // copy action. Best-effort: clipboard can be unavailable (http, permissions) — failure is
 // silent and the label simply doesn't flip. An Astryx secondary Button: its name stays
-// "Copy <text>"; what it shows flips from "Copy" to "Copied" for 1.5s, as before.
+// "Copy <text>"; what it shows flips from "Copy" to "Copied" for 1.5s, as before, at a fixed size (StableLabel),
+// and "Copied!" is announced from a live region outside the button, so the button keeps its name and focus.
 export function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
+    <>
     <Button
       variant="secondary"
       size="sm"
@@ -27,7 +30,9 @@ export function CopyButton({ text }: { text: string }) {
         }
       }}
     >
-      {copied ? "Copied" : "Copy"}
+      <StableLabel shown={copied ? "Copied" : "Copy"} all={["Copy", "Copied"]} />
     </Button>
+    <Announce>{copied ? "Copied!" : ""}</Announce>
+    </>
   );
 }

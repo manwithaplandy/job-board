@@ -15,6 +15,39 @@ const posted = async (page: Page): Promise<Call[]> => JSON.parse((await page.get
 const named = async (page: Page, name: string) => (await posted(page)).filter((c) => c.name === name);
 const isTouch = () => test.info().project.name === "touch";
 const focusIsReal = async (page: Page) => expect.poll(() => page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
+const LIVE = "[role=alert],[role=status],[aria-live]";
+/** Records every text that a live region gains, from now on (install before the page loads). */
+async function recordAnnouncements(page: Page) {
+  await page.addInitScript((live) => {
+    const seen: string[] = [];
+    (window as unknown as { __announced: string[] }).__announced = seen;
+    const note = (el: Element | null) => {
+      const text = el?.textContent?.trim();
+      if (text) seen.push(text);
+    };
+    new MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          if (n instanceof Element) {
+            if (n.matches(live)) note(n);
+            n.querySelectorAll(live).forEach(note);
+          } else note(n.parentElement?.closest(live) ?? null);
+        }
+        if (r.type === "characterData") note(r.target.parentElement?.closest(live) ?? null);
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  }, LIVE);
+}
+const announced = (page: Page) => page.evaluate(() => (window as unknown as { __announced?: string[] }).__announced ?? []);
+const announcedCount = async (page: Page, text: string) => (await announced(page)).filter((t) => t.includes(text)).length;
+/** How many elements on the page show this text, visibly (not in a visually hidden live region). */
+const visibleWith = (page: Page, text: string) =>
+  page.evaluate((needle) => [...document.querySelectorAll<HTMLElement>("body *")].filter((el) => {
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? "").includes(needle))) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 2 && r.height > 2 && getComputedStyle(el).visibility !== "hidden";
+  }).length, text);
+const visibleToasts = (page: Page) => page.locator(".astryx-toast, [data-astryx-toast], [role=status].astryx-toast").filter({ visible: true }).count();
 const open = (page: Page, view: string, extra = "") => page.goto(URL(view, extra), { waitUntil: "networkidle" });
 const rgb = (hex: string) => {
   const n = Number.parseInt(hex.slice(1), 16);
@@ -132,9 +165,9 @@ for (const mode of ["light", "dark"] as const) {
 
     test("tables at 390: no page scroll, a focusable scroll region inside, named, with the theme's focus ring", async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 900 });
-      for (const [view, name] of [["tenants", "Tenant metrics"], ["invites", "Invite codes"], ["classification", "Classification jobs"]] as const) {
+      for (const [view, name] of [["tenants", "Tenant metrics table, horizontally scrollable"], ["invites", "Invite codes table, horizontally scrollable"], ["classification", "Classification jobs table, horizontally scrollable"]] as const) {
         await open(page, view);
-        const region = page.getByRole("group", { name });
+        const region = page.getByRole("group", { name, exact: true });
         await expect(region).toBeVisible();
         const geometry = await region.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, tab: el.getAttribute("tabindex"), pageSw: document.documentElement.scrollWidth, pageCw: document.documentElement.clientWidth }));
         expect(geometry.sw, `${view}: the table is wider than its region`).toBeGreaterThan(geometry.cw);
@@ -492,19 +525,35 @@ test.describe("the classification console", () => {
     await focusIsReal(page);
   });
 
-  test("Launch failing: an alert beside the button, a toast, the button unmoved and focused, the second failure announced again", async ({ page }) => {
+  test("Launch failing: one alert beside the button and no toast, the button unmoved and focused, the second failure announced again", async ({ page }) => {
     await open(page, "classification", "&fail=1");
     const launch = page.getByRole("button", { name: "Launch classification" });
     const before = await launch.boundingBox();
     await launch.click();
     const first = await failureShown(page, page.getByRole("main"), /launchClassificationJob was refused/);
-    await expect(page.locator(".astryx-toast, [data-astryx-toast]").filter({ hasText: /launchClassificationJob was refused/ }).first()).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await visibleWith(page, "launchClassificationJob was refused"), "the failure is shown once").toBe(1);
+    expect(await visibleToasts(page), "no toast").toBe(0);
     expect((await launch.boundingBox())!.y).toBeCloseTo(before!.y, 0);
     await expect(launch).toBeFocused();
     await first.evaluate((el) => el.setAttribute("data-first", "1"));
     await launch.click();
     await expect.poll(async () => page.locator('.astryx-banner[data-status="error"]:not([data-first])').filter({ hasText: /launchClassificationJob was refused/ }).count()).toBe(1);
     expect((await named(page, "launchClassificationJob")).length).toBe(2);
+    expect(await visibleWith(page, "launchClassificationJob was refused")).toBe(1);
+    expect(await visibleToasts(page)).toBe(0);
+  });
+
+  test("Launch succeeding: announced once, no failure message, no toast", async ({ page }) => {
+    await recordAnnouncements(page);
+    await open(page, "classification");
+    await page.getByRole("button", { name: "Launch classification" }).click();
+    await expect.poll(async () => (await named(page, "launchClassificationJob")).length).toBe(1);
+    await expect.poll(() => announcedCount(page, "Classification run launched.")).toBe(1);
+    await page.waitForTimeout(500);
+    expect(await announcedCount(page, "Classification run launched.")).toBe(1);
+    expect(await visibleWith(page, "was refused")).toBe(0);
+    expect(await visibleToasts(page)).toBe(0);
   });
 
   test("Cancel on the live run sends its id once, announces, and the row becomes canceled", async ({ page }) => {
@@ -518,12 +567,46 @@ test.describe("the classification console", () => {
     await focusIsReal(page);
   });
 
-  test("Cancel failing: the alert is in the row, the button stays and keeps focus", async ({ page }) => {
-    await open(page, "classification", "&fail=1");
-    const cancel = page.getByRole("button", { name: "Cancel Unclassified run" });
-    await cancel.click();
-    await failureShown(page, page.getByRole("row").filter({ hasText: "running" }), /Couldn.t cancel the run/);
-    await expect(cancel).toBeFocused();
+  test("Cancel failing: a readable alert on its own row under the run, tied to it, in view, the button unmoved and focused, announced again on the second failure", async ({ page }) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "classification", "&fail=1");
+      const cancel = page.getByRole("button", { name: "Cancel Unclassified run" });
+      await cancel.scrollIntoViewIfNeeded();
+      const before = await cancel.boundingBox();
+      await cancel.click();
+      const alert = page.getByRole("alert").filter({ hasText: /Couldn.t cancel the run/ });
+      await expect(alert, `${width}: the alert`).toBeVisible();
+      const geometry = await alert.evaluate((el) => {
+        const text = el.querySelector(".astryx-banner-title, .astryx-banner") ?? el;
+        const line = Number.parseFloat(getComputedStyle(text).lineHeight) || 20;
+        const r = (el.closest(".astryx-banner") ?? el).getBoundingClientRect();
+        const tr = el.closest("tr")!;
+        const run = tr.previousElementSibling!.getBoundingClientRect();
+        const region = el.closest(".astryx-table-scroll-wrapper")!.getBoundingClientRect();
+        return { w: r.width, h: r.height, top: r.top, bottom: r.bottom, line, runBottom: run.bottom, regionW: region.width };
+      });
+      expect(geometry.h, `${width}: no taller than three lines (${geometry.h}px, line ${geometry.line}px)`).toBeLessThanOrEqual(3 * geometry.line + 24);
+      expect(geometry.w, `${width}: as wide as a line of text allows (${geometry.w}px in a region ${geometry.regionW}px)`).toBeGreaterThanOrEqual(Math.min(320, geometry.regionW * 0.8));
+      expect(await alert.evaluate((el) => el.closest("tr")!.previousElementSibling === document.querySelector("button[aria-label='Cancel Unclassified run']")!.closest("tr")), `${width}: the alert's row is the very next row after the run's`).toBe(true);
+      expect(geometry.top - geometry.runBottom, `${width}: close under the run's row`).toBeLessThanOrEqual(24);
+      expect(geometry.top).toBeGreaterThanOrEqual(geometry.runBottom);
+      expect(geometry.bottom, `${width}: in view`).toBeLessThanOrEqual(900 + 1);
+      expect(geometry.top).toBeGreaterThanOrEqual(-1);
+      const after = await cancel.boundingBox();
+      expect(after!.y, `${width}: the button did not move`).toBeCloseTo(before!.y, 0);
+      expect(after!.x).toBeCloseTo(before!.x, 0);
+      await expect(cancel).toBeFocused();
+      // Tied to its run: the Cancel button is described by the alert.
+      const described = await cancel.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "");
+      expect(described).toMatch(/Couldn.t cancel the run/);
+      // A second failure is a new alert node.
+      await alert.evaluate((el) => el.setAttribute("data-first", "1"));
+      await cancel.click();
+      await expect.poll(async () => page.locator('[role=alert]:not([data-first])').filter({ hasText: /Couldn.t cancel the run/ }).count()).toBe(1);
+      expect(await page.locator('[role=alert][data-first="1"]').count(), `${width}: a new alert node, not the old one`).toBe(0);
+      expect(await visibleToasts(page), "no toast").toBe(0);
+    }
   });
 
   test("a long job error collapses to one line with its full text behind a disclosure", async ({ page }) => {
@@ -582,5 +665,328 @@ test.describe("the analytics page's own controls", () => {
     await open(page, "analytics");
     await page.getByRole("radio", { name: "90 days" }).click();
     await expect(page.getByRole("radio", { name: "90 days" })).toBeChecked();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Numbers (Task 9 fix round 1): a value that is empty, not a number, not whole where a whole number is required, or
+// outside the range is never turned into another number and never sent: the field says what is allowed, once; focus
+// stays in (or returns to) the field; nothing is announced as saved. One table over every number field in the roots.
+
+type NumberField = {
+  view: string;
+  label: string;
+  button: (page: Page) => Locator;
+  call: string;
+  min: number;
+  max: number;
+  integer: boolean;
+  /** Enter in the field submits its form (the launcher is not a form: Enter there never launched, and still does not). */
+  enterSubmits?: boolean;
+  /** What the stub received, as the one number the field made. */
+  sent: (args: Record<string, number>) => number;
+  /** Scale from the typed number to `sent` (dollars to micros). */
+  scale?: number;
+};
+const NUMBER_FIELDS: NumberField[] = [
+  { view: "tenants", label: "Invites left", button: (page) => page.getByRole("row").nth(1).getByRole("button", { name: "Set" }).last(), call: "setInviteAllowance", min: 0, max: 1000, integer: true, sent: (a) => a.remaining },
+  { view: "invites", label: "Max uses", button: (page) => page.getByRole("button", { name: "Generate invite" }), call: "createInvite", min: 1, max: 1000, integer: true, sent: (a) => a.maxUses },
+  { view: "invites", label: "Default invites/user", button: (page) => page.getByRole("button", { name: "Save settings" }), call: "saveInviteSettings", min: 0, max: 1000, integer: true, sent: (a) => a.defaultAllowance },
+  { view: "invites", label: "Daily ceiling per user ($)", button: (page) => page.getByRole("button", { name: "Save agent settings" }), call: "saveAgentSettings", min: 0, max: 1000, integer: false, scale: 1_000_000, sent: (a) => a.agentDailyCeilingMicros },
+  { view: "invites", label: "Monthly ceiling per user ($)", button: (page) => page.getByRole("button", { name: "Save agent settings" }), call: "saveAgentSettings", min: 0, max: 1000, integer: false, scale: 1_000_000, sent: (a) => a.agentMonthlyCeilingMicros },
+  { view: "classification", label: "Company cap", button: (page) => page.getByRole("button", { name: "Launch classification" }), call: "launchClassificationJob", min: 1, max: 50000, integer: true, enterSubmits: false, sent: (a) => a.cap },
+];
+const allowed = (f: NumberField) => `Enter ${f.integer ? "a whole number" : "a number"} from ${f.min} to ${f.max}.`;
+const fieldOf = (page: Page, f: NumberField) => page.getByRole("spinbutton", { name: f.label, exact: true }).first();
+
+async function typeText(page: Page, field: Locator, text: string) {
+  await field.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  if (text === "") await page.keyboard.press("Backspace");
+  else await page.keyboard.type(text);
+}
+
+test.describe("number fields never turn a refused value into another number", () => {
+  test.skip(() => isTouch(), "keyboard table, run once");
+  for (const f of NUMBER_FIELDS) {
+    const refused = [
+      { text: "", why: "empty" },
+      { text: "abc", why: "not a number" },
+      ...(f.integer ? [{ text: "2.5", why: "a fraction" }] : []),
+      { text: String(f.min - 1), why: "below the minimum" },
+      { text: String(f.max + 1), why: "above the maximum" },
+    ];
+    const triggers = f.enterSubmits === false ? (["button"] as const) : (["button", "Enter"] as const);
+    for (const trigger of triggers) {
+      for (const { text, why } of refused) {
+        test(`${f.label}, ${trigger}: ${JSON.stringify(text)} (${why}) sends nothing, says what is allowed once, keeps focus and the typed text`, async ({ page }) => {
+          await recordAnnouncements(page);
+          await open(page, f.view);
+          const field = fieldOf(page, f);
+          await typeText(page, field, text);
+          if (trigger === "Enter") await page.keyboard.press("Enter");
+          else await f.button(page).click();
+          const message = allowed(f);
+          await expect(page.getByRole("alert").filter({ hasText: message }).first(), "the field's error").toBeVisible();
+          await page.waitForTimeout(400);
+          expect((await named(page, f.call)).length, "nothing was sent").toBe(0);
+          expect(await announcedCount(page, message), "the error is announced once").toBe(1);
+          const loud = (await announced(page)).filter((t) => /Saved|Saving|Generating|Launching|created|launched/i.test(t));
+          expect(loud, "nothing is announced as saved or started").toEqual([]);
+          await expect(field, "focus is in the field").toBeFocused();
+          expect(await field.inputValue(), "the field shows what was typed").toBe(text);
+          await expect(field).toHaveAttribute("aria-invalid", "true");
+          // Pressing again with the same refused text is announced again (a second event, not silence).
+          if (trigger === "button") {
+            await f.button(page).click();
+            await expect.poll(() => announcedCount(page, message), "the second refusal is announced").toBe(2);
+            expect((await named(page, f.call)).length).toBe(0);
+          }
+          // Correcting it and pressing again sends exactly the corrected number, and the error goes.
+          await typeText(page, field, "7");
+          if (trigger === "Enter") await page.keyboard.press("Enter");
+          else await f.button(page).click();
+          await expect.poll(async () => (await named(page, f.call)).length).toBe(1);
+          expect(f.sent((await named(page, f.call))[0].args[0] as Record<string, number>)).toBe(7 * (f.scale ?? 1));
+          await expect(page.getByRole("alert").filter({ hasText: message })).toHaveCount(0);
+        });
+      }
+    }
+
+    for (const trigger of triggers) {
+      test(`${f.label}, ${trigger}: a valid number sends exactly that number, once, with no error`, async ({ page }) => {
+        await open(page, f.view);
+        const field = fieldOf(page, f);
+        const valid = f.integer ? String(f.min + 3) : "2.5";
+        await typeText(page, field, valid);
+        if (trigger === "Enter") await page.keyboard.press("Enter");
+        else await f.button(page).click();
+        await expect.poll(async () => (await named(page, f.call)).length).toBe(1);
+        expect(f.sent((await named(page, f.call))[0].args[0] as Record<string, number>)).toBeCloseTo(Number(valid) * (f.scale ?? 1), 5);
+        await expect(page.getByRole("alert").filter({ hasText: allowed(f) })).toHaveCount(0);
+      });
+    }
+
+    test(`${f.label}: the arrow keys step within ${f.min} to ${f.max} and stop at both ends`, async ({ page }) => {
+      await open(page, f.view);
+      const field = fieldOf(page, f);
+      await typeText(page, field, String(f.max));
+      await page.keyboard.press("ArrowUp");
+      expect(await field.inputValue(), "up from the maximum stays").toBe(String(f.max));
+      await page.keyboard.press("ArrowDown");
+      expect(await field.inputValue(), "down from the maximum steps down").toBe(String(f.max - (f.integer ? 1 : 0.01)));
+      await typeText(page, field, String(f.min));
+      await page.keyboard.press("ArrowDown");
+      expect(await field.inputValue(), "down from the minimum stays").toBe(String(f.min));
+      await page.keyboard.press("ArrowUp");
+      expect(await field.inputValue(), "up from the minimum steps up").toBe(String(f.min + (f.integer ? 1 : 0.01)));
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Layout the old stylesheet guaranteed (it had a test for it, app/admin/adminWrap.test.ts): the admin column is the wide
+// content width, each form is no wider than the form width and keeps its button where the old layout put it.
+
+test.describe("the admin pages' column and forms", () => {
+  test.skip(() => isTouch(), "desktop widths");
+  const tokens = (page: Page) => page.evaluate(() => {
+    const read = (name: string) => {
+      const el = document.createElement("div");
+      el.style.width = `var(${name})`;
+      document.body.appendChild(el);
+      const w = Number.parseFloat(getComputedStyle(el).width);
+      el.remove();
+      return w;
+    };
+    return { standard: read("--content-standard"), form: read("--content-form") };
+  });
+  const box = async (l: Locator) => (await l.boundingBox())!;
+
+  for (const width of [1440, 1920]) {
+    test(`at ${width}: the content column is the wide content width on all three consoles, the tabs and the cards share a left edge`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      for (const view of ["tenants", "invites", "classification"]) {
+        await open(page, view);
+        const t = await tokens(page);
+        const column = await box(page.locator(".admin-column"));
+        expect(column.width, `${view}: the column is --content-standard`).toBeCloseTo(t.standard, 0);
+        const nav = page.getByRole("navigation", { name: "Admin sections" });
+        const strip = await box(nav);
+        const card = await box(page.locator(".admin-column > .astryx-card, .admin-column > [class*=card]").first());
+        expect(Math.abs(strip.x - card.x), `${view}: the tab strip starts at the cards' left edge`).toBeLessThanOrEqual(1);
+        const first = await box(nav.getByRole("link").first());
+        expect(Math.abs(first.x - card.x), `${view}: the first tab's box starts at the cards' left edge`).toBeLessThanOrEqual(1);
+      }
+    });
+
+    test(`at ${width}: each form is no wider than the form width, with its button where the old layout put it`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "invites");
+      const t = await tokens(page);
+      const centre = async (l: Locator) => { const b = await box(l); return b.y + b.height / 2; };
+      const grids = page.locator(".admin-fields");
+      expect(await grids.count()).toBe(3);
+      for (let i = 0; i < 3; i++) expect((await box(grids.nth(i))).width, `form ${i} is capped`).toBeLessThanOrEqual(t.form + 1);
+      // Generator: note, max uses, expiry, then the button, all on one row.
+      const generate = page.getByRole("button", { name: "Generate invite" });
+      const noteControl = page.getByRole("textbox", { name: "Note" });
+      expect(Math.abs((await centre(generate)) - (await centre(noteControl)))).toBeLessThanOrEqual(2);
+      expect((await box(generate)).x).toBeGreaterThan((await box(page.getByRole("combobox", { name: "Expires" }))).x);
+      // Settings: the plan and the default, then the button.
+      const save = page.getByRole("button", { name: "Save settings" });
+      expect(Math.abs((await centre(save)) - (await centre(page.getByRole("spinbutton", { name: "Default invites/user" }))))).toBeLessThanOrEqual(2);
+      // Agent: three switches, then the two ceilings and the button on the second row, never alone on a third.
+      const agent = page.getByRole("button", { name: "Save agent settings" });
+      expect(Math.abs((await centre(agent)) - (await centre(page.getByRole("spinbutton", { name: "Monthly ceiling per user ($)" }))))).toBeLessThanOrEqual(2);
+      const switches = [await box(page.getByRole("combobox", { name: "Agent", exact: true })), await box(page.getByRole("combobox", { name: "Background runs" })), await box(page.getByRole("combobox", { name: "Code views" }))];
+      expect(Math.max(...switches.map((b) => b.y)) - Math.min(...switches.map((b) => b.y)), "the three switches share a row").toBeLessThanOrEqual(2);
+      expect((await box(agent)).y, "the button is on the ceilings' row, below the switches").toBeGreaterThan(switches[0].y + switches[0].height);
+      for (const b of [generate, save, agent]) expect((await box(b)).width, "a button is its natural width, not stretched").toBeLessThan(260);
+      // The launcher.
+      await open(page, "classification");
+      const launcher = await box(page.locator(".admin-form"));
+      expect(launcher.width, "the launcher form is capped").toBeLessThanOrEqual(t.form + 1);
+      const launch = await box(page.getByRole("button", { name: "Launch classification" }));
+      expect(Math.abs(launch.x - launcher.x), "its button is at the form's left edge").toBeLessThanOrEqual(1);
+    });
+  }
+
+  test("the launcher's Launch button does not move when the Company cap's error opens, at 1440 and 390", async ({ page }) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "classification");
+      const launch = page.getByRole("button", { name: "Launch classification" });
+      const before = await box(launch);
+      await typeText(page, page.getByRole("spinbutton", { name: "Company cap", exact: true }), "abc");
+      await page.keyboard.press("Tab"); // leaving the field is what shows its error
+      await expect(page.getByRole("alert").filter({ hasText: /Enter a whole number from 1 to 50000/ }).first()).toBeVisible();
+      const after = await box(launch);
+      expect(after.y, `${width}: Launch did not move`).toBeCloseTo(before.y, 0);
+      const message = await box(page.getByRole("alert").filter({ hasText: /Enter a whole number/ }).first());
+      const modes = await box(page.getByRole("radiogroup", { name: "Companies to classify" }));
+      expect(message.y + message.height, `${width}: the message ends above the controls below it`).toBeLessThanOrEqual(modes.y);
+    }
+  });
+
+  test("a field's error does not move the buttons beside it", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "invites");
+    for (const [label, button] of [["Max uses", "Generate invite"], ["Default invites/user", "Save settings"], ["Monthly ceiling per user ($)", "Save agent settings"]] as const) {
+      const control = page.getByRole("button", { name: button });
+      await control.scrollIntoViewIfNeeded();
+      const before = await box(control);
+      await typeText(page, page.getByRole("spinbutton", { name: label, exact: true }), "abc");
+      await control.click();
+      await expect(page.getByRole("alert").filter({ hasText: /Enter a (whole )?number/ }).first()).toBeVisible();
+      const after = await box(control);
+      expect(after.y, `${button} did not move`).toBeCloseTo(before.y, 0);
+      expect(after.x).toBeCloseTo(before.x, 0);
+      await typeText(page, page.getByRole("spinbutton", { name: label, exact: true }), "3");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Navigation that is not tabs.
+
+test.describe("section and admin navigation are navigation, not tabs", () => {
+  for (const view of VIEWS) {
+    test(`${view}: no tablist and no tab roles`, async ({ page }) => {
+      await open(page, view);
+      expect(await page.getByRole("tablist").count()).toBe(0);
+      expect(await page.getByRole("tab").count()).toBe(0);
+    });
+  }
+
+  test("the analytics section nav is a nav named Sections of links to the section anchors, the current one marked", async ({ page }) => {
+    await open(page, "analytics");
+    const nav = page.getByRole("navigation", { name: "Sections", exact: true });
+    await expect(nav).toBeVisible();
+    const links = nav.getByRole("link");
+    expect(await links.evaluateAll((els) => els.map((el) => [el.textContent?.trim(), el.getAttribute("href")]))).toEqual([
+      ["Overview", "#overview"], ["Funnel", "#funnel"], ["Health", "#health"], ["Trends", "#trends"], ["Breakdowns", "#breakdowns"], ["Top", "#"],
+    ]);
+    await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    await nav.getByRole("link", { name: "Funnel" }).click();
+    await expect(nav.getByRole("link", { name: "Funnel" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current", "page");
+    expect(await nav.locator("[aria-current=page]").count()).toBe(1);
+  });
+
+  test("it is in the server's HTML as links, so it works without script", async ({ page }) => {
+    const html = await (await page.request.get(URL("analytics"))).text();
+    const nav = html.match(/<nav[^>]*aria-label="Sections"[\s\S]*?<\/nav>/)?.[0] ?? "";
+    expect(nav).toContain('href="#funnel"');
+    expect(nav).toContain('href="#breakdowns"');
+    expect(nav).not.toContain('role="tab"');
+  });
+
+  test("the admin nav is a nav named Admin sections of three links, aria-current=page on the current console only", async ({ page }) => {
+    for (const [view, current] of [["tenants", "Tenants"], ["invites", "Invites"], ["classification", "Classification"]] as const) {
+      await open(page, view);
+      const nav = page.getByRole("navigation", { name: "Admin sections", exact: true });
+      expect(await nav.getByRole("link").evaluateAll((els) => els.map((el) => el.getAttribute("href")))).toEqual(["/admin/tenants", "/admin/invites", "/admin/classification"]);
+      await expect(nav.getByRole("link", { name: current })).toHaveAttribute("aria-current", "page");
+      expect(await nav.locator("[aria-current]").count()).toBe(1);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Smaller items.
+
+test.describe("smaller items", () => {
+  test("the classification mode control shows all of every label at 390 and at 1440", async ({ page }) => {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "classification");
+      const labels = await page.getByRole("radio").evaluateAll((els) => els.map((el) => {
+        const span = el.querySelector("span") ?? el;
+        return { text: span.textContent?.trim() ?? "", clipped: span.scrollWidth > span.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1 || getComputedStyle(span).textOverflow === "ellipsis" && span.scrollWidth > span.clientWidth };
+      }));
+      expect(labels.map((l) => l.text).filter((t) => /\(.*\)/.test(t)).length, `${width}: the three labels carry their counts`).toBe(3);
+      expect(labels.filter((l) => l.clipped), `${width}: no label is cut off`).toEqual([]);
+    }
+  });
+
+  test("Saved. is announced once on the invite settings and once on the agent settings", async ({ page }) => {
+    await recordAnnouncements(page);
+    await open(page, "invites");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(() => announcedCount(page, "Saved.")).toBe(1);
+    await page.waitForTimeout(500);
+    expect(await announcedCount(page, "Saved.")).toBe(1);
+    await expect(page.locator(".astryx-banner").filter({ hasText: "Saved." }), "one visible Saved.").toHaveCount(1);
+    expect(await page.locator(".astryx-banner[role=status], .astryx-banner [role=status], .astryx-banner[role=alert]").filter({ hasText: "Saved." }).count(), "the visible banner is not a second live region").toBe(0);
+    await page.getByRole("button", { name: "Save agent settings" }).click();
+    await expect.poll(() => announcedCount(page, "Saved.")).toBe(2);
+    await page.waitForTimeout(500);
+    expect(await announcedCount(page, "Saved."), "once per save").toBe(2);
+  });
+
+  test("Copy announces Copied! from outside the button, the button keeps its size, its name and focus", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await recordAnnouncements(page);
+    await open(page, "invites");
+    const copy = page.getByRole("button", { name: "Copy RF-ABCD-1234" });
+    await copy.focus();
+    const before = await copy.boundingBox();
+    await copy.press("Enter");
+    await expect.poll(() => announcedCount(page, "Copied!")).toBe(1);
+    await expect(copy).toBeFocused();
+    const during = await copy.boundingBox();
+    expect(during!.width, "the button does not change size").toBeCloseTo(before!.width, 0);
+    expect(during!.height).toBeCloseTo(before!.height, 0);
+    await expect(copy).toContainText("Copied");
+    await expect(page.getByRole("button", { name: "Copy RF-ABCD-1234" })).toBeVisible();
+    expect(await copy.evaluate((el) => el.contains(document.querySelector('[role=status]:not(:empty)')))).toBe(false);
+  });
+
+  test("the three tables' regions keep their old names", async ({ page }) => {
+    for (const [view, name] of [["tenants", "Tenant metrics table, horizontally scrollable"], ["invites", "Invite codes table, horizontally scrollable"], ["classification", "Classification jobs table, horizontally scrollable"]] as const) {
+      await open(page, view);
+      await expect(page.getByRole("group", { name, exact: true })).toBeVisible();
+    }
   });
 });

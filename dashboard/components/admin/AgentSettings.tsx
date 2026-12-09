@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -10,9 +11,9 @@ import { saveAgentSettingsAction } from "@/app/actions/adminSettings";
 import type { AdminActionResult } from "@/app/actions/adminSettings";
 import type { AgentSettingsInput } from "@/lib/appSettings";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
-import { Alert } from "@/components/ui/SystemStates";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { useMirroredState } from "./useMirroredState";
+import { useNumberField, type NumberRule } from "./useNumberField";
 import "./admin-layout.css";
 
 const SAVE = "Save agent settings";
@@ -25,9 +26,10 @@ const SAVING = "Saving…";
 
 const MICROS_PER_DOLLAR = 1_000_000;
 
-/** An emptied field (null) becomes NaN, which the action refuses (never a silent $0). */
-function dollarsToMicros(dollars: number | null): number {
-  if (dollars === null) return Number.NaN;
+/** Dollars from 0 to 1000, to the cent. An empty, unreadable or out-of-range field is refused in the form and never reaches here. */
+const CEILING_RULE: NumberRule = { min: 0, max: 1000, integer: false, step: 0.01 };
+
+function dollarsToMicros(dollars: number): number {
   return Math.round(dollars * MICROS_PER_DOLLAR);
 }
 
@@ -57,13 +59,15 @@ function Switch({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <Selector
-      label={label}
-      description={description}
-      options={ON_OFF}
-      value={value ? "on" : "off"}
-      onChange={(next) => onChange(next === "on")}
-    />
+    <div className="admin-fields__end">
+      <Selector
+        label={label}
+        description={description}
+        options={ON_OFF}
+        value={value ? "on" : "off"}
+        onChange={(next) => onChange(next === "on")}
+      />
+    </div>
   );
 }
 
@@ -78,8 +82,8 @@ export function AgentSettings({
   const [enabled, setEnabled, enabledRef] = useMirroredState(initial.agentEnabled);
   const [background, setBackground, backgroundRef] = useMirroredState(initial.agentBackgroundEnabled);
   const [variant3, setVariant3, variant3Ref] = useMirroredState(initial.agentVariant3Enabled);
-  const [daily, setDaily, dailyRef] = useMirroredState<number | null>(microsToDollars(initial.agentDailyCeilingMicros));
-  const [monthly, setMonthly, monthlyRef] = useMirroredState<number | null>(microsToDollars(initial.agentMonthlyCeilingMicros));
+  const daily = useNumberField(microsToDollars(initial.agentDailyCeilingMicros), CEILING_RULE);
+  const monthly = useNumberField(microsToDollars(initial.agentMonthlyCeilingMicros), CEILING_RULE);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,17 +92,24 @@ export function AgentSettings({
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (inFlight.current) return;
+    setSaved(false);
+    // Both fields are checked, so each says what is wrong; nothing is sent unless both are good.
+    const dailyDollars = daily.read(false);
+    const monthlyDollars = monthly.read(false);
+    if (dailyDollars === null || monthlyDollars === null) {
+      (dailyDollars === null ? daily : monthly).focus();
+      return;
+    }
     inFlight.current = true;
     setBusy(true);
-    setSaved(false);
     setError(null);
     try {
       const res = await action({
         agentEnabled: enabledRef.current,
         agentBackgroundEnabled: backgroundRef.current,
         agentVariant3Enabled: variant3Ref.current,
-        agentDailyCeilingMicros: dollarsToMicros(dailyRef.current),
-        agentMonthlyCeilingMicros: dollarsToMicros(monthlyRef.current),
+        agentDailyCeilingMicros: dollarsToMicros(dailyDollars),
+        agentMonthlyCeilingMicros: dollarsToMicros(monthlyDollars),
       });
       if (res.ok) setSaved(true);
       else setError(res.error);
@@ -113,13 +124,14 @@ export function AgentSettings({
   return (
     <form onSubmit={submit}>
       <VStack gap={3}>
-        <div className="admin-fields">
+        <div className="admin-fields admin-fields--agent">
           <Switch label="Agent" value={enabled} onChange={setEnabled} />
           <Switch label="Background runs" value={background} onChange={setBackground} />
           <Switch label={CODE_VIEWS_LABEL} description={CODE_VIEWS_HELP} value={variant3} onChange={setVariant3} />
-          <NumberInput label="Daily ceiling per user ($)" min={0} max={1000} step={0.01} value={daily} onChange={setDaily} />
-          <NumberInput label="Monthly ceiling per user ($)" min={0} max={1000} step={0.01} value={monthly} onChange={setMonthly} />
+          <NumberInput label="Daily ceiling per user ($)" {...daily.inputProps} />
+          <NumberInput label="Monthly ceiling per user ($)" {...monthly.inputProps} />
           <div className="admin-fields__action">
+            <Text type="label" aria-hidden="true" className="admin-fields__spacer">&nbsp;</Text>
             <Button type="submit" variant="primary" label={busy ? SAVING : SAVE} isLoading={busy}>
               <StableLabel shown={busy ? SAVING : SAVE} all={[SAVE, SAVING]} />
             </Button>
@@ -128,8 +140,9 @@ export function AgentSettings({
         {/* Always mounted, so "Saving agent settings" and then "Saved." are announced as they appear. */}
         <Announce>{busy ? "Saving agent settings" : saved ? "Saved." : ""}</Announce>
         {error && <InlineAlert>{error}</InlineAlert>}
-        {saved && <Alert tone="success">Saved.</Alert>}
-        <Text as="p" color="secondary" type="supporting">
+        {/* No live role of its own: the always-mounted Announce above says "Saved." once. */}
+        {saved && <Banner status="success" title="Saved." />}
+        <Text as="p" color="secondary" type="supporting" className="admin-note">
           Turning the agent off stops new runs for everyone. Ceilings are per user, in UTC days and
           months; a ceiling of $0 stops all agent spend.
         </Text>

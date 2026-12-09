@@ -3,19 +3,31 @@
    have no breakpoints, so what is left is the page's padding at the old widths, the grids that change at 760px,
    and the one-line pieces (the minted code). */
 
-/* 1. The page: a centred column 1400px wide (the tenants table is the widest), padded 32px above, 20px at the sides, 64px below. */
+/* 1. The page: a centred column of the wide content width (the theme's --content-standard, as the old --admin wrap
+   was), padded 32px above, 20px at the sides, 64px below. */
 .admin-page { display: flex; justify-content: center; padding: var(--spacing-8) var(--spacing-5) 64px; }
-.admin-column { width: min(100%, 1400px); min-width: 0; }
+.admin-column { width: min(100%, var(--content-standard)); min-width: 0; }
 @media (max-width: 560px) {
   .admin-page { padding: var(--spacing-5) var(--spacing-4) 48px; }
 }
 .admin-card { min-width: 0; }
 
-/* 2. A form's fields on one wrapping row, the button at the end; one column under 760px. */
-.admin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--spacing-4); align-items: end; }
-.admin-fields > .admin-fields__action { align-self: end; }
+/* 2. A form: its fields on a grid, the button where the old layout put it, never wider than the form width
+   (--content-form, 720px); one column under 760px. The generator's note, max uses and expiry then its button; the
+   settings' two fields then their button; the agent's three switches, then two ceilings and the button. */
+.admin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--spacing-4); align-items: start; max-width: var(--content-form); }
+/* Fields line up at the top, so a field's own error (which grows its cell downward) moves nothing beside it; the
+   button's spacer is a label-sized blank, putting the button level with the fields' controls. */
+.admin-fields__action { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); }
+.admin-fields__spacer { visibility: hidden; }
+.admin-fields > .admin-fields__end { align-self: end; }
+.admin-fields--generator { grid-template-columns: minmax(180px, 1fr) 140px 200px auto; }
+.admin-fields--settings { grid-template-columns: minmax(0, 200px) minmax(0, 150px) auto; }
+.admin-fields--agent { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.admin-form { max-width: var(--content-form); min-width: 0; }
+.admin-note { max-width: var(--content-form); }
 @media (max-width: 760px) {
-  .admin-fields { grid-template-columns: minmax(0, 1fr); }
+  .admin-fields, .admin-fields--generator, .admin-fields--settings, .admin-fields--agent { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* 3. The inline editors inside the tenants table: their controls in a wrapping row. */
@@ -27,7 +39,29 @@
 
 /* 5. The classification run's estimate line and the job error's full text. */
 .admin-job-error-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-family: inherit; }
-.admin-fields--full { width: 100%; }
 .admin-error-text { color: var(--color-text-error); }
 /* The jobs table's box takes focus (programmatically only) when the Cancel that had it goes: no ring of its own. */
 .admin-table-box:focus { outline: none; }
+
+/* The jobs table's box is the container its failure notice measures itself against: the notice sits on a row of
+   its own, and stays at the left, as wide as the visible part of a table that scrolls sideways. */
+.admin-table-box { container-type: inline-size; }
+.admin-row-notice { padding: var(--spacing-2) var(--spacing-3); }
+.admin-row-notice__box { position: sticky; inset-inline-start: 0; box-sizing: border-box; width: min(100cqw - 2 * var(--spacing-3), var(--content-form)); }
+
+/* The classification launcher's mode control: its labels carry the counts, so none is ever cut off. Where the three do not
+   fit on one line each, their words wrap inside their segments (the segments grow in height; the control still hugs
+   the container). */
+.admin-segments { height: auto; max-width: 100%; }
+.admin-segments .astryx-segmented-control-item { height: auto; min-height: var(--size-element-md); }
+.admin-segments .astryx-segmented-control-item > span { white-space: normal; overflow: visible; text-overflow: clip; text-align: center; overflow-wrap: break-word; }
+
+/* The launcher's fields sit above its Launch button, so a field's error (which opens under the field, in the flow)
+   would push the button away from a press already under way (a click on Launch blurs the field, which is what shows the
+   error). The room for the error is kept under the fields at all times, so nothing below them ever moves. */
+.admin-form > .admin-fields { padding-block-end: var(--spacing-12); }
+.admin-form > .admin-fields .astryx-field { position: relative; }
+.admin-form > .admin-fields .astryx-field-status { position: absolute; inset-inline: 0; top: 100%; z-index: 1; }
+@media (max-width: 760px) {
+  .admin-form > .admin-fields { padding-block-end: calc(var(--spacing-12) + var(--spacing-8)); }
+}

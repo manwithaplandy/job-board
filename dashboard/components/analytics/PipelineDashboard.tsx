@@ -10,7 +10,7 @@ import { ChartSkeleton } from "@/components/analytics/ChartSkeleton";
 import { ChevronUp } from "lucide-react";
 import { Icon } from "@astryxdesign/core/Icon";
 import { SizeProvider } from "@astryxdesign/core/SizeContext";
-import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { SectionLinks } from "@/components/ui/SectionLinks";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { PageHeader } from "@/components/ui/Navigation";
@@ -133,12 +133,13 @@ export function PipelineDashboard({ snapshot, series, nowIso }: { snapshot: Pipe
         <KpiStrip snapshot={snapshot} series={series} nowIso={nowIso} />
 
         <div className="analytics-nav">
-          <TabList aria-label="Sections" value={active} onChange={() => {}}>
-            {SECTIONS.map((s) => (
-              <Tab key={s.id} value={s.id} href={`#${s.id}`} label={s.label} onClick={(e) => go(e, s.id)} />
-            ))}
-            <Tab value="top" href="#" label="Top" icon={<Icon icon={ChevronUp} size="sm" />} onClick={goTop} />
-          </TabList>
+          <SectionLinks
+            label="Sections"
+            items={[
+              ...SECTIONS.map((s) => ({ key: s.id, label: s.label, href: `#${s.id}`, current: active === s.id, onClick: (e: React.MouseEvent) => go(e, s.id) })),
+              { key: "top", label: "Top", href: "#", icon: <Icon icon={ChevronUp} size="sm" />, onClick: goTop },
+            ]}
+          />
         </div>
 
         {noReviewRuns && (

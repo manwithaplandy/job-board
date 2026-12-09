@@ -21,9 +21,8 @@ import {
 import type { ORModel } from "@/lib/openrouter";
 import type { ClassificationSelectionMode } from "@/lib/classificationJobCodec";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
-import { useAppToast } from "@/components/ui/useAppToast";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
-import { useMirroredState } from "./useMirroredState";
+import { parseNumberText, useNumberField, type NumberRule } from "./useNumberField";
 import "./admin-layout.css";
 
 // Admin launcher for a global company-classification run (rendered inside the
@@ -63,6 +62,8 @@ const MODE_ITEMS = (counts: TargetCounts) => [
   { label: `Everything (${counts.all.toLocaleString()})`, value: "all" },
 ] satisfies { label: string; value: ClassificationSelectionMode }[];
 
+const CAP_RULE: NumberRule = { min: 1, max: 50000, integer: true };
+
 const LAUNCH = "Launch classification";
 const LAUNCHING = "Launching…";
 const LAUNCH_FAILED = "Couldn't launch the classification run.";
@@ -89,11 +90,11 @@ export function ClassificationLauncher({
   launchAction?: (input: LaunchInput) => Promise<LaunchResult>;
 }) {
   const router = useRouter();
-  const toast = useAppToast();
   const [model, setModel] = useState<string>(CLASSIFICATION_MODELS[0]);
   const [mode, setMode] = useState<ClassificationSelectionMode>("unclassified");
   const [useSerp, setUseSerp] = useState(false);
-  const [cap, setCap, capRef] = useMirroredState<number | null>(500);
+  const cap = useNumberField(500, CAP_RULE);
+  const [launched, setLaunched] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -102,7 +103,8 @@ export function ClassificationLauncher({
   const targetCount = targetCountFor(mode, counts);
   // The run stops when it runs out of targets, so cost tracks the realistic ceiling,
   // not the raw cap the operator typed.
-  const effectiveCount = cap !== null && Number.isFinite(cap) && cap > 0 ? Math.min(cap, targetCount) : 0;
+  const typedCap = cap.value !== null ? parseNumberText(String(cap.value), CAP_RULE) : null;
+  const effectiveCount = typedCap !== null ? Math.min(typedCap, targetCount) : 0;
 
   const estimate = estimateClassificationCost({ count: effectiveCount, useSerp, pricing });
   // Per-COMPANY SERP delta (extra prompt tokens + the Serper.dev query fee). It's a
@@ -115,22 +117,25 @@ export function ClassificationLauncher({
 
   const launch = async () => {
     if (inFlight.current) return;
+    setLaunched(false);
+    // Empty, not a number, a fraction or out of range: nothing is launched, the field says what is allowed.
+    const count = cap.read();
+    if (count === null) return;
     inFlight.current = true;
     setPending(true);
     setFailed(null);
     try {
-      // An emptied cap (null) is refused by the action as NaN, never launched as 0.
-      const res = await launchAction({ model, cap: capRef.current ?? Number.NaN, mode, useSerp });
+      const res = await launchAction({ model, cap: count, mode, useSerp });
       if (!res.ok) {
-        const text = res.error ?? LAUNCH_FAILED;
-        setFailed(text);
-        toast.error(text);
+        // A failure is shown once, beside the Launch button (the old page's toast is not raised as well: two
+        // stacked toasts covered the Runs table on a phone).
+        setFailed(res.error ?? LAUNCH_FAILED);
         return;
       }
+      setLaunched(true);
       router.refresh(); // re-seed the jobs panel below with the new pending row
     } catch {
       setFailed(LAUNCH_FAILED);
-      toast.error(LAUNCH_FAILED);
     } finally {
       inFlight.current = false;
       setPending(false);
@@ -138,15 +143,15 @@ export function ClassificationLauncher({
   };
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} className="admin-form">
       <div className="admin-fields">
         <Selector label="Model" options={CLASSIFICATION_MODELS.map((m) => ({ value: m, label: m }))} value={model} onChange={(next) => setModel(next ?? CLASSIFICATION_MODELS[0])} />
-        <NumberInput label="Company cap" isIntegerOnly min={1} max={50000} value={cap} onChange={setCap} />
+        <NumberInput label="Company cap" {...cap.inputProps} />
       </div>
 
       <VStack gap={1}>
         <Text type="label" color="secondary">Selection</Text>
-        <SegmentedControl label="Companies to classify" value={mode} onChange={(v) => setMode(v as ClassificationSelectionMode)}>
+        <SegmentedControl label="Companies to classify" className="admin-segments" value={mode} onChange={(v) => setMode(v as ClassificationSelectionMode)}>
           {MODE_ITEMS(counts).map((item) => (
             <SegmentedControlItem key={item.value} value={item.value} label={item.label} />
           ))}
@@ -171,7 +176,7 @@ export function ClassificationLauncher({
         <Button variant="primary" label={pending ? LAUNCHING : LAUNCH} onClick={launch} isLoading={pending}>
           <StableLabel shown={pending ? LAUNCHING : LAUNCH} all={[LAUNCH, LAUNCHING]} />
         </Button>
-        <Announce>{pending ? "Launching classification run" : ""}</Announce>
+        <Announce>{pending ? "Launching classification run" : launched ? "Classification run launched." : ""}</Announce>
         {failed && <InlineAlert>{failed}</InlineAlert>}
       </VStack>
     </VStack>

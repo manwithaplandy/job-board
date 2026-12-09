@@ -48,7 +48,7 @@ describe("secondary surface design-system contract", () => {
     expect(files).not.toMatch(/<button\b/);
   });
 
-  test("admin is built from Astryx parts: tab links, fields, tables and copy actions", () => {
+  test("admin is built from Astryx parts: navigation links, fields, tables and copy actions", () => {
     const files = [
       source("components/admin/AdminNav.tsx"),
       source("components/admin/InviteGenerator.tsx"),
@@ -58,7 +58,9 @@ describe("secondary surface design-system contract", () => {
       source("app/admin/invites/page.tsx"),
       source("app/admin/tenants/page.tsx"),
     ].join("\n");
-    expect(files).toContain("<TabList");
+    expect(files).toContain("<SectionLinks");
+    expect(files).not.toContain("<TabList");
+    expect(files).not.toMatch(/<Tab\b/);
     expect(files).toContain("<TextInput");
     expect(files).toContain("<Table");
     expect(files).toContain("<Button");

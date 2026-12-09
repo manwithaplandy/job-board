@@ -1,12 +1,10 @@
-"use client";
-
-import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { SectionLinks } from "@/components/ui/SectionLinks";
 
 // Shared admin sub-nav (Tenants · Invites · Classification). Rendered ONLY inside already-
 // isAdmin-gated /admin/* pages, so it advertises nothing to non-admins — the
 // unadvertised-route convention holds: no public-header or AccountMenu link
-// points at /admin/*. Each tab is a plain link to its console (a page change, so the strip's
-// own onChange has nothing to do).
+// points at /admin/*. It is page navigation: a nav landmark of links, `aria-current="page"` on the current one
+// (the old page's markup; no tab roles, as there are no panels to switch).
 
 export type AdminSection = "tenants" | "invites" | "classification";
 
@@ -18,10 +16,9 @@ const LINKS: { section: AdminSection; label: string; href: string }[] = [
 
 export function AdminNav({ active }: { active: AdminSection }) {
   return (
-    <TabList aria-label="Admin sections" value={active} onChange={() => {}}>
-      {LINKS.map(({ section, label, href }) => (
-        <Tab key={section} value={section} href={href} label={label} />
-      ))}
-    </TabList>
+    <SectionLinks
+      label="Admin sections"
+      items={LINKS.map(({ section, label, href }) => ({ key: section, label, href, current: section === active }))}
+    />
   );
 }

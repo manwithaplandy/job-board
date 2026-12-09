@@ -11,11 +11,12 @@ import { setInviteAllowanceAction } from "@/app/actions/adminSettings";
 import type { AdminActionResult } from "@/app/actions/adminSettings";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
-import { useMirroredState } from "./useMirroredState";
+import { useNumberField, type NumberRule } from "./useNumberField";
 import "./admin-layout.css";
 
 const SET = "Set";
 const SAVING = "Saving";
+const RULE: NumberRule = { min: 0, max: 1000, integer: true };
 
 // Per-tenant invites-left editor (isAdmin-gated /admin/tenants; the action re-gates).
 // remaining=null means "no allowance row yet" — the tenant would see the default.
@@ -34,19 +35,21 @@ export function AllowanceEditor({
   action?: (input: { userId: string; remaining: number }) => Promise<AdminActionResult>;
 }) {
   const router = useRouter();
-  const [value, setValue, valueRef] = useMirroredState<number | null>(remaining ?? defaultAllowance);
+  const field = useNumberField(remaining ?? defaultAllowance, RULE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const inFlight = useRef(false);
 
   const save = async () => {
     if (inFlight.current) return;
+    // Empty, not a number, a fraction or out of range: nothing is sent, the field says what is allowed.
+    const next = field.read();
+    if (next === null) return;
     inFlight.current = true;
     setBusy(true);
     setError(false);
     try {
-      // A field emptied (null) is refused by the action as NaN, never saved as 0.
-      const res = await action({ userId, remaining: valueRef.current === null ? Number.NaN : valueRef.current });
+      const res = await action({ userId, remaining: next });
       if (!res.ok) setError(true);
       else router.refresh();
     } catch {
@@ -58,18 +61,14 @@ export function AllowanceEditor({
   };
 
   return (
-    <HStack gap={2} align="end" wrap="wrap" className="admin-inline-editor">
+    <HStack gap={2} align="start" wrap="wrap" className="admin-inline-editor">
       <NumberInput
         label="Invites left"
         isLabelHidden
-        isIntegerOnly
-        min={0}
-        max={1000}
         width={96}
-        value={value}
-        onChange={setValue}
+        {...field.inputProps}
         onEnter={() => void save()}
-        status={error ? { type: "error" } : undefined}
+        status={field.message ? field.inputProps.status : error ? { type: "error" } : undefined}
       />
       {remaining === null && (
         <Tooltip content="No allowance row yet — this tenant sees the default">

@@ -9,9 +9,9 @@ import { cleanup, fireEvent, render as renderRaw, screen, waitFor } from "@testi
 const nav = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: nav.refresh }) }));
 
-// The toast viewport is the app's LayerProvider, which this render has none of: the app's toast hook is stubbed.
-const toast = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn() }));
-vi.mock("@/components/ui/useAppToast", () => ({ useAppToast: () => toast }));
+// No toast: a failure is shown once, by the alert beside the Launch button (a toast as well stacked over the Runs table
+// on a phone), and the launcher does not use the app's toast hook at all.
+vi.mock("@/components/ui/useAppToast", () => ({ useAppToast: () => { throw new Error("the launcher raises no toast"); } }));
 
 const action = vi.hoisted(() => ({
   launchClassificationJob: vi.fn<
@@ -32,7 +32,6 @@ const COUNTS = { unclassified: 10_000, unknownRepass: 500, all: 29_412 };
 afterEach(() => {
   cleanup();
   nav.refresh.mockClear();
-  toast.error.mockClear();
   action.launchClassificationJob.mockReset();
   action.launchClassificationJob.mockResolvedValue({ ok: true });
 });
@@ -118,17 +117,23 @@ describe("ClassificationLauncher", () => {
       }),
     );
     expect(nav.refresh).toHaveBeenCalledTimes(1);
-    expect(toast.error).not.toHaveBeenCalled();
   });
 
-  test("surfaces an { ok:false } result as a toast and does not refresh", async () => {
+  test("surfaces an { ok:false } result once, as an alert beside the button, and does not refresh", async () => {
     action.launchClassificationJob.mockResolvedValueOnce({ ok: false, error: "Cap too large." });
     render(<ClassificationLauncher models={[]} counts={COUNTS} />);
     fireEvent.click(screen.getByRole("button", { name: "Launch classification" }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Cap too large."));
-    // The failure is also shown beside the button, where the press was, as an alert.
     expect((await screen.findByText("Cap too large.")).closest("[role=alert]")).toBeTruthy();
+    expect(screen.getAllByText("Cap too large.")).toHaveLength(1);
     expect(nav.refresh).not.toHaveBeenCalled();
+  });
+
+  test("a success is announced once and shows no failure", async () => {
+    render(<ClassificationLauncher models={[]} counts={COUNTS} />);
+    fireEvent.click(screen.getByRole("button", { name: "Launch classification" }));
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalledTimes(1));
+    expect(screen.getAllByText("Classification run launched.")).toHaveLength(1);
+    expect(screen.queryAllByRole("alert").filter((el) => (el.textContent ?? "").trim() !== "")).toHaveLength(0);
   });
 
   test("a double press launches once", async () => {
@@ -140,11 +145,12 @@ describe("ClassificationLauncher", () => {
     expect(action.launchClassificationJob).toHaveBeenCalledTimes(1);
   });
 
-  test("a thrown launch is shown as a failure too", async () => {
+  test("a thrown launch is shown as a failure too, once", async () => {
     action.launchClassificationJob.mockRejectedValueOnce(new Error("boom"));
     render(<ClassificationLauncher models={[]} counts={COUNTS} />);
     fireEvent.click(screen.getByRole("button", { name: "Launch classification" }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't launch the classification run."));
+    expect((await screen.findByText("Couldn't launch the classification run.")).closest("[role=alert]")).toBeTruthy();
+    expect(screen.getAllByText("Couldn't launch the classification run.")).toHaveLength(1);
     expect(nav.refresh).not.toHaveBeenCalled();
   });
 });

@@ -62,17 +62,12 @@ describe("InviteGenerator", () => {
     expect(screen.getByRole("button", { name: "Copy RF-QQQQ-WWWW" })).toBeTruthy();
   });
 
-  test("defaults an empty Max uses to 1 (server rejects 0)", async () => {
+  test("an empty Max uses is refused, not sent as 1 (the table of every refused value is in numberFields.test.tsx)", async () => {
     render();
     typeNumber("Max uses", "");
     fireEvent.click(screen.getByRole("button", { name: "Generate invite" }));
-    expect(await screen.findByText("RF-QQQQ-WWWW")).toBeTruthy();
-    expect(action.createInviteAction).toHaveBeenCalledWith({
-      note: undefined,
-      maxUses: 1,
-      expiresAt: null,
-      code: undefined,
-    });
+    expect(await screen.findByText("Enter a whole number from 1 to 1000.")).toBeTruthy();
+    expect(action.createInviteAction).not.toHaveBeenCalled();
   });
 
   test("submits a non-empty expiry date and a trimmed custom code", async () => {

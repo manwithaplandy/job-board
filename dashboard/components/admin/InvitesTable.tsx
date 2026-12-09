@@ -55,5 +55,5 @@ export function InvitesTable({ rows }: { rows: InviteTableRow[] }) {
     },
     { key: "created", header: "Created", width: pixel(120) },
   ];
-  return <Table<InviteTableRow> aria-label="Invite codes" density="compact" idKey="code" data={rows} columns={columns} />;
+  return <Table<InviteTableRow> aria-label="Invite codes table, horizontally scrollable" density="compact" idKey="code" data={rows} columns={columns} />;
 }

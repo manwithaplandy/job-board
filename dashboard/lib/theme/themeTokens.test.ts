@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { palette } from "@/themes/sunny/palette";
+import { contrast } from "./contrast";
 
 // Every colour the app shows comes from the Sunny side palette. Astryx's core and its neutral
 // base theme define many more --color-* tokens than the theme maps by name, so this reads
@@ -84,6 +85,40 @@ describe("every --color-* token in the built theme comes from the palette", () =
   test("the slider's track, the neutral fill and the inverted surfaces are palette roles", () => {
     expect(tokens.get("--color-track")).toBe(`light-dark(${palette.fieldBorder[0]}, ${palette.fieldBorder[1]})`);
     expect(tokens.get("--color-neutral")).toBe(`light-dark(${palette.muted[0]}, ${palette.muted[1]})`);
-    expect(tokens.get("--color-background-inverted")).toBe(`light-dark(${palette.text[0]}, ${palette.text[1]})`);
+    // Light mode: the page's inverse. Dark mode: a dark fill (Task 10 fix round 1, B5; see below).
+    expect(tokens.get("--color-background-inverted")).toBe(`light-dark(${palette.text[0]}, ${palette.muted[1]})`);
+    expect(tokens.get("--color-background-error-inverted")).toBe(`light-dark(${palette.error[0]}, ${palette.errorMuted[1]})`);
+  });
+
+  // Task 10 fix round 1 (B5): the dark error toast drew the light palette's brown text on its pink
+  // fill. Astryx paints the toast's fill in the page's scheme, then picks a side for its contents:
+  // "dark" when --color-on-dark contrasts more with the fill than --color-on-light, else "light"
+  // (pickInvertedSide). The side's rule sets `color-scheme` on the contents, so every token inside
+  // resolves in that side's mode. A light side on a dark page therefore paints the toast's contents
+  // in the light palette whatever --color-on-light says in dark mode. So in dark mode each toast tone
+  // is a dark surface (its contents keep the dark palette), and in both modes the ink it paints is a
+  // colour of that mode's palette, read at 4.5:1. (In light mode the toast is the page's inverse, a
+  // dark fill, as designed: its contents resolve in dark mode, so its ink must sit in both palettes.)
+  describe.each([
+    ["light", 0],
+    ["dark", 1],
+  ] as const)("in %s mode, each toast tone", (_mode, m) => {
+    const modePalette = new Set(Object.values(palette).map((pair) => normalise(pair[m])));
+    const resolve = (name: string, mode: 0 | 1): string => {
+      const value = tokens.get(name);
+      if (value === undefined) throw new Error(`${name} is not set by the theme`);
+      const ld = value.match(/^light-dark\(\s*([^,]+),\s*([^)]+)\)$/);
+      return normalise(ld ? ld[mode + 1] : value);
+    };
+
+    test.each(["--color-background-inverted", "--color-background-error-inverted"])("on %s paints in the page's palette", (fill) => {
+      const bg = resolve(fill, m);
+      const side = contrast(resolve("--color-on-dark", m), bg) >= contrast(resolve("--color-on-light", m), bg) ? 1 : 0;
+      const ink = resolve(side === 1 ? "--color-on-dark" : "--color-on-light", side);
+      expect(modePalette.has(bg), `fill ${bg}`).toBe(true);
+      if (m === 1) expect(side, `the dark toast's side on ${bg} (0 light, 1 dark)`).toBe(1);
+      expect(modePalette.has(ink), `ink ${ink} on ${bg}`).toBe(true);
+      expect(contrast(ink, bg)).toBeGreaterThanOrEqual(4.5);
+    });
   });
 });

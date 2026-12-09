@@ -20,13 +20,21 @@ export const COMPOSER_PLACEHOLDER = "Ask about your jobs, companies or profile";
  * textarea (its native maxlength, its value, Enter and Shift+Enter as today). The form owns
  * the submit, so Send is a submit button and Enter goes through the same path.
  * `attachments` is the upload target (AttachButton), in the composer's footer row.
+ *
+ * While a reply streams (`busy`) or a chosen file is still uploading (`uploading`), Enter and Send
+ * wait: nothing is sent and the draft stays, so a message never goes without the file it was
+ * written with. Send then shows its busy face and its description says what it waits for.
  */
+export const SEND_WAITS_FOR_REPLY = "A reply is on its way.";
+export const SEND_WAITS_FOR_UPLOAD = "Uploading…";
+
 export function Composer({
   value,
   onChange,
   onSend,
   disabled,
   busy,
+  uploading = false,
   attachments,
 }: {
   value: string;
@@ -34,10 +42,14 @@ export function Composer({
   onSend: (text: string) => void;
   disabled: boolean;
   busy: boolean;
+  /** A file chosen in `attachments` is still uploading. */
+  uploading?: boolean;
   attachments?: ReactNode;
 }) {
   const hintId = useId();
-  const blocked = disabled || busy;
+  const waitId = useId();
+  const blocked = disabled || busy || uploading;
+  const waitsFor = busy ? SEND_WAITS_FOR_REPLY : uploading ? SEND_WAITS_FOR_UPLOAD : null;
   const send = () => {
     if (blocked || value.trim() === "") return;
     onSend(value);
@@ -82,14 +94,17 @@ export function Composer({
           <Button
             type="submit"
             label="Send"
-            // While a reply streams the button keeps its face (no width change) and says why it waits.
-            aria-label={busy ? "Waiting for the reply" : undefined}
+            // While it waits the button keeps its width, shows its busy face and its description says why.
+            aria-describedby={waitsFor ? waitId : undefined}
             variant="primary"
             isDisabled={blocked || value.trim() === ""}
-            isLoading={busy}
+            isLoading={busy || uploading}
           />
         }
       />
+      <span id={waitId} className="sr-only">
+        {waitsFor}
+      </span>
       <Text as="p" type="supporting" color="secondary" id={hintId} className="agent-composer__hint">
         {COMPOSER_HINT}
       </Text>

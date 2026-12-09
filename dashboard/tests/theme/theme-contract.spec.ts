@@ -1206,8 +1206,9 @@ test("every colour of each popup layer is a palette value: the account menu, a f
       await page.locator('[data-proof="toast-trigger"]').click();
       await expect(page.locator("[data-toast-id]").first()).toBeVisible();
       await page.waitForTimeout(400);
-      // The toast is the inverse of the page: its ink is the light-mode text colour in both modes (--color-on-light), a palette value.
-      expect(await offPaletteColours(page, mode.m, [palette.text[0]]), "with a toast showing").toEqual([]);
+      // The toast is the inverse of the page. Light mode: a dark fill with light ink. Dark mode (Task 10 fix round 1, B5): a dark
+      // muted fill with white ink (--color-on-dark, the light surface's #ffffff), so its ink is allowed in dark mode too.
+      expect(await offPaletteColours(page, mode.m, [palette.surface[0]]), "with a toast showing").toEqual([]);
     });
 
     test("a neutral badge is the muted surface with the primary text, 4.5:1 or better; every badge tone reads at 4.5:1", async ({ page }) => {

@@ -307,6 +307,28 @@ describe("intake", () => {
   });
 });
 
+// Task 10 fix round 1 (A3): a chosen option or a job selected to compare shows a check, not colour alone.
+describe("pressed toggles show a check while on", () => {
+  const mark = (button: HTMLElement) => button.querySelector("[data-pressed-mark] svg");
+  test("an intake option: chosen shows the check, not chosen none", () => {
+    renderBlocks([{ type: "IntakeQuestions", questions: [{ id: "level", label: "Which level?", kind: "choice", options: ["Senior", "Staff"] }] }]);
+    expect(mark(screen.getByRole("button", { name: "Staff" }))).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Staff" }));
+    const staff = screen.getByRole("button", { name: "Staff" });
+    expect(staff.getAttribute("aria-pressed")).toBe("true");
+    expect(mark(staff), "a chosen option shows its check").not.toBeNull();
+    expect(mark(screen.getByRole("button", { name: "Senior" }))).toBeNull();
+  });
+
+  test("Select to compare: selected shows the check, the other none", () => {
+    renderBlocks([{ type: "ShortlistQueue", jobIds: [JOB_A, JOB_B] }]);
+    expect(mark(selectButton("Backend Engineer"))).toBeNull();
+    fireEvent.click(selectButton("Backend Engineer"));
+    expect(mark(selectButton("Backend Engineer")), "a selected job shows its check").not.toBeNull();
+    expect(mark(selectButton("Staff Platform Engineer"))).toBeNull();
+  });
+});
+
 describe("surface updates", () => {
   test("a new surfaceKey remounts the blocks: Intake's Answers sent and the compare selection reset", () => {
     const p = payload(

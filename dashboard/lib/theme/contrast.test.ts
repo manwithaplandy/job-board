@@ -31,9 +31,12 @@ describe.each([
     expect(contrast(palette.fieldBorder[m], palette.surface[m])).toBeGreaterThanOrEqual(3);
   });
 
-  test("toasts and tooltips: the surface colour reads on the inverted fill and on the error toast", () => {
-    expect(contrast(palette.surface[m], palette.text[m])).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(palette.surface[m], palette.error[m])).toBeGreaterThanOrEqual(4.5);
+  test("toasts and tooltips: white ink reads on the inverted fill and on the error toast", () => {
+    // Light mode: the text and error colours. Dark mode: the muted surface and the error tint
+    // (Task 10 fix round 1, B5). The ink is --color-on-dark, white (palette.surface[0]) in both.
+    const [inverted, errorFill] = m === 0 ? [palette.text[0], palette.error[0]] : [palette.muted[1], palette.errorMuted[1]];
+    expect(contrast(palette.surface[0], inverted)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(palette.surface[0], errorFill)).toBeGreaterThanOrEqual(4.5);
   });
 
   test("what is drawn on the interaction colour reads on it", () => {

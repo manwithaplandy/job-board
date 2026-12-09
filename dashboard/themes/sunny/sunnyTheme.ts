@@ -183,11 +183,17 @@ export const sunnyTheme = defineTheme({
     // The unfilled track of a slider or progress bar, and the switch's off track: a
     // control boundary, so the field border (3:1 on the surface).
     "--color-track": pair("fieldBorder"),
-    // Toasts and tooltips: the inverse of the page (text colour as the fill, the surface
-    // colour as its ink), and the error toast on the error colour.
-    "--color-background-inverted": pair("text"),
-    "--color-background-error-inverted": pair("error"),
+    // Toasts and tooltips. Light mode: the inverse of the page (the text colour as the fill, the
+    // error colour for the error toast). Dark mode: a dark fill, the muted surface and the error
+    // tint (Task 10 fix round 1, B5). Astryx gives the toast's contents the side whose on-colour
+    // contrasts more with the fill and sets that side's color-scheme on them, so a light fill on a
+    // dark page painted the contents in the light palette (pink fill, the light text colour as ink).
+    "--color-background-inverted": [palette.text[0], palette.muted[1]],
+    "--color-background-error-inverted": [palette.error[0], palette.errorMuted[1]],
+    // The on-colours are single values, as in Astryx: a side's contents resolve them in that side's
+    // mode, never the page's. White reads on both modes' dark fills (it is in both palettes).
     "--color-on-light": palette.text[0],
+    "--color-on-dark": palette.surface[0],
     // The neutral Badge (and any other part Astryx paints in its "gray" hue) took the neutral theme's greys
     // (Task 8 fix round 3): the muted surface with the primary text on it, the field border, the secondary icon.
     "--color-background-gray": pair("muted"),

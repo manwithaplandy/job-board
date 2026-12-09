@@ -27,11 +27,14 @@ export function AttachButton({
   attached,
   onAttach,
   onRemove,
+  onUploadingChange,
   disabled = false,
 }: {
   attached: AttachedDocument[];
   onAttach: (doc: AttachedDocument) => void;
   onRemove: (id: string) => void;
+  /** Whether a chosen file is uploading: the composer's Send and Enter wait while it is (fix round 1, A5). */
+  onUploadingChange?: (uploading: boolean) => void;
   disabled?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
@@ -44,6 +47,7 @@ export function AttachButton({
     if (!file) return;
     setError(null);
     setBusy(true);
+    onUploadingChange?.(true);
     try {
       const body = new FormData();
       body.append("file", file);
@@ -63,6 +67,7 @@ export function AttachButton({
       setError(UPLOAD_FAILED);
     } finally {
       setBusy(false);
+      onUploadingChange?.(false);
       // Cleared in place, not remounted, so a keyboard user's focus stays on it.
       if (inputRef.current) inputRef.current.value = "";
     }

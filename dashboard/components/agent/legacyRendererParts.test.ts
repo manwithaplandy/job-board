@@ -29,8 +29,11 @@ describe("the agent's renderers draw with the theme's data colours", () => {
 });
 
 describe("the agent's chips are Astryx Badges through the TONES mapping", () => {
-  test("no file under components/agent (but the sandbox) imports the old Panel Badge", () => {
-    const found = files(ROOT).filter((path) => /import\s*\{[^}]*\bBadge\b[^}]*\}\s*from\s*"@\/components\/ui\/Panel"/.test(readFileSync(path, "utf8")));
+  test("no file under components/agent (but the sandbox) imports or re-exports anything from the old Panel module", () => {
+    // Any import or re-export (named, default, namespace, type-only; single or double quotes; the @ alias or a
+    // relative path) of components/ui/Panel, where the old Badge lives. What chips render is checked in tones.test.tsx.
+    const PANEL = /\b(?:import|export)\b[^;]*?\bfrom\s*["'](?:@\/components\/ui\/Panel|(?:\.\.?\/)+(?:components\/)?ui\/Panel)["']|\bimport\(\s*["'][^"']*ui\/Panel["']\s*\)/;
+    const found = files(ROOT).filter((path) => PANEL.test(readFileSync(path, "utf8")));
     expect(found.map((path) => relative(ROOT, path))).toEqual([]);
   });
 

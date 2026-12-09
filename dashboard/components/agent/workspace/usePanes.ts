@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 // Which pane shows below 1100px (spec 10 S10.2): the chat or the workspace, two panes side by side
-// in one horizontal scroll-snap track (`.rf-agent-panes`). Nothing is moved in the DOM; the pane
+// in one horizontal scroll-snap track (`[data-agent="panes"]`). Nothing is moved in the DOM; the pane
 // is a scroll position, kept in step with this state both ways.
 //
 // - setPane scrolls the track (smoothly, unless the user prefers reduced motion: the track's CSS
@@ -42,10 +42,17 @@ const SCROLL_SETTLE_MS = 1_000;
 /** A pane counts as settled on screen once this much of it is in the track's box. */
 const SETTLED_RATIO = 0.9;
 
+/**
+ * The two panes' `data-agent` hooks. The chat section (AgentChat) and the workspace aside
+ * (WorkspacePane) render these same constants, so a restyle that renames classes cannot strand the
+ * hook (it did once: Task 10 renamed the classes this selected, and the switch did nothing).
+ */
+export const PANE_HOOK: Record<Pane, string> = { chat: "chat", workspace: "workspace" };
+
 /** The two panes, children of the track. */
 const PANE_SELECTOR: Record<Pane, string> = {
-  chat: ":scope > .rf-agent-chat",
-  workspace: ":scope > .rf-workspace",
+  chat: `:scope > [data-agent="${PANE_HOOK.chat}"]`,
+  workspace: `:scope > [data-agent="${PANE_HOOK.workspace}"]`,
 };
 
 /** Whether a history entry is the workspace pane's. History state is untrusted input. */
@@ -60,7 +67,7 @@ export function usePanes({
 }: {
   /** Below 1100px with a workspace shown. */
   enabled: boolean;
-  /** The track, `.rf-agent-panes`. */
+  /** The track, `[data-agent="panes"]`. */
   scrollerRef: RefObject<HTMLElement | null>;
   /** Fixture seam: start on this pane. Starting on the workspace below 1100px pushes its entry, as entering does. */
   initial?: Pane;
@@ -88,8 +95,18 @@ export function usePanes({
       if (!track || !target) return;
       clearHeading();
       heading.current = p;
-      headingTimer.current = setTimeout(clearHeading, SCROLL_SETTLE_MS);
-      const left = track.scrollLeft + target.getBoundingClientRect().left - track.getBoundingClientRect().left;
+      const offset = () => target.getBoundingClientRect().left - track.getBoundingClientRect().left;
+      headingTimer.current = setTimeout(() => {
+        clearHeading();
+        // A smooth scroll can be cancelled (a swipe's snap still settling when the switch is pressed):
+        // the state then names a pane that is not on screen. Put it there, at once.
+        if (latest.current.enabled && latest.current.pane === p && target.isConnected && Math.abs(offset()) > 1) {
+          const left = track.scrollLeft + offset();
+          if (typeof track.scrollTo === "function") track.scrollTo({ left, behavior: "instant" });
+          else track.scrollLeft = left;
+        }
+      }, SCROLL_SETTLE_MS);
+      const left = track.scrollLeft + offset();
       // No behavior: the track's CSS scroll-behavior applies (smooth, or auto with reduced motion).
       if (typeof track.scrollTo === "function") track.scrollTo(behavior ? { left, behavior } : { left });
       else track.scrollLeft = left;

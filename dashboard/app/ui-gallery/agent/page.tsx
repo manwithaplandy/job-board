@@ -25,14 +25,40 @@ const ACTIVITY: ActivityItem[] = [
 // and the page's props are built on the server, and AgentPageView, AgentChat and StartConversation are the client
 // components the real page renders, given the same plain data (built by agentPageFixtureData.ts, a plain module).
 // The stubs are a client provider (./AgentHarnessStubs.tsx), never function props from here. Nothing here reads or
-// writes a database or calls a model.
-export default async function AgentHarnessPage({ searchParams }: { searchParams: Promise<{ state?: string; fail?: string }> }) {
-  const { state = "agent-page-conversation", fail } = await searchParams;
+// writes a database or calls a model. The header leaves out the account menu: its Sign out is a form POST and its
+// Invite a write, and no gallery state may make either.
+export default async function AgentHarnessPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ state?: string; fail?: string; t?: string; compare?: string }>;
+}) {
+  const { state = "agent-page-conversation", fail, t, compare } = await searchParams;
   if (!isAgentHarnessState(state)) notFound();
-  const page = agentPageProps(state);
+  const fixture = agentPageProps(state);
+  // ?t= is a conversation the harness opened itself (a thread link, New conversation, the first Send on the empty
+  // page): another fixture thread or a new one opens empty, as a conversation with no messages yet.
+  const other = t !== undefined && t !== fixture.threadId ? t : null;
+  const known = other === null ? undefined : fixture.threads.find((thread) => thread.id === other);
+  const page =
+    other === null
+      ? fixture
+      : {
+          ...fixture,
+          open: true,
+          threadId: other,
+          title: known?.title ?? "New conversation",
+          threads: known ? fixture.threads : [{ id: other, title: "New conversation" }, ...fixture.threads],
+          currentId: other,
+          messages: [],
+          workspace: undefined,
+          fixture: undefined,
+          approvalsEnabled: false,
+        };
+  const pair = compare?.split(",");
+  const compared = other !== null && pair?.length === 2 && pair[0] !== pair[1] ? ([pair[0], pair[1]] as const) : null;
   return (
-    <AgentHarnessStubs fail={fail === "1"}>
-      <AppShell height="fill" className="agent-page-frame" header={<AppHeader current="agent" email="sam@example.com" isAdmin />}>
+    <AgentHarnessStubs state={state} fail={fail === "1"}>
+      <AppShell height="fill" className="agent-page-frame" header={<AppHeader current="agent" email="sam@example.com" isAdmin showAccount={false} />}>
         <AgentPageView badge={<TestDataBadge admin clock={page.clock} />} threads={page.threads} currentId={page.currentId} notFound={false} activity={ACTIVITY}>
           {page.open ? (
             <AgentChat
@@ -45,6 +71,7 @@ export default async function AgentHarnessPage({ searchParams }: { searchParams:
               approvalsEnabled={page.approvalsEnabled}
               hasProfile
               fixture={page.fixture}
+              compare={compared}
             />
           ) : (
             <StartConversation hasProfile />

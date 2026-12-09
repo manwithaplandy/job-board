@@ -4,7 +4,7 @@
 // read as the user's Back (Review Focus 3).
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { PENDING_BACK_MS, usePanes, type Pane } from "./usePanes";
+import { PANE_HOOK, PENDING_BACK_MS, usePanes, type Pane } from "./usePanes";
 
 let push: ReturnType<typeof vi.spyOn>;
 let back: ReturnType<typeof vi.spyOn>;
@@ -208,4 +208,60 @@ test("unmounting leaves history alone", () => {
   act(() => result.current.setPane("workspace"));
   unmount();
   expect(back).not.toHaveBeenCalled();
+});
+
+// Task 10 fix round 1 (B1): the track and its panes as the components draw them (their data-agent hooks are
+// these same constants), laid out side by side: the track at 0, the chat at 0, the workspace at 390 minus the
+// track's scrollLeft.
+function track() {
+  const el = document.createElement("div");
+  el.dataset.agent = "panes";
+  const chat = document.createElement("section");
+  chat.dataset.agent = PANE_HOOK.chat;
+  const ws = document.createElement("aside");
+  ws.dataset.agent = PANE_HOOK.workspace;
+  el.append(chat, ws);
+  document.body.append(el);
+  const rect = (left: number) => ({ left, right: left + 390, top: 0, bottom: 800, width: 390, height: 800, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+  el.getBoundingClientRect = () => rect(0);
+  chat.getBoundingClientRect = () => rect(-el.scrollLeft);
+  ws.getBoundingClientRect = () => rect(390 - el.scrollLeft);
+  return el;
+}
+
+test("a pane scroll that gets cancelled (a swipe's snap still settling) is put right once the settle window ends", () => {
+  vi.useFakeTimers();
+  const el = track();
+  const calls: ScrollToOptions[] = [];
+  // The smooth scroll is cancelled: it never moves the track. An instant one does.
+  el.scrollTo = ((o: ScrollToOptions) => {
+    calls.push(o);
+    if (o.behavior === "instant") el.scrollLeft = o.left ?? 0;
+  }) as typeof el.scrollTo;
+  const scrollerRef = { current: el };
+  const { result } = renderHook(() => usePanes({ enabled: true, scrollerRef }));
+  calls.length = 0;
+  act(() => result.current.setPane("workspace"));
+  expect(calls, "the switch scrolls to the workspace").toEqual([{ left: 390 }]);
+  act(() => void vi.advanceTimersByTime(1_000));
+  expect(calls.at(-1), "and puts it there when that scroll did not arrive").toEqual({ left: 390, behavior: "instant" });
+  expect(el.scrollLeft).toBe(390);
+  el.remove();
+});
+
+test("a pane scroll that arrived is left alone", () => {
+  vi.useFakeTimers();
+  const el = track();
+  const calls: ScrollToOptions[] = [];
+  el.scrollTo = ((o: ScrollToOptions) => {
+    calls.push(o);
+    el.scrollLeft = o.left ?? 0;
+  }) as typeof el.scrollTo;
+  const scrollerRef = { current: el };
+  const { result } = renderHook(() => usePanes({ enabled: true, scrollerRef }));
+  calls.length = 0;
+  act(() => result.current.setPane("workspace"));
+  act(() => void vi.advanceTimersByTime(1_000));
+  expect(calls).toEqual([{ left: 390 }]);
+  el.remove();
 });

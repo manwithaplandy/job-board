@@ -58,6 +58,8 @@ import type { ConfirmDescriptor } from "@/lib/agent/actions/intents";
 const markedDot = (el: Element | null | undefined) => (el && /\bupdated$/.test((el.textContent ?? "").trim()) ? el : null);
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
+// The reply as drawn in the transcript (the reply announcer, a hidden status, repeats a finished one).
+const IN_TRANSCRIPT = '[data-agent="transcript"] *';
 
 function streamReply(text: string): Response {
   const chunks: UIMessageChunk[] = [
@@ -134,7 +136,7 @@ test("the transport body carries only threadId, kind, id, text", async () => {
   expect(body).toMatchObject({ threadId: THREAD, kind: "message", text: "Which roles fit best?" });
   expect(body.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
   expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/agent");
-  await screen.findByText("Here are two roles.");
+  await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
 });
 
 test("a 429 response shows the budget notice and keeps the composer disabled", async () => {
@@ -168,7 +170,7 @@ test("a pending assistant message older than 300 s shows the interrupted notice 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   expect(bodyOf(0)).toEqual({ threadId: THREAD, kind: "retry", id: "u1" });
-  await screen.findByText("Here are two roles.");
+  await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
   expect(screen.getAllByText("What did you review?")).toHaveLength(1);
   expect(screen.queryByText("This reply was interrupted")).toBeNull();
 });
@@ -342,7 +344,7 @@ test("a failed turn shows one inline error with Retry and no empty assistant bub
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   // The stored question is answered again by its id: no second copy, here or on the server.
   expect(bodyOf(1)).toEqual({ threadId: THREAD, kind: "retry", id: bodyOf(0).id });
-  await screen.findByText("Here are two roles.");
+  await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
   expect(screen.getAllByText("Which roles fit?")).toHaveLength(1);
   expect(screen.queryByText(UNAVAILABLE_PROBLEM)).toBeNull();
   expect(composer().value).toBe("half-typed");
@@ -563,7 +565,7 @@ test("a live send shows the provisional working row until the reply arrives, the
   await waitFor(() => expect(container.querySelector("[data-steps] button[aria-expanded]")?.textContent).toContain("Thinking"));
   expect(container.querySelector('[data-steps-part="timer"]')?.textContent).toMatch(/^0:0\d$/);
   act(() => release());
-  await screen.findByText("Done.");
+  await screen.findByText("Done.", { selector: IN_TRANSCRIPT });
   await waitFor(() => expect(container.querySelector("[data-steps]")).toBeNull());
   expect(container.querySelectorAll('[data-message-role="assistant"]')).toHaveLength(1);
 });
@@ -638,7 +640,7 @@ test("the failed reply stays stopped after the next turn answers", async () => {
   await screen.findByText(PROVIDER_DOWN_PROBLEM);
   fireEvent.change(composer(), { target: { value: "Something else" } });
   fireEvent.click(sendButton());
-  await screen.findByText("Here are two roles.");
+  await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
   await waitFor(() => expect(container.querySelector('[data-steps="working"]')).toBeNull());
   expect(container.querySelectorAll("[data-steps]")).toHaveLength(1);
   expect(stepsToggle().textContent).toContain("Stopped after 1 step");
@@ -686,7 +688,7 @@ test("a successful Retry of a failed reply reads done, though the server reuses 
   await screen.findByText(PROVIDER_DOWN_PROBLEM);
   await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped after 1 step"));
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByText("Found them.");
+  await screen.findByText("Found them.", { selector: IN_TRANSCRIPT });
   await waitFor(() => expect(container.querySelector('[data-steps="working"]')).toBeNull());
   expect(container.querySelectorAll("[data-steps]")).toHaveLength(1);
   expect(stepsToggle().textContent).toContain("Worked through 1 step");
@@ -858,6 +860,34 @@ describe("receipts and the workspace pane", () => {
     expect(document.activeElement).toBe(show);
     fireEvent.click(show);
     expect(aside(container)!.contains(document.activeElement)).toBe(true);
+  });
+
+  test("below 1100px the pane switch scrolls the real track to the real pane, both ways (B1: the hook named renamed classes)", () => {
+    const messages = [ask("u1", "Show me"), reply("a1", [presentPart(V1)])];
+    const scrolled: { track: Element; left: number }[] = [];
+    const original = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement, arg?: ScrollToOptions | number) {
+      scrolled.push({ track: this, left: typeof arg === "object" ? (arg.left ?? -1) : -1 });
+    } as typeof HTMLElement.prototype.scrollTo;
+    const rect = (left: number) => ({ left, right: left + 390, top: 0, bottom: 800, width: 390, height: 800, x: left, y: 0, toJSON() {} }) as DOMRect;
+    try {
+      const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} fixture={{ splitViewport: false }} />);
+      const track = container.querySelector<HTMLElement>('[data-agent="panes"]')!;
+      // Lay the two panes side by side, as the swipe track does: the chat at 0, the workspace at 390.
+      track.querySelector<HTMLElement>('[data-agent="chat"]')!.getBoundingClientRect = () => rect(0);
+      aside(container)!.getBoundingClientRect = () => rect(390);
+      track.getBoundingClientRect = () => rect(0);
+      scrolled.length = 0;
+      fireEvent.click(screen.getByRole("radio", { name: /^Workspace/ }));
+      expect(scrolled.filter((s) => s.track === track).map((s) => s.left), "Workspace scrolls the track to the workspace").toEqual([390]);
+      scrolled.length = 0;
+      aside(container)!.getBoundingClientRect = () => rect(0);
+      track.querySelector<HTMLElement>('[data-agent="chat"]')!.getBoundingClientRect = () => rect(-390);
+      fireEvent.click(screen.getByRole("radio", { name: /^Chat/ }));
+      expect(scrolled.filter((s) => s.track === track).map((s) => s.left), "Chat scrolls the track back to the chat").toEqual([-390]);
+    } finally {
+      HTMLElement.prototype.scrollTo = original;
+    }
   });
 
   test("a change elsewhere never takes focus from a control the user is on", () => {
@@ -1325,7 +1355,7 @@ describe("background reloads on a conversation with no workspace (C1)", () => {
       const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} fixture={{ splitViewport }} />);
       const stop = watchPane(container);
       sendText("Anything else?");
-      await screen.findByText("Here are two roles.");
+      await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
       await waitFor(() => expect(held).toHaveLength(1));
       expectNoPane(container);
       await act(async () => held[0].resolve({ workspace: null, memo: null }));
@@ -1406,7 +1436,7 @@ describe("a view's ask", () => {
     expect(Object.keys(body).sort()).toEqual(["id", "kind", "source", "text", "threadId"]);
     expect(body).toMatchObject({ threadId: THREAD, kind: "message", text: ASK_TEXT, source: { kind: "view", surfaceId: CODE } });
     expect(String(body.id)).toMatch(/^view-[A-Za-z0-9]{16}$/);
-    await screen.findByText("Here are two roles.");
+    await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
     expect(composer().value).toBe("half typed");
     // The pending message is gone, and the sent message has its caption.
     expect(screen.queryByRole("button", { name: `Send: ${ASK_TEXT}` })).toBeNull();
@@ -1482,5 +1512,82 @@ describe("a view's ask", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await new Promise((r) => setTimeout(r, 50));
     expect(again.container.querySelector("[data-sandbox-ask]")).toBeNull();
+  });
+});
+
+describe("fix round 1, A5: Enter and Send wait for a file that is still uploading", () => {
+  const DOC = "11111111-1111-4111-8111-111111111111";
+  // The upload answers only when the test says so.
+  function deferredUpload() {
+    let answer: (res: Response) => void = () => {};
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input) === "/api/agent/upload") return new Promise<Response>((done) => (answer = done));
+      return streamReply("Here are two roles.");
+    });
+    return { finish: () => act(async () => answer(Response.json({ document: { id: DOC, filename: "resume.pdf" } }))) };
+  }
+  const agentCalls = () => fetchMock.mock.calls.filter(([input]) => String(input) === "/api/agent");
+  const description = (el: Element) =>
+    (el.getAttribute("aria-describedby") ?? "").split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+
+  for (const how of ["Enter", "Send"] as const) {
+    test(`${how} during the upload sends nothing and keeps the draft; once it is attached, the message carries it`, async () => {
+      const upload = deferredUpload();
+      const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
+      const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      fireEvent.change(input, { target: { files: [new File(["%PDF"], "resume.pdf", { type: "application/pdf" })] } });
+      await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u) === "/api/agent/upload")).toBe(true));
+      fireEvent.change(composer(), { target: { value: "Here is my CV" } });
+      if (how === "Enter") fireEvent.keyDown(composer(), { key: "Enter" });
+      else fireEvent.click(sendButton());
+      await act(async () => {});
+      expect(agentCalls(), "nothing is sent while the file uploads").toHaveLength(0);
+      expect(composer().value).toBe("Here is my CV");
+      expect(sendButton().getAttribute("aria-busy"), "Send shows its busy state").toBe("true");
+      expect(description(sendButton()), "and says what it waits for").toContain("Uploading");
+      await upload.finish();
+      await waitFor(() => expect(screen.getByText("resume.pdf")).toBeTruthy());
+      expect(description(sendButton())).not.toContain("Uploading");
+      if (how === "Enter") fireEvent.keyDown(composer(), { key: "Enter" });
+      else fireEvent.click(sendButton());
+      await waitFor(() => expect(agentCalls()).toHaveLength(1));
+      const body = JSON.parse(String(agentCalls()[0][1]?.body)) as Record<string, unknown>;
+      expect(body.documentIds, "the message carries the file").toEqual([DOC]);
+    });
+  }
+});
+
+describe("fix round 1, A7: an alert or a card ARRIVING never moves focus", () => {
+  test("focus on the page, a failed send's alert appears: focus stays where it was", async () => {
+    fetchMock.mockImplementation(async () => Response.json({ error: "internal" }, { status: 500 }));
+    render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
+    fireEvent.change(composer(), { target: { value: "Which roles fit?" } });
+    fireEvent.click(sendButton());
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    await screen.findByRole("alert");
+    await act(async () => {});
+    expect(document.activeElement, "the arriving alert took no focus").toBe(document.body);
+  });
+
+  test("focus on the page, an approval card appears: focus stays where it was", async () => {
+    const descriptor: ConfirmDescriptor = { title: "Prepare this application?", lines: ["Engineer at Acme"], proposed: [], confirmLabel: "Prepare", danger: false };
+    actions.describeApprovalAction.mockResolvedValue({ status: "ready", descriptor });
+    const part = { type: "tool-start_application_prep", toolCallId: "c-1", state: "approval-requested", input: { jobId: "j" }, approval: { id: "ap-9" } } as UIMessage["parts"][number];
+    render(
+      <AgentChat
+        threadId={THREAD}
+        initialMessages={[
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Prepare it" }], metadata: { status: "complete" } },
+          { id: "a1", role: "assistant", parts: [part], metadata: { status: "complete" } },
+        ]}
+        notice={null}
+        approvalsEnabled
+      />,
+    );
+    expect(document.activeElement).toBe(document.body);
+    await screen.findByRole("group", { name: "Prepare this application?" });
+    await act(async () => {});
+    expect(document.activeElement, "the arriving card took no focus").toBe(document.body);
   });
 });

@@ -1,18 +1,11 @@
 "use client";
 
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
 import { createIdGenerator, DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
-import {
-  confirmIntentAction,
-  describeApprovalAction,
-  executeIntentAction,
-  newThread,
-  renameThreadAction,
-  type WorkspaceLoad,
-} from "@/app/actions/agent";
+import type { WorkspaceLoad } from "@/app/actions/agent";
+import { useAgentHost } from "./agentHost";
 import { useGenerationTracker } from "@/components/generation/GenerationToastProvider";
 import { Alert } from "@/components/ui/SystemStates";
 import { useAppToast } from "@/components/ui/useAppToast";
@@ -48,7 +41,7 @@ import { ExpandedStatus, type ExpandedOutcome } from "./ExpandedStatus";
 import { AgentShellContext } from "./AgentPageView";
 import { diffWorkspace } from "./workspace/diff";
 import { PaneSwitch } from "./workspace/PaneSwitch";
-import { usePanes, type Pane } from "./workspace/usePanes";
+import { PANE_HOOK, usePanes, type Pane } from "./workspace/usePanes";
 import { useIsSplitViewport } from "./workspace/useSplitViewport";
 import { shownJobIds } from "./workspace/shownJobs";
 import { useWorkspace } from "./workspace/useWorkspace";
@@ -154,6 +147,8 @@ export function problemFromStreamError(errorText: string): string {
 const INTENT_DROPPED = "That action isn't available any more.";
 const INTENT_FAILED = "That action could not run. Try again.";
 const APPROVAL_INVALID = "This request can't be confirmed. Ask again.";
+/** An approval's answer did not go through; the card stays with its buttons usable. */
+export const APPROVAL_FAILED = "Your answer could not be sent. Try again.";
 
 // The route's own refusals, each answered before anything is stored (app/api/agent/route.ts).
 // Any other status (a 5xx) may come after the server stored the user message, so the
@@ -483,15 +478,17 @@ export type AgentChatFixture = {
 };
 
 /**
- * When `value` changes and focus has fallen to the page (the focused control was removed or
- * hidden by the change), focus `target()`. Never on mount, and never takes focus from a real
- * element the user is on.
+ * When `gone` turns true (a control went away: a card answered, an alert dismissed, a pane hidden)
+ * and focus has fallen to the page with it, focus `target()`. Only on that removal transition:
+ * something ARRIVING (an alert, a card) never moves focus, wherever focus is (fix round 1, A7).
+ * Never on mount, and never takes focus from a real element the user is on.
  */
-function useFocusRescue(value: unknown, target: () => HTMLElement | null) {
-  const previous = useRef(value);
+function useFocusRescue(gone: boolean, target: () => HTMLElement | null) {
+  const previous = useRef(gone);
   useEffect(() => {
-    if (Object.is(previous.current, value)) return;
-    previous.current = value;
+    const was = previous.current;
+    previous.current = gone;
+    if (was || !gone) return;
     const active = document.activeElement;
     // Dropped: on the page, or on an element just removed, hidden or made inert (the browser moves
     // focus off a hidden element only at its next frame, so it can still be the active element here).
@@ -533,7 +530,7 @@ export function AgentChat({
   /** Gallery and test seam only; see AgentChatFixture. */
   fixture?: AgentChatFixture;
 }) {
-  const router = useRouter();
+  const host = useAgentHost();
   const appToast = useAppToast();
   const tracker = useGenerationTracker();
   const [draft, setDraft] = useState("");
@@ -545,9 +542,11 @@ export function AgentChat({
   // refusal took it back out and returned its text to the composer instead).
   const [problem, setProblem] = useState<{ text: string; retry: boolean } | null>(null);
   const [attached, setAttached] = useState<AttachedDocument[]>([]);
+  // A chosen file still uploading: Send and Enter wait for it (fix round 1, A5).
+  const [uploading, setUploading] = useState(false);
   // The workspace pane's state (spec 10 S11). The page keys AgentChat by thread id, which this
   // relies on: useWorkspace does not reset on a new thread id.
-  const ws = useWorkspace({ threadId, initial: workspace, initialMarkedTabIds: fixture?.markedTabIds });
+  const ws = useWorkspace({ threadId, initial: workspace, initialMarkedTabIds: fixture?.markedTabIds, load: host.loadWorkspace });
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [approvalCards, setApprovalCards] = useState<Record<string, PendingApproval>>(() =>
@@ -694,7 +693,7 @@ export function AgentChat({
     if (!named.current) {
       named.current = true;
       setShownTitle(titleFromFirstMessage(text));
-      void renameThreadAction(threadId, titleFromFirstMessage(text)).catch(() => {});
+      void host.renameThread(threadId, titleFromFirstMessage(text)).catch(() => {});
     }
     const documentIds = attached.map((d) => d.id);
     setAttached([]);
@@ -745,7 +744,7 @@ export function AgentChat({
       // its state resets.
       named.current = true;
       const firstTitle = titleFromFirstMessage(first.text);
-      void renameThreadAction(threadId, firstTitle).then(() => setShownTitle(firstTitle), () => {});
+      void host.renameThread(threadId, firstTitle).then(() => setShownTitle(firstTitle), () => {});
       void sendMessage({ text: first.text }, first.documentIds.length > 0 ? { body: { documentIds: first.documentIds } } : undefined);
       return;
     }
@@ -756,10 +755,10 @@ export function AgentChat({
       const text = compareMessage(compare[0], compare[1]);
       named.current = true;
       const compareTitle = titleFromFirstMessage(text);
-      void renameThreadAction(threadId, compareTitle).then(() => setShownTitle(compareTitle), () => {});
+      void host.renameThread(threadId, compareTitle).then(() => setShownTitle(compareTitle), () => {});
       void sendMessage({ text });
     }
-    router.replace(`/agent?t=${encodeURIComponent(threadId)}`);
+    host.replace(host.threadHref(threadId));
     // Runs once per mounted chat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -855,11 +854,11 @@ export function AgentChat({
   // arrive while the page is open (not for the stored history).
   // An undo that succeeded changes rows the workspace reads: the page and the workspace reload.
   const onUndone = useCallback(() => {
-    router.refresh();
+    host.refresh();
     void refreshWorkspace();
-  }, [router, refreshWorkspace]);
+  }, [host, refreshWorkspace]);
   // A toast's View opens the page that shows the change (the shortlist, applications, ...).
-  const viewAt = useCallback((href: string | null): ToastView | null => (href === null ? null : { href, go: (h) => router.push(h) }), [router]);
+  const viewAt = useCallback((href: string | null): ToastView | null => (href === null ? null : { href, go: (h) => host.push(h) }), [host]);
   const toasted = useRef<Set<string> | null>(null);
   if (toasted.current === null) {
     toasted.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
@@ -873,10 +872,10 @@ export function AgentChat({
         if (!out.success) continue;
         seen.add(part.toolCallId);
         const tool = getToolName(part);
-        showUndoToast(appToast, { text: writeToastText(tool), actionId: out.data.actionId, onUndone, view: viewAt(writeViewHref(tool)) });
+        showUndoToast(appToast, { text: writeToastText(tool), actionId: out.data.actionId, undo: host.undo, onUndone, view: viewAt(writeViewHref(tool)) });
       }
     }
-  }, [messages, onUndone, viewAt, appToast]);
+  }, [messages, onUndone, viewAt, appToast, host.undo]);
 
   // A prep the agent started through its approval tool (start_application_prep or
   // refine_documents, after the user approved the card) tells the generation tracker,
@@ -914,7 +913,7 @@ export function AgentChat({
       for (let attempt = 0; ; attempt++) {
         let result: PendingApproval;
         try {
-          result = await describeApprovalAction(threadId, waitingId);
+          result = await host.describeApproval(threadId, waitingId);
         } catch {
           result = { status: "invalid" };
         }
@@ -931,11 +930,27 @@ export function AgentChat({
     return () => {
       cancelled = true;
     };
-  }, [approvalsEnabled, waitingId, approvalCards, threadId]);
+  }, [approvalsEnabled, waitingId, approvalCards, threadId, host]);
 
+  // One answer per approval, whichever button and however often it is pressed: a synchronous
+  // guard keyed by the approval's id, released only when the answer fails (fix round 1, A6).
+  const answering = useRef<string | null>(null);
+  const [answeringId, setAnsweringId] = useState<string | null>(null);
+  const [approvalFailed, setApprovalFailed] = useState(false);
   const respondToApproval = async (approvalId: string, approved: boolean) => {
+    if (answering.current === approvalId) return;
+    answering.current = approvalId;
+    setAnsweringId(approvalId);
+    setApprovalFailed(false);
     setProblem(null);
-    await addToolApprovalResponse({ id: approvalId, approved });
+    try {
+      await addToolApprovalResponse({ id: approvalId, approved });
+    } catch {
+      answering.current = null;
+      setAnsweringId(null);
+      setApprovalFailed(true);
+      return;
+    }
     startTurn();
     const waitingReply = messages.at(-1);
     if (waitingReply?.role === "assistant") clearFailed([waitingReply.id]);
@@ -954,7 +969,7 @@ export function AgentChat({
     switch (outcome.kind) {
       case "done": {
         const view = intent && outcome.refused !== true ? viewAt(intentViewHref(intent)) : null;
-        if (outcome.actionId !== undefined) showUndoToast(appToast, { text: outcome.toast, actionId: outcome.actionId, onUndone, view });
+        if (outcome.actionId !== undefined) showUndoToast(appToast, { text: outcome.toast, actionId: outcome.actionId, undo: host.undo, onUndone, view });
         else showViewToast(appToast, { text: outcome.toast, view });
         // The user acted in the workspace (shortlist, skip, stage change): read it again now the
         // write has returned, so every tab that shows the job agrees.
@@ -968,7 +983,7 @@ export function AgentChat({
         send(outcome.text);
         return;
       case "navigate":
-        if (outcome.href.startsWith("/") && !outcome.href.startsWith("//")) router.push(outcome.href);
+        if (outcome.href.startsWith("/") && !outcome.href.startsWith("//")) host.push(outcome.href);
         else if (/^https?:\/\//i.test(outcome.href)) window.open(outcome.href, "_blank", "noopener,noreferrer");
         return;
       case "dropped":
@@ -994,7 +1009,7 @@ export function AgentChat({
   // control drops its optimistic state at once, whatever the reload after it does.
   const onIntent = useCallback(
     (surfaceId: string, intent: ActionIntent, source: "host" | "frame" = "host"): Promise<boolean> =>
-      executeIntentAction(threadId, surfaceId, intent, source).then(
+      host.executeIntent(threadId, surfaceId, intent, source).then(
         (outcome) => {
           handlers.current.handleOutcome(outcome, intent);
           return outcome.kind !== "dropped" && !(outcome.kind === "done" && outcome.refused === true);
@@ -1004,7 +1019,7 @@ export function AgentChat({
           return false;
         },
       ),
-    [threadId],
+    [threadId, host],
   );
   // A settled prep changes the rows a view reads, and a frame that fell back shows its blocks
   // from the stored row (R15): either way the workspace is read again.
@@ -1057,7 +1072,7 @@ export function AgentChat({
       if (target.source === "approval") {
         await respondToApproval(target.approvalId, true);
       } else {
-        const outcome = await confirmIntentAction(target.token);
+        const outcome = await host.confirmIntent(target.token);
         handleOutcome(outcome);
         notifyPrep(outcome);
       }
@@ -1093,9 +1108,9 @@ export function AgentChat({
   const focusComposer = () => inRoot('[data-agent="composer"] textarea');
   useFocusRescue(shownConfirm === null, focusComposer);
   useFocusRescue(problem === null && !interrupted, focusComposer);
-  useFocusRescue(ws.hidden, () =>
-    ws.hidden ? inRoot(".agent-toolbar__show") : (inRoot('[data-agent="workspace"] [role="tab"][aria-selected="true"]') ?? inRoot('[data-agent="workspace"] .agent-ws-hide')),
-  );
+  // Hide takes the pane away (focus to Show workspace); Show workspace takes itself away (focus into the pane).
+  useFocusRescue(ws.hidden, () => inRoot(".agent-toolbar__show"));
+  useFocusRescue(!ws.hidden, () => inRoot('[data-agent="workspace"] [role="tab"][aria-selected="true"]') ?? inRoot('[data-agent="workspace"] .agent-ws-hide'));
 
   // Keep the latest reply visible above the bottom-pinned composer inside the desktop scroll pane.
   const messageCount = messages.length;
@@ -1104,6 +1119,38 @@ export function AgentChat({
     if (!el || messageCount === 0) return;
     el.scrollTop = el.scrollHeight;
   }, [messageCount]);
+
+  // A notice under the transcript (a failed send's alert) or a taller composer takes room from the
+  // transcript: keep what was at its bottom in view, so the failed message is never cut off under
+  // the alert (fix round 1, B2).
+  const hasTranscript = messageCount > 0;
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || !hasTranscript || typeof ResizeObserver === "undefined") return;
+    let height = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const next = el.clientHeight;
+      if (next < height) el.scrollTop += height - next;
+      height = next;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasTranscript]);
+
+  // The transcript is not a live region (fix round 1, B3). Astryx draws it as a polite log, which a
+  // screen reader that ignores aria-busy reads token by token, and which reads the person's own
+  // message back to them. Instead a finished reply is announced once, politely, when its stream
+  // ends (the announcer below the transcript); a failed one has its alert, announced once.
+  useLayoutEffect(() => {
+    transcriptRef.current?.setAttribute("aria-live", "off");
+  });
+  // State adjusted during render: set when a stream starts (cleared) and when it ends (the reply).
+  const [announce, setAnnounce] = useState({ busy, text: "" });
+  if (announce.busy !== busy) {
+    const reply = messages.at(-1);
+    setAnnounce({ busy, text: !busy && reply?.role === "assistant" && problem === null ? textOf(reply).trim() : "" });
+  }
+  const announced = announce.text;
 
   // The status line's outcome once a turn has ended. It shows only on the workspace pane below
   // 1100px, so a finished turn is a reply whatever it changed: the workspace is already in view.
@@ -1245,11 +1292,13 @@ export function AgentChat({
       onSend={send}
       disabled={blocking !== null}
       busy={busy}
+      uploading={uploading}
       attachments={
         <AttachButton
           attached={attached}
           onAttach={(d) => setAttached((prev) => (prev.some((x) => x.id === d.id) ? prev : [...prev, d]))}
           onRemove={(id) => setAttached((prev) => prev.filter((d) => d.id !== id))}
+          onUploadingChange={setUploading}
           disabled={blocking !== null || busy}
         />
       }
@@ -1257,7 +1306,16 @@ export function AgentChat({
   );
 
   const confirmCard = shownConfirm && (
-    <ConfirmCard descriptor={shownConfirm.descriptor} onApprove={() => void approve(shownConfirm)} onDeny={() => deny(shownConfirm)} busy={confirmBusy} />
+    <>
+      <ConfirmCard
+        descriptor={shownConfirm.descriptor}
+        onApprove={() => void approve(shownConfirm)}
+        onDeny={() => deny(shownConfirm)}
+        busy={confirmBusy || (shownConfirm.source === "approval" && answeringId === shownConfirm.approvalId)}
+      />
+      {/* A failed answer: one alert beside the card, whose buttons work again. */}
+      {shownConfirm.source === "approval" && approvalFailed && <InlineAlert>{APPROVAL_FAILED}</InlineAlert>}
+    </>
   );
 
   return (
@@ -1274,10 +1332,9 @@ export function AgentChat({
       )}
       {paneShown && <PaneSwitch pane={pane} onChange={setPane} workspaceMarked={workspaceMarked} />}
       <div ref={panesRef} className="agent-panes" data-agent="panes">
-        <section ref={chatRef} className="agent-chat" data-agent="chat" aria-label="Conversation" inert={panesEnabled && pane === "workspace"}>
+        <section ref={chatRef} className="agent-chat" data-agent={PANE_HOOK.chat} aria-label="Conversation" inert={panesEnabled && pane === "workspace"}>
           {messages.length > 0 && (
-            // A polite log; isStreaming (aria-busy) holds its announcement while a reply streams,
-            // so a screen reader reads the finished reply once, not every token.
+            // Not live (aria-live is turned off above): the reply announcer reads a finished reply once.
             <ChatMessageList ref={transcriptRef} className="agent-transcript" data-agent="transcript" align="top" isStreaming={busy}>
               {messages.map((m, i) => (
                 <MessageView
@@ -1313,6 +1370,9 @@ export function AgentChat({
               {blocking && <AgentNotice kind={blocking} />}
             </div>
           )}
+          <div className="sr-only" role="status" data-agent="reply-announcer">
+            {announced}
+          </div>
           {messages.length === 0 && (
             <>
               {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}
@@ -1366,9 +1426,11 @@ export function AgentChat({
  * message to it (firstMessage.ts) and opens it; its chat sends the message on mount.
  */
 export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
-  const router = useRouter();
+  const host = useAgentHost();
   const [draft, setDraft] = useState("");
   const [attached, setAttached] = useState<AttachedDocument[]>([]);
+  // A chosen file still uploading: Send and Enter wait for it (fix round 1, A5).
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const starting = useRef(false);
@@ -1379,10 +1441,10 @@ export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
     setBusy(true);
     setFailed(false);
     const documentIds = attached.map((d) => d.id);
-    void newThread().then(
+    void host.newThread().then(
       ({ id }) => {
         stashFirstMessage(id, { text, documentIds });
-        router.push(`/agent?t=${encodeURIComponent(id)}`);
+        host.push(host.threadHref(id));
       },
       () => {
         starting.current = false;
@@ -1398,11 +1460,13 @@ export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
       onSend={send}
       disabled={false}
       busy={busy}
+      uploading={uploading}
       attachments={
         <AttachButton
           attached={attached}
           onAttach={(d) => setAttached((prev) => (prev.some((x) => x.id === d.id) ? prev : [...prev, d]))}
           onRemove={(id) => setAttached((prev) => prev.filter((d) => d.id !== id))}
+          onUploadingChange={setUploading}
           disabled={busy}
         />
       }
@@ -1423,18 +1487,17 @@ export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
  * the shortlist's Compare button, never during a server render.
  */
 export function CompareStarter({ compare }: { compare: readonly [string, string] }) {
-  const router = useRouter();
+  const host = useAgentHost();
   const started = useRef(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    void newThread().then(
-      ({ id }) =>
-        router.replace(`/agent?t=${encodeURIComponent(id)}&compare=${compare.map((j) => encodeURIComponent(j)).join(",")}`),
+    void host.newThread().then(
+      ({ id }) => host.replace(host.threadHref(id, compare)),
       () => setFailed(true),
     );
-  }, [compare, router]);
+  }, [compare, host]);
   return failed ? (
     <Alert tone="danger">A new conversation could not be started. Try again.</Alert>
   ) : (

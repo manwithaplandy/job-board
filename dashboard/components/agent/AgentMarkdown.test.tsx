@@ -48,3 +48,36 @@ test("raw HTML is dropped, never parsed", () => {
   expect(container.querySelector("b, img, script, iframe")).toBeNull();
   expect(container.innerHTML).not.toContain("evil.example");
 });
+
+// Task 10 fix round 1 (A8): raw HTML is dropped where the parser tells code from prose, never by a pattern over the
+// source, so a tag inside any kind of code is kept as the code's text.
+test("a tag inside a double-backtick code span stays as the span's text", () => {
+  const { container } = render(<AgentMarkdown text={"Use ``a <div> b`` here."} />);
+  expect(container.querySelector("code")?.textContent).toBe("a <div> b");
+  expect(container.querySelector("code div")).toBeNull();
+});
+
+// Astryx's parser has no indented code blocks (CommonMark's four-space form): an indented line is a paragraph, so to
+// the parser it is prose, and a tag in it is dropped like any prose tag. It never becomes an element either way.
+test("an indented line is prose to Astryx: its tag is dropped, never drawn as an element", () => {
+  const { container } = render(<AgentMarkdown text={"Before:\n\n    const x = <div>hello</div>;\n\nAfter."} />);
+  expect(container.querySelector("pre")).toBeNull();
+  expect(container.querySelector("[data-part=markdown] div div div div")).toBeNull();
+  expect(container.textContent).toContain("const x = hello;");
+});
+
+test("a tag inside a fenced code block stays as the block's text", () => {
+  const { container } = render(<AgentMarkdown text={"```html\n<section><b>x</b></section>\n```"} />);
+  expect(container.querySelector("pre")?.textContent).toContain("<section><b>x</b></section>");
+  expect(container.querySelector("pre section, pre b")).toBeNull();
+});
+
+test("raw script, an image with onerror and a javascript: anchor outside code never reach the DOM as elements", () => {
+  const { container } = render(
+    <AgentMarkdown text={'One <script>alert(1)</script> two <img src="x" onerror="alert(2)"> three <a href="javascript:alert(3)">click</a> four.'} />,
+  );
+  expect(container.querySelector("script, img, a, [onerror], [href]")).toBeNull();
+  expect(container.innerHTML).not.toMatch(/onerror|javascript:/);
+  expect(container.textContent).toContain("One");
+  expect(container.textContent).toContain("four.");
+});

@@ -14,7 +14,7 @@ import { StableLabel } from "@/components/rolefit/detailControls";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
 import { ageLabel, fitLabel } from "@/components/workspaces/ShortlistRowCard";
-import { own, payLabel } from "@/components/agent/blocks/shared";
+import { own, payLabel, pressedMark } from "@/components/agent/blocks/shared";
 import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import {
@@ -177,6 +177,7 @@ export function TradeoffMatrixSection({
                 variant="secondary"
                 size="sm"
                 label="Remote only"
+                icon={pressedMark(remoteOnly)}
                 aria-pressed={remoteOnly}
                 onClick={() => onStateChange({ remoteOnly: !remoteOnly })}
               />
@@ -184,6 +185,7 @@ export function TradeoffMatrixSection({
                 variant="secondary"
                 size="sm"
                 label="Exclude red flags"
+                icon={pressedMark(hideFlagged)}
                 aria-pressed={hideFlagged}
                 onClick={() => onStateChange({ hideFlagged: !hideFlagged })}
               />

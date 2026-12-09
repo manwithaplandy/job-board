@@ -12,6 +12,7 @@ import { pendingTabsOf, StreamingSurfacePreview, type PreviewToolName } from "..
 import type { ViewHost } from "../ViewHostContext";
 import type { WorkspaceState } from "./useWorkspace";
 import { MarkedDot } from "./MarkedDot";
+import { PANE_HOOK } from "./usePanes";
 import { WorkspaceElementView } from "./WorkspaceElementView";
 import "./workspace-layout.css";
 
@@ -136,7 +137,7 @@ export function WorkspacePane({
   const workspaceId = workspace?.surfaceId ?? null;
 
   return (
-    <aside ref={asideRef} className="agent-ws" data-agent="workspace" aria-label={WORKSPACE_LABEL} hidden={state.hidden} inert={inert}>
+    <aside ref={asideRef} className="agent-ws" data-agent={PANE_HOOK.workspace} aria-label={WORKSPACE_LABEL} hidden={state.hidden} inert={inert}>
       {/* A plain group, not a header: the pane sits inside the page's main and is no banner. */}
       <div className="agent-ws-header" data-workspace-part="header">
         {single ? (

@@ -6,9 +6,11 @@ import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
 import { StackItem } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
+import { Check } from "lucide-react";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
 import { ageLabel, fitLabel } from "@/components/workspaces/ShortlistRowCard";
@@ -23,6 +25,19 @@ import "./blocks-layout.css";
 // data by id; agent-written text is rendered as React text nodes only.
 
 /** An own key of a record (job ids index plain objects; never read a prototype key). */
+/**
+ * A toggle's pressed sign that is not colour alone (the branch's ruling, as the companies page's Include and
+ * Exclude): a check before the label while the toggle is on. The theme gives a pressed secondary or ghost Button
+ * its soft fill and selected-colour boundary; this adds the shape. Pass it as the Button's `icon`.
+ */
+export function pressedMark(on: boolean): ReactNode {
+  return on ? (
+    <span className="agent-pressed-mark" data-pressed-mark="" aria-hidden="true">
+      <Icon icon={Check} size="sm" />
+    </span>
+  ) : undefined;
+}
+
 export function own<T>(record: Record<string, T>, key: string): T | null {
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : null;
 }

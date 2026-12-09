@@ -43,6 +43,11 @@ describe("stored variant 1 surfaces render through the migrated blocks", () => {
     const headings = screen.getAllByRole("heading");
     expect(headings[0].textContent).toBe(payload!.title);
     expect(headings[0].tagName).toBe("H2");
+    // One drawn result per stored block, in order: the list's children after its title, each with content of its own.
+    // (A block type whose switch arm draws nothing leaves a gap here, whatever the parse said.)
+    const drawn = [...headings[0].parentElement!.children].filter((el) => el !== headings[0]);
+    expect(drawn.length, "one drawn block per stored block").toBe(payload!.blocks.length);
+    drawn.forEach((el, i) => expect((el.textContent ?? "").trim(), `block ${i} (${payload!.blocks[i].type}) drew content`).not.toBe(""));
     // Nothing fell back to the "not available" line for a job the recording did not read.
     expect(screen.queryByText(UNAVAILABLE_TEXT)).toBeNull();
   });

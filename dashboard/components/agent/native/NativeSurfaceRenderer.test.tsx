@@ -352,6 +352,38 @@ describe("NativeSurfaceRenderer", () => {
   });
 });
 
+// Task 10 fix round 1 (A3): a filter or stage that is on shows a check, not colour alone. The theme gives a pressed
+// secondary Button its soft fill and selected-colour boundary; the check is the non-colour sign.
+describe("pressed toggles show a check while on", () => {
+  const mark = (button: HTMLElement) => button.querySelector("[data-pressed-mark] svg");
+  test("Remote only and Exclude red flags: pressed shows the check, unpressed none", () => {
+    const payload: ReactiveSurfacePayload = { variant: 1, version: 2, sections: [{ type: "TradeoffMatrix", jobIds: [ACME, CHRONO], showWeightSliders: true }] };
+    render(<NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} surfaceKey="pressed" onIntent={vi.fn()} />);
+    for (const name of ["Remote only", "Exclude red flags"]) {
+      const button = screen.getByRole("button", { name });
+      expect([button.getAttribute("aria-pressed"), mark(button)]).toEqual(["false", null]);
+      fireEvent.click(button);
+      const pressed = screen.getByRole("button", { name });
+      expect(pressed.getAttribute("aria-pressed")).toBe("true");
+      expect(mark(pressed), `${name}: a pressed toggle shows its check`).not.toBeNull();
+    }
+  });
+
+  test("a funnel stage tile: the selected one shows the check, the others none", () => {
+    const payload: ReactiveSurfacePayload = { variant: 1, version: 2, sections: [{ type: "FunnelDiagnostic", takeaway: "Focus on interviewing." }] };
+    render(<NativeSurfaceRenderer payload={payload} gathered={fixtureGathered()} rows={{ now: "2026-10-15T00:00:00.000Z" }} surfaceKey="pressed-funnel" onIntent={vi.fn()} />);
+    const tile = screen.getByRole("button", { name: /Interviewing/ });
+    expect(mark(tile)).toBeNull();
+    fireEvent.click(tile);
+    const on = screen.getByRole("button", { name: /Interviewing/ });
+    expect(on.getAttribute("aria-pressed")).toBe("true");
+    expect(mark(on), "the selected stage shows its check").not.toBeNull();
+    const others = screen.getAllByRole("button", { pressed: false }).filter((b) => b.classList.contains("native-funnel__kpi"));
+    expect(others.length).toBeGreaterThan(0);
+    for (const b of others) expect(mark(b)).toBeNull();
+  });
+});
+
 describe("live states (S8.1): gone, closed, failed and stale are shown as such", () => {
   const THIRD = "ashby:third:3003";
   const sections = (...s: ReactiveSurfacePayload["sections"]): ReactiveSurfacePayload => ({ variant: 1, version: 2, sections: s });

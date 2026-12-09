@@ -10,6 +10,7 @@ import { BlockList } from "./blocks/BlockList";
 import { NativeSurfaceRenderer } from "./native/NativeSurfaceRenderer";
 import { TreeRenderer } from "./tree/TreeRenderer";
 import { SandboxFrame, type SandboxSurface } from "./sandbox/SandboxFrame";
+import { useAgentFrameServer } from "./agentHost";
 import "./workspace/workspace-layout.css";
 
 // The agent page's surface host (plan Tasks 1.20 and 2.8). The page renders a surface only
@@ -109,6 +110,8 @@ export function SurfaceHost({
   initialRequest?: { kind: "ask"; text: string };
 }) {
   const id = surface.id;
+  // The gallery harness answers the frame's two server calls itself; the page gets the frame's default.
+  const frameServer = useAgentFrameServer();
   const intent = useCallback((i: ActionIntent) => onIntent(id, i, "host"), [onIntent, id]);
   const settled = useCallback((jobId: string) => onPrepSettled(id, jobId), [onPrepSettled, id]);
   const fellBack = useCallback(() => onFallback?.(id), [onFallback, id]);
@@ -136,6 +139,7 @@ export function SurfaceHost({
             onFallback={fellBack}
             onPrepSettled={settled}
             initialRequest={initialRequest}
+            server={frameServer}
           />
         ) : (
           <BlockList

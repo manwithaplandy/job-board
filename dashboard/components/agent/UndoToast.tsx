@@ -1,7 +1,7 @@
 "use client";
 
 import type { AppToast, AppToastAction } from "@/components/ui/useAppToast";
-import { undoAgentAction } from "@/app/actions/agent";
+import type { undoAgentAction } from "@/app/actions/agent";
 import { UNDO_REFUSALS } from "@/components/workspaces/AgentMarker";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 
@@ -60,7 +60,7 @@ const viewAction = (view: ToastView): AppToastAction => ({ label: "View", onActi
 
 /**
  * A toast with a one-tap Undo of one agent write, up for 10 seconds, and a View beside it
- * when the change has a page to show it. Undo calls undoAgentAction; the server re-reads the
+ * when the change has a page to show it. Undo calls `undo` (undoAgentAction, or the gallery's stub); the server re-reads the
  * live row and refuses when it moved on since. The toast is the app's one toast (useAppToast).
  */
 export function showUndoToast(
@@ -68,11 +68,14 @@ export function showUndoToast(
   {
     text,
     actionId,
+    undo: undoAction,
     onUndone,
     view,
   }: {
     text: string;
     actionId: number;
+    /** The agent host's undo (useAgentHost().undo). */
+    undo: typeof undoAgentAction;
     onUndone?: () => void;
     view?: ToastView | null;
   },
@@ -80,7 +83,7 @@ export function showUndoToast(
   const undo: AppToastAction = {
     label: "Undo",
     onAction: () => {
-      void undoAgentAction(actionId).then(
+      void undoAction(actionId).then(
         (result) => {
           if (result.ok) {
             toast.info("Undone.");

@@ -1,24 +1,39 @@
 "use client";
 
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
+import { AgentHostProvider, type AgentHost } from "@/components/agent/agentHost";
+import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 
 /**
  * The stubs of the agent harness (page.tsx). The page is a SERVER component composed as app/agent/page.tsx
- * is; the agent's client code talks to its routes with fetch (the chat's transport, the upload, the review
- * poll), so this provider answers those requests in the browser instead of the network: a reply streams in
- * word by word, an upload comes back attached, the review poll finds nothing running. With `fail`, a send
- * gets a 500 and an upload is refused, for the error paths. Nothing here can reach a model or a database.
+ * is, so its stubs live here, in a client provider:
  *
- * Every request the stubs answer is recorded in [data-testid=agent-harness-posted] (its JSON text), so a
- * spec can check what the page sent.
+ * - fetch: the agent's client code reaches three route handlers with fetch (the chat's transport, the upload,
+ *   the review poll). While this provider is mounted, and only then, window.fetch answers exactly those three
+ *   same-origin paths in the browser: a reply streams in word by word, an upload comes back attached, the review
+ *   poll finds nothing running. With `fail`, a send gets a 500, an upload is refused and a workspace action fails. On unmount (a client-side
+ *   navigation out of the harness) the native fetch is put back. Any other non-GET request made through fetch
+ *   (a server action is a POST with a Next-Action header) is refused and recorded, never sent.
+ * - the agent host (components/agent/agentHost.tsx): every server action the agent page calls and every
+ *   navigation it makes on its own, as gallery-local stand-ins. A conversation opens at
+ *   /ui-gallery/agent?state=…&t=…; a navigation anywhere else is recorded and not made.
+ * - the workspace actions (the activity footer's Undo), and the sandbox frame's describe and report calls.
+ *
+ * Nothing here can reach a model or a database. What the stubs answered is recorded in
+ * [data-testid=agent-harness-posted], the host's calls in [data-testid=agent-harness-host] and anything refused in
+ * [data-testid=agent-harness-blocked] (each as JSON text), so a spec can check what the page asked for.
  */
 export const HARNESS_REPLY_WORDS = ["Here", "is", "what", "I", "found:", "Acme", "fits", "you", "best."];
 // Between words, so a spec can see the reply stream (the log busy, the working row) before it settles.
 const WORD_MS = 250;
+/** The only paths the fetch stub answers, on the page's own origin. */
+const STUBBED_PATHS = ["/api/agent", "/api/agent/upload", "/api/review/request"] as const;
 
 type Posted = { url: string; body: unknown };
-const config: { fail: boolean; record: (p: Posted) => void } = { fail: false, record: () => {} };
+type HostCall = { call: string; args: unknown[] };
+type Blocked = { kind: "request" | "navigation"; method?: string; url: string; serverAction?: boolean };
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -58,54 +73,133 @@ async function bodyOf(init: RequestInit | undefined): Promise<unknown> {
   return null;
 }
 
-async function answer(url: string, init: RequestInit | undefined): Promise<Response | null> {
-  const path = new URL(url, window.location.href).pathname;
+function requestOf(input: RequestInfo | URL, init: RequestInit | undefined): { url: URL; method: string; headers: Headers } {
+  const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  return { url: new URL(href, window.location.href), method, headers };
+}
+
+type Answer = { fail: boolean; record: (p: Posted) => void };
+
+async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | undefined, { fail, record }: Answer): Promise<Response> {
   if (path === "/api/review/request") return Response.json({ status: null });
   if (path === "/api/agent/upload") {
     const body = await bodyOf(init);
-    config.record({ url: path, body });
+    record({ url: path, body });
     await sleep(WORD_MS);
-    if (config.fail) return Response.json({ error: "too_large" }, { status: 413 });
+    if (fail) return Response.json({ error: "too_large" }, { status: 413 });
     const filename = typeof body === "object" && body !== null && "file" in body && typeof body.file === "string" ? body.file : "upload.pdf";
     return Response.json({ document: { id: crypto.randomUUID(), filename, kind: "resume" } });
   }
-  if (path === "/api/agent") {
-    config.record({ url: path, body: await bodyOf(init) });
-    if (config.fail) {
-      await sleep(WORD_MS);
-      return Response.json({ error: "internal" }, { status: 500 });
-    }
-    return streamedReply();
+  record({ url: path, body: await bodyOf(init) });
+  if (fail) {
+    await sleep(WORD_MS);
+    return Response.json({ error: "internal" }, { status: 500 });
   }
-  return null;
+  return streamedReply();
 }
 
-// Installed when this module loads in the browser, before any of the page's effects run (the review poll
-// starts on mount).
-if (typeof window !== "undefined" && !("__agentHarnessFetch" in window)) {
-  const real = window.fetch.bind(window);
-  Object.defineProperty(window, "__agentHarnessFetch", { value: true });
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    return (await answer(url, init)) ?? real(input, init);
+/** The fetch the harness installs: the three stubbed paths answered here, other non-GETs refused, GETs passed on. */
+export function harnessFetch(real: typeof fetch, answers: Answer, block: (b: Blocked) => void): typeof fetch {
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { url, method, headers } = requestOf(input, init);
+    const sameOrigin = url.origin === window.location.origin;
+    const stubbed = sameOrigin ? STUBBED_PATHS.find((p) => p === url.pathname) : undefined;
+    if (stubbed) return answer(stubbed, init, answers);
+    if (method !== "GET" && method !== "HEAD") {
+      block({ kind: "request", method, url: url.href, serverAction: headers.has("next-action") });
+      throw new TypeError(`The agent harness refused ${method} ${url.pathname}: the gallery never writes.`);
+    }
+    return real(input, init);
   };
 }
 
-export function AgentHarnessStubs({ fail, children }: { fail: boolean; children: ReactNode }) {
+/** Where a conversation opens inside the harness. */
+export function harnessThreadHref(state: string, id: string, compare?: readonly [string, string]): string {
+  const params = new URLSearchParams({ state, t: id });
+  if (compare) params.set("compare", compare.join(","));
+  return `/ui-gallery/agent?${params.toString()}`;
+}
+
+const isGalleryHref = (href: string) => href.startsWith("/ui-gallery/") && !href.startsWith("//");
+
+const GALLERY_TOAST = "Nothing was saved: this is the gallery.";
+
+export function AgentHarnessStubs({ state, fail, children }: { state: string; fail: boolean; children: ReactNode }) {
+  const router = useRouter();
   const [posted, setPosted] = useState<Posted[]>([]);
+  const [calls, setCalls] = useState<HostCall[]>([]);
+  const [blocked, setBlocked] = useState<Blocked[]>([]);
+  const created = useRef(0);
+
+  // A layout effect of this provider runs before any passive effect of the page under it (the review poll starts
+  // in one), and its cleanup runs when the harness unmounts, so the stub lives exactly as long as the harness.
   useLayoutEffect(() => {
-    config.fail = fail;
-    config.record = (p) => setPosted((all) => [...all, p]);
+    const real = window.fetch;
+    const installed = harnessFetch(real, { fail, record: (p) => setPosted((all) => [...all, p]) }, (b) => setBlocked((all) => [...all, b]));
+    window.fetch = installed;
     return () => {
-      config.record = () => {};
+      if (window.fetch === installed) window.fetch = real;
     };
   }, [fail]);
+
+  const host = useMemo<AgentHost>(() => {
+    const log = (call: string, ...args: unknown[]) => setCalls((all) => [...all, { call, args }]);
+    const go = (how: "push" | "replace") => (href: string) => {
+      log(how, href);
+      if (isGalleryHref(href)) router[how](href);
+      else setBlocked((all) => [...all, { kind: "navigation", url: href }]);
+    };
+    return {
+      newThread: async () => {
+        log("newThread");
+        created.current += 1;
+        return { id: `harness-new-${created.current}` };
+      },
+      renameThread: async (id, title) => (log("renameThread", id, title), { ok: true }),
+      describeApproval: async (threadId, approvalId) => (log("describeApproval", threadId, approvalId), { status: "invalid" }),
+      // With `fail`, a workspace control's action fails too, for the error toast.
+      executeIntent: async (threadId, surfaceId, raw, source) => {
+        log("executeIntent", threadId, surfaceId, raw, source);
+        if (fail) throw new Error("The gallery's action failed, as asked (?fail=1).");
+        return { kind: "done", toast: GALLERY_TOAST };
+      },
+      executeMemoIntent: async (threadId, raw) => (log("executeMemoIntent", threadId, raw), { kind: "done", toast: GALLERY_TOAST }),
+      confirmIntent: async (token) => (log("confirmIntent", token), { kind: "done", toast: GALLERY_TOAST }),
+      loadWorkspace: async (threadId) => (log("loadWorkspace", threadId), null),
+      undo: async (actionId) => (log("undo", actionId), { ok: true }),
+      refreshSuggested: async () => (log("refreshSuggested"), 0),
+      threadHref: (id, compare) => harnessThreadHref(state, id, compare),
+      push: go("push"),
+      replace: go("replace"),
+      // A GET of this same gallery page.
+      refresh: () => (log("refresh"), router.refresh()),
+      // The sandbox frame's describe and report: no chip from database values, no stored fallback.
+      frameServer: {
+        describe: async (threadId, surfaceId, name) => (log("frame.describe", threadId, surfaceId, name), null),
+        report: async (surfaceId, reason) => (log("frame.report", surfaceId, reason), null),
+      },
+    };
+  }, [router, state, fail]);
+
+  const workspaceActions = useMemo<Partial<WorkspaceActions>>(
+    () => ({ undoAgent: host.undo, refreshSuggested: host.refreshSuggested }),
+    [host],
+  );
+
   return (
-    <>
-      {children}
+    <AgentHostProvider host={host}>
+      <WorkspaceActionsContext.Provider value={workspaceActions}>{children}</WorkspaceActionsContext.Provider>
       <output data-testid="agent-harness-posted" hidden>
         {JSON.stringify(posted)}
       </output>
-    </>
+      <output data-testid="agent-harness-host" hidden>
+        {JSON.stringify(calls)}
+      </output>
+      <output data-testid="agent-harness-blocked" hidden>
+        {JSON.stringify(blocked)}
+      </output>
+    </AgentHostProvider>
   );
 }

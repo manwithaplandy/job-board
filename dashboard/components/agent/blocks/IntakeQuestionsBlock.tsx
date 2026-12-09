@@ -7,7 +7,7 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
-import { BlockActions, BlockFrame } from "./shared";
+import { BlockActions, BlockFrame, pressedMark } from "./shared";
 import type { OnIntent } from "./types";
 
 type IntakeQuestions = Extract<V1Block, { type: "IntakeQuestions" }>;
@@ -66,6 +66,7 @@ function OptionGroup({
               key={`${i}:${option}`}
               variant="secondary"
               label={option}
+              icon={pressedMark(on)}
               aria-pressed={on}
               isDisabled={disabled}
               onClick={() => {

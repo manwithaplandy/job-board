@@ -45,6 +45,11 @@ describe("stored variant 2 surfaces still render", () => {
     const nodes = nodesOf(tree.root);
     const drawn = new Set([...container.querySelectorAll("[data-tree-node]")].map((el) => el.getAttribute("data-tree-node")));
     for (const type of new Set(nodes.map((n) => n.type))) expect(drawn, type).toContain(type);
+    // Not just each type somewhere: one drawn node per stored node of every type (a node whose arm draws nothing is a gap).
+    const count = (type: string) => [...container.querySelectorAll("[data-tree-node]")].filter((el) => el.getAttribute("data-tree-node") === type).length;
+    const expected = new Map<string, number>();
+    for (const n of nodes) expected.set(n.type, (expected.get(n.type) ?? 0) + 1);
+    for (const [type, n] of expected) expect(count(type), `${type}: one drawn per stored node`).toBe(n);
 
     const firstHeading = nodes.find((n): n is Extract<V2Node, { type: "Heading" }> => n.type === "Heading");
     const headingText = firstHeading?.text ?? tree.title;

@@ -9,6 +9,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { CHART_COLOR } from "@/components/analytics/chartColors";
 import { pinTile } from "@/components/agent/blocks/MetricChartBlock";
 import { metricValue } from "@/components/agent/blocks/metricLabels";
+import { pressedMark } from "@/components/agent/blocks/shared";
 import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSection, ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
@@ -109,6 +110,7 @@ export function FunnelDiagnosticSection({
               size="sm"
               className="native-funnel__kpi"
               label={`${STAGE_LABELS[stage]} ${count}`}
+              icon={pressedMark(selected)}
               aria-pressed={selected}
               onClick={() => onStateChange({ activeStage: selected ? "all" : stage })}
             >

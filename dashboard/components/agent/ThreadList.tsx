@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
-import { newThread } from "@/app/actions/agent";
+import { useAgentHost } from "./agentHost";
 import { PanelRight, Plus } from "lucide-react";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -30,15 +29,15 @@ export function ThreadList({
   onToggleCollapse?: () => void;
   footer?: ReactNode;
 }) {
-  const router = useRouter();
+  const host = useAgentHost();
   const [pending, startTransition] = useTransition();
   const [failed, setFailed] = useState(false);
   const start = () =>
     startTransition(async () => {
       setFailed(false);
       try {
-        const { id } = await newThread();
-        router.push(`/agent?t=${encodeURIComponent(id)}`);
+        const { id } = await host.newThread();
+        host.push(host.threadHref(id));
       } catch {
         setFailed(true);
       }
@@ -82,7 +81,7 @@ export function ThreadList({
             <li key={t.id}>
               {/* The title is cut with an ellipsis inside the column; the link keeps its full name. */}
               <Button
-                href={`/agent?t=${encodeURIComponent(t.id)}`}
+                href={host.threadHref(t.id)}
                 variant="ghost"
                 label={t.title}
                 className="agent-threads__item"

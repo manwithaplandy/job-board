@@ -5,7 +5,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { VStack } from "@astryxdesign/core/VStack";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
-import { BlockActions, BlockFrame, JobActions, JobHeadline, Unavailable, own } from "./shared";
+import { BlockActions, BlockFrame, JobActions, JobHeadline, Unavailable, own, pressedMark } from "./shared";
 import type { OnIntent } from "./types";
 
 type ShortlistQueue = Extract<V1Block, { type: "ShortlistQueue" }>;
@@ -46,7 +46,7 @@ export function ShortlistQueueBlock({ block, gathered, onIntent }: { block: Shor
                 <JobHeadline job={job} review={own(gathered.reviews, jobId)} />
                 <BlockActions>
                   {/* The name starts with the words on the button, so speech control can press it by what it shows. */}
-                  <Button variant="ghost" label={compareText} aria-pressed={on} aria-label={`${compareText}: ${job.title}`} onClick={() => toggle(jobId)} />
+                  <Button variant="ghost" label={compareText} icon={pressedMark(on)} aria-pressed={on} aria-label={`${compareText}: ${job.title}`} onClick={() => toggle(jobId)} />
                 </BlockActions>
                 <JobActions jobId={jobId} title={job.title} onIntent={onIntent} />
               </VStack>

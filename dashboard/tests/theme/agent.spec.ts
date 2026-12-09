@@ -349,15 +349,15 @@ test.describe("long content", () => {
           pageCw: document.documentElement.clientWidth,
           logSw: log.scrollWidth,
           logCw: log.clientWidth,
-          // Astryx's code block wraps its lines (pre-wrap): all of it shows, nothing scrolls or spills.
-          preFits: pre ? pre.scrollWidth <= pre.clientWidth + 1 : null,
+          // A code block keeps its lines and scrolls sideways inside its own box (fix round 1, B4): the box fits.
+          preFits: pre ? (pre.closest(".agent-markdown__code") ?? pre).getBoundingClientRect().right <= box.right + 1 : null,
           tableFits: table ? table.closest("article")!.getBoundingClientRect().right <= box.right + 1 : null,
         };
       });
       expect(g.pageSw, "the page does not scroll sideways").toBeLessThanOrEqual(g.pageCw);
       expect(g.logSw, "the transcript does not scroll sideways").toBeLessThanOrEqual(g.logCw);
       expect(g.wider, "nothing reaches past the transcript").toEqual([]);
-      expect(g.preFits, "the long code block shows all of its text inside its box").toBe(true);
+      expect(g.preFits, "the long code block's box stays inside the transcript").toBe(true);
       expect(g.tableFits).toBe(true);
     });
   }
@@ -507,16 +507,12 @@ test.describe("keyboard", () => {
   test("switching conversation keeps focus on the conversation's link", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, "agent-page-conversation");
-    // The thread links go to /agent?t=…, which needs a sign-in: answer that navigation with the harness's own
-    // render of another state, as a soft navigation of the same page.
-    await page.route(/\/agent\?t=/, async (route) => {
-      const response = await route.fetch({ url: new globalThis.URL(URL("agent-page-long"), route.request().url()).href });
-      await route.fulfill({ response });
-    });
+    // In the harness a thread link opens that conversation inside the gallery (fix round 1, A2): a soft navigation.
     const link = page.getByRole("link", { name: "Compare Acme and Globex" });
+    await expect(link).toHaveAttribute("href", /^\/ui-gallery\/agent\?/);
     await link.focus();
     await page.keyboard.press("Enter");
-    await page.waitForURL(/\/agent\?t=/);
+    await page.waitForURL(/\/ui-gallery\/agent\?.*t=/);
     await page.waitForLoadState("networkidle");
     expect(await focusIsReal(page), await focusedName(page)).toBe(true);
   });
@@ -610,5 +606,470 @@ test.describe("harness states", () => {
     await open(page, "agent-page-conversation");
     const nav = page.getByRole("navigation", { name: "Conversations" });
     await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Task 10 fix round 1.
+
+/** The states that have a workspace, so a pane switch below 1100px. */
+const WORKSPACE_STATES = [
+  "agent-page-steps-done",
+  "agent-page-steps-open",
+  "agent-page-ask-pending",
+  "agent-page-code-chart",
+  "agent-page-tradeoff-matrix",
+  "agent-page-funnel-diagnostic",
+  "agent-page-visual-pivot",
+  "agent-page-workspace-one",
+  "agent-page-workspace-tabs",
+  "agent-page-workspace-updating",
+  "agent-page-workspace-degraded",
+  "agent-page-workspace-code",
+  "agent-page-pane-workspace",
+  "agent-page-workspace-long-tabs",
+  "agent-page-workspace-legacy",
+  "agent-page-long",
+] as const;
+const HARNESS_REPLY = "Here is what I found: Acme fits you best.";
+const setMode = async (page: Page, mode: "light" | "dark") => {
+  const url = page.context();
+  await url.clearCookies();
+  await url.addCookies([{ name: "rolefit-theme", value: mode, url: test.info().project.use.baseURL! }]);
+  await page.emulateMedia({ colorScheme: mode });
+};
+const blockedLog = async (page: Page): Promise<unknown[]> => JSON.parse((await page.getByTestId("agent-harness-blocked").textContent()) ?? "[]");
+
+test.describe("fix round 1: the harness stays inside the gallery (A1, A2)", () => {
+  test("A1: a client-side navigation out of the gallery puts the native fetch back, and a stubbed path reaches the network", async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as unknown as { __nativeFetch: typeof fetch }).__nativeFetch = window.fetch;
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-conversation");
+    expect(await page.evaluate(() => window.fetch !== (window as unknown as { __nativeFetch: typeof fetch }).__nativeFetch), "the stub is in place while the gallery is mounted").toBe(true);
+    await page.evaluate(() => {
+      (window as unknown as { __sameDocument: boolean }).__sameDocument = true;
+    });
+    await page.getByRole("link", { name: "Rolefit board" }).click();
+    await page.waitForURL((u) => !u.pathname.startsWith("/ui-gallery"));
+    await page.waitForLoadState("networkidle");
+    expect(await page.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument === true), "a client-side navigation: one document").toBe(true);
+    expect(await page.evaluate(() => window.fetch === (window as unknown as { __nativeFetch: typeof fetch }).__nativeFetch), "fetch is the native one again").toBe(true);
+    const reached: string[] = [];
+    await page.route("**/api/agent", async (route) => {
+      reached.push(route.request().method());
+      await route.fulfill({ status: 204, body: "" });
+    });
+    await page.evaluate(() => fetch("/api/agent", { method: "POST", body: "{}" }).then(() => undefined, () => undefined));
+    expect(reached, "a send outside the gallery reaches the network").toEqual(["POST"]);
+  });
+
+  for (const state of AGENT_HARNESS_STATES) {
+    test(`A2: ${state}: New conversation, then a send, make no non-GET request and stay under /ui-gallery`, async ({ page }) => {
+      const writes: string[] = [];
+      page.on("request", (r) => {
+        if (r.method() !== "GET" && r.method() !== "HEAD") writes.push(`${r.method()} ${r.url()}${r.headers()["next-action"] ? " (server action)" : ""}`);
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, state);
+      await page.getByRole("button", { name: "New conversation" }).click();
+      await page.waitForURL(/\/ui-gallery\/agent\?.*t=harness-new-/, { timeout: 10_000 });
+      await composer(page).fill("Which roles fit?");
+      await page.keyboard.press("Enter");
+      await expect.poll(async () => (await sends(page)).length).toBe(1);
+      await expect(page.locator('[data-agent="transcript"]').getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
+      expect(new globalThis.URL(page.url()).pathname, "still in the gallery").toBe("/ui-gallery/agent");
+      expect(writes, "no non-GET request left the page").toEqual([]);
+      expect(await blockedLog(page), "nothing was refused either").toEqual([]);
+    });
+  }
+
+  test("A2: the first Send on the empty page opens a gallery conversation that sends it, with no non-GET request", async ({ page }) => {
+    const writes: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && r.method() !== "HEAD") writes.push(`${r.method()} ${r.url()}${r.headers()["next-action"] ? " (server action)" : ""}`);
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-empty");
+    await composer(page).fill("Find me remote roles");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/\/ui-gallery\/agent\?.*t=harness-new-/, { timeout: 10_000 });
+    await expect.poll(async () => (await sends(page)).length).toBe(1);
+    expect(JSON.stringify((await sends(page))[0].body)).toContain("Find me remote roles");
+    await expect(page.locator('[data-agent="transcript"]').getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
+    expect(new globalThis.URL(page.url()).pathname).toBe("/ui-gallery/agent");
+    expect(writes).toEqual([]);
+    expect(await blockedLog(page)).toEqual([]);
+  });
+
+  test("A2: the account menu (Sign out is a form POST, Invite a write) is not in the harness", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-conversation");
+    await expect(page.getByRole("button", { name: /account/i })).toHaveCount(0);
+    await expect(page.locator('form[action*="signout"]')).toHaveCount(0);
+  });
+});
+
+/** Where the two panes are against the viewport. */
+const paneGeometry = (page: Page) =>
+  page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const box = (el: Element | null) => {
+      const r = el!.getBoundingClientRect();
+      return { left: Math.round(r.left), right: Math.round(r.right), inView: r.left >= -1 && r.right <= vw + 1 };
+    };
+    const chat = document.querySelector('[data-agent="panes"] > [data-agent="chat"]');
+    const ws = document.querySelector('[data-agent="panes"] > [data-agent="workspace"]');
+    return { chat: box(chat), ws: box(ws), chatInert: chat!.hasAttribute("inert"), wsInert: ws!.hasAttribute("inert") };
+  });
+/** Whether a tap at the centre of the pane's first button lands on it. */
+const takesATap = (page: Page, pane: "chat" | "workspace") =>
+  page.evaluate((which) => {
+    const root = document.querySelector(`[data-agent="panes"] > [data-agent="${which}"]`)!;
+    const controls = [...root.querySelectorAll<HTMLElement>('button, [role="tab"], textarea')].filter((el) => el.getBoundingClientRect().width > 0);
+    const lands = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return hit !== null && (hit === el || el.contains(hit));
+    };
+    // Any of the pane's controls that a tap at its centre reaches; else the first, brought into view vertically
+    // (never sideways: that is the track's) and tried again.
+    if (controls.some(lands)) return true;
+    if (!controls[0]) return "no control";
+    controls[0].scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    return lands(controls[0]);
+  }, pane);
+/** A swipe across the panes: a touch drag on a touch device, a sideways wheel otherwise. */
+async function swipe(page: Page, toward: "workspace" | "chat") {
+  const track = await page.locator('[data-agent="panes"]').boundingBox();
+  const x = track!.x + track!.width / 2;
+  const y = track!.y + Math.min(200, track!.height / 2);
+  const dx = (toward === "workspace" ? -1 : 1) * Math.round(track!.width * 0.8);
+  if (isTouch()) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.synthesizeScrollGesture", { x, y, xDistance: dx, yDistance: 0, gestureSourceType: "touch", speed: 1200 });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(-dx, 0);
+  }
+}
+async function press(page: Page, target: Locator) {
+  if (isTouch()) await target.tap();
+  else await target.click();
+}
+
+test.describe("fix round 1: below 1100px every pane switch reaches its pane (B1)", () => {
+  for (const state of WORKSPACE_STATES) {
+    for (const width of [390, 768] as const) {
+      // At 390 the touch project (a phone) runs it too: @size.
+      test(`B1: ${state} at ${width}: tap, swipe and arrow keys each switch panes${width === 390 ? " @size" : ""}`, async ({ page }) => {
+        test.skip(width === 768 && isTouch(), "768 is a desktop window");
+        if (!isTouch()) await page.setViewportSize({ width, height: 844 });
+        await open(page, state);
+        const sw = page.locator('[data-agent="pane-switch"]');
+        const toWs = sw.getByRole("radio", { name: /^Workspace/ });
+        const toChat = sw.getByRole("radio", { name: /^Chat/ });
+        await expect(sw).toBeVisible();
+        // Tap Workspace: its box is in the viewport, it takes a tap, the chat is inert.
+        await press(page, toWs);
+        await expect.poll(async () => (await paneGeometry(page)).ws.inView, "the workspace scrolled into view").toBe(true);
+        let g = await paneGeometry(page);
+        expect(g.chat.inView, "the chat moved out").toBe(false);
+        expect(g.chatInert, "the chat is inert").toBe(true);
+        expect(g.wsInert, "the workspace is not").toBe(false);
+        expect(await takesATap(page, "workspace"), "the workspace takes a tap").toBe(true);
+        // Tap Chat: the reverse.
+        await press(page, toChat);
+        await expect.poll(async () => (await paneGeometry(page)).chat.inView, "the chat scrolled back").toBe(true);
+        g = await paneGeometry(page);
+        expect(g.ws.inView).toBe(false);
+        expect(g.wsInert).toBe(true);
+        expect(g.chatInert).toBe(false);
+        expect(await takesATap(page, "chat")).toBe(true);
+        // A swipe switches panes, and the switch follows.
+        await swipe(page, "workspace");
+        await expect(toWs, "the switch follows a swipe to the workspace").toBeChecked();
+        await expect.poll(async () => (await paneGeometry(page)).ws.inView).toBe(true);
+        expect((await paneGeometry(page)).wsInert).toBe(false);
+        await swipe(page, "chat");
+        await expect(toChat, "and back").toBeChecked();
+        await expect.poll(async () => (await paneGeometry(page)).chat.inView).toBe(true);
+        expect((await paneGeometry(page)).chatInert).toBe(false);
+        // Arrow keys on the switch: the pane follows and focus stays on the switch.
+        await toChat.focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(toWs).toBeChecked();
+        await expect.poll(async () => (await paneGeometry(page)).ws.inView).toBe(true);
+        expect(await page.evaluate(() => !!document.activeElement?.closest('[data-agent="pane-switch"]')), "focus stays on the switch").toBe(true);
+        await page.keyboard.press("ArrowLeft");
+        await expect(toChat).toBeChecked();
+        await expect.poll(async () => (await paneGeometry(page)).chat.inView).toBe(true);
+        expect(await page.evaluate(() => !!document.activeElement?.closest('[data-agent="pane-switch"]'))).toBe(true);
+      });
+    }
+  }
+});
+
+test.describe("fix round 1: the chat (B2, B3, B6, B7)", () => {
+  for (const mode of ["light", "dark"] as const) {
+    for (const width of [320, 390, 768, 1440]) {
+      test(`B2: ${mode} at ${width}: after a failed send the alert does not overlap the failed message, and is in view`, async ({ page }) => {
+        await setMode(page, mode);
+        await page.setViewportSize({ width, height: 844 });
+        await open(page, "agent-page-conversation", "&fail=1");
+        await composer(page).fill("Which roles fit?");
+        await page.keyboard.press("Enter");
+        const error = page.locator('[data-agent="turn-error"]');
+        await expect(error).toBeVisible();
+        const bubble = page.locator('[data-agent="transcript"] [data-message-role="user"]').last();
+        await expect(bubble).toContainText("Which roles fit?");
+        await page.waitForTimeout(300);
+        const [a, b, n, l] = [await error.boundingBox(), await bubble.boundingBox(), await page.locator('[data-agent="notices"]').boundingBox(), await page.locator('[data-agent="transcript"]').boundingBox()];
+        const meet = (p: typeof a, q: typeof a) => p!.x < q!.x + q!.width && q!.x < p!.x + p!.width && p!.y < q!.y + q!.height && q!.y < p!.y + p!.height;
+        expect(meet(a, b), `alert ${JSON.stringify(a)} against bubble ${JSON.stringify(b)}`).toBe(false);
+        expect(meet(n, b), `the notices ${JSON.stringify(n)} against bubble ${JSON.stringify(b)}`).toBe(false);
+        // The bubble shows whole: the transcript (a scroll pane at 1100px and up) does not cut off its lower edge.
+        expect(b!.y + b!.height, `bubble ${JSON.stringify(b)} inside the transcript ${JSON.stringify(l)}`).toBeLessThanOrEqual(l!.y + l!.height + 1);
+        await expect(error).toBeInViewport();
+      });
+    }
+  }
+
+  test("B3: a streamed reply is announced once, complete, after its last token; the person's own message is not announced", async ({ page }) => {
+    await page.addInitScript(() => {
+      const LIVE = '[role=log]:not([aria-live=off]), [role=alert], [role=status], [aria-live]:not([aria-live=off])';
+      const out: string[] = [];
+      (window as unknown as { __live: string[] }).__live = out;
+      new MutationObserver((records) => {
+        for (const r of records) {
+          const at = r.target instanceof Element ? r.target : r.target.parentElement;
+          if (at?.closest(LIVE)) {
+            // Every change inside a live region, empty ones included.
+            out.push((r.type === "characterData" ? r.target.textContent ?? "" : [...r.addedNodes].map((n) => n.textContent ?? "").join("")).trim());
+          } else {
+            for (const n of r.addedNodes) if (n instanceof Element && (n.matches(LIVE) || n.querySelector(LIVE))) out.push((n.textContent ?? "").trim());
+          }
+        }
+      }).observe(document, { subtree: true, childList: true, characterData: true });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-conversation");
+    await composer(page).fill("Which roles fit?");
+    await page.evaluate(() => {
+      (window as unknown as { __live: string[] }).__live.length = 0;
+    });
+    await page.keyboard.press("Enter");
+    await expect(page.locator('[data-agent="transcript"]').getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(800);
+    const live = await page.evaluate(() => (window as unknown as { __live: string[] }).__live);
+    const ofReply = live.filter((t) => ["found:", "Acme", "fits", "best."].some((w) => t.includes(w)));
+    expect(ofReply, `every live change that carries the reply: ${JSON.stringify(live)}`).toEqual([expect.stringContaining(HARNESS_REPLY)]);
+    expect(live.filter((t) => t.includes("Which roles fit?")), "the person's own message is not announced back").toEqual([]);
+  });
+
+  for (const mode of ["light", "dark"] as const) {
+    test(`B6: ${mode}: the focused composer shows one focus ring, following its rounded shape`, async ({ page }) => {
+      await setMode(page, mode);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-conversation");
+      await composer(page).focus();
+      await page.keyboard.press("a");
+      const rings = await page.evaluate(() => {
+        const out: { tag: string; how: string; radius: number }[] = [];
+        let el: Element | null = document.activeElement;
+        while (el && !el.matches('[data-agent="composer"]')) {
+          const s = getComputedStyle(el);
+          if (s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) > 0) out.push({ tag: el.className.toString().split(" ")[0], how: `outline ${s.outlineColor}`, radius: Number.parseFloat(s.borderTopLeftRadius) });
+          // A box-shadow ring (not an inset highlight).
+          if (s.boxShadow !== "none" && !s.boxShadow.includes("inset")) out.push({ tag: el.className.toString().split(" ")[0], how: `shadow ${s.boxShadow}`, radius: Number.parseFloat(s.borderTopLeftRadius) });
+          el = el.parentElement;
+        }
+        return out;
+      });
+      expect(rings, JSON.stringify(rings)).toHaveLength(1);
+      expect(rings[0].radius, "the ring follows the composer's rounded shape").toBeGreaterThan(4);
+    });
+  }
+
+  test("B7: while a reply streams, Send looks not ready and says a reply is on its way; Enter keeps the draft and sends nothing", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-conversation");
+    const send = page.locator('[data-agent="composer"] button[type="submit"]');
+    const look = () => send.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { bg: s.backgroundColor, color: s.color, opacity: s.opacity, disabled: el.getAttribute("aria-disabled"), busy: el.getAttribute("aria-busy") };
+    });
+    // What Send's name and description say.
+    const said = () =>
+      send.evaluate((el) => `${el.getAttribute("aria-label") ?? el.textContent ?? ""} ${(el.getAttribute("aria-describedby") ?? "").split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ")}`);
+    await composer(page).fill("Which roles fit?");
+    await expect(send).not.toHaveAttribute("aria-disabled", "true");
+    await page.waitForTimeout(400); // its colour transition has settled
+    const ready = await look();
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await sends(page)).length).toBe(1);
+    await composer(page).fill("And in Berlin?");
+    await page.waitForTimeout(400);
+    const during = await look();
+    expect(during.disabled === "true" || during.busy === "true", `aria-disabled or aria-busy while streaming: ${JSON.stringify(during)}`).toBe(true);
+    expect({ bg: during.bg, color: during.color, opacity: during.opacity }, "Send looks different from ready").not.toEqual({ bg: ready.bg, color: ready.color, opacity: ready.opacity });
+    expect(await said(), "Send says a reply is on its way").toMatch(/reply/i);
+    await composer(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(composer(page)).toHaveValue("And in Berlin?");
+    expect(await sends(page), "Enter during the stream sends nothing").toHaveLength(1);
+    await expect(page.locator('[data-agent="transcript"]').getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
+    await expect.poll(said).not.toMatch(/reply/i);
+    const after = await look();
+    expect(after.disabled === "true" || after.busy === "true", "ready again").toBe(false);
+  });
+});
+
+test.describe("fix round 1: renderers (A3, A9, B8) and code (B4)", () => {
+  for (const mode of ["light", "dark"] as const) {
+    test(`A3: ${mode}: a pressed filter has a fill, a boundary and a check that the unpressed one has not; the reading sweep stays clean`, async ({ page }) => {
+      await setMode(page, mode);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-tradeoff-matrix");
+      const toggle = page.getByRole("button", { name: "Remote only" });
+      await expect(toggle).toBeVisible();
+      const look = () => toggle.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { pressed: el.getAttribute("aria-pressed"), bg: s.backgroundColor, border: s.borderTopColor, shadow: s.boxShadow, check: !!el.querySelector("[data-pressed-mark] svg") };
+      });
+      if ((await look()).pressed === "true") await toggle.click();
+      await page.mouse.move(0, 0);
+      const off = await look();
+      await toggle.click();
+      await page.mouse.move(0, 0);
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      const on = await look();
+      expect(off.check, "no check while off").toBe(false);
+      expect(on.check, "a check while on").toBe(true);
+      expect(on.bg, "the fill differs").not.toBe(off.bg);
+      expect(`${on.border} ${on.shadow}`, "the boundary differs").not.toBe(`${off.border} ${off.shadow}`);
+      const reading = await unreadableText(page);
+      expect(reading.failures).toEqual([]);
+      expect(await offPaletteColours(page, mode === "light" ? 0 : 1)).toEqual([]);
+    });
+
+    test(`A9: ${mode}: the funnel's series and the pay bands are drawn in the theme's categorical data colours of this mode`, async ({ page }) => {
+      await setMode(page, mode);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-funnel-diagnostic");
+      const marks = page.locator(".native-funnel__seg, .native-funnel__dot");
+      await expect(marks.first()).toBeVisible();
+      const fills = await marks.evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).backgroundColor))]);
+      const i = mode === "light" ? 0 : 1;
+      const data = [palette.data1, palette.data2, palette.data3, palette.data4, palette.data5, palette.data6].map((d) => rgb(d[i]));
+      expect(fills.length, `several series: ${fills.join(", ")}`).toBeGreaterThan(2);
+      expect(fills.filter((f) => !data.includes(f)), "every series colour is a categorical data colour of this mode").toEqual([]);
+      // C2: the trade-off matrix's pay bands (the "blue bar" seen on real data) are the categorical blue of this mode.
+      await open(page, "agent-page-tradeoff-matrix");
+      const bands = page.locator(".native-pay-band__fill");
+      await expect(bands.first()).toBeVisible();
+      const bandFills = await bands.evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).backgroundColor))]);
+      expect(bandFills, "the pay bands are this mode's categorical blue").toEqual([rgb(palette.data4[i])]);
+    });
+  }
+
+  test("B8: every renderer slider's thumb takes a press anywhere in a 44x44 box", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-tradeoff-matrix");
+    const thumbs = page.locator('[data-agent="workspace"] .astryx-slider-thumb');
+    await expect(thumbs.first()).toBeVisible();
+    const misses = await thumbs.evaluateAll((els) =>
+      els.flatMap((thumb, n) => {
+        const r = thumb.getBoundingClientRect();
+        const [cx, cy] = [r.left + r.width / 2, r.top + r.height / 2];
+        return [[-21, -21], [21, -21], [-21, 21], [21, 21], [0, -21], [0, 21], [-21, 0], [21, 0]]
+          .filter(([dx, dy]) => document.elementFromPoint(cx + dx, cy + dy)?.closest(".astryx-slider-thumb") !== thumb)
+          .map(([dx, dy]) => `thumb ${n} (${Math.round(r.width)}x${Math.round(r.height)}) misses ${dx},${dy}`);
+      }),
+    );
+    expect(misses).toEqual([]);
+  });
+
+  for (const width of [320, 390]) {
+    test(`B4: at ${width}: a 205-character code line stays one line and scrolls inside its own box, a named tab stop with a ring`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "agent-page-long");
+      const block = page.locator('[data-agent="transcript"] .agent-markdown__code').first();
+      await expect(block).toBeAttached();
+      const scroller = block.locator('[role="group"]').first();
+      const g = await block.evaluate((el) => {
+        const pre = el.querySelector("pre")!;
+        const code = pre.querySelector("code") ?? pre;
+        const longest = code.textContent!.split("\n").reduce((a, b) => (b.length > a.length ? b : a), "");
+        const lineHeight = Number.parseFloat(getComputedStyle(code).lineHeight) || 20;
+        const scroll = el.querySelector<HTMLElement>('[role="group"]')!;
+        return {
+          ws: getComputedStyle(code).whiteSpace,
+          longest: longest.length,
+          lines: Math.round(code.getBoundingClientRect().height / lineHeight),
+          sw: scroll.scrollWidth,
+          cw: scroll.clientWidth,
+          pageSw: document.documentElement.scrollWidth,
+          pageCw: document.documentElement.clientWidth,
+        };
+      });
+      expect(g.longest).toBeGreaterThanOrEqual(200);
+      expect(g.ws, "no wrapping").toBe("pre");
+      expect(g.lines, "the code's few lines stay few").toBeLessThanOrEqual(3);
+      expect(g.sw, "the block scrolls sideways inside itself").toBeGreaterThan(g.cw);
+      expect(g.pageSw, "the page does not").toBeLessThanOrEqual(g.pageCw);
+      await expect(scroller).toHaveAttribute("tabindex", "0");
+      await expect(scroller).toHaveAccessibleName(/\S/);
+      await scroller.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(scroller).toBeFocused();
+      const ring = await scroller.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return (s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none";
+      });
+      expect(ring, "a visible focus ring").toBe(true);
+    });
+  }
+});
+
+test.describe("fix round 1: toasts (B5)", () => {
+  for (const mode of ["light", "dark"] as const) {
+    for (const [tone, extra] of [["info", ""], ["error", "&fail=1"]] as const) {
+      test(`B5: ${mode}: with the ${tone} toast showing, the palette and reading sweeps pass`, async ({ page }) => {
+        await setMode(page, mode);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page, "agent-page-funnel-diagnostic", extra);
+        await page.getByRole("button", { name: "Pin to Analytics" }).click();
+        const toast = page.locator(".astryx-toast").first();
+        await expect(toast).toBeVisible();
+        await expect(toast).toContainText(tone === "error" ? "could not run" : "Nothing was saved");
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(450);
+        expect((await offPaletteColours(page, mode === "light" ? 0 : 1)).filter((f) => !f.startsWith("iframe.")), "palette").toEqual([]);
+        const reading = await unreadableText(page);
+        expect(reading.failures, "reading").toEqual([]);
+      });
+    }
+  }
+});
+
+test.describe("fix round 1: the phone layout keeps the old spacing (B10)", () => {
+  test("at 390 with no workspace, the transcript adds no inner padding and keeps 12px between messages @size", async ({ page }) => {
+    if (!isTouch()) await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "agent-page-conversation");
+    const g = await page.locator('[data-agent="transcript"]').evaluate((log) => {
+      const items = [...log.querySelectorAll(":scope > div > article")].map((a) => a.getBoundingClientRect());
+      return {
+        firstOffset: Math.round(items[0].top - log.getBoundingClientRect().top),
+        lastOffset: Math.round(log.getBoundingClientRect().bottom - items[items.length - 1].bottom),
+        gaps: items.slice(1).map((r, i) => Math.round(r.top - items[i].bottom)),
+      };
+    });
+    expect(g.firstOffset, "no padding above the first message").toBe(0);
+    expect(g.lastOffset, "nor below the last").toBe(0);
+    expect(new Set(g.gaps), `gaps ${g.gaps.join(",")}`).toEqual(new Set([12]));
   });
 });

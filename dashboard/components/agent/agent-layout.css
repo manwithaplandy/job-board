@@ -173,6 +173,12 @@
 .agent-empty { display: grid; align-content: start; gap: var(--spacing-4); min-width: 0; }
 /* The transcript's own scroll box keeps its tab stop's ring inside the box. */
 .agent-transcript { min-width: 0; }
+/* Below 900px with no workspace the transcript is part of the page (the old rule): no inner padding and the old
+   12px between messages, so the composer sits no further down than the old page put it for spacing's sake
+   (fix round 1, B10: Astryx's list padding and 16px gaps alone added 44px at 390). */
+@media (max-width: 899px) {
+  .agent-conversation:not([data-workspace-open="true"]) .agent-transcript > div { padding-block: 0; row-gap: var(--spacing-3); }
+}
 /* A message's parts stack evenly; the steps row reads as chrome above the answer. */
 .agent-message { min-width: 0; max-width: 100%; }
 .agent-message--assistant { width: 100%; }
@@ -181,29 +187,7 @@
 /* Plain text, as the user wrote it: line breaks kept, long words wrapped. */
 .agent-message__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-message__questions { display: grid; gap: var(--spacing-1); margin: 0; padding-inline-start: var(--spacing-5); overflow-wrap: anywhere; }
-/* The assistant's markdown: a long word or URL wraps, a wide table scrolls inside itself, and a code block
-   wraps its lines (Astryx's own code block). */
-.agent-markdown { min-width: 0; overflow-wrap: anywhere; }
-.agent-markdown pre, .agent-markdown table { display: block; max-width: 100%; overflow-x: auto; }
-/* A code block's syntax colours. The Sunny theme sets no --color-syntax-* tokens, so Astryx fell back to its own
-   (off the palette, and a near-black block in dark mode): here they come from the theme's text and fill tokens. */
-.agent-markdown,
-.agent-markdown .astryx-code-block {
-  --color-syntax-background: var(--color-background-muted);
-  --color-syntax-keyword: var(--color-text-accent);
-  --color-syntax-tag: var(--color-text-accent);
-  --color-syntax-function: var(--color-text-info);
-  --color-syntax-type: var(--color-text-info);
-  --color-syntax-attribute: var(--color-text-info);
-  --color-syntax-property: var(--color-text-info);
-  --color-syntax-string: var(--color-text-primary);
-  --color-syntax-number: var(--color-text-primary);
-  --color-syntax-constant: var(--color-text-primary);
-  --color-syntax-variable: var(--color-text-primary);
-  --color-syntax-comment: var(--color-text-secondary);
-  --color-syntax-operator: var(--color-text-secondary);
-  --color-syntax-punctuation: var(--color-text-secondary);
-}
+/* The assistant's markdown: see agent-markdown.css, beside AgentMarkdown. */
 
 @media (min-width: 900px) {
   .agent-chat { height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); gap: 0; }
@@ -271,7 +255,6 @@
 .agent-composer__field { min-width: 0; }
 .agent-composer__control { border-color: transparent; background: transparent; box-shadow: none; }
 .agent-composer__control textarea { min-height: var(--size-element-md); max-height: 192px; resize: none; field-sizing: content; }
-.agent-composer__box:focus-within { outline: var(--focus-outline-width) solid var(--focus-outline-color); outline-offset: var(--focus-outline-offset); }
 .agent-composer__hint { margin: 0; padding-inline: var(--spacing-2); }
 
 /* The upload target in the composer's footer: the real file input is visually hidden but focusable;

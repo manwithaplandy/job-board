@@ -123,8 +123,8 @@ export const sunnyTheme = {
     "--color-accent-muted": "light-dark(#fdebc6, #43305f)",
     "--color-neutral": "light-dark(#f6ecd5, #3c2b57)",
     "--color-overlay": "light-dark(#00000080, #000000CC)",
-    "--color-overlay-hover": "light-dark(#0000000D, #ffffff0D)",
-    "--color-overlay-pressed": "light-dark(#0000001A, #ffffff1A)",
+    "--color-overlay-hover": "light-dark(#f6ecd5, #3c2b57)",
+    "--color-overlay-pressed": "light-dark(#fdebc6, #43305f)",
     "--color-text-primary": "light-dark(#2a2417, #f7f2fb)",
     "--color-text-secondary": "light-dark(#685d45, #bdb1cf)",
     "--color-text-disabled": "light-dark(#a89a7c, #7a6c93)",
@@ -456,6 +456,10 @@ export const sunnyTheme = {
         "color": "var(--color-on-error-muted)",
         ":focus-visible": {
           "outlineColor": "var(--focus-outline-color)"
+        },
+        ":is([aria-pressed=\"true\"])": {
+          "borderColor": "var(--color-border-error)",
+          "boxShadow": "inset 0 0 0 2px var(--color-border-error)"
         },
         ":hover:not([aria-disabled=\"true\"]):not([aria-pressed=\"true\"])": {
           "boxShadow": "inset 0 0 0 1px var(--color-border-error)"

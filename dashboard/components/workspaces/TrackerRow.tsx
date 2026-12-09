@@ -79,8 +79,10 @@ export function TrackerRow({
     if (inFlight.current) return;
     inFlight.current = true;
     onActed?.();
+    // Cleared where the press happens, not inside the transition (which commits its updates together with its end):
+    // the old alert goes at once and a failure inserts a new one, which is announced again.
+    setFailed(null);
     startTransition(async () => {
-      setFailed(null);
       try {
         await work();
         after?.();

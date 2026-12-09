@@ -79,8 +79,10 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
     // One change at a time: a second press while one is in flight does nothing.
     if (inFlight.current) return;
     inFlight.current = true;
+    // Cleared where the press happens, not inside the transition (which commits its updates together with its end):
+    // the old alert goes at once and a failure inserts a new one, which is announced again.
+    setMessage(null);
     startTransition(async () => {
-      setMessage(null);
       try {
         const out = await work();
         if (!out.ok) {

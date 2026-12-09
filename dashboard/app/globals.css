@@ -452,8 +452,12 @@ body {
 }
 /* A popover, menu or tooltip is drawn in the browser's top layer, whose root takes the browser's own text colour
    (black in light, white in dark) and passes it to any text that has no colour of its own. Give it the page's
-   palette text. */
-[data-astryx-layer-root] { color: var(--color-text-primary); }
+   palette text. It sits in the reset layer, below Astryx's own: an unlayered rule would beat the layer-root
+   parts that set their own colour (a tooltip's ink on its inverse fill), which is how the tooltip text went
+   invisible in Task 8 fix round 3. */
+@layer reset {
+  [data-astryx-layer-root] { color: var(--color-text-primary); }
+}
 /* Element defaults for the app's own form controls. They sit in Astryx's lowest layer
    (reset), so they still style a bare <input>, while an Astryx field's own styles, in
    the layers above, win over them. Unlayered, they would beat every Astryx field. */

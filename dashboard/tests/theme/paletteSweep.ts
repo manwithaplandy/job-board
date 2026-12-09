@@ -85,3 +85,75 @@ export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: st
     return [...found].sort();
   }, allowed);
 }
+
+/**
+ * The reading sweep (Task 8 fix round 4). The palette sweep above proves a colour is one of the palette's; it cannot
+ * see text that is unreadable (a tooltip's ink equal to its fill, 1.00:1, passed it). This one takes every element
+ * with text of its own and compares its computed text colour with the nearest opaque background behind it (the
+ * element's own fill and its ancestors', composited): 4.5:1, or 3:1 for text of 24px or more, or 18.66px and bold.
+ * Left out: disabled controls, the fit scale (set inline in oklch with its own ink), text with no box.
+ * Returns the failures, how many text elements it read, and how many of those sit inside a tooltip.
+ */
+export async function unreadableText(page: Page): Promise<{ failures: string[]; read: number; tooltips: number }> {
+  return page.evaluate(() => {
+    type Rgba = [number, number, number, number];
+    const parse = (value: string): Rgba | null => {
+      const m = value.match(/^(?:rgba?|color\(srgb)\(?\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+      if (!m) return null;
+      const scale = value.startsWith("color(") ? 255 : 1;
+      const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? Number.parseFloat(m[4]) / 100 : Number(m[4]);
+      return [Number(m[1]) * scale, Number(m[2]) * scale, Number(m[3]) * scale, a];
+    };
+    const over = (top: Rgba, under: Rgba): Rgba => {
+      const a = top[3] + under[3] * (1 - top[3]);
+      if (a === 0) return [0, 0, 0, 0];
+      return [0, 1, 2].map((i) => (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a).concat(a) as Rgba;
+    };
+    const lum = (c: Rgba) => {
+      const [r, g, b] = c.slice(0, 3).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: Rgba, b: Rgba) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+    const page: Rgba = parse(getComputedStyle(document.documentElement).backgroundColor) ?? [255, 255, 255, 1];
+    const backdrop = (el: Element): Rgba => {
+      const layers: Rgba[] = [];
+      for (let n: Element | null = el; n; n = n.parentElement) {
+        const c = parse(getComputedStyle(n).backgroundColor);
+        if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+      }
+      let out: Rgba = page[3] >= 1 ? page : [255, 255, 255, 1];
+      for (const layer of layers.reverse()) out = over(layer, out);
+      return out;
+    };
+    const failures = new Set<string>();
+    let read = 0;
+    let tooltips = 0;
+    for (const el of document.querySelectorAll("body *")) {
+      if (["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "OPTION"].includes(el.tagName)) continue;
+      if (el.closest("nextjs-portal, [data-nextjs-toast], [data-next-badge-root], #__next-build-watcher")) continue;
+      if (el.closest("[style*='oklch('], [data-astryx-tooltip-description]")) continue;
+      if (el.closest(":disabled, [disabled], [aria-disabled='true'], [inert]")) continue;
+      if (![...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? "").trim() !== "")) continue;
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 1 || rect.height <= 1) continue;
+      const ink = parse(style.color);
+      if (!ink) { failures.add(`${el.tagName.toLowerCase()}: colour ${style.color} not read`); continue; }
+      read++;
+      const inTooltip = !!el.closest(".astryx-tooltip, [role='tooltip']");
+      if (inTooltip) tooltips++;
+      const bg = backdrop(el);
+      const text = over(ink, bg);
+      const size = Number.parseFloat(style.fontSize);
+      const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+      const need = large ? 3 : 4.5;
+      const got = ratio(text, bg);
+      if (got < need) {
+        const label = `${el.tagName.toLowerCase()}${inTooltip ? "[tooltip]" : ""} "${(el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 24)}"`;
+        failures.add(`${label}: ${got.toFixed(2)}:1 (needs ${need}) text ${style.color} on ${bg.slice(0, 3).map(Math.round).join(",")}`);
+      }
+    }
+    return { failures: [...failures].sort(), read, tooltips };
+  });
+}

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { palette } from "../../themes/sunny/palette";
 import { contrast } from "../../lib/theme/contrast";
-import { offPaletteColours } from "./paletteSweep";
+import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // The theme contract (Astryx plan Task 1, spec sections 2, 5 and 6): every control on
 // /ui-gallery/theme-proof is read for computed styles in light and dark, against the
@@ -1302,6 +1302,98 @@ test("every colour of each popup layer is a palette value: the account menu, a f
         expect(JSON.stringify(await look(on)), `${variant}: pressed holds under the pointer`).toBe(JSON.stringify(pressed));
         await page.mouse.move(0, 0);
       }
+    });
+  });
+}
+
+// Task 8 fix round 4: text that can be read, the pressed destructive toggle, and the highlight of a popup row.
+for (const mode of MODES) {
+  test.describe(`${mode.scheme}: round 4 theme checks`, () => {
+    test.use({ colorScheme: mode.scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode.scheme, url: baseURL! }]);
+    });
+
+    test("every piece of text is readable: 4.5:1 (3:1 when large) on the page at rest and with each popup layer open: a tooltip, a slider's value tooltip, a menu, a select list, a popover, the calendar, a dialog and a toast", async ({ page }) => {
+      await page.goto(PROOF);
+      const resting = await unreadableText(page);
+      expect(resting.failures, "the page at rest").toEqual([]);
+      expect(resting.read, "the sweep read the page's text").toBeGreaterThan(50);
+      const layer = async (name: string, open: () => Promise<void>, shown: Locator, tooltips = false) => {
+        await open();
+        await expect(shown.first(), name).toBeVisible();
+        await page.waitForTimeout(450);
+        const result = await unreadableText(page);
+        expect(result.failures, `with ${name} open`).toEqual([]);
+        if (tooltips) expect(result.tooltips, `the sweep read the text of a tooltip (${name})`).toBeGreaterThan(0);
+        await page.keyboard.press("Escape");
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(200);
+      };
+      await layer("a tooltip", () => page.locator('[data-proof="tooltip-trigger"]').hover(), page.getByRole("tooltip"), true);
+      await page.locator('[data-proof="slider"]').scrollIntoViewIfNeeded();
+      await layer("a slider's value tooltip", () => page.locator('[data-proof="slider"]').hover(), page.locator(".astryx-tooltip").filter({ visible: true }), true);
+      await layer("the account menu", () => page.locator('[data-proof="dropdown-trigger"]').click(), page.getByRole("menu"));
+      await layer("a filter menu", () => page.getByRole("button", { name: "Filter menu" }).click(), page.getByRole("menu"));
+      await layer("the selector's list", () => page.getByRole("combobox", { name: /Seniority/ }).click(), page.getByRole("listbox"));
+      await layer("the popover", () => page.locator('[data-proof="popover-trigger"]').click(), page.getByRole("dialog"));
+      await layer("the calendar", () => page.locator('[data-proof="date-input"] input').click(), page.getByRole("dialog"));
+      await layer("a dialog", () => page.locator('[data-proof="dialog-trigger"]').click(), page.getByRole("dialog", { name: "A dialog" }));
+      await page.locator('[data-proof="toast-trigger"]').click();
+      await expect(page.locator("[data-toast-id]").first()).toBeVisible();
+      await page.waitForTimeout(450);
+      const toast = await unreadableText(page);
+      expect(toast.failures, "with a toast showing").toEqual([]);
+    });
+
+    test("a pressed destructive toggle (Exclude) has a boundary in the error colour, 3:1 against its fill and the page, held under the pointer", async ({ page }) => {
+      await page.goto(PROOF);
+      const on = '[data-proof="toggle-exclude-on"]';
+      const look = async () => ({
+        bg: await css(page, on, "background-color"),
+        shadow: await css(page, on, "box-shadow"),
+        border: await css(page, on, "border-top-color"),
+      });
+      await page.mouse.move(0, 0);
+      const pressed = await look();
+      const error = rgb(palette.error[mode.m]);
+      expect(pressed.shadow, "a 2px ring in the error colour").toContain(error);
+      expect(pressed.shadow, "the ring is 2px").toMatch(/0px 0px 0px 2px/);
+      expect(pressed.border, "its border is the error colour").toBe(error);
+      const pageBg = hex(await css(page, "body", "background-color"));
+      expect(contrast(palette.error[mode.m], hex(pressed.bg)), "the ring on the fill").toBeGreaterThanOrEqual(3);
+      expect(contrast(palette.error[mode.m], pageBg), "the ring on the page").toBeGreaterThanOrEqual(3);
+      await page.locator(on).hover();
+      await page.waitForTimeout(250);
+      expect(JSON.stringify(await look()), "it holds under the pointer").toBe(JSON.stringify(pressed));
+    });
+
+    test("a row of a menu or a select list takes the palette's muted surface under the pointer (and when it is the chosen one), not a translucent black or white; its text reads", async ({ page }) => {
+      await page.goto(PROOF);
+      const muted = palette.muted[mode.m];
+      const rowFill = (row: Locator) => row.evaluate((el) => getComputedStyle(el).backgroundColor);
+      const check = async (name: string, row: Locator) => {
+        await row.hover();
+        await page.waitForTimeout(350);
+        expect(hex(await rowFill(row)), `${name}: the hovered row's fill`).toBe(muted);
+        const sweep = await unreadableText(page);
+        expect(sweep.failures, `${name}: text on the hovered row`).toEqual([]);
+        expect(await offPaletteColours(page, mode.m), `${name}: every colour with a row hovered`).toEqual([]);
+      };
+      await page.locator('[data-proof="dropdown-trigger"]').click();
+      await check("the account menu", page.getByRole("menuitem").first());
+      await page.keyboard.press("Escape");
+      await page.mouse.move(0, 0);
+      const select = page.getByRole("combobox", { name: /Seniority/ });
+      await select.click();
+      await page.getByRole("option", { name: "Senior" }).click();
+      await page.waitForTimeout(250);
+      await select.click();
+      await expect(page.getByRole("listbox")).toBeVisible();
+      await page.waitForTimeout(350);
+      // The chosen row (Senior, which the list highlights when it opens) and another row under the pointer.
+      await check("the chosen row of the select list", page.getByRole("option", { name: "Senior" }));
+      await check("the select list", page.getByRole("option", { name: "Junior" }));
     });
   });
 }

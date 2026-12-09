@@ -881,6 +881,17 @@ test.describe("layout and live regions, round 2", () => {
     expect(said.filter((t) => t.includes("Company classification paused")), "the standing text is never announced").toEqual([]);
     expect(said).toContain("Refreshing…");
     expect(said.filter((t) => t === "Loading"), "no second 'Loading' from inside the button").toEqual([]);
+    // The whole sequence, nothing in between (Task 8 fix round 4: the list's standing "6 companies" count was a live
+    // region and spoke when the list refreshed behind the action).
+    const sequence = said.filter((t, i) => t !== said[i - 1]);
+    expect(sequence, "what is announced, in order").toEqual(["Refreshing…", "Refreshed."]);
+  });
+
+  test("the companies list's standing count is plain text, not a live region", async ({ page }) => {
+    await open(page, "companies");
+    const standing = page.getByText(/^\d+ compan(y|ies)$/);
+    await expect(standing).toBeVisible();
+    expect(await standing.evaluate((el) => Boolean(el.closest("[role=status],[role=alert],[aria-live]"))), "the unfiltered count is not announced when the list refreshes").toBe(false);
   });
 
   test("Save has the same box before, during and after a save, with and without a proposal waiting, and across Approve", async ({ page }) => {
@@ -1006,44 +1017,102 @@ test.describe("a failed action's alert sits beside its control @size", () => {
     { page: "companies", name: "Include", text: SAVE_FAILED, control: (p) => p.locator("[data-company-card]").filter({ hasText: "Company 5" }).getByRole("button", { name: "Include" }) },
     { page: "companies", name: "Refresh", text: "Refresh failed. Try again.", control: (p) => p.getByRole("button", { name: "Refresh", exact: true }) },
   ];
-  for (const f of FAILS) {
-    test(`${f.page}: ${f.name}`, async ({ page }) => {
+  // Where the pressed control sits when it is pressed: the middle of the window, and flush with the bottom edge, where
+  // an alert below it starts out of sight (Task 8 fix round 4: only the centred case was run, which hid the cut-off).
+  for (const place of ["centred", "at the bottom edge"] as const) {
+    for (const f of FAILS) {
+      test(`${f.page}: ${f.name}${place === "centred" ? "" : ` ${place}`}`, async ({ page }) => {
+        if (!isTouch()) await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page, f.page, `${f.extra ?? ""}&fail=1`);
+        await f.prepare?.(page);
+        const control = f.control(page);
+        if (place === "centred") {
+          await control.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        } else {
+          // Flush with the window's bottom edge: the window is made as tall as the control's lower edge (a few pixels over),
+          // with the control in view, so the alert below it starts out of sight.
+          await control.evaluate((el) => el.scrollIntoView({ block: "center" }));
+          const b = (await control.boundingBox())!;
+          const size = page.viewportSize()!;
+          await page.setViewportSize({ width: size.width, height: Math.ceil(b.y + b.height + 4) });
+          await control.evaluate((el) => el.scrollIntoView({ block: "end" }));
+        }
+        await page.waitForTimeout(400); // the layout settles after a chosen option or a typed note
+        const viewport = page.viewportSize()!;
+        const scrolled = () => page.evaluate(() => window.scrollY);
+        const beforeScroll = await scrolled();
+        const before = (await control.boundingBox())!;
+        expect(before.y, "the pressed control starts in the viewport").toBeGreaterThanOrEqual(0);
+        expect(before.y + before.height, "the pressed control starts in the viewport").toBeLessThanOrEqual(viewport.height);
+        if (place !== "centred") expect(viewport.height - (before.y + before.height), "the pressed control is flush with the bottom of the window").toBeLessThanOrEqual(16);
+        if (isTouch()) await page.touchscreen.tap(before.x + before.width / 2, before.y + before.height / 2);
+        else await control.click();
+        const banner = page.locator('.astryx-banner[data-status="error"]').filter({ hasText: f.text }).first();
+        await expect(banner, `an error-tone alert saying "${f.text}"`).toBeVisible();
+        await expect(page.getByRole("alert").filter({ hasText: f.text }).first()).toBeAttached();
+        await page.waitForTimeout(300);
+        const alert = (await banner.boundingBox())!;
+        // Inside the viewport, whole, without the test scrolling it there.
+        expect(alert.y, "the alert starts below the top of the viewport").toBeGreaterThanOrEqual(0);
+        expect(alert.y + alert.height, "the alert ends above the bottom of the viewport").toBeLessThanOrEqual(viewport.height);
+        // Beside the control: the gap between the nearer edges is small.
+        const anchor = f.after ? (await f.after(page).boundingBox())! : before;
+        const after = f.after ? anchor : (await control.boundingBox())!;
+        const gap = alert.y >= after.y + after.height ? alert.y - (after.y + after.height) : after.y >= alert.y + alert.height ? after.y - (alert.y + alert.height) : 0;
+        expect(gap, `the alert is ${Math.round(gap)}px from the control (at most ${NEAR})`).toBeLessThanOrEqual(NEAR);
+        // The pressed control did not move within the document (the page may have scrolled to show the alert, so the
+        // document's coordinates are compared, not the window's); a control the press removes is not measured.
+        if (!f.after) {
+          const afterScroll = await scrolled();
+          expect(after.x, "x").toBeCloseTo(before.x, 0);
+          expect(after.y + afterScroll, "y in the document").toBeCloseTo(before.y + beforeScroll, 0);
+          expect(after.width, "width").toBeCloseTo(before.width, 0);
+          expect(after.height, "height").toBeCloseTo(before.height, 0);
+          await expect(control, "focus stays on the pressed control").toBeFocused();
+        } else {
+          await expect(f.after(page), "focus is back on the control that took its place").toBeFocused();
+        }
+      });
+    }
+  }
+
+  // A second failure of the same action: the alert is taken out when the press starts and a new one put in when it
+  // fails, so a screen reader hears it again (a MutationObserver counts the insertions; an unchanged node adds none).
+  for (const f of FAILS.filter((x) => !x.after)) {
+    test(`${f.page}: ${f.name}, failing twice, puts in a new alert each time`, async ({ page }) => {
       if (!isTouch()) await page.setViewportSize({ width: 1440, height: 900 });
       await open(page, f.page, `${f.extra ?? ""}&fail=1`);
       await f.prepare?.(page);
       const control = f.control(page);
-      // In the middle of the viewport: an alert below a control at the very bottom edge could not be seen without scrolling, whatever its place.
       await control.evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await page.waitForTimeout(400); // the layout settles after a chosen option or a typed note
-      const before = (await control.boundingBox())!;
-      const viewport = page.viewportSize()!;
-      expect(before.y, "the pressed control starts in the viewport").toBeGreaterThanOrEqual(0);
-      expect(before.y + before.height, "the pressed control starts in the viewport").toBeLessThanOrEqual(viewport.height);
-      if (isTouch()) await page.touchscreen.tap(before.x + before.width / 2, before.y + before.height / 2);
-      else await control.click();
+      await page.waitForTimeout(400);
+      const press = async () => {
+        const b = (await control.boundingBox())!;
+        if (isTouch()) await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+        else await control.click();
+      };
       const banner = page.locator('.astryx-banner[data-status="error"]').filter({ hasText: f.text }).first();
-      await expect(banner, `an error-tone alert saying "${f.text}"`).toBeVisible();
-      await expect(page.getByRole("alert").filter({ hasText: f.text }).first()).toBeAttached();
+      await page.evaluate(() => {
+        const w = window as unknown as { __added: number };
+        w.__added = 0;
+        new MutationObserver((records) => {
+          for (const r of records) for (const n of r.addedNodes) {
+            if (n instanceof Element && (n.matches('.astryx-banner[data-status="error"]') || n.querySelector('.astryx-banner[data-status="error"]'))) w.__added++;
+          }
+        }).observe(document.body, { subtree: true, childList: true });
+      });
+      await press();
+      await expect(banner).toBeVisible();
+      const first = await banner.elementHandle();
+      const added = () => page.evaluate(() => (window as unknown as { __added: number }).__added);
+      expect(await added(), "one alert for the first failure").toBe(1);
+      await page.waitForTimeout(600); // past the double-press guard
+      await f.prepare?.(page); // a failed Move puts its stage back, so it is chosen again
+      await press();
+      await expect(banner).toBeVisible();
       await page.waitForTimeout(300);
-      const alert = (await banner.boundingBox())!;
-      // Inside the viewport without scrolling.
-      expect(alert.y, "the alert starts below the top of the viewport").toBeGreaterThanOrEqual(0);
-      expect(alert.y + alert.height, "the alert ends above the bottom of the viewport").toBeLessThanOrEqual(viewport.height);
-      // Beside the control: the gap between the nearer edges is small.
-      const anchor = f.after ? (await f.after(page).boundingBox())! : before;
-      const after = f.after ? anchor : (await control.boundingBox())!;
-      const gap = alert.y >= after.y + after.height ? alert.y - (after.y + after.height) : after.y >= alert.y + alert.height ? after.y - (alert.y + alert.height) : 0;
-      expect(gap, `the alert is ${Math.round(gap)}px from the control (at most ${NEAR})`).toBeLessThanOrEqual(NEAR);
-      // The pressed control did not move (a control the press removes is not measured; the one that takes its place is not either, its place is the row's).
-      if (!f.after) {
-        expect(after.x, "x").toBeCloseTo(before.x, 0);
-        expect(after.y, "y").toBeCloseTo(before.y, 0);
-        expect(after.width, "width").toBeCloseTo(before.width, 0);
-        expect(after.height, "height").toBeCloseTo(before.height, 0);
-        await expect(control, "focus stays on the pressed control").toBeFocused();
-      } else {
-        await expect(f.after(page), "focus is back on the control that took its place").toBeFocused();
-      }
+      expect(await first!.evaluate((el) => el.isConnected), "the first alert was taken out").toBe(false);
+      expect(await added(), "a new alert for the second failure").toBe(2);
     });
   }
 });

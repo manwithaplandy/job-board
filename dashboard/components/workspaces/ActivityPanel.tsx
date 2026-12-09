@@ -32,8 +32,10 @@ function ActivityRow({ item }: { item: ActivityItem }) {
   const undo = () => {
     if (inFlight.current) return;
     inFlight.current = true;
+    // Cleared where the press happens, not inside the transition (which commits its updates together with its end):
+    // the old alert goes at once and a failure inserts a new one, which is announced again.
+    setMessage(null);
     startTransition(async () => {
-      setMessage(null);
       try {
         const result = await undoAgent(item.id);
         if (result.ok) {

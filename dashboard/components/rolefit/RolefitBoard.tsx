@@ -502,6 +502,26 @@ export function RolefitBoard({
     lastFocusedRef.current = null;
     focusFallback();
   }, [focusFallback]);
+  // Any control that removes or hides itself on press (Clear filters, Back to all roles, a filter chip's remove,
+  // Dismiss, Reject, Undo...) strands focus, whether or not a state the effects below watch changed. Watch the page for
+  // the removal itself (Task 8 fix round 4: a no-match Clear filters left focus on <body> once the fallback no longer
+  // acted on every `<body>`). A toast's own controls are left to returnFocusAfterToast, which waits for the toast to go.
+  useEffect(() => {
+    let frame = 0;
+    const observer = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const lost = lastFocusedRef.current;
+        if (lost?.closest("[data-toast-id]")) return;
+        returnFocusIfStranded();
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled", "aria-hidden", "inert"] });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [returnFocusIfStranded]);
 
   const filterState: BoardFilterState = useMemo(
     () => ({ includeOlderLive, search: deferredSearch, cats, locs, sources, industries, sizes, countries, remote, minFit, payMin: deferredPayMin, payMax: deferredPayMax, payIncludeUndisclosed, sort }),
@@ -835,6 +855,8 @@ export function RolefitBoard({
     setOpenMenu((prev) => (isOpen ? name : prev === name ? null : prev));
 
   const clearFilters = () => {
+    // The button that was pressed goes with the no-match state: focus moves to the search field, which stays.
+    searchRef.current?.focus({ preventScroll: true });
     setSearch("");
     setCats([]);
     setLocs([]);

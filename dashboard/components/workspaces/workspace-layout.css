@@ -136,6 +136,8 @@
 .workspace-inline-alert {
   flex: 1 1 100%;
   min-inline-size: 0;
+  /* Brought into view with a little room under it, not flush with the window's edge. */
+  scroll-margin-block: var(--spacing-4);
 }
 /* The agent marker's parts sit in the row that holds it (its Alert wraps to a line below them), so
    the Undo does not move when the Alert appears. */

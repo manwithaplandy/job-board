@@ -198,3 +198,11 @@ test("Include sent twice in quick succession (a double tap) is sent once", async
   fireEvent.click(screen.getByRole("button", { name: "Include" }));
   await waitFor(() => expect(override).toHaveBeenCalledTimes(1));
 });
+
+test("the list's standing count is not a live region; what a search returns is", () => {
+  renderList([company(1), company(2)]);
+  expect(screen.getByText("2 companies").closest("[role=status],[role=alert],[aria-live]")).toBeNull();
+  cleanup();
+  renderList([company(1), company(2)], { query: "Company" });
+  expect(screen.getByText("2 matches").closest("[role=status]")).not.toBeNull();
+});

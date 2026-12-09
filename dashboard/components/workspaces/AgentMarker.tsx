@@ -26,9 +26,11 @@ export function AgentMarker({ actionId, onUndone }: { actionId: number; onUndone
   const undoAgent = useWorkspaceActions().undoAgent ?? undoAgentAction;
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; refused: boolean } | null>(null);
-  const undo = () =>
+  const undo = () => {
+    // Cleared where the press happens, not inside the transition (which commits its updates together with its end):
+    // the old alert goes at once and a failure inserts a new one, which is announced again.
+    setMessage(null);
     startTransition(async () => {
-      setMessage(null);
       try {
         const result = await undoAgent(actionId);
         if (result.ok) {
@@ -39,6 +41,7 @@ export function AgentMarker({ actionId, onUndone }: { actionId: number; onUndone
         setMessage({ text: "Undo failed. Try again.", refused: false });
       }
     });
+  };
   return (
     // Its parts sit in the row that holds the marker (the row wraps), and the message takes a line of its own below
     // them, so the Undo stays where it is when the message appears.

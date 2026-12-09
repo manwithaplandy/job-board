@@ -121,7 +121,9 @@ export function CompanyList({
         />
       ) : (
         <>
-          <Text as="div" type="supporting" role="status">
+          {/* A live region only for what a search or filter returns. The standing count of the whole list is plain
+              content: it changes when the list refreshes behind an action, and is not news then. */}
+          <Text as="div" type="supporting" role={filtered ? "status" : undefined}>
             {filtered
               ? `${companies.length}${truncated ? "+" : ""} ${companies.length === 1 ? "match" : "matches"}${truncated ? " — refine to narrow further" : ""}${pending ? " · searching…" : ""}`
               : truncated

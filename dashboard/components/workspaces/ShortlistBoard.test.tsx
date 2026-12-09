@@ -314,6 +314,23 @@ test("a failed change says so in an alert and leaves the row where it was", asyn
   expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Shortlist" }));
 });
 
+test("a second failure of the same action puts in a new alert, so it is announced again", async () => {
+  actions.setShortlistStateAction.mockRejectedValue(new Error("nope"));
+  renderBoard([row("gh:acme:1")]);
+  const card = screen.getByRole("article", { name: "Title gh:acme:1" });
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  fireEvent.click(within(card).getByRole("button", { name: "Shortlist" }));
+  const first = await within(card).findByRole("alert");
+  // Past the double-press guard, press again.
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  fireEvent.click(within(card).getByRole("button", { name: "Shortlist" }));
+  await waitFor(() => expect(first.isConnected).toBe(false));
+  const second = await within(card).findByRole("alert");
+  expect(second).not.toBe(first);
+  expect(second.textContent).toBe("That change could not be saved. Try again.");
+  expect(actions.setShortlistStateAction).toHaveBeenCalledTimes(2);
+});
+
 test("the failure alert is inside the row that failed, after its buttons, and in no other row", async () => {
   actions.setShortlistStateAction.mockRejectedValue(new Error("nope"));
   renderBoard([row("gh:acme:1"), row("gh:acme:2")]);

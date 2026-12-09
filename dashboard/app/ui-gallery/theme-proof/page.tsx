@@ -8,6 +8,9 @@ import { useState, type FormEvent } from "react";
 import { Pencil } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
+import { Tooltip } from "@astryxdesign/core/Tooltip";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Card } from "@astryxdesign/core/Card";
 import { DateInput } from "@astryxdesign/core/DateInput";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuDivider, DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@astryxdesign/core/DropdownMenu";
@@ -79,6 +82,7 @@ const LONG_MENU = Array.from({ length: 14 }, (_, i) => `Option ${i + 1}`);
 
 export default function ThemeProofPage() {
   const showToast = useToast();
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [text, setText] = useState("");
   const [notes, setNotes] = useState("");
   const [choice, setChoice] = useState<string | undefined>("junior");
@@ -168,6 +172,20 @@ export default function ThemeProofPage() {
               <Button variant="primary" label="Pinned" aria-pressed="true" data-proof="toggle-primary-on" />
               <Button variant="primary" label="Pinned" aria-pressed="false" data-proof="toggle-primary-off" />
             </HStack>
+            {/* A tooltip on the inverse surface (Task 8 fix round 4): the reading sweep opens it and reads its text. */}
+            <div data-proof="tooltip">
+              <Tooltip content="A hint about this button" placement="above"><Button data-proof="tooltip-trigger" variant="secondary" label="Hover for a hint" /></Tooltip>
+            </div>
+            {/* A dialog with its header (Task 8 fix round 4): the reading sweep opens it. */}
+            <div data-proof="dialog">
+              <Button data-proof="dialog-trigger" variant="secondary" label="Open dialog" onClick={() => setDialogOpen(true)} />
+              <Dialog isOpen={dialogOpen} onOpenChange={setDialogOpen} width={440}>
+                <Layout
+                  header={<DialogHeader title="A dialog" onOpenChange={setDialogOpen} />}
+                  content={<LayoutContent><Text as="p">Text inside the dialog.</Text></LayoutContent>}
+                />
+              </Dialog>
+            </div>
             <div data-proof="collapsible"><Collapsible defaultIsOpen={false} trigger="More options"><Text as="p">Hidden until opened.</Text></Collapsible></div>
             <RadioList data-proof="radio-list" label="Arrangement" value={arrangement} onChange={setArrangement}>
               <RadioListItem value="remote" label="Remote" />

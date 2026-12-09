@@ -194,6 +194,11 @@ export const sunnyTheme = defineTheme({
     "--color-text-gray": pair("text"),
     "--color-border-gray": pair("border"),
     "--color-icon-gray": pair("textSecondary"),
+    // The hover and press highlight of a row in a menu or a select list (and of the controls that take Astryx's overlay):
+    // the neutral theme's translucent black or white (rgb 242 on white) becomes the muted surface, and the soft highlight
+    // when pressed. Text keeps 4.5:1 on both (Task 8 fix round 4).
+    "--color-overlay-hover": pair("muted"),
+    "--color-overlay-pressed": pair("soft"),
     "--color-accent": pair("main"),
     "--color-on-accent": pair("onMain"),
     "--color-accent-muted": pair("soft"),
@@ -240,6 +245,9 @@ export const sunnyTheme = defineTheme({
       // Every control takes the theme's focus ring; Astryx gives the destructive one its red.
       "variant:destructive": {
         ":focus-visible": { outlineColor: "var(--focus-outline-color)" },
+        // On (aria-pressed; Exclude): its own tone's 2px boundary, the error colour (3:1 or better on the fill and the page),
+        // held under the pointer (the hover and press rings skip a pressed toggle). Task 8 fix round 4.
+        ':is([aria-pressed="true"])': { borderColor: "var(--color-border-error)", boxShadow: "inset 0 0 0 2px var(--color-border-error)" },
         ...pointerRing("var(--color-border-error)"),
       },
       // The avatar (the account menu's trigger, as in the reference): a circle in the muted

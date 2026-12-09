@@ -235,6 +235,29 @@ for (const width of [1440, PHONE.width]) {
       await expect(page.getByRole("button", { name: /^Category$/ })).toBeVisible();
     });
 
+    // Task 8 fix round 4: Clear filters goes with the no-match state it was in; focus fell to <body>.
+    test("Clear filters hands focus to the search field, not <body>", async ({ page }) => {
+      await open(page, viewport);
+      await showFilters(page);
+      await page.getByRole("button", { name: /^Category/ }).click();
+      await page.getByRole("menuitemcheckbox", { name: /^data/ }).click();
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: /^Location/ }).click();
+      await page.getByRole("menuitemcheckbox", { name: /^London/ }).click();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("heading", { name: "No roles match your filters" })).toBeVisible();
+      await page.getByRole("button", { name: "Clear filters" }).click();
+      await expect(roleCount(page)).toHaveText(`${TOTAL} of ${TOTAL} roles`);
+      await expect.poll(() => page.evaluate(() => document.activeElement === document.body), "focus is not on <body>").toBe(false);
+      const where = await page.evaluate(() => {
+        const a = document.activeElement as HTMLElement | null;
+        const r = a?.getBoundingClientRect();
+        return { tag: a?.tagName, label: a?.getAttribute("aria-label") ?? a?.closest("label")?.textContent ?? "", visible: !!r && r.width > 0 && r.height > 0 };
+      });
+      expect(where.visible, "the focused control is visible").toBe(true);
+      expect(where.tag, "the search field").toBe("INPUT");
+    });
+
     test("the pay slider moves by keyboard and filters; Home clears it", async ({ page }) => {
       await open(page, viewport);
       await showFilters(page);

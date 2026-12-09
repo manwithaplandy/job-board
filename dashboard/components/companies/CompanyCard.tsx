@@ -12,7 +12,7 @@ import type { CompanyBrowseRow } from "@/lib/types";
 import { redFlagLabel } from "@/lib/redFlags";
 import { INDUSTRY_LABELS, countryLabel } from "@/lib/companyMeta";
 import { Announce, ArmedButton } from "@/components/rolefit/detailControls";
-import { Alert } from "@/components/ui/SystemStates";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import "@/components/workspaces/workspace-layout.css";
 import "./companies-layout.css";
 
@@ -50,8 +50,10 @@ export function CompanyCard({
     if (inFlight.current) return;
     inFlight.current = true;
     onActed?.();
+    // Cleared at the press, outside the transition (which commits with its end), so a second failure inserts a new
+    // alert and is announced again.
+    setFailed(false);
     start(async () => {
-      setFailed(false);
       try {
         await override(company.id, v);
       } catch {
@@ -121,7 +123,7 @@ export function CompanyCard({
             />
             <Announce>{pending ? "Saving" : ""}</Announce>
           </HStack>
-          {failed && <Alert tone="danger">That change could not be saved. Try again.</Alert>}
+          {failed && <InlineAlert>That change could not be saved. Try again.</InlineAlert>}
         </VStack>
       </Card>
     </div>

@@ -1,13 +1,15 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Table, pixel } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { EmptyState } from "@/components/ui/SystemStates";
-import { AllowanceEditor } from "./AllowanceEditor";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import { AllowanceEditor, allowanceNoticeId } from "./AllowanceEditor";
+import { useRowNotices, type RowNotice } from "./RowNotices";
 import { PlanOverrideControl } from "./PlanOverrideControl";
 import "./admin-layout.css";
 
@@ -52,6 +54,27 @@ export function TenantsTable({
   allowanceAction?: AllowanceAction;
   overrideAction?: OverrideAction;
 }) {
+  // A refused Invites left is worded on a row of its own under the tenant's row (the editor's cell is 280px wide).
+  const [refused, setRefused] = useState<Record<string, { text: string; key: number }>>({});
+  const onNotice = useCallback((userId: string, notice: { text: string; key: number } | null) => {
+    setRefused((prev) => {
+      const had = prev[userId];
+      if (notice === null) {
+        if (!had) return prev;
+        const { [userId]: _gone, ...rest } = prev;
+        return rest;
+      }
+      return had && had.text === notice.text && had.key === notice.key ? prev : { ...prev, [userId]: notice };
+    });
+  }, []);
+  const notices = useMemo(
+    () =>
+      new Map<string, RowNotice>(
+        Object.entries(refused).map(([userId, n]) => [userId, { domId: allowanceNoticeId(userId), content: <InlineAlert key={n.key}>{n.text}</InlineAlert> }]),
+      ),
+    [refused],
+  );
+  const noticeRows = useRowNotices<TenantTableRow>("userId", notices, 12);
   if (rows.length === 0) return <EmptyState compact title="No tenants yet." />;
   const columns = [
     {
@@ -108,7 +131,7 @@ export function TenantsTable({
       width: pixel(280),
       align: "end" as const,
       renderCell: (t: TenantTableRow) => (
-        <AllowanceEditor action={allowanceAction} userId={t.userId} remaining={t.invitesRemaining} defaultAllowance={defaultAllowance} />
+        <AllowanceEditor action={allowanceAction} onNotice={onNotice} userId={t.userId} remaining={t.invitesRemaining} defaultAllowance={defaultAllowance} />
       ),
     },
     { key: "lastRun", header: "Last run", width: pixel(110) },
@@ -140,5 +163,9 @@ export function TenantsTable({
       renderCell: (t: TenantTableRow) => <Text weight="semibold">{t.estCost30d}</Text>,
     },
   ];
-  return <Table<TenantTableRow> aria-label="Tenant metrics table, horizontally scrollable" density="compact" verticalAlign="top" idKey="userId" data={rows} columns={columns} />;
+  return (
+    <div className="admin-table-box">
+      <Table<TenantTableRow> aria-label="Tenant metrics table, horizontally scrollable" density="compact" verticalAlign="top" idKey="userId" data={rows} columns={columns} plugins={{ refusedNumbers: noticeRows }} />
+    </div>
+  );
 }

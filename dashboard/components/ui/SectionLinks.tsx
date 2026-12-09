@@ -21,7 +21,15 @@ export type SectionLink = {
  */
 export function SectionLinks({ label, items, className }: { label: string; items: SectionLink[]; className?: string }) {
   return (
-    <nav aria-label={label} className={["section-links", className].filter(Boolean).join(" ")}>
+    <nav
+      aria-label={label}
+      className={["section-links", className].filter(Boolean).join(" ")}
+      // A link that takes focus while part of it is outside the strip (it scrolls sideways when it is wider than its
+      // place) is brought fully in; the browser leaves it partly clipped.
+      onFocus={(event) => {
+        if (event.target instanceof HTMLElement && typeof event.target.scrollIntoView === "function") event.target.scrollIntoView({ inline: "nearest", block: "nearest" });
+      }}
+    >
       <div className="section-links__list">
         {items.map((item) => (
           <Button

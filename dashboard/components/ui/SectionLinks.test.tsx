@@ -28,4 +28,12 @@ describe("SectionLinks", () => {
     fireEvent.click(screen.getByRole("link", { name: "Funnel" }));
     expect(onFunnel).toHaveBeenCalledTimes(1);
   });
+
+  test("a link that takes focus is scrolled fully into its strip", () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    render(<SectionLinks label="Sections" items={items()} />);
+    screen.getByRole("link", { name: "Funnel" }).focus();
+    expect(scrollIntoView).toHaveBeenCalledWith({ inline: "nearest", block: "nearest" });
+  });
 });

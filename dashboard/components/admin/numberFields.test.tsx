@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { parseNumberText } from "./useNumberField";
 
 // Every number field in the admin roots, one table: a value that is empty, not a number, not whole where a whole
 // number is required, or outside the range is never turned into another number and never sent. The field says what
@@ -70,6 +71,7 @@ describe.each(ROWS)("$name: the $label field", (r) => {
   const refused = [
     ["", "empty"],
     ["abc", "not a number"],
+    ["1e3", "an exponent: the button and Enter refuse it alike"],
     ...(r.integer ? [["2.5", "a fraction"]] : []),
     [String(r.min - 1), "below the minimum"],
     [String(r.max + 1), "above the maximum"],
@@ -126,5 +128,40 @@ describe("two ceilings: both are checked, nothing is sent unless both are good",
     await waitFor(() => expect(shown("Enter a number from 0 to 1000.")).toHaveLength(1));
     expect(stub).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("spinbutton", { name: "Monthly ceiling per user ($)" })));
+  });
+});
+
+describe("the one parser", () => {
+  const whole = { min: 0, max: 1000, integer: true };
+  const decimal = { min: 0, max: 1000, integer: false };
+  test.each(["1e3", "1E3", "1e-2", "0x10", "Infinity", "NaN", "--1", "1..2", "1,00", ",100", "1 000", "", " ", ".", "+", "-"])("%j is no number", (text) => {
+    expect(parseNumberText(text, decimal)).toBeNull();
+  });
+  test.each([["7", 7], [" 5 ", 5], ["05", 5], ["1,000", 1000], ["2.5", 2.5], [".5", 0.5], ["+3", 3]] as const)("%j is %d where decimals are allowed", (text, n) => {
+    expect(parseNumberText(text, decimal)).toBe(n);
+  });
+  test("a fraction is no whole number", () => {
+    expect(parseNumberText("2.5", whole)).toBeNull();
+    expect(parseNumberText("2.0", whole)).toBe(2);
+  });
+});
+
+describe("AllowanceEditor in a table: the refusal goes to the row notice, not under the narrow cell", () => {
+  test("a refusal is handed to onNotice (text and a key), the field points at the notice and shows no message of its own, correcting clears it", async () => {
+    const stub = makeStub();
+    const onNotice = vi.fn();
+    render(<AllowanceEditor userId="u1" remaining={3} defaultAllowance={3} action={stub as never} onNotice={onNotice} />);
+    const input = screen.getByRole("spinbutton", { name: "Invites left" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "abc" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", { text: "Enter a whole number from 0 to 1000.", key: 0 }));
+    expect(stub).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-describedby")).toContain("allowance-refused-u1");
+    expect(shown("Enter a whole number from 0 to 1000.")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", { text: "Enter a whole number from 0 to 1000.", key: 1 }));
+    fireEvent.change(input, { target: { value: "7" } });
+    fireEvent.keyDown(input, { key: "7" });
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith("u1", null));
   });
 });

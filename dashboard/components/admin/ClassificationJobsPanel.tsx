@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
-import { Table, pixel, type TablePlugin } from "@astryxdesign/core/Table";
+import { Table, pixel } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { cancelClassificationJob } from "@/app/actions/classification";
@@ -17,6 +17,7 @@ import {
 import { Announce } from "@/components/rolefit/detailControls";
 import { EmptyState } from "@/components/ui/SystemStates";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import { useRowNotices, type RowNotice } from "./RowNotices";
 import "./admin-layout.css";
 
 // Server-seeded monitor for the classification_jobs queue. Polls the admin route
@@ -81,38 +82,6 @@ type JobTableRow = ClassificationJobRow & Record<string, unknown>;
 
 /** The id of the failure notice of a run's Cancel (the Cancel button points at it). */
 const cancelNoticeId = (id: number) => `classification-cancel-failed-${id}`;
-
-/**
- * Puts a failed Cancel's alert on a row of its own right under the run's row, as wide as the table's visible box
- * (not squeezed into the 130px Action cell, where it wrapped a few letters to a line). It is not an expansion: no
- * chevron, no control, only the notice, kept at the left of a table that scrolls sideways.
- */
-function useCancelNoticeRow(failed: { id: number; text: string } | null, columnCount: number): TablePlugin<JobTableRow> {
-  return useMemo<TablePlugin<JobTableRow>>(
-    () => ({
-      rowModel: "flat",
-      transformBodyRow: (props, item) =>
-        failed !== null && item.id === failed.id
-          ? {
-              ...props,
-              afterRow: (
-                <>
-                  {props.afterRow}
-                  <tr key={`cancel-failed-${item.id}`}>
-                    <td colSpan={columnCount} className="admin-row-notice">
-                      <div className="admin-row-notice__box" id={cancelNoticeId(item.id)}>
-                        <InlineAlert>{failed.text}</InlineAlert>
-                      </div>
-                    </td>
-                  </tr>
-                </>
-              ),
-            }
-          : props,
-    }),
-    [failed, columnCount],
-  );
-}
 
 export function ClassificationJobsPanel({
   initial,
@@ -218,7 +187,11 @@ export function ClassificationJobsPanel({
     }
   };
 
-  const noticeRow = useCancelNoticeRow(cancelFailed, 8);
+  const notices = useMemo(
+    () => new Map<string, RowNotice>(cancelFailed ? [[String(cancelFailed.id), { domId: cancelNoticeId(cancelFailed.id), content: <InlineAlert>{cancelFailed.text}</InlineAlert> }]] : []),
+    [cancelFailed],
+  );
+  const noticeRow = useRowNotices<JobTableRow>("id", notices, 8);
 
   if (jobs.length === 0) {
     return <EmptyState compact title="No classification runs yet." />;

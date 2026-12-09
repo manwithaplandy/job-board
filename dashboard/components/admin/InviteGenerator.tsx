@@ -15,6 +15,7 @@ import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { CopyButton } from "./CopyButton";
 import { useMirroredState } from "./useMirroredState";
 import { useNumberField, type NumberRule } from "./useNumberField";
+import { NumberSlot } from "./NumberSlot";
 import "./admin-layout.css";
 
 const MAX_USES_RULE: NumberRule = { min: 1, max: 1000, integer: true };
@@ -90,7 +91,7 @@ export function InviteGenerator({ action = createInviteAction }: {
       <VStack gap={3} align="start">
         <div className="admin-fields admin-fields--generator">
           <TextInput label="Note" placeholder="Who is this for?" value={note} onChange={(next) => setNote(next.slice(0, 200))} />
-          <NumberInput label="Max uses" {...maxUses.inputProps} />
+          <NumberSlot rule={MAX_USES_RULE}><NumberInput label="Max uses" {...maxUses.inputProps} /></NumberSlot>
           <DateInput
             label="Expires"
             format="system_date"

@@ -23,6 +23,7 @@ import type { ClassificationSelectionMode } from "@/lib/classificationJobCodec";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { parseNumberText, useNumberField, type NumberRule } from "./useNumberField";
+import { NumberSlot } from "./NumberSlot";
 import "./admin-layout.css";
 
 // Admin launcher for a global company-classification run (rendered inside the
@@ -146,10 +147,10 @@ export function ClassificationLauncher({
     <VStack gap={4} className="admin-form">
       <div className="admin-fields">
         <Selector label="Model" options={CLASSIFICATION_MODELS.map((m) => ({ value: m, label: m }))} value={model} onChange={(next) => setModel(next ?? CLASSIFICATION_MODELS[0])} />
-        <NumberInput label="Company cap" {...cap.inputProps} />
+        <NumberSlot rule={CAP_RULE} below><NumberInput label="Company cap" {...cap.inputProps} /></NumberSlot>
       </div>
 
-      <VStack gap={1}>
+      <VStack gap={1} className="admin-segments-box">
         <Text type="label" color="secondary">Selection</Text>
         <SegmentedControl label="Companies to classify" className="admin-segments" value={mode} onChange={(v) => setMode(v as ClassificationSelectionMode)}>
           {MODE_ITEMS(counts).map((item) => (

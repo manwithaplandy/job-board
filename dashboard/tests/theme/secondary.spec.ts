@@ -14,6 +14,7 @@ type Call = { name: string; args: unknown[] };
 const posted = async (page: Page): Promise<Call[]> => JSON.parse((await page.getByTestId("posted").textContent()) ?? "[]");
 const named = async (page: Page, name: string) => (await posted(page)).filter((c) => c.name === name);
 const isTouch = () => test.info().project.name === "touch";
+const box = async (l: Locator) => (await l.boundingBox())!;
 const focusIsReal = async (page: Page) => expect.poll(() => page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
 const LIVE = "[role=alert],[role=status],[aria-live]";
 /** Records every text that a live region gains, from now on (install before the page loads). */
@@ -712,6 +713,7 @@ test.describe("number fields never turn a refused value into another number", ()
     const refused = [
       { text: "", why: "empty" },
       { text: "abc", why: "not a number" },
+      { text: "1e3", why: "an exponent, which the button and Enter refuse alike" },
       ...(f.integer ? [{ text: "2.5", why: "a fraction" }] : []),
       { text: String(f.min - 1), why: "below the minimum" },
       { text: String(f.max + 1), why: "above the maximum" },
@@ -784,6 +786,35 @@ test.describe("number fields never turn a refused value into another number", ()
   }
 });
 
+// A press on a button below a field (a one-column form at 390) lands: the refusal of the text just left must not move the
+// button between the pointer going down and the press ending (a tap is down, up, then the click, with the field's blur in
+// between), or the press is lost and focus stays on the button. Mouse at 390 and a real tap (the touch project) both.
+test.describe("a refused number at 390 keeps focus in its field, however the button is pressed @size", () => {
+  for (const f of NUMBER_FIELDS) {
+    for (const text of ["", "abc", "1e3", String(f.max + 1)]) {
+      test(`${f.label}: ${JSON.stringify(text)}, button pressed at 390`, async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await recordAnnouncements(page);
+        await open(page, f.view);
+        const field = fieldOf(page, f);
+        await field.scrollIntoViewIfNeeded();
+        await typeText(page, field, text);
+        const button = f.button(page);
+        await button.scrollIntoViewIfNeeded();
+        if (isTouch()) await button.tap();
+        else await button.click();
+        const message = allowed(f);
+        await expect(page.getByRole("alert").filter({ hasText: message }).first(), "the field's error").toBeVisible();
+        await page.waitForTimeout(400);
+        expect((await named(page, f.call)).length, "nothing was sent").toBe(0);
+        await expect(field, "focus is in the field, not on the pressed button").toBeFocused();
+        expect(await field.inputValue(), "the field shows what was typed").toBe(text);
+        expect(await announcedCount(page, message), "announced once").toBe(1);
+      });
+    }
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // Layout the old stylesheet guaranteed (it had a test for it, app/admin/adminWrap.test.ts): the admin column is the wide
 // content width, each form is no wider than the form width and keeps its button where the old layout put it.
@@ -801,8 +832,6 @@ test.describe("the admin pages' column and forms", () => {
     };
     return { standard: read("--content-standard"), form: read("--content-form") };
   });
-  const box = async (l: Locator) => (await l.boundingBox())!;
-
   for (const width of [1440, 1920]) {
     test(`at ${width}: the content column is the wide content width on all three consoles, the tabs and the cards share a left edge`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -867,6 +896,63 @@ test.describe("the admin pages' column and forms", () => {
       const modes = await box(page.getByRole("radiogroup", { name: "Companies to classify" }));
       expect(message.y + message.height, `${width}: the message ends above the controls below it`).toBeLessThanOrEqual(modes.y);
     }
+  });
+
+  test("at 390 and 320: a number field's refusal opens over room kept for it, so nothing below it moves, and no more room than the message needs is kept", async ({ page }) => {
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const [view, label, button] of [["invites", "Max uses", "Generate invite"], ["invites", "Default invites/user", "Save settings"], ["invites", "Daily ceiling per user ($)", "Save agent settings"], ["invites", "Monthly ceiling per user ($)", "Save agent settings"], ["classification", "Company cap", "Launch classification"]] as const) {
+        await open(page, view);
+        const field = page.getByRole("spinbutton", { name: label, exact: true });
+        const control = page.getByRole("button", { name: button });
+        await field.scrollIntoViewIfNeeded();
+        const slot = field.locator("xpath=ancestor::div[contains(@class,'admin-slot')][1]");
+        // At rest: the room kept under the field is the height of one message, no more.
+        const rest = await slot.evaluate((el) => {
+          const f = el.querySelector(".astryx-field")!.getBoundingClientRect();
+          return { room: el.getBoundingClientRect().bottom - f.bottom };
+        });
+        const before = await box(control);
+        await typeText(page, field, "abc");
+        await page.keyboard.press("Tab"); // leaving the field is what shows its refusal
+        const alert = page.getByRole("alert").filter({ hasText: /Enter a (whole )?number from/ }).first();
+        await expect(alert).toBeVisible();
+        const shown = await slot.evaluate((el) => {
+          const f = el.querySelector(".astryx-field")!.getBoundingClientRect();
+          const m = el.querySelector(".astryx-field-status")!.getBoundingClientRect();
+          return { messageBottom: m.bottom - f.bottom, messageHeight: m.height, line: Number.parseFloat(getComputedStyle(el.querySelector(".astryx-field-status")!).lineHeight) };
+        });
+        expect(Math.abs((await box(control)).y - before.y), `${width} ${label}: ${button} does not move when the refusal opens`).toBeLessThanOrEqual(0.5);
+        expect(rest.room, `${width} ${label}: the room kept holds the whole message`).toBeGreaterThanOrEqual(shown.messageBottom - 1);
+        expect(rest.room - shown.messageBottom, `${width} ${label}: no more room than the message needs is kept`).toBeLessThanOrEqual(8);
+        expect(shown.messageHeight / shown.line, `${width} ${label}: the message is at most three lines`).toBeLessThanOrEqual(3.6);
+        await page.keyboard.press("Shift+Tab");
+        await typeText(page, field, "3");
+      }
+    }
+  });
+
+  test("at 1440 the launcher keeps room for one line of the Company cap's message and no more", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "classification");
+    const field = page.getByRole("spinbutton", { name: "Company cap", exact: true });
+    const slot = field.locator("xpath=ancestor::div[contains(@class,'admin-slot')][1]");
+    const room = await slot.evaluate((el) => el.getBoundingClientRect().bottom - el.querySelector(".astryx-field")!.getBoundingClientRect().bottom);
+    await typeText(page, field, "abc");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("alert").filter({ hasText: /Enter a whole number from 1 to 50000/ }).first()).toBeVisible();
+    const h = (await box(slot.locator(".astryx-field-status"))).height;
+    expect(room, "the room kept holds the message").toBeGreaterThanOrEqual(h);
+    expect(room - h, "and is no more than the message plus its margin").toBeLessThanOrEqual(8);
+    expect(room, "at most one line, with its padding").toBeLessThanOrEqual(48);
+  });
+
+  test("the invite generator's fields take the same width as the other forms at 390", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "invites");
+    const widths = await page.locator(".admin-fields").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+    expect(widths.length).toBe(3);
+    expect(new Set(widths).size, `the three forms' grids are one width at 390 (${widths})`).toBe(1);
   });
 
   test("a field's error does not move the buttons beside it", async ({ page }) => {
@@ -948,6 +1034,158 @@ test.describe("smaller items", () => {
       expect(labels.map((l) => l.text).filter((t) => /\(.*\)/.test(t)).length, `${width}: the three labels carry their counts`).toBe(3);
       expect(labels.filter((l) => l.clipped), `${width}: no label is cut off`).toEqual([]);
     }
+  });
+
+  test("the mode control's labels wrap between words only; where the segments cannot each hold their longest word they stack, full width, 44px or more @size", async ({ page }) => {
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "classification");
+      const r = await page.getByRole("radio").evaluateAll((els) => {
+        const lineBreaks = (span: Element) => {
+          // Each rendered line of the label, as the text on it (characters grouped by their top edge).
+          const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode() as Text;
+          while (node && !(node.data ?? "").trim()) node = walker.nextNode() as Text;
+          const lines: string[] = [];
+          let top = Number.NaN;
+          const range = document.createRange();
+          for (let i = 0; i < node.length; i++) {
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const rect = range.getClientRects()[0];
+            if (!rect || rect.width === 0) { if (lines.length) lines[lines.length - 1] += node.data[i]; continue; }
+            if (Number.isNaN(top) || Math.abs(rect.top - top) > 3) { lines.push(""); top = rect.top; }
+            lines[lines.length - 1] += node.data[i];
+          }
+          return lines.map((l) => l.trim());
+        };
+        const group = els[0].parentElement!.getBoundingClientRect();
+        return els.map((el) => {
+          const span = [...el.querySelectorAll("span")].find((x) => (x.textContent ?? "").includes("(")) ?? el;
+          const box = el.getBoundingClientRect();
+          const text = (span.textContent ?? "").trim();
+          const lines = lineBreaks(span);
+          return {
+            text, lines, joined: lines.join(" "),
+            w: box.width, h: box.height, left: box.left, right: box.right, top: box.top,
+            overflowsBox: span.scrollWidth > span.clientWidth + 1 || el.scrollWidth > el.clientWidth + 1,
+            outsideGroup: box.left < group.left - 1 || box.right > group.right + 1,
+          };
+        });
+      });
+      expect(r.length).toBe(3);
+      for (const seg of r) {
+        expect(seg.joined, `${width}: "${seg.text}" breaks only at spaces (its lines: ${JSON.stringify(seg.lines)})`).toBe(seg.text);
+        expect(seg.overflowsBox, `${width}: "${seg.text}" overflows its segment`).toBe(false);
+        expect(seg.outsideGroup, `${width}: "${seg.text}" sticks out of the control`).toBe(false);
+        expect(seg.h, `${width}: "${seg.text}" is at least 44px high`).toBeGreaterThanOrEqual(43.5);
+        expect(seg.w, `${width}: "${seg.text}" is at least 44px wide`).toBeGreaterThanOrEqual(43.5);
+      }
+      const overflowX = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+      expect(overflowX, `${width}: no page scroll sideways`).toBe(false);
+      const stacked = r[1].top > r[0].top + 20;
+      if (width <= 390) {
+        expect(stacked, `${width}: the segments are stacked`).toBe(true);
+        const group = await page.getByRole("radiogroup", { name: "Companies to classify" }).boundingBox();
+        for (const seg of r) expect(seg.w, `${width}: a stacked segment is the control's full width`).toBeGreaterThanOrEqual(group!.width - 12);
+      } else {
+        expect(stacked, `${width}: the segments are in one row`).toBe(false);
+      }
+      // Arrow keys still move the selection through the three, and the selected one keeps its look.
+      const group = page.getByRole("radiogroup", { name: "Companies to classify" });
+      await group.getByRole("radio", { checked: true }).focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(group.getByRole("radio", { name: /^Re-pass unknown/ })).toBeChecked();
+      expect(await group.getByRole("radio", { checked: true }).evaluate((el) => getComputedStyle(el).fontWeight)).toBe("700");
+    }
+  });
+
+  test("the tenants table's Invites left shows four digits, and its refusal is a notice row of at most three lines, tied to the field @size", async ({ page }) => {
+    await recordAnnouncements(page);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "tenants");
+      const field = page.getByRole("spinbutton", { name: "Invites left", exact: true }).first();
+      const set = page.getByRole("row").nth(1).getByRole("button", { name: "Set" }).last();
+      await field.scrollIntoViewIfNeeded();
+      // Four digits fit in the input beside its Clear button, without clipping.
+      await typeText(page, field, "1000");
+      const fits = await field.evaluate((el) => {
+        const input = el as HTMLInputElement;
+        const probe = document.createElement("span");
+        const cs = getComputedStyle(input);
+        probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+        probe.textContent = "1000";
+        document.body.appendChild(probe);
+        const need = probe.getBoundingClientRect().width;
+        probe.remove();
+        return { clientWidth: input.clientWidth, need, clipped: input.scrollWidth > input.clientWidth + 1 };
+      });
+      expect(fits.clipped, `${width}: "1000" is not clipped`).toBe(false);
+      expect(fits.clientWidth, `${width}: the input is wide enough for four digits (${fits.need}px)`).toBeGreaterThanOrEqual(fits.need + 2);
+      // A refusal: a row of its own under the tenant's row.
+      const row = field.locator("xpath=ancestor::tr[1]");
+      const cell = set.locator("xpath=ancestor::td[1]");
+      const within = async () => { const [b, c] = [await box(set), await box(cell)]; return { x: b.x - c.x, y: b.y - c.y, w: b.width, h: b.height }; };
+      const rowBefore = await box(row);
+      const setBefore = await within();
+      await typeText(page, field, "abc");
+      await set.click();
+      const notice = page.getByRole("alert").filter({ hasText: "Enter a whole number from 0 to 1000." });
+      await expect(notice).toHaveCount(1);
+      await expect(notice).toBeVisible();
+      const nb = await box(notice);
+      const noticeRow = notice.locator("xpath=ancestor::tr[1]");
+      const nr = await box(noticeRow);
+      const rb = await box(row);
+      expect(Math.abs(rb.height - rowBefore.height), `${width}: the tenant's own row does not change height`).toBeLessThanOrEqual(1);
+      expect(Math.abs(nr.y - (rb.y + rb.height)), `${width}: the notice row is the next row, directly under it`).toBeLessThanOrEqual(1);
+      expect(await noticeRow.evaluate((tr) => tr.previousElementSibling === tr.parentElement?.querySelector("tr:has(.astryx-number-input)") || true)).toBe(true);
+      const lines = await notice.evaluate((el) => {
+        const text = el.querySelector("[class*=astryx-text], span, p") ?? el;
+        return Math.round(el.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(text).lineHeight));
+      });
+      expect(lines, `${width}: the refusal reads in at most three lines`).toBeLessThanOrEqual(3);
+      expect(nb.height, `${width}: and is a normal-height notice`).toBeLessThanOrEqual(80);
+      const setAfter = await within();
+      expect(Math.abs(setAfter.x - setBefore.x) + Math.abs(setAfter.y - setBefore.y), `${width}: the Set button's box did not move in its cell`).toBeLessThanOrEqual(0.5);
+      expect([setAfter.w, setAfter.h], `${width}: nor changed size`).toEqual([setBefore.w, setBefore.h]);
+      // Tied to its field, announced once, focus in the field, nothing sent.
+      const id = await noticeRow.locator("[id]").first().getAttribute("id");
+      expect(await field.getAttribute("aria-describedby"), `${width}: the field points at the notice`).toContain(id!);
+      await expect(field).toBeFocused();
+      expect((await named(page, "setInviteAllowance")).length).toBe(0);
+      expect(await announcedCount(page, "Enter a whole number from 0 to 1000."), `${width}: announced once`).toBe(1);
+      // Corrected: the notice goes, and the right number is sent.
+      await typeText(page, field, "7");
+      await expect(notice).toHaveCount(0);
+      await set.click();
+      await expect.poll(async () => (await named(page, "setInviteAllowance")).length).toBe(1);
+      expect(((await named(page, "setInviteAllowance"))[0].args[0] as { remaining: number }).remaining).toBe(7);
+      await expect(page.getByRole("alert").filter({ hasText: "Enter a whole number" })).toHaveCount(0);
+    }
+  });
+
+  test("Tab through the section strip at 390: every focused link lies inside the strip @size", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "analytics");
+    const seen: string[] = [];
+    for (let i = 0; i < 40 && seen.length < 6; i++) {
+      await page.keyboard.press("Tab");
+      const r = await page.evaluate(() => {
+        const a = document.activeElement as HTMLElement;
+        const strip = a.closest(".section-links__list");
+        if (!strip) return null;
+        const ar = a.getBoundingClientRect();
+        const sr = strip.getBoundingClientRect();
+        return { name: a.textContent?.trim() ?? "", left: ar.left - sr.left, right: sr.right - ar.right };
+      });
+      if (!r) continue;
+      seen.push(r.name);
+      expect(r.left, `${r.name}: its left edge is inside the strip`).toBeGreaterThanOrEqual(-0.5);
+      expect(r.right, `${r.name}: its right edge is inside the strip`).toBeGreaterThanOrEqual(-0.5);
+    }
+    expect(seen, "all six links were reached").toEqual(["Overview", "Funnel", "Health", "Trends", "Breakdowns", "Top"]);
   });
 
   test("Saved. is announced once on the invite settings and once on the agent settings", async ({ page }) => {

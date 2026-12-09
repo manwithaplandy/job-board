@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { useMirroredState } from "./useMirroredState";
 
 /**
@@ -57,26 +57,46 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
   // Whether the message on show came from a press (not from the field rejecting text as it was left): only a refusal
   // that follows another refusal by a press is a new event to announce.
   const refusedByPress = useRef(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  // The text as the person last typed it (an `input` event), kept apart from what the Astryx field shows: the field
+  // commits text it can read on blur (it turns "1e3" into 1000), but that is not what was typed. A press is judged
+  // on the typed text, by the one parser below, so the button and Enter always give the same answer.
+  const typedRef = useRef<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const attach = useCallback((node: HTMLInputElement | null) => {
+    inputRef.current = node;
+  }, []);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const note = () => {
+      typedRef.current = input.value;
+    };
+    input.addEventListener("input", note);
+    return () => input.removeEventListener("input", note);
+  }, []);
+
+  /** Puts the field's text back to what was typed (the field rewrote it on blur), without committing it. */
+  const showTyped = useCallback((typed: string) => {
+    const input = inputRef.current;
+    if (!input || input.value === typed) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, typed);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, []);
 
   const focus = useCallback(() => {
     inputRef.current?.focus();
-    setTimeout(() => inputRef.current?.focus(), 0);
   }, []);
   const refuse = useCallback((takeFocus: boolean) => {
     setMessage(ruleMessage(rule));
     if (refusedByPress.current) setRefusals((n) => n + 1);
     refusedByPress.current = true;
-    if (takeFocus) {
-      // Now, and once more after the press has finished: a button takes focus as its press ends, after its click handler.
-      inputRef.current?.focus();
-      setTimeout(() => inputRef.current?.focus(), 0);
-    }
-  }, [rule]);
+    if (typedRef.current !== null) showTyped(typedRef.current);
+    if (takeFocus) inputRef.current?.focus();
+  }, [rule, showTyped]);
 
   /** The number to send, or null (the field now says why, and has focus unless `takeFocus` is false). */
   const read = useCallback((takeFocus = true): number | null => {
-    const shown = inputRef.current?.value;
+    const shown = typedRef.current ?? inputRef.current?.value;
     const current = rule;
     const parsed = shown !== undefined ? parseNumberText(shown, current) : valueRef.current !== null && parseNumberText(String(valueRef.current), current) !== null ? valueRef.current : null;
     if (parsed === null) {
@@ -125,10 +145,17 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
     focus,
     /** Props for the Astryx NumberInput (spread them, then give it its label and width). */
     inputProps: {
-      ref: inputRef as Ref<HTMLInputElement>,
+      ref: attach as Ref<HTMLInputElement>,
       value,
       hasClear: true as const,
       onChange: (next: number | null) => {
+        // Cleared (the Clear button, an emptied draft), or changed by something other than typing (a stepper) while the
+        // typed text was fine: what the field shows, once it has re-rendered, is what is typed. A refused text the field
+        // then rewrote (it commits "1e3" as 1000 on blur) stays as typed, to be refused.
+        const typed = typedRef.current;
+        if (next === null || typed === null || parseNumberText(typed, rule) !== null) {
+          queueMicrotask(() => { typedRef.current = inputRef.current?.value ?? ""; });
+        }
         refusedByPress.current = false;
         setMessage(null);
         setValue(next);
@@ -146,6 +173,7 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
     },
     /** Put the field back to a value (a form reset). */
     reset: (next: number | null) => {
+      typedRef.current = null;
       refusedByPress.current = false;
       setMessage(null);
       setValue(next);

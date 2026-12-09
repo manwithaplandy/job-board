@@ -13,6 +13,7 @@ import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { useMirroredState } from "./useMirroredState";
 import { useNumberField, type NumberRule } from "./useNumberField";
+import { NumberSlot } from "./NumberSlot";
 import "./admin-layout.css";
 
 const SAVE = "Save settings";
@@ -75,7 +76,7 @@ export function InviteSettings({
       <VStack gap={3}>
         <div className="admin-fields admin-fields--settings">
           <Selector label="Comped plan for invitees" options={COMP_PLANS} value={compPlan} onChange={(next) => setCompPlan(next ?? "none")} />
-          <NumberInput label="Default invites/user" {...allowance.inputProps} />
+          <NumberSlot rule={ALLOWANCE_RULE}><NumberInput label="Default invites/user" {...allowance.inputProps} /></NumberSlot>
           <div className="admin-fields__action">
             <Text type="label" aria-hidden="true" className="admin-fields__spacer">&nbsp;</Text>
             <Button type="submit" variant="primary" label={busy ? SAVING : SAVE} isLoading={busy}>

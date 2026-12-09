@@ -49,19 +49,44 @@
 .admin-row-notice { padding: var(--spacing-2) var(--spacing-3); }
 .admin-row-notice__box { position: sticky; inset-inline-start: 0; box-sizing: border-box; width: min(100cqw - 2 * var(--spacing-3), var(--content-form)); }
 
-/* The classification launcher's mode control: its labels carry the counts, so none is ever cut off. Where the three do not
-   fit on one line each, their words wrap inside their segments (the segments grow in height; the control still hugs
-   the container). */
+/* The classification launcher's mode control (Task 9 fix round 2). Its labels carry the counts, so they are never cut off
+   and never broken inside a word: they wrap between words only, and where the three segments cannot each hold their
+   longest word (a container narrower than 440px: the form on a phone) the segments stack, one to a row, full width, each
+   at least 44px. Astryx's SegmentedControl has no option for either (its layout is 'hug' or 'fill', always horizontal,
+   its labels truncate) and the theme cannot carry them (a theme key takes no container query and cannot reach the label's
+   span; tried, the build drops both), so these rules name the component's own classes. They sit beside the control's box. */
+.admin-segments-box { container-type: inline-size; min-width: 0; }
 .admin-segments { height: auto; max-width: 100%; }
 .admin-segments .astryx-segmented-control-item { height: auto; min-height: var(--size-element-md); }
-.admin-segments .astryx-segmented-control-item > span { white-space: normal; overflow: visible; text-overflow: clip; text-align: center; overflow-wrap: break-word; }
-
-/* The launcher's fields sit above its Launch button, so a field's error (which opens under the field, in the flow)
-   would push the button away from a press already under way (a click on Launch blurs the field, which is what shows the
-   error). The room for the error is kept under the fields at all times, so nothing below them ever moves. */
-.admin-form > .admin-fields { padding-block-end: var(--spacing-12); }
-.admin-form > .admin-fields .astryx-field { position: relative; }
-.admin-form > .admin-fields .astryx-field-status { position: absolute; inset-inline: 0; top: 100%; z-index: 1; }
-@media (max-width: 760px) {
-  .admin-form > .admin-fields { padding-block-end: calc(var(--spacing-12) + var(--spacing-8)); }
+.admin-segments .astryx-segmented-control-item > span { white-space: normal; overflow: visible; text-overflow: clip; text-align: center; overflow-wrap: normal; word-break: normal; }
+@container (max-width: 440px) {
+  .admin-segments { display: flex; flex-direction: column; align-items: stretch; width: 100%; }
+  .admin-segments .astryx-segmented-control-item { width: 100%; }
 }
+
+/* A number field whose button is below it (components/admin/NumberSlot.tsx): its refusal opens over room kept for it, the
+   exact height of the message (the same words, invisible), so the button below never moves under a press. Where the button
+   is beside the field (a form wider than 760px) the slot is only a wrapper. The status is Astryx's own element
+   (.astryx-field-status), which has no option to leave the flow, so it is positioned over the kept room here. */
+.admin-slot { min-width: 0; }
+.admin-slot--below::after {
+  content: attr(data-reserve); display: block; visibility: hidden; margin-top: var(--spacing-1);
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) calc(var(--spacing-2) + var(--spacing-1) + var(--spacing-4));
+  font-size: var(--text-supporting-size); line-height: var(--text-supporting-leading); overflow-wrap: anywhere;
+}
+.admin-slot--below .astryx-field { position: relative; }
+.admin-slot--below .astryx-field-status { position: absolute; inset-inline: 0; top: 100%; z-index: 1; }
+@media (max-width: 760px) {
+  .admin-slot::after {
+    content: attr(data-reserve); display: block; visibility: hidden; margin-top: var(--spacing-1);
+    padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) calc(var(--spacing-2) + var(--spacing-1) + var(--spacing-4));
+    font-size: var(--text-supporting-size); line-height: var(--text-supporting-leading); overflow-wrap: anywhere;
+  }
+  .admin-slot .astryx-field { position: relative; }
+  .admin-slot .astryx-field-status { position: absolute; inset-inline: 0; top: 100%; z-index: 1; }
+  /* The generator's column hugs its content (its "Use a custom code" button does): its fields take the form's full width. */
+  .admin-fields--generator { align-self: stretch; }
+}
+
+/* The Invites left editor's refusal, on a row of its own under the tenant's row (the same pattern as a failed Cancel). */
+.admin-inline-editor__input { flex: 0 0 auto; }

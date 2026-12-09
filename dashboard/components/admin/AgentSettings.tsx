@@ -14,6 +14,7 @@ import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { useMirroredState } from "./useMirroredState";
 import { useNumberField, type NumberRule } from "./useNumberField";
+import { NumberSlot } from "./NumberSlot";
 import "./admin-layout.css";
 
 const SAVE = "Save agent settings";
@@ -128,8 +129,8 @@ export function AgentSettings({
           <Switch label="Agent" value={enabled} onChange={setEnabled} />
           <Switch label="Background runs" value={background} onChange={setBackground} />
           <Switch label={CODE_VIEWS_LABEL} description={CODE_VIEWS_HELP} value={variant3} onChange={setVariant3} />
-          <NumberInput label="Daily ceiling per user ($)" {...daily.inputProps} />
-          <NumberInput label="Monthly ceiling per user ($)" {...monthly.inputProps} />
+          <NumberSlot rule={CEILING_RULE}><NumberInput label="Daily ceiling per user ($)" {...daily.inputProps} /></NumberSlot>
+          <NumberSlot rule={CEILING_RULE}><NumberInput label="Monthly ceiling per user ($)" {...monthly.inputProps} /></NumberSlot>
           <div className="admin-fields__action">
             <Text type="label" aria-hidden="true" className="admin-fields__spacer">&nbsp;</Text>
             <Button type="submit" variant="primary" label={busy ? SAVING : SAVE} isLoading={busy}>

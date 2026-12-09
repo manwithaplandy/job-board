@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
@@ -22,23 +22,41 @@ const RULE: NumberRule = { min: 0, max: 1000, integer: true };
 // remaining=null means "no allowance row yet" — the tenant would see the default.
 // Compact inline editor: an Astryx number field (label hidden, named "Invites left") and a Set
 // button, both 44px targets. The failure shows beside the control, under its row.
+/** The id of a tenant's refusal notice (the field points at it). */
+export const allowanceNoticeId = (userId: string) => `allowance-refused-${userId}`;
+
 export function AllowanceEditor({
   userId,
   remaining,
   defaultAllowance,
   action = setInviteAllowanceAction,
+  onNotice,
 }: {
   userId: string;
   remaining: number | null;
   defaultAllowance: number;
   /** The save, replaceable so the harness and tests never reach a real backend. */
   action?: (input: { userId: string; remaining: number }) => Promise<AdminActionResult>;
+  /**
+   * Where the refusal is worded, when the table puts it on a row of its own under this tenant's row (the cell is too
+   * narrow for it: it wrapped to five lines and the row jumped). Null: the refusal is cleared. Without it the field
+   * shows its message under itself.
+   */
+  onNotice?: (userId: string, notice: { text: string; key: number } | null) => void;
 }) {
   const router = useRouter();
   const field = useNumberField(remaining ?? defaultAllowance, RULE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const inFlight = useRef(false);
+
+  const message = field.message;
+  const refusals = field.refusals;
+  useEffect(() => {
+    if (!onNotice) return;
+    onNotice(userId, message ? { text: message.replace(/\u200b/g, ""), key: refusals } : null);
+  }, [onNotice, userId, message, refusals]);
+  useEffect(() => () => onNotice?.(userId, null), [onNotice, userId]);
 
   const save = async () => {
     if (inFlight.current) return;
@@ -65,10 +83,11 @@ export function AllowanceEditor({
       <NumberInput
         label="Invites left"
         isLabelHidden
-        width={96}
+        width={136}
         {...field.inputProps}
         onEnter={() => void save()}
-        status={field.message ? field.inputProps.status : error ? { type: "error" } : undefined}
+        aria-describedby={onNotice && field.message ? allowanceNoticeId(userId) : undefined}
+        status={field.message ? (onNotice ? { type: "error" } : field.inputProps.status) : error ? { type: "error" } : undefined}
       />
       {remaining === null && (
         <Tooltip content="No allowance row yet — this tenant sees the default">

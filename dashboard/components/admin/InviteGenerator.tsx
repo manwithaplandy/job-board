@@ -1,39 +1,62 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@astryxdesign/core/Button";
+import { DateInput } from "@astryxdesign/core/DateInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
 import { createInviteAction } from "@/app/actions/invites";
+import { Announce, StableLabel, useFocusReplacement } from "@/components/rolefit/detailControls";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { CopyButton } from "./CopyButton";
-import { Button } from "@/components/ui/Button";
-import { TextField } from "@/components/ui/FormControls";
+import { useMirroredState } from "./useMirroredState";
+import "./admin-layout.css";
+
+const GENERATE = "Generate invite";
+const GENERATING = "Generating…";
+
+type ISODateString = NonNullable<ComponentProps<typeof DateInput>["value"]>;
+type CreateInput = { note?: string; maxUses: number; expiresAt: string | null; code?: string };
+type CreateResult = { ok: true; code: string } | { ok: false; error: string };
 
 // Admin invite-minting form (rendered inside the isAdmin-gated /admin/invites page;
 // the server action re-gates independently). On success it shows the minted code
 // with a copy affordance and router.refresh()es so the server-rendered list below
 // picks up the new row.
 
-export function InviteGenerator() {
+export function InviteGenerator({ action = createInviteAction }: {
+  /** The mint, replaceable so the harness and tests never reach a real backend. */
+  action?: (input: CreateInput) => Promise<CreateResult>;
+}) {
   const router = useRouter();
-  const [note, setNote] = useState("");
-  const [maxUses, setMaxUses] = useState("1");
-  const [expires, setExpires] = useState("");
-  const [customCode, setCustomCode] = useState("");
+  const [note, setNote, noteRef] = useMirroredState("");
+  const [maxUses, setMaxUses, maxUsesRef] = useMirroredState<number | null>(1);
+  const [expires, setExpires, expiresRef] = useMirroredState("");
+  const [customCode, setCustomCode, customCodeRef] = useMirroredState("");
   const [showCustom, setShowCustom] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [minted, setMinted] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const { arm, takeFocus } = useFocusReplacement();
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     setMinted(null);
     try {
-      const res = await createInviteAction({
-        note: note.trim() || undefined,
-        maxUses: Number(maxUses) || 1, // empty / 0 / NaN → default 1 (server rejects 0)
-        expiresAt: expires || null,
-        code: customCode.trim() || undefined,
+      const res = await action({
+        note: noteRef.current.trim() || undefined,
+        maxUses: maxUsesRef.current || 1, // empty / 0 → default 1 (server rejects 0)
+        expiresAt: expiresRef.current || null,
+        code: customCodeRef.current.trim() || undefined,
       });
       if (!res.ok) {
         setError(res.error);
@@ -44,86 +67,57 @@ export function InviteGenerator() {
         setNote("");
         setCustomCode("");
         setExpires("");
-        setMaxUses("1");
+        setMaxUses(1);
         router.refresh(); // re-render the server list below with the new code
       }
     } catch {
       // The gate throws (redacted in prod) and network failures land here too.
       setError("Couldn't create the invite. Please try again.");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
   return (
     <form onSubmit={submit}>
-      <div className="rf-admin-form-grid">
-          <TextField
-            id="invite-note"
-            label="Note"
-            type="text"
-            value={note}
-            maxLength={200}
-            placeholder="Who is this for?"
-            onChange={(e) => setNote(e.target.value)}
-          />
-          <TextField
-            id="invite-max-uses"
-            label="Max uses"
-            type="number"
-            min={1}
-            max={1000}
-            value={maxUses}
-            onChange={(e) => setMaxUses(e.target.value)}
-          />
-          <TextField
-            id="invite-expires"
+      <VStack gap={3} align="start">
+        <div className="admin-fields admin-fields--full">
+          <TextInput label="Note" placeholder="Who is this for?" value={note} onChange={(next) => setNote(next.slice(0, 200))} />
+          <NumberInput label="Max uses" isIntegerOnly min={1} max={1000} value={maxUses} onChange={setMaxUses} />
+          <DateInput
             label="Expires"
-            type="date"
-            value={expires}
-            onChange={(e) => setExpires(e.target.value)}
+            format="system_date"
+            hasClear
+            value={expires === "" ? undefined : (expires as ISODateString)}
+            onChange={(next) => setExpires(next ?? "")}
           />
-        <Button
-          type="submit"
-          loading={busy}
-          loadingLabel="Generating invite"
-        >
-          {busy ? "Generating…" : "Generate invite"}
-        </Button>
-      </div>
-
-      {showCustom ? (
-        <div className="rf-admin-form-custom">
-          <TextField
-            id="invite-custom-code"
-            label="Custom code"
-            type="text"
-            value={customCode}
-            placeholder="e.g. TEAM-2026"
-            onChange={(e) => setCustomCode(e.target.value)}
-          />
+          <div className="admin-fields__action">
+            <Button type="submit" variant="primary" label={busy ? GENERATING : GENERATE} isLoading={busy}>
+              <StableLabel shown={busy ? GENERATING : GENERATE} all={[GENERATE, GENERATING]} />
+            </Button>
+          </div>
         </div>
-      ) : (
-        <Button
-          variant="text-link"
-          onClick={() => setShowCustom(true)}
-        >
-          Use a custom code
-        </Button>
-      )}
 
-      {error && (
-        <div className="rf-action-error" role="alert">{error}</div>
-      )}
+        {showCustom ? (
+          <TextInput ref={takeFocus} label="Custom code" placeholder="e.g. TEAM-2026" value={customCode} onChange={setCustomCode} />
+        ) : (
+          <Button variant="ghost" label="Use a custom code" onClick={() => {
+            arm(); // the field replaces this button, so it takes focus
+            setShowCustom(true);
+          }} />
+        )}
 
-      {minted && (
-        <div className="rf-admin-minted">
-          <span className="rf-admin-code">
-            {minted}
-          </span>
-          <CopyButton text={minted} />
-        </div>
-      )}
+        <Announce>{busy ? "Generating invite" : minted ? "Invite created" : ""}</Announce>
+        {error && <InlineAlert>{error}</InlineAlert>}
+
+        {minted && (
+          <HStack gap={3} align="center" wrap="wrap">
+            <Text weight="semibold" className="admin-code" data-testid="minted-code">{minted}</Text>
+            <CopyButton text={minted} />
+          </HStack>
+        )}
+      </VStack>
     </form>
   );
 }

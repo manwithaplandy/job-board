@@ -1,22 +1,22 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
 import { getUserClaims } from "@/lib/auth";
 import { isAdmin } from "@/lib/admin";
 import { listClassificationJobs, countTargets } from "@/lib/classificationJobs";
 import { getStructuredModels } from "@/lib/openrouter";
-import { AdminNav } from "@/components/admin/AdminNav";
+import { AdminPage, AdminSection } from "@/components/admin/AdminPage";
 import { ClassificationLauncher } from "@/components/admin/ClassificationLauncher";
 import { ClassificationJobsPanel } from "@/components/admin/ClassificationJobsPanel";
 import { SlimHeader } from "@/components/rolefit/SlimHeader";
 import { AppShell } from "@/components/shell/AppShell";
-import { Card } from "@/components/ui/Panel";
 import { PageHeader } from "@/components/ui/Navigation";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Classification · Admin" };
 
-// Global company-classification console. Style tokens mirror app/admin/invites so the
-// admin surfaces read as one system. classification_jobs is service/admin-only (RLS
+// Global company-classification console. classification_jobs is service/admin-only (RLS
 // deny-all, no authenticated grant) — the launcher/panel read + write through the
 // serviceSql data layer and both server actions re-gate on isAdmin independently.
 
@@ -32,29 +32,24 @@ export default async function AdminClassificationPage() {
     getStructuredModels(),
   ]);
 
+  // The app shell supplies the page's one main landmark; the compact density is set once for the page.
   return (
     <AppShell header={<SlimHeader current="admin" />}>
-      <main className="rf-secondary-page rf-secondary-density--compact">
-        <div className="rf-secondary-wrap rf-secondary-wrap--admin">
-          <AdminNav active="classification" />
+      <AdminPage active="classification">
+        <AdminSection>
+          <PageHeader
+            title="Company classification"
+            description="Launch a global, cost-capped classification run. Facts are written once to the shared companies table — every tenant's board reads them, no per-user LLM spend."
+          />
+          <ClassificationLauncher models={models} counts={counts} />
+        </AdminSection>
 
-          <Card className="rf-secondary-stack">
-            <PageHeader
-              title="Company classification"
-              description="Launch a global, cost-capped classification run. Facts are written once to the shared companies table — every tenant's board reads them, no per-user LLM spend."
-            />
-            <ClassificationLauncher models={models} counts={counts} />
-          </Card>
-
-          <Card style={{ marginTop: "var(--space-4)" }}>
-            <PageHeader
-              title="Runs"
-              description="The most recent classification jobs. This table auto-refreshes while a run is in progress."
-            />
-            <ClassificationJobsPanel initial={jobs} />
-          </Card>
-        </div>
-      </main>
+        <AdminSection>
+          <Heading level={2}>Runs</Heading>
+          <Text as="p" color="secondary">The most recent classification jobs. This table auto-refreshes while a run is in progress.</Text>
+          <ClassificationJobsPanel initial={jobs} />
+        </AdminSection>
+      </AdminPage>
     </AppShell>
   );
 }

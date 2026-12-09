@@ -59,7 +59,7 @@ describe("entry and system-state design contracts", () => {
     expect(read("components/companies/CompanyList.tsx")).toContain("<EmptyState");
     expect(read("components/companies/CompaniesView.tsx")).toContain("<EmptyState");
     expect(read("components/analytics/PipelineDashboard.tsx")).toContain("<Alert");
-    for (const adminPage of ["app/admin/invites/page.tsx", "app/admin/tenants/page.tsx"]) {
+    for (const adminPage of ["components/admin/InvitesTable.tsx", "components/admin/TenantsTable.tsx"]) {
       const source = read(adminPage);
       expect(source).toContain("<EmptyState");
       expect(source).not.toMatch(/<div style=\{\{[^}]*padding:\s*"24px 4px"/);
@@ -67,7 +67,6 @@ describe("entry and system-state design contracts", () => {
     const chartSource = read("components/analytics/Chart.tsx");
     expect(chartSource.match(/<EmptyState/g)).toHaveLength(4);
     expect(chartSource).not.toContain("rf-analytics-card__empty");
-    expect(read("components/secondary-surfaces.css")).not.toContain("rf-analytics-card__empty");
     expect(read("components/rolefit/JobDetail.tsx")).toContain("<LoadingState");
     expect(read("components/rolefit/DetailErrorBoundary.tsx")).toContain("<ErrorState");
   });

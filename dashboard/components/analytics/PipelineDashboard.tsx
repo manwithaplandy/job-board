@@ -7,9 +7,15 @@ import { KpiStrip } from "@/components/analytics/KpiStrip";
 import { FunnelSection } from "@/components/analytics/FunnelSection";
 import { HealthCards } from "@/components/analytics/HealthCards";
 import { ChartSkeleton } from "@/components/analytics/ChartSkeleton";
+import { ChevronUp } from "lucide-react";
+import { Icon } from "@astryxdesign/core/Icon";
+import { SizeProvider } from "@astryxdesign/core/SizeContext";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { PageHeader } from "@/components/ui/Navigation";
-import { Icon } from "@/components/ui/Icon";
 import { Alert } from "@/components/ui/SystemStates";
+import "./analytics-layout.css";
 
 // Trends and Breakdowns are the only recharts consumers, and both sit below the fold.
 // Load them client-side on demand (ssr:false) so recharts stays out of the analytics
@@ -33,9 +39,9 @@ const SECTIONS = [
 
 function SectionHeading({ id, children }: { id: string; children: React.ReactNode }) {
   return (
-    <h2 id={id} style={{ scrollMarginTop: "70px", fontSize: "16px", fontWeight: 800, color: "var(--text-primary)", margin: "28px 0 14px" }}>
+    <Text as="h2" id={id} type="large" weight="bold" className="analytics-section-heading">
       {children}
-    </h2>
+    </Text>
   );
 }
 
@@ -91,16 +97,16 @@ export function PipelineDashboard({ snapshot, series, nowIso }: { snapshot: Pipe
     return reduce || distancePx > window.innerHeight * 2 ? "auto" : "smooth";
   }
 
-  function go(e: React.MouseEvent, id: string) {
-    e.preventDefault();
+  function go(e: React.MouseEvent | undefined, id: string) {
+    e?.preventDefault();
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: scrollBehaviorFor(Math.abs(el.getBoundingClientRect().top)) });
     history.replaceState(null, "", `#${id}`);
     setActive(id);
   }
 
-  function goTop(e: React.MouseEvent) {
-    e.preventDefault();
+  function goTop(e: React.MouseEvent | undefined) {
+    e?.preventDefault();
     window.scrollTo({ top: 0, behavior: scrollBehaviorFor(window.scrollY) });
     history.replaceState(null, "", " ");
     // A long instant jump fires no scroll event in Chrome, so the scroll-spy won't
@@ -113,41 +119,30 @@ export function PipelineDashboard({ snapshot, series, nowIso }: { snapshot: Pipe
   // empty-domain gotcha by telling the user rather than rendering degenerate axes).
   const noReviewRuns = snapshot.health.reviewer.totals.runs === 0;
   return (
-    <main className="rf-secondary-page rf-secondary-density--compact">
-      <div className="rf-secondary-wrap rf-secondary-wrap--wide">
-        <PageHeader className="rf-secondary-header" title="Pipeline analytics" description={<>
+    // The page is inside the app shell, which supplies the page's one main landmark. The compact density of the data
+    // regions (36px visual rows, small type) is set once here: every control inside stays 44px.
+    <SizeProvider value="sm">
+    <div className="analytics-page">
+      <VStack gap={0} className="analytics-column">
+        <PageHeader title="Pipeline analytics" description={<>
           Company Discovery, Job Discovery, and reviewer pipelines — totals, throughput, and trends.
           {" "}
-          <span style={{ fontWeight: 600 }}>Aggregates refresh at least every 10 minutes.</span>
+          <Text weight="semibold" color="inherit">Aggregates refresh at least every 10 minutes.</Text>
         </>} />
 
         <KpiStrip snapshot={snapshot} series={series} nowIso={nowIso} />
 
-        <nav
-          aria-label="Sections"
-          className="rf-analytics-nav rf-tabs"
-        >
-          {SECTIONS.map((s) => {
-            const isActive = active === s.id;
-            return (
-              <a
-                key={s.id}
-                href={`#${s.id}`}
-                aria-current={isActive ? "page" : undefined}
-                onClick={(e) => go(e, s.id)}
-                className="rf-tabs__item rf-focusable"
-              >{s.label}</a>
-            );
-          })}
-          <a
-            href="#"
-            onClick={goTop}
-            className="rf-tabs__item rf-focusable"
-          ><Icon name="chevron-up" size={16} />Top</a>
-        </nav>
+        <div className="analytics-nav">
+          <TabList aria-label="Sections" value={active} onChange={() => {}}>
+            {SECTIONS.map((s) => (
+              <Tab key={s.id} value={s.id} href={`#${s.id}`} label={s.label} onClick={(e) => go(e, s.id)} />
+            ))}
+            <Tab value="top" href="#" label="Top" icon={<Icon icon={ChevronUp} size="sm" />} onClick={goTop} />
+          </TabList>
+        </div>
 
         {noReviewRuns && (
-          <Alert tone="info" title="No reviews yet." className="rf-analytics-empty-alert">
+          <Alert tone="info" title="No reviews yet.">
               Once your board is reviewed, the funnel, throughput trends, and breakdowns below
               fill in. Trigger a first pass with “Review my board now” on your board.
           </Alert>
@@ -164,7 +159,8 @@ export function PipelineDashboard({ snapshot, series, nowIso }: { snapshot: Pipe
 
         <SectionHeading id="breakdowns">Breakdowns</SectionHeading>
         <BreakdownsSection distributions={snapshot.distributions} />
-      </div>
-    </main>
+      </VStack>
+    </div>
+    </SizeProvider>
   );
 }

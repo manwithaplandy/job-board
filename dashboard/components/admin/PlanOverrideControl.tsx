@@ -1,25 +1,46 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@astryxdesign/core/Button";
+import { DateInput } from "@astryxdesign/core/DateInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Selector } from "@astryxdesign/core/Selector";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { setPlanOverrideAction } from "@/app/actions/adminSettings";
-import { Button } from "@/components/ui/Button";
+import type { AdminActionResult } from "@/app/actions/adminSettings";
+import { Announce, StableLabel } from "@/components/rolefit/detailControls";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import "./admin-layout.css";
+
+const SET = "Set";
+const SAVING = "Saving";
+
+const PLAN_OPTIONS = [
+  { value: "", label: "No override" },
+  { value: "standard", label: "Standard" },
+  { value: "pro", label: "Pro" },
+];
+
+type ISODateString = NonNullable<ComponentProps<typeof DateInput>["value"]>;
 
 // Per-tenant effective-tier pin (isAdmin-gated /admin/tenants; the action re-gates).
 // plan "" = no pin (natural subscription/invite resolution). Set with a plan upserts;
 // Set on "No override" clears. Expiry/note only apply alongside a plan, so they are
-// hidden (and submitted empty) when clearing. Compact inline editor like
-// AllowanceEditor; geometry lives in .rf-override-editor (secondary-surfaces.css).
+// hidden (and submitted empty) when clearing. Compact inline editor like AllowanceEditor.
 export function PlanOverrideControl({
   userId,
   plan,
   expiresAt,
   note,
+  action = setPlanOverrideAction,
 }: {
   userId: string;
   plan: "" | "standard" | "pro";
   expiresAt: string; // YYYY-MM-DD or ""
   note: string;
+  /** The save, replaceable so the harness and tests never reach a real backend. */
+  action?: (input: { userId: string; plan: string; expiresAt: string; note: string }) => Promise<AdminActionResult>;
 }) {
   const router = useRouter();
   const [value, setValue] = useState<string>(plan);
@@ -27,12 +48,15 @@ export function PlanOverrideControl({
   const [memo, setMemo] = useState(note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
 
   const save = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
-      const res = await setPlanOverrideAction({
+      const res = await action({
         userId,
         plan: value,
         expiresAt: value === "" ? "" : expiry,
@@ -43,50 +67,51 @@ export function PlanOverrideControl({
     } catch {
       setError("Couldn't save the override. Please try again.");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
   return (
-    <span className="rf-override-editor">
-      <select
+    <HStack gap={2} align="end" wrap="wrap" className="admin-inline-editor">
+      <Selector
+        label="Plan override"
+        isLabelHidden
+        width={150}
+        options={PLAN_OPTIONS}
         value={value}
-        aria-label="Plan override"
-        onChange={(e) => setValue(e.target.value)}
-        className="rf-control rf-focusable rf-override-editor__select"
-      >
-        <option value="">No override</option>
-        <option value="standard">Standard</option>
-        <option value="pro">Pro</option>
-      </select>
+        onChange={(next) => setValue(next ?? "")}
+      />
       {value !== "" && (
         <>
-          <input
-            type="date"
-            value={expiry}
-            aria-label="Override expiry (optional)"
-            onChange={(e) => setExpiry(e.target.value)}
-            className="rf-control rf-focusable rf-override-editor__date"
+          <DateInput
+            label="Override expiry (optional)"
+            isLabelHidden
+            format="system_date"
+            width={190}
+            hasClear
+            value={expiry === "" ? undefined : (expiry as ISODateString)}
+            onChange={(next) => setExpiry(next ?? "")}
           />
-          <input
-            type="text"
-            value={memo}
-            maxLength={200}
+          <TextInput
+            label="Override note (optional)"
+            isLabelHidden
             placeholder="note"
-            aria-label="Override note (optional)"
-            onChange={(e) => setMemo(e.target.value)}
-            className="rf-control rf-focusable rf-override-editor__note"
+            width={180}
+            value={memo}
+            onChange={(next) => setMemo(next.slice(0, 200))}
           />
         </>
       )}
-      <Button size="sm" onClick={save} loading={busy} loadingLabel="Saving override">
-        Set
+      <Button variant="secondary" size="sm" label={busy ? SAVING : SET} onClick={save} isLoading={busy}>
+        <StableLabel shown={busy ? SAVING : SET} all={[SET, SAVING]} />
       </Button>
+      <Announce>{busy ? "Saving override" : ""}</Announce>
       {error && (
-        <span role="alert" className="rf-override-editor__error">
-          {error}
-        </span>
+        <div className="admin-inline-editor__alert">
+          <InlineAlert>{error}</InlineAlert>
+        </div>
       )}
-    </span>
+    </HStack>
   );
 }

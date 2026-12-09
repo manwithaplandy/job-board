@@ -66,6 +66,7 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // actions (Astryx plan Task 8), driven by tests/theme/workspaces.spec.ts: each row action, the memo's typing,
   // status changes, failure and Undo, no overflow at 390px, every control 44px, every chip 4.5:1.
   { id: "workspaces-harness", path: "/ui-gallery/workspaces", access: "public", family: "workspaces", state: "harness", shell: "none", source: "app/ui-gallery/workspaces/page.tsx", harness: "tests/theme/workspaces.spec.ts" },
+  { id: "secondary-harness", path: "/ui-gallery/secondary", access: "public", family: "analytics", state: "harness", shell: "none", source: "app/ui-gallery/secondary/page.tsx", harness: "tests/theme/secondary.spec.ts" },
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.
   { id: "agent-surface-replay", path: "/ui-gallery/surface-replay", access: "public", family: "agent", state: "surface-replay", shell: "none", source: "app/ui-gallery/surface-replay/page.tsx", harness: "tests/sandbox/render-smoke.spec.ts" },
@@ -83,7 +84,7 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   { id: "analytics-default", path: "/analytics", access: "authenticated", family: "analytics", state: "default", shell: "app", source: "app/analytics/page.tsx",
     // KPI deltas and the summary sentence appear/wrap with the data; every section below
     // the section nav is live aggregates (covered by the analytics data-viz fixture).
-    live: { hide: [".rf-analytics-kpi div:has(> .rf-kpi-delta__value)", ".rf-analytics-summary", ".rf-analytics-nav ~ *"], mask: [".rf-analytics-kpi__value"] } },
+    live: { hide: [".analytics-kpi-delta", ".analytics-summary", ".analytics-nav ~ *"], mask: [".analytics-kpi-value"] } },
   { id: "agent-default", path: "/agent", access: "authenticated", family: "agent", state: "default", shell: "app", source: "app/agent/page.tsx" },
   // Workspace pages (plan Tasks 1.5 to 1.11) render the user's own rows from the
   // production database below a fixed page header; the gallery fixtures cover the bodies.

@@ -33,6 +33,8 @@ export const MIGRATED_ROOTS: string[] = [
   // Task 8: the four workspace pages and the companies page, and the harness that drives them.
   "components/workspaces", "components/companies", "app/shortlist", "app/applications", "app/documents", "app/looking-for", "app/companies",
   "app/ui-gallery/workspaces",
+  // Task 9: analytics and admin (CopyButton, listed above, is part of components/admin), and the harness that drives them.
+  "components/analytics", "components/admin", "app/analytics", "app/admin", "app/ui-gallery/secondary",
 ];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names

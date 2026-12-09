@@ -1,0 +1,33 @@
+/* The admin consoles' surviving layout (Astryx plan, Task 9; listed under "Surviving CSS" in
+   docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. Astryx layout components
+   have no breakpoints, so what is left is the page's padding at the old widths, the grids that change at 760px,
+   and the one-line pieces (the minted code). */
+
+/* 1. The page: a centred column 1400px wide (the tenants table is the widest), padded 32px above, 20px at the sides, 64px below. */
+.admin-page { display: flex; justify-content: center; padding: var(--spacing-8) var(--spacing-5) 64px; }
+.admin-column { width: min(100%, 1400px); min-width: 0; }
+@media (max-width: 560px) {
+  .admin-page { padding: var(--spacing-5) var(--spacing-4) 48px; }
+}
+.admin-card { min-width: 0; }
+
+/* 2. A form's fields on one wrapping row, the button at the end; one column under 760px. */
+.admin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--spacing-4); align-items: end; }
+.admin-fields > .admin-fields__action { align-self: end; }
+@media (max-width: 760px) {
+  .admin-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 3. The inline editors inside the tenants table: their controls in a wrapping row. */
+.admin-inline-editor { min-width: 0; }
+.admin-inline-editor__alert { flex-basis: 100%; }
+
+/* 4. A minted invite code and the codes in the table: monospace, never wrapped. */
+.admin-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+
+/* 5. The classification run's estimate line and the job error's full text. */
+.admin-job-error-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-family: inherit; }
+.admin-fields--full { width: 100%; }
+.admin-error-text { color: var(--color-text-error); }
+/* The jobs table's box takes focus (programmatically only) when the Cancel that had it goes: no ring of its own. */
+.admin-table-box:focus { outline: none; }

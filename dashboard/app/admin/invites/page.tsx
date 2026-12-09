@@ -1,26 +1,22 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
 import { getUserClaims } from "@/lib/auth";
 import { isAdmin } from "@/lib/admin";
 import { listInvites, type InviteCode } from "@/lib/invites";
 import { loadAppSettings } from "@/lib/appSettings";
-import { AdminNav } from "@/components/admin/AdminNav";
+import { AdminPage, AdminSection } from "@/components/admin/AdminPage";
 import { InviteGenerator } from "@/components/admin/InviteGenerator";
 import { InviteSettings } from "@/components/admin/InviteSettings";
 import { AgentSettings } from "@/components/admin/AgentSettings";
-import { CopyButton } from "@/components/admin/CopyButton";
+import { InvitesTable, type InviteTableRow } from "@/components/admin/InvitesTable";
 import { SlimHeader } from "@/components/rolefit/SlimHeader";
 import { AppShell } from "@/components/shell/AppShell";
-import { Card } from "@/components/ui/Panel";
 import { PageHeader } from "@/components/ui/Navigation";
-import { EmptyState } from "@/components/ui/SystemStates";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Invites · Admin" };
-
-// Style tokens mirror app/admin/tenants/page.tsx so the admin consoles read as one
-// surface: this page shares the --admin wide wrap with the other consoles so its
-// 7-column invite table fits without horizontal scroll on wide windows.
 
 // UTC calendar date (YYYY-MM-DD). Deterministic on purpose: toLocaleDateString() in a
 // server component would render in the server's timezone (UTC on Vercel), and ISO is
@@ -36,31 +32,20 @@ function isExpired(expiresAt: Date | null): boolean {
   return expiresAt != null && new Date(expiresAt).getTime() <= Date.now();
 }
 
-function Row({ inv }: { inv: InviteCode }) {
-  const exhausted = inv.uses >= inv.maxUses;
-  const expired = isExpired(inv.expiresAt);
-  return (
-    <tr>
-      <td
-        style={{
-          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-          fontWeight: 600,
-          color: "var(--text-primary)",
-        }}
-      >
-        <span style={{ marginRight: "8px" }}>{inv.code}</span>
-        <CopyButton text={inv.code} />
-      </td>
-      <td style={{ whiteSpace: "normal", minWidth: "140px" }}>{inv.note ?? "—"}</td>
-      <td>{inv.createdBy ? (inv.creatorEmail ?? inv.createdBy.slice(0, 8)) : "Operator"}</td>
-      <td>{inv.recipientEmail ?? "—"}</td>
-      <td style={{ textAlign: "right", color: exhausted ? "var(--danger)" : undefined }}>
-        {inv.uses}/{inv.maxUses}
-      </td>
-      <td style={{ color: expired ? "var(--danger)" : undefined }}>{fmtDate(inv.expiresAt)}</td>
-      <td>{fmtDate(inv.createdAt)}</td>
-    </tr>
-  );
+// The table is a client component, so each row reaches it as plain, already formatted data.
+function toRow(inv: InviteCode): InviteTableRow {
+  return {
+    code: inv.code,
+    note: inv.note,
+    createdBy: inv.createdBy ? (inv.creatorEmail ?? inv.createdBy.slice(0, 8)) : "Operator",
+    sentTo: inv.recipientEmail,
+    uses: inv.uses,
+    maxUses: inv.maxUses,
+    exhausted: inv.uses >= inv.maxUses,
+    expires: fmtDate(inv.expiresAt),
+    expired: isExpired(inv.expiresAt),
+    created: fmtDate(inv.createdAt),
+  };
 }
 
 export default async function AdminInvitesPage() {
@@ -72,60 +57,42 @@ export default async function AdminInvitesPage() {
   const invites = await listInvites();
   const settings = await loadAppSettings();
 
+  // The app shell supplies the page's one main landmark; the compact density is set once for the page.
   return (
     <AppShell header={<SlimHeader current="admin" />}>
-      <main className="rf-secondary-page rf-secondary-density--compact">
-        <div className="rf-secondary-wrap rf-secondary-wrap--admin">
-          <AdminNav active="invites" />
+      <AdminPage active="invites">
+        <AdminSection>
+          <PageHeader title="Invites" description="Generate invite codes for the invite-only beta and track how many uses each has left." />
+          <InviteGenerator />
+        </AdminSection>
 
-          <Card className="rf-secondary-stack">
-            <PageHeader title="Invites" description="Generate invite codes for the invite-only beta and track how many uses each has left." />
-            <InviteGenerator />
-          </Card>
+        <AdminSection>
+          <Heading level={2}>Invite settings</Heading>
+          <Text as="p" color="secondary">What invited users are comped, and how many invites each user gets.</Text>
+          <InviteSettings
+            initialCompPlan={settings.inviteCompPlan}
+            initialDefaultAllowance={settings.inviteDefaultAllowance}
+          />
+        </AdminSection>
 
-          <Card style={{ marginTop: "var(--space-4)" }}>
-            <PageHeader title="Invite settings" description="What invited users are comped, and how many invites each user gets." />
-            <InviteSettings
-              initialCompPlan={settings.inviteCompPlan}
-              initialDefaultAllowance={settings.inviteDefaultAllowance}
-            />
-          </Card>
+        <AdminSection>
+          <Heading level={2}>Agent</Heading>
+          <Text as="p" color="secondary">Kill switches for the agent and the per-user spend ceilings it is held to.</Text>
+          <AgentSettings
+            initial={{
+              agentEnabled: settings.agentEnabled,
+              agentBackgroundEnabled: settings.agentBackgroundEnabled,
+              agentVariant3Enabled: settings.agentVariant3Enabled,
+              agentDailyCeilingMicros: settings.agentDailyCeilingMicros,
+              agentMonthlyCeilingMicros: settings.agentMonthlyCeilingMicros,
+            }}
+          />
+        </AdminSection>
 
-          <Card style={{ marginTop: "var(--space-4)" }}>
-            <PageHeader title="Agent" description="Kill switches for the agent and the per-user spend ceilings it is held to." />
-            <AgentSettings
-              initial={{
-                agentEnabled: settings.agentEnabled,
-                agentBackgroundEnabled: settings.agentBackgroundEnabled,
-                agentVariant3Enabled: settings.agentVariant3Enabled,
-                agentDailyCeilingMicros: settings.agentDailyCeilingMicros,
-                agentMonthlyCeilingMicros: settings.agentMonthlyCeilingMicros,
-              }}
-            />
-          </Card>
-
-          <Card style={{ marginTop: "var(--space-4)" }}>
-            {invites.length === 0 ? (
-              <EmptyState compact title="No invite codes yet." />
-            ) : (
-              <div className="rf-secondary-table-scroll rf-focusable" tabIndex={0} aria-label="Invite codes table, horizontally scrollable">
-                <table className="rf-secondary-table" style={{ minWidth: "860px" }}>
-                  <thead>
-                    <tr>
-                      <th>Code</th><th>Note</th><th>Created by</th><th>Sent to</th><th>Uses</th><th>Expires</th><th>Created</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {invites.map((inv) => (
-                      <Row key={inv.code} inv={inv} />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-        </div>
-      </main>
+        <AdminSection>
+          <InvitesTable rows={invites.map(toRow)} />
+        </AdminSection>
+      </AdminPage>
     </AppShell>
   );
 }

@@ -11,6 +11,8 @@ import { palette } from "../../themes/sunny/palette";
  * neutral badge's greys and a popup layer's black text got through.
  *
  * Allowed without a palette entry, each for a recorded reason:
+ * - an svg's grouping and non-drawing elements (g, defs, clipPath and the rect inside it, title, desc), which paint
+ *   nothing, and recharts' off-screen text-measuring span (Task 9);
  * - a colour with no alpha at all (transparent: nothing is painted);
  * - a translucent black or white in a box-shadow or as a fill: the drop shadow of a floating layer (Astryx's
  *   `--shadow-*`) and the hover wash of a list row (`--color-tint-hover`), which carry no hue and only darken or lighten
@@ -63,6 +65,11 @@ export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: st
       const style = getComputedStyle(el);
       if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
       const html = el as HTMLElement;
+      // recharts' own text-measuring span sits 20,000px above the page: never on screen.
+      if (el.id === "recharts_measurement_span") continue;
+      // An svg's grouping and non-drawing elements (and the rect that is a clip path's shape) paint nothing, and their
+      // computed fill is only the black default they pass on: not a colour on the page.
+      if (el instanceof SVGElement && (["g", "defs", "clippath", "title", "desc", "lineargradient", "stop", "mask", "pattern"].includes(el.tagName.toLowerCase()) || el.closest("clipPath, defs, mask, pattern"))) continue;
       const isSvgPart = el instanceof SVGElement && el.tagName !== "svg";
       if (!isSvgPart && el.getClientRects().length === 0) continue;
       if (html.offsetWidth <= 1 && html.offsetHeight <= 1 && !(el instanceof SVGElement)) continue;

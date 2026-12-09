@@ -1,16 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { Table, pixel } from "@astryxdesign/core/Table";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { cancelClassificationJob } from "@/app/actions/classification";
 import {
   parseClassificationJob,
   type ClassificationJobRow,
   type ClassificationJobStatus,
 } from "@/lib/classificationJobCodec";
-import { Badge, type BadgeTone } from "@/components/ui/Panel";
-import { Button } from "@/components/ui/Button";
+import { Announce } from "@/components/rolefit/detailControls";
 import { EmptyState } from "@/components/ui/SystemStates";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import "./admin-layout.css";
 
 // Server-seeded monitor for the classification_jobs queue. Polls the admin route
 // (GET /api/admin/classification-jobs, cache:"no-store") every 4s ONLY while some
@@ -20,12 +27,21 @@ import { EmptyState } from "@/components/ui/SystemStates";
 
 const POLL_INTERVAL_MS = 4_000;
 
-const STATUS_TONE: Record<ClassificationJobStatus, BadgeTone> = {
+/** The admin route's job list as raw rows, or null for anything but a well-formed answer. */
+async function fetchJobs(): Promise<unknown[] | null> {
+  const res = await fetch("/api/admin/classification-jobs", { cache: "no-store" });
+  if (!res.ok) return null;
+  const body: unknown = await res.json().catch(() => null);
+  const raw = typeof body === "object" && body !== null && "jobs" in body ? body.jobs : null;
+  return Array.isArray(raw) ? raw : null;
+}
+
+const STATUS_VARIANT: Record<ClassificationJobStatus, "neutral" | "info" | "success" | "warning" | "error"> = {
   pending: "neutral",
-  running: "accent",
+  running: "info",
   done: "success",
   canceled: "warning",
-  error: "danger",
+  error: "error",
 };
 
 const MODE_LABEL: Record<ClassificationJobRow["selectionMode"], string> = {
@@ -41,70 +57,49 @@ const isLive = (status: ClassificationJobStatus): boolean =>
 
 // Job errors can be long — legacy rows carry raw OpenRouter reprs of 400 chars —
 // and rendering them inline wrecks the Status column. Anything past this budget
-// collapses to a one-line headline with the full text behind a native toggle.
+// collapses to a one-line headline with the full text behind a disclosure.
 const ERROR_SUMMARY_CHARS = 88;
 
 function JobError({ error }: { error: string }) {
+  const [open, setOpen] = useState(false);
   if (error.length <= ERROR_SUMMARY_CHARS) {
-    return <div className="rf-job-error">{error}</div>;
+    return <Text color="secondary">{error}</Text>;
   }
   return (
-    <details className="rf-job-error">
-      <summary>{error.slice(0, ERROR_SUMMARY_CHARS).trimEnd()}…</summary>
-      <pre>{error}</pre>
-    </details>
+    <Collapsible
+      isOpen={open}
+      onOpenChange={setOpen}
+      chevronPosition="start"
+      trigger={<Text color="secondary">{error.slice(0, ERROR_SUMMARY_CHARS).trimEnd()}…</Text>}
+    >
+      {open && <pre className="admin-job-error-text">{error}</pre>}
+    </Collapsible>
   );
 }
 
-function Row({
-  job,
-  onCancel,
-  canceling,
+type JobTableRow = ClassificationJobRow & Record<string, unknown>;
+
+export function ClassificationJobsPanel({
+  initial,
+  cancelAction = cancelClassificationJob,
+  loadJobs = fetchJobs,
 }: {
-  job: ClassificationJobRow;
-  onCancel: (id: number) => void;
-  canceling: boolean;
+  initial: ClassificationJobRow[];
+  /** The cancel, replaceable so the harness and tests never reach a real backend. */
+  cancelAction?: (id: number) => Promise<unknown>;
+  /** The poll's read of the queue, replaceable for the same reason. Null: no usable answer this tick. */
+  loadJobs?: () => Promise<unknown[] | null>;
 }) {
-  return (
-    <tr>
-      <td>{MODE_LABEL[job.selectionMode]}</td>
-      <td>{job.model}</td>
-      <td>{job.useSerp ? "Yes" : "—"}</td>
-      <td style={{ textAlign: "right" }}>
-        {job.processed.toLocaleString()} / {job.companyCap.toLocaleString()}
-        {job.errored > 0 && (
-          <span style={{ color: "var(--danger)" }}> · {job.errored.toLocaleString()} err</span>
-        )}
-      </td>
-      <td style={{ textAlign: "right" }}>{usd(job.estCost)}</td>
-      <td style={{ textAlign: "right" }}>{usd(job.actualCost)}</td>
-      <td>
-        <Badge tone={STATUS_TONE[job.status]}>{job.status}</Badge>
-        {job.error && <JobError error={job.error} />}
-      </td>
-      <td style={{ textAlign: "right" }}>
-        {isLive(job.status) ? (
-          <Button
-            variant="destructive"
-            size="sm"
-            loading={canceling}
-            loadingLabel="Canceling"
-            onClick={() => onCancel(job.id)}
-          >
-            Cancel
-          </Button>
-        ) : (
-          "—"
-        )}
-      </td>
-    </tr>
-  );
-}
-
-export function ClassificationJobsPanel({ initial }: { initial: ClassificationJobRow[] }) {
   const router = useRouter();
   const [jobs, setJobs] = useState<ClassificationJobRow[]>(initial);
-  const [canceling, startCancel] = useTransition();
+  const [cancelingId, setCancelingId] = useState<number | null>(null);
+  const [cancelFailed, setCancelFailed] = useState<{ id: number; text: string } | null>(null);
+  const cancelInFlight = useRef(false);
+  const tableBox = useRef<HTMLDivElement>(null);
+  // A canceled run's Cancel button goes when the row stops being live; if focus was on it, it falls to <body>.
+  // It goes to the table's scroll region (or, where the table fits and has none, the table's own box) instead,
+  // so the person stays where they were.
+  const refocusTable = useRef(false);
   const inFlight = useRef(false);
   const hadLive = useRef(initial.some((job) => isLive(job.status)));
 
@@ -122,11 +117,8 @@ export function ClassificationJobsPanel({ initial }: { initial: ClassificationJo
     if (inFlight.current) return;
     inFlight.current = true;
     try {
-      const res = await fetch("/api/admin/classification-jobs", { cache: "no-store" });
-      if (!res.ok) return; // transient hiccup / 404 for a de-admined session — retry next tick
-      const body: unknown = await res.json().catch(() => null);
-      const raw = (body as { jobs?: unknown })?.jobs;
-      if (!Array.isArray(raw)) return;
+      const raw = await loadJobs();
+      if (!raw) return; // transient hiccup / 404 for a de-admined session — retry next tick
       const parsed = raw
         .map(parseClassificationJob)
         .filter((j): j is ClassificationJobRow => j !== null);
@@ -144,7 +136,7 @@ export function ClassificationJobsPanel({ initial }: { initial: ClassificationJo
     } finally {
       inFlight.current = false;
     }
-  }, [router]);
+  }, [router, loadJobs]);
 
   const hasLive = useMemo(() => jobs.some((j) => isLive(j.status)), [jobs]);
 
@@ -164,46 +156,103 @@ export function ClassificationJobsPanel({ initial }: { initial: ClassificationJo
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [hasLive, poll]);
 
-  const cancel = (id: number) => {
-    startCancel(async () => {
-      await cancelClassificationJob(id);
+  useLayoutEffect(() => {
+    if (!refocusTable.current || cancelingId !== null) return;
+    refocusTable.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      const box = tableBox.current;
+      (box?.querySelector<HTMLElement>('[tabindex="0"]') ?? box)?.focus();
+    }
+  }, [jobs, cancelingId]);
+
+  const cancel = async (id: number) => {
+    if (cancelInFlight.current) return;
+    cancelInFlight.current = true;
+    refocusTable.current = true;
+    setCancelingId(id);
+    setCancelFailed(null);
+    try {
+      await cancelAction(id);
       await poll(); // reflect the flip immediately rather than waiting for the tick
-    });
+    } catch {
+      setCancelFailed({ id, text: "Couldn't cancel the run. Please try again." });
+    } finally {
+      cancelInFlight.current = false;
+      setCancelingId(null);
+    }
   };
 
   if (jobs.length === 0) {
     return <EmptyState compact title="No classification runs yet." />;
   }
 
+  const columns = [
+    { key: "selectionMode", header: "Mode", width: pixel(140), renderCell: (job: JobTableRow) => MODE_LABEL[job.selectionMode] },
+    { key: "model", header: "Model", width: pixel(200) },
+    { key: "useSerp", header: "SERP", width: pixel(70), renderCell: (job: JobTableRow) => (job.useSerp ? "Yes" : "—") },
+    {
+      key: "processed",
+      header: "Progress",
+      width: pixel(140),
+      align: "end" as const,
+      renderCell: (job: JobTableRow) => (
+        <>
+          {job.processed.toLocaleString()} / {job.companyCap.toLocaleString()}
+          {job.errored > 0 && <Text as="span" color="inherit" className="admin-error-text"> · {job.errored.toLocaleString()} err</Text>}
+        </>
+      ),
+    },
+    { key: "estCost", header: "Est $", width: pixel(90), align: "end" as const, renderCell: (job: JobTableRow) => usd(job.estCost) },
+    { key: "actualCost", header: "Actual $", width: pixel(100), align: "end" as const, renderCell: (job: JobTableRow) => usd(job.actualCost) },
+    {
+      key: "status",
+      header: "Status",
+      width: pixel(220),
+      renderCell: (job: JobTableRow) => (
+        <VStack gap={1} align="start">
+          <Badge variant={STATUS_VARIANT[job.status]} label={job.status} />
+          {job.error && <JobError error={job.error} />}
+        </VStack>
+      ),
+    },
+    {
+      key: "action",
+      header: "Action",
+      width: pixel(130),
+      align: "end" as const,
+      renderCell: (job: JobTableRow) =>
+        isLive(job.status) ? (
+          <VStack gap={1} align="end">
+            <Button
+              variant="destructive"
+              size="sm"
+              label={`Cancel`}
+              aria-label={`Cancel ${MODE_LABEL[job.selectionMode]} run`}
+              isLoading={cancelingId === job.id}
+              onClick={() => void cancel(job.id)}
+            />
+            {cancelFailed?.id === job.id && <InlineAlert>{cancelFailed.text}</InlineAlert>}
+          </VStack>
+        ) : (
+          "—"
+        ),
+    },
+  ];
+
   return (
-    <div
-      className="rf-secondary-table-scroll rf-focusable"
-      tabIndex={0}
-      aria-label="Classification jobs table, horizontally scrollable"
-    >
-      <table
-        className="rf-secondary-table"
-        style={{ minWidth: "900px" }}
-        data-ui-contract-geometry="wide multi-column job monitor scrolls within its own container"
-      >
-        <thead>
-          <tr>
-            <th>Mode</th>
-            <th>Model</th>
-            <th>SERP</th>
-            <th>Progress</th>
-            <th>Est $</th>
-            <th>Actual $</th>
-            <th>Status</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {jobs.map((job) => (
-            <Row key={job.id} job={job} onCancel={cancel} canceling={canceling} />
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <Announce>{cancelingId !== null ? "Canceling" : ""}</Announce>
+      <div ref={tableBox} tabIndex={-1} className="admin-table-box">
+        <Table<JobTableRow>
+          aria-label="Classification jobs"
+          density="compact"
+          verticalAlign="top"
+          idKey="id"
+          data={jobs as JobTableRow[]}
+          columns={columns}
+        />
+      </div>
+    </>
   );
 }

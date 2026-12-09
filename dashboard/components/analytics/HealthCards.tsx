@@ -3,7 +3,14 @@ import type { PipelineHealth } from "@/lib/metrics";
 import { derivePipelineStatus, type PipelineStatus } from "@/lib/status";
 import { SCHEDULES, nextRun, type Schedule } from "@/lib/schedules";
 import { GLOSSARY } from "@/lib/analyticsLabels";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { InfoTip } from "@/components/analytics/InfoTip";
+import { Alert } from "@/components/ui/SystemStates";
+import "./analytics-layout.css";
 
 const DOT: Record<PipelineStatus, string> = {
   ok: "var(--status-ok)", warn: "var(--status-warn)", running: "var(--status-running)", failed: "var(--status-failed)", stale: "var(--status-stale)",
@@ -11,12 +18,8 @@ const DOT: Record<PipelineStatus, string> = {
 
 // Worded status chip — text + color so it's colorblind-safe (audit F9). The chip
 // labels the schedule state; it does NOT alarm on benign no-op runs (that rule stays).
-const CHIP: Record<PipelineStatus, { bg: string; color: string }> = {
-  ok:      { bg: "var(--success-bg)", color: "var(--success)" },
-  running: { bg: "var(--status-running-bg)", color: "var(--status-running-text)" },
-  warn:    { bg: "var(--warning-bg)", color: "var(--warning)" },
-  failed:  { bg: "var(--status-failed-bg)", color: "var(--status-failed-text)" },
-  stale:   { bg: "var(--bg-muted)", color: "var(--text-secondary)" },
+const CHIP: Record<PipelineStatus, "success" | "info" | "warning" | "error" | "neutral"> = {
+  ok: "success", running: "info", warn: "warning", failed: "error", stale: "neutral",
 };
 
 function rel(nowIso: string, iso: string | null): string {
@@ -48,23 +51,19 @@ interface Stat { label: React.ReactNode; value: string }
 
 /** A stat key optionally carrying a plain-language tooltip. */
 function Key({ glossKey, children }: { glossKey?: keyof typeof GLOSSARY; children: React.ReactNode }) {
-  if (!glossKey) return <span style={{ color: "var(--text-secondary)" }}>{children}</span>;
+  if (!glossKey) return <Text color="secondary">{children}</Text>;
   const g = GLOSSARY[glossKey];
-  return (
-    <InfoTip term={g.label} gloss={g.gloss} labelStyle={{ color: "var(--text-secondary)" }}>
-      {children}
-    </InfoTip>
-  );
+  return <InfoTip term={g.label} gloss={g.gloss}>{children}</InfoTip>;
 }
 
 function StatGrid({ stats }: { stats: Stat[] }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 14px" }}>
+    <div className="analytics-stat-grid">
       {stats.map((s, i) => (
-        <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: "8px", fontSize: "12px" }}>
-          <span>{s.label}</span>
-          <span style={{ color: "var(--text-primary)", fontWeight: 700, whiteSpace: "nowrap" }}>{s.value}</span>
-        </div>
+        <HStack key={i} justify="between" align="center" gap={2}>
+          <Text type="supporting" color="secondary">{s.label}</Text>
+          <Text weight="bold" textWrap="nowrap">{s.value}</Text>
+        </HStack>
       ))}
     </div>
   );
@@ -80,7 +79,7 @@ function statusText(status: PipelineStatus, staleRel: string): string {
   }
 }
 
-function Card({
+function HealthCard({
   name, status, staleRel, when, scheduleLine, banner, stats, allTime,
 }: {
   name: string;
@@ -92,36 +91,23 @@ function Card({
   stats: Stat[];
   allTime: Stat[];
 }) {
-  const chip = CHIP[status];
   return (
-    <div style={{ flex: "1 1 260px", background: "var(--bg-surface)", border: "1px solid var(--border)", borderRadius: "14px", padding: "16px 18px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
-        <span aria-hidden="true" style={{ width: "9px", height: "9px", borderRadius: "50%", background: DOT[status], flex: "0 0 auto" }} />
-        <span style={{ fontSize: "13.5px", fontWeight: 800, color: "var(--text-primary)" }}>{name}</span>
-        <span
-          style={{
-            fontSize: "11px", fontWeight: 700, padding: "2px 8px", borderRadius: "8px",
-            background: chip.bg, color: chip.color,
-          }}
-        >
-          {statusText(status, staleRel)}
-        </span>
-      </div>
-      <div style={{ fontSize: "11px", color: "var(--text-secondary)" }}>{when}</div>
-      <div style={{ fontSize: "11px", color: "var(--text-secondary)", marginBottom: "4px" }}>{scheduleLine}</div>
-      {banner && (
-        <div style={{ margin: "8px 0", padding: "7px 10px", background: "var(--warning-bg)", border: "1px solid var(--warning-border)",
-          borderRadius: "9px", color: "var(--warning)", fontSize: "11.5px", fontWeight: 600 }}>{banner}</div>
-      )}
-      <div style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: 800, letterSpacing: ".3px", textTransform: "uppercase", marginTop: "12px", marginBottom: "5px" }}>
-        Last successful run
-      </div>
-      <StatGrid stats={stats} />
-      <div style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: 800, letterSpacing: ".3px", textTransform: "uppercase", marginTop: "12px", marginBottom: "5px" }}>
-        All-time
-      </div>
-      <StatGrid stats={allTime} />
-    </div>
+    <Card padding={4} className="analytics-health-card">
+      <VStack gap={1}>
+        <HStack gap={2} align="center" wrap="wrap">
+          <span aria-hidden="true" className="analytics-health-dot" style={{ background: DOT[status] }} />
+          <Text weight="bold">{name}</Text>
+          <Badge variant={CHIP[status]} label={statusText(status, staleRel)} />
+        </HStack>
+        <Text as="div" type="supporting">{when}</Text>
+        <Text as="div" type="supporting">{scheduleLine}</Text>
+        {banner && <Alert tone="warning">{banner}</Alert>}
+        <Text as="div" type="supporting" weight="bold" className="analytics-health-subhead">Last successful run</Text>
+        <StatGrid stats={stats} />
+        <Text as="div" type="supporting" weight="bold" className="analytics-health-subhead">All-time</Text>
+        <StatGrid stats={allTime} />
+      </VStack>
+    </Card>
   );
 }
 
@@ -202,8 +188,8 @@ export function HealthCards({ health, nowIso }: { health: PipelineHealth; nowIso
         : jdFailed.toLocaleString();
 
   return (
-    <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
-      <Card
+    <HStack gap={4} wrap="wrap" align="start">
+      <HealthCard
         name="Job Discovery"
         status={jobDiscoveryStatus}
         staleRel={rel(nowIso, health.jobDiscovery.lastSuccess?.finished_at ?? null)}
@@ -224,7 +210,7 @@ export function HealthCards({ health, nowIso }: { health: PipelineHealth; nowIso
           { label: <Key>failed</Key>, value: num(pollTotals.companies_failed) },
         ]}
       />
-      <Card
+      <HealthCard
         name="Reviewer"
         status={reviewerStatus}
         staleRel={rel(nowIso, health.reviewer.lastSuccess?.finished_at ?? null)}
@@ -247,7 +233,7 @@ export function HealthCards({ health, nowIso }: { health: PipelineHealth; nowIso
           { label: <Key glossKey="errors">errors</Key>, value: num(reviewTotals.errors) },
         ]}
       />
-      <Card
+      <HealthCard
         name="Company Discovery"
         status={companyDiscoveryStatus}
         staleRel={rel(nowIso, health.companyDiscovery.lastSuccess?.finished_at ?? null)}
@@ -270,6 +256,6 @@ export function HealthCards({ health, nowIso }: { health: PipelineHealth; nowIso
           { label: <Key glossKey="errors">errors</Key>, value: num(discTotals.errors) },
         ]}
       />
-    </div>
+    </HStack>
   );
 }

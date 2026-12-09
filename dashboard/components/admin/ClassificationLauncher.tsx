@@ -1,8 +1,15 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
+import { Button } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { Selector } from "@astryxdesign/core/Selector";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { launchClassificationJob } from "@/app/actions/classification";
 import {
   CLASSIFICATION_MODELS,
@@ -13,9 +20,11 @@ import {
 } from "@/lib/classificationEstimate";
 import type { ORModel } from "@/lib/openrouter";
 import type { ClassificationSelectionMode } from "@/lib/classificationJobCodec";
-import { Button } from "@/components/ui/Button";
-import { SelectField, TextField } from "@/components/ui/FormControls";
-import { SegmentedControl } from "@/components/ui/Navigation";
+import { Announce, StableLabel } from "@/components/rolefit/detailControls";
+import { useAppToast } from "@/components/ui/useAppToast";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import { useMirroredState } from "./useMirroredState";
+import "./admin-layout.css";
 
 // Admin launcher for a global company-classification run (rendered inside the
 // isAdmin-gated /admin/classification page; launchClassificationJob re-gates
@@ -52,7 +61,14 @@ const MODE_ITEMS = (counts: TargetCounts) => [
   { label: `Unclassified (${counts.unclassified.toLocaleString()})`, value: "unclassified" },
   { label: `Re-pass unknown (${counts.unknownRepass.toLocaleString()})`, value: "unknown_repass" },
   { label: `Everything (${counts.all.toLocaleString()})`, value: "all" },
-];
+] satisfies { label: string; value: ClassificationSelectionMode }[];
+
+const LAUNCH = "Launch classification";
+const LAUNCHING = "Launching…";
+const LAUNCH_FAILED = "Couldn't launch the classification run.";
+
+type LaunchInput = { model: string; cap: number; mode: ClassificationSelectionMode; useSerp: boolean };
+type LaunchResult = { ok: boolean; error?: string };
 
 /** Live target count for the selected mode — the ceiling a run can actually reach. */
 const targetCountFor = (mode: ClassificationSelectionMode, counts: TargetCounts): number =>
@@ -65,23 +81,28 @@ const targetCountFor = (mode: ClassificationSelectionMode, counts: TargetCounts)
 export function ClassificationLauncher({
   models,
   counts,
+  launchAction = launchClassificationJob,
 }: {
   models: ORModel[];
   counts: TargetCounts;
+  /** The launch, replaceable so the harness and tests never reach a real backend. */
+  launchAction?: (input: LaunchInput) => Promise<LaunchResult>;
 }) {
   const router = useRouter();
-  const [model, setModel] = useState(CLASSIFICATION_MODELS[0]);
+  const toast = useAppToast();
+  const [model, setModel] = useState<string>(CLASSIFICATION_MODELS[0]);
   const [mode, setMode] = useState<ClassificationSelectionMode>("unclassified");
   const [useSerp, setUseSerp] = useState(false);
-  const [capText, setCapText] = useState("500");
-  const [pending, startTransition] = useTransition();
+  const [cap, setCap, capRef] = useMirroredState<number | null>(500);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const inFlight = useRef(false);
 
   const pricing = useMemo(() => resolvePricing(model, models), [model, models]);
-  const cap = Number.parseInt(capText, 10);
   const targetCount = targetCountFor(mode, counts);
   // The run stops when it runs out of targets, so cost tracks the realistic ceiling,
   // not the raw cap the operator typed.
-  const effectiveCount = Number.isFinite(cap) && cap > 0 ? Math.min(cap, targetCount) : 0;
+  const effectiveCount = cap !== null && Number.isFinite(cap) && cap > 0 ? Math.min(cap, targetCount) : 0;
 
   const estimate = estimateClassificationCost({ count: effectiveCount, useSerp, pricing });
   // Per-COMPANY SERP delta (extra prompt tokens + the Serper.dev query fee). It's a
@@ -92,86 +113,67 @@ export function ClassificationLauncher({
   const serpDeltaPerCompany =
     (pricing ? EST_SERP_EXTRA_INPUT_TOKENS * pricing.prompt : 0) + SERP_QUERY_COST_USD;
 
-  const launch = () => {
-    startTransition(async () => {
-      const res = await launchClassificationJob({ model, cap, mode, useSerp });
+  const launch = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    setFailed(null);
+    try {
+      // An emptied cap (null) is refused by the action as NaN, never launched as 0.
+      const res = await launchAction({ model, cap: capRef.current ?? Number.NaN, mode, useSerp });
       if (!res.ok) {
-        toast.error(res.error ?? "Couldn't launch the classification run.");
+        const text = res.error ?? LAUNCH_FAILED;
+        setFailed(text);
+        toast.error(text);
         return;
       }
       router.refresh(); // re-seed the jobs panel below with the new pending row
-    });
+    } catch {
+      setFailed(LAUNCH_FAILED);
+      toast.error(LAUNCH_FAILED);
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
   };
 
   return (
-    <div className="rf-classification-launcher">
-      <div className="rf-classification-row">
-        <SelectField
-          id="classification-model"
-          label="Model"
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-        >
-          {CLASSIFICATION_MODELS.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
+    <VStack gap={4}>
+      <div className="admin-fields">
+        <Selector label="Model" options={CLASSIFICATION_MODELS.map((m) => ({ value: m, label: m }))} value={model} onChange={(next) => setModel(next ?? CLASSIFICATION_MODELS[0])} />
+        <NumberInput label="Company cap" isIntegerOnly min={1} max={50000} value={cap} onChange={setCap} />
+      </div>
+
+      <VStack gap={1}>
+        <Text type="label" color="secondary">Selection</Text>
+        <SegmentedControl label="Companies to classify" value={mode} onChange={(v) => setMode(v as ClassificationSelectionMode)}>
+          {MODE_ITEMS(counts).map((item) => (
+            <SegmentedControlItem key={item.value} value={item.value} label={item.label} />
           ))}
-        </SelectField>
-        <TextField
-          id="classification-cap"
-          label="Company cap"
-          type="number"
-          min={1}
-          max={50000}
-          value={capText}
-          onChange={(e) => setCapText(e.target.value)}
-        />
-      </div>
+        </SegmentedControl>
+      </VStack>
 
-      <div className="rf-field">
-        <span className="rf-field__label">Selection</span>
-        <SegmentedControl
-          label="Companies to classify"
-          items={MODE_ITEMS(counts)}
-          value={mode}
-          onChange={(v) => setMode(v as ClassificationSelectionMode)}
-        />
-      </div>
+      <CheckboxInput
+        label={`Ground with a web search first (adds ~${usd(serpDeltaPerCompany * 1000)} per 1,000 companies)`}
+        value={useSerp}
+        onChange={setUseSerp}
+      />
 
-      <label
-        className="rf-classification-serp"
-        data-ui-contract-composite="native checkbox keeps keyboard/AT support; layout lives in shared CSS"
-      >
-        <input
-          type="checkbox"
-          className="rf-focusable"
-          checked={useSerp}
-          onChange={(e) => setUseSerp(e.currentTarget.checked)}
-        />
-        <span>
-          Ground with a web search first (adds ~{usd(serpDeltaPerCompany * 1000)} per 1,000 companies)
-        </span>
-      </label>
-
-      <div className="rf-classification-estimate">
-        <span className="rf-classification-estimate__hint">Estimated cost</span>
-        <span className="rf-classification-estimate__value" data-testid="classification-estimate">
+      <HStack gap={2} align="center" wrap="wrap">
+        <Text color="secondary">Estimated cost</Text>
+        <Text weight="semibold" data-testid="classification-estimate">
           {estimate == null ? "Estimate unavailable for this model" : usd(estimate)}
-        </span>
-        <span className="rf-classification-estimate__hint">
-          for {effectiveCount.toLocaleString()} companies
-        </span>
-      </div>
+        </Text>
+        <Text color="secondary">for {effectiveCount.toLocaleString()} companies</Text>
+      </HStack>
 
-      <Button
-        className="rf-classification-launch"
-        onClick={launch}
-        loading={pending}
-        loadingLabel="Launching classification run"
-      >
-        {pending ? "Launching…" : "Launch classification"}
-      </Button>
-    </div>
+      <VStack gap={2} align="start">
+        <Button variant="primary" label={pending ? LAUNCHING : LAUNCH} onClick={launch} isLoading={pending}>
+          <StableLabel shown={pending ? LAUNCHING : LAUNCH} all={[LAUNCH, LAUNCHING]} />
+        </Button>
+        <Announce>{pending ? "Launching classification run" : ""}</Announce>
+        {failed && <InlineAlert>{failed}</InlineAlert>}
+      </VStack>
+    </VStack>
   );
 }

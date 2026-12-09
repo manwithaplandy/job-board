@@ -1,4 +1,7 @@
-import { Card } from "@/components/ui/Panel";
+import { Card } from "@astryxdesign/core/Card";
+import { Grid } from "@astryxdesign/core/Grid";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { VStack } from "@astryxdesign/core/VStack";
 
 // Loading placeholder for the recharts-backed Trends and Breakdowns sections, which
 // are code-split via next/dynamic (ssr:false) so the ~110KB-gz recharts bundle stays
@@ -13,17 +16,19 @@ export function ChartSkeleton({ cards = 6 }: { cards?: number }) {
     // Single geometry-scope marker exempts the placeholder's inline block sizing from the
     // UI contract, the same way HBarCard scopes its data-driven bar geometry.
     <div aria-hidden="true" data-ui-contract-geometry-scope="chart loading placeholder geometry">
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: "16px" }}>
+      <Grid columns={{ minWidth: 460, repeat: "fit" }} gap={4}>
         {Array.from({ length: cards }, (_, i) => (
-          <Card key={i} className="rf-analytics-card" padding="sm">
-            <div className="rf-analytics-card__head">
-              <div style={{ width: "48%", height: "13px", borderRadius: "5px", background: "var(--bg-muted)" }} />
-              <div style={{ width: "72%", height: "10px", marginTop: "7px", borderRadius: "5px", background: "var(--bg-muted)" }} />
-            </div>
-            <div style={{ height: `${CHART_BODY_HEIGHT}px`, borderRadius: "8px", background: "var(--bg-muted)" }} />
+          <Card key={i} padding={4}>
+            <VStack gap={3}>
+              <VStack gap={2}>
+                <Skeleton width="48%" height={13} />
+                <Skeleton width="72%" height={10} />
+              </VStack>
+              <Skeleton height={CHART_BODY_HEIGHT} radius={4} />
+            </VStack>
           </Card>
         ))}
-      </div>
+      </Grid>
     </div>
   );
 }

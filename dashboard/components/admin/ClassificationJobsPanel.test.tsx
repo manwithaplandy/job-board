@@ -53,34 +53,23 @@ afterEach(() => {
 
 describe("ClassificationJobsPanel error display", () => {
   test("a long error is collapsed to a one-line summary with the full text behind a toggle", () => {
-    const { container } = render(<ClassificationJobsPanel initial={[row()]} />);
+    render(<ClassificationJobsPanel initial={[row()]} />);
 
-    const details = container.querySelector("details");
-    expect(details).not.toBeNull();
-
-    const summary = details!.querySelector("summary");
-    expect(summary).not.toBeNull();
     // Truncated headline, not the whole blob: starts with the legible lead-in and
     // is ellipsized well short of the full 300+ chars.
-    expect(summary!.textContent).toMatch(/^all 500 classifications failed/);
-    expect(summary!.textContent!.length).toBeLessThan(120);
-    expect(summary!.textContent).toMatch(/…$/);
+    const headline = screen.getByText(/…$/);
+    expect(headline.textContent).toMatch(/^all 500 classifications failed/);
+    expect(headline.textContent!.length).toBeLessThan(120);
 
-    // The complete original error stays available for diagnosis.
-    expect(details!.textContent).toContain("INVALID_ARGUMENT");
-    expect(details!.textContent).toContain("provider_name");
-
-    // jsdom supports the details activation behavior: clicking the summary opens it.
-    fireEvent.click(summary!);
-    expect(details!.open).toBe(true);
+    // The complete original error is one press away, for diagnosis.
+    fireEvent.click(headline);
+    expect(screen.getByText(/INVALID_ARGUMENT/).textContent).toContain("provider_name");
   });
 
   test("a short error renders as plain text with no toggle", () => {
     const short = "out of credits: monthly key limit exceeded";
-    const { container } = render(
-      <ClassificationJobsPanel initial={[row({ id: 2, error: short })]} />,
-    );
-    expect(container.querySelector("details")).toBeNull();
+    render(<ClassificationJobsPanel initial={[row({ id: 2, error: short })]} />);
+    expect(screen.queryByText(/…$/)).toBeNull();
     expect(screen.getByText(short)).toBeTruthy();
   });
 
@@ -90,7 +79,8 @@ describe("ClassificationJobsPanel error display", () => {
         initial={[row({ id: 3, status: "done", error: null, processed: 500, errored: 0 })]}
       />,
     );
-    expect(container.querySelector("details")).toBeNull();
+    expect(screen.queryByText(/…$/)).toBeNull();
+    expect(container.textContent).not.toContain("classifications failed");
   });
 });
 

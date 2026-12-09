@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderRaw, screen, waitFor } from "@testing-library/react";
 
 // The launcher is a thin client shell over launchClassificationJob: assert on the
 // live ROM estimate (recomputed client-side from the passed-down pricing) and the
@@ -9,15 +9,17 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 const nav = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: nav.refresh }) }));
 
-const toast = vi.hoisted(() => ({ error: vi.fn() }));
-vi.mock("sonner", () => ({ toast }));
+// The toast viewport is the app's LayerProvider, which this render has none of: the app's toast hook is stubbed.
+const toast = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn() }));
+vi.mock("@/components/ui/useAppToast", () => ({ useAppToast: () => toast }));
 
 const action = vi.hoisted(() => ({
   launchClassificationJob: vi.fn<
     (input: unknown) => Promise<{ ok: boolean; error?: string }>
   >(async () => ({ ok: true })),
 }));
-vi.mock("@/app/actions/classification", () => action);
+// The real action is never reached: the launcher is handed the stub as its `launchAction` prop.
+vi.mock("@/app/actions/classification", () => ({ launchClassificationJob: vi.fn() }));
 
 import { ClassificationLauncher } from "./ClassificationLauncher";
 
@@ -35,6 +37,16 @@ afterEach(() => {
   action.launchClassificationJob.mockResolvedValue({ ok: true });
 });
 
+const render = (ui: React.ReactElement<{ models: never[]; counts: typeof COUNTS }>) =>
+  renderRaw(<ClassificationLauncher {...ui.props} launchAction={action.launchClassificationJob} />);
+
+// An Astryx number field commits what was typed when it loses focus (or on Enter).
+function typeCap(text: string) {
+  const input = screen.getByRole("spinbutton", { name: "Company cap" });
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.blur(input);
+}
+
 function estimateText(): string {
   return screen.getByTestId("classification-estimate").textContent ?? "";
 }
@@ -49,7 +61,7 @@ describe("ClassificationLauncher", () => {
     const withSerp = estimateText();
     expect(withSerp).not.toBe(base);
 
-    fireEvent.change(screen.getByLabelText("Company cap"), { target: { value: "100" } });
+    typeCap("100");
     expect(estimateText()).not.toBe(withSerp);
   });
 
@@ -67,11 +79,10 @@ describe("ClassificationLauncher", () => {
     render(<ClassificationLauncher models={[]} counts={COUNTS} />);
     // The default model is free, which would make every estimate "$0.00" and hide the
     // cap entirely — switch to a paid model so the clamp is observable in dollars.
-    fireEvent.change(screen.getByLabelText("Model"), {
-      target: { value: "google/gemini-3.5-flash-lite" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+    fireEvent.click(screen.getByRole("option", { name: "google/gemini-3.5-flash-lite", hidden: true }));
     // Default mode 'unclassified' has 10,000 targets; cap 500 → estimate at 500.
-    fireEvent.change(screen.getByLabelText("Company cap"), { target: { value: "50000" } });
+    typeCap("50000");
     const cappedAt10k = estimateText();
     // Re-pass mode has only 500 targets, so the same 50000 cap estimates at 500.
     fireEvent.click(screen.getByRole("radio", { name: /Re-pass/i }));
@@ -83,7 +94,7 @@ describe("ClassificationLauncher", () => {
     render(<ClassificationLauncher models={[]} counts={COUNTS} />);
     fireEvent.click(screen.getByRole("radio", { name: /Everything/i }));
     // Raise the cap past the corpus so the clamp — not the typed cap — sets the hint.
-    fireEvent.change(screen.getByLabelText("Company cap"), { target: { value: "50000" } });
+    typeCap("50000");
     expect(screen.getByText(/for 29,412 companies/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Launch classification" }));
     await waitFor(() =>
@@ -95,7 +106,7 @@ describe("ClassificationLauncher", () => {
 
   test("launches with the selected configuration", async () => {
     render(<ClassificationLauncher models={[]} counts={COUNTS} />);
-    fireEvent.change(screen.getByLabelText("Company cap"), { target: { value: "250" } });
+    typeCap("250");
     fireEvent.click(screen.getByRole("checkbox", { name: /web search/i }));
     fireEvent.click(screen.getByRole("button", { name: "Launch classification" }));
     await waitFor(() =>
@@ -115,6 +126,25 @@ describe("ClassificationLauncher", () => {
     render(<ClassificationLauncher models={[]} counts={COUNTS} />);
     fireEvent.click(screen.getByRole("button", { name: "Launch classification" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Cap too large."));
+    // The failure is also shown beside the button, where the press was, as an alert.
+    expect((await screen.findByText("Cap too large.")).closest("[role=alert]")).toBeTruthy();
+    expect(nav.refresh).not.toHaveBeenCalled();
+  });
+
+  test("a double press launches once", async () => {
+    render(<ClassificationLauncher models={[]} counts={COUNTS} />);
+    const launch = screen.getByRole("button", { name: "Launch classification" });
+    fireEvent.click(launch);
+    fireEvent.click(launch);
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalledTimes(1));
+    expect(action.launchClassificationJob).toHaveBeenCalledTimes(1);
+  });
+
+  test("a thrown launch is shown as a failure too", async () => {
+    action.launchClassificationJob.mockRejectedValueOnce(new Error("boom"));
+    render(<ClassificationLauncher models={[]} counts={COUNTS} />);
+    fireEvent.click(screen.getByRole("button", { name: "Launch classification" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't launch the classification run."));
     expect(nav.refresh).not.toHaveBeenCalled();
   });
 });

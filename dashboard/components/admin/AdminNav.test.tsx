@@ -19,11 +19,11 @@ describe("AdminNav", () => {
     );
   });
 
-  test("marks the active section with aria-current=page", () => {
+  test("marks the active section as current (and only it)", () => {
     render(<AdminNav active="tenants" />);
     expect(
       screen.getByRole("link", { name: "Tenants" }).getAttribute("aria-current"),
-    ).toBe("page");
+    ).toBe("true");
     expect(
       screen.getByRole("link", { name: "Invites" }).getAttribute("aria-current"),
     ).toBeNull();

@@ -2,9 +2,14 @@
 
 import type { PipelineSnapshot, RunSeries } from "@/lib/metrics";
 import { GLOSSARY } from "@/lib/analyticsLabels";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { Card } from "@astryxdesign/core/Card";
+import { Grid } from "@astryxdesign/core/Grid";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { InfoTip } from "@/components/analytics/InfoTip";
-import { Card } from "@/components/ui/Panel";
-import { Icon } from "@/components/ui/Icon";
+import "./analytics-layout.css";
 
 const DAY_MS = 86_400_000;
 
@@ -60,29 +65,25 @@ function Delta({ current, prior, noun, spikeDay }: { current: number; prior: num
   // (< 15%); otherwise green-up / red-down. Arrow + words carry direction so hue is
   // never the only signal (colorblind-safe).
   const muted = spikeDay != null || pctChange < 0.15;
-  const color = muted ? "var(--text-secondary)" : up ? "var(--success)" : "var(--danger)";
+  const tone = muted ? "flat" : up ? "up" : "down";
   return (
-    <div style={{ fontSize: "11px", fontWeight: 700, color, marginTop: "5px" }}>
+    <VStack gap={0.5} paddingBlockStart={1} className="analytics-kpi-delta">
       {/* value+noun is one non-breaking unit so "found this week" never splits as "this / week" */}
-      <span className="rf-kpi-delta__value">
-        {!spikeDay && <Icon name={up ? "chevron-up" : "chevron-down"} size={16} />}
-        {current.toLocaleString()} {noun}
+      <span className={`analytics-delta analytics-delta--${tone}`}>
+        {!spikeDay && <Icon icon={up ? ChevronUp : ChevronDown} size="sm" />}
+        <Text type="supporting" weight="bold" color="inherit">{current.toLocaleString()} {noun}</Text>
       </span>
       {spikeDay ? (
         // The long backfill annotation gets its own wrapping block line so it never
         // hard-clips at the ~163px tile edge (audit R3-1 / REG2-1).
-        <span style={{ display: "block", color: "var(--text-muted)", fontWeight: 500, marginTop: "2px", lineHeight: 1.35 }}>
-          prior week includes one-time {fmtMD(spikeDay)} backfill
-        </span>
+        <Text type="supporting">prior week includes one-time {fmtMD(spikeDay)} backfill</Text>
       ) : (
         // Own block line (no nowrap) so a long value+noun line like "217 approved this
         // week" doesn't push this suffix past the ~163px tile edge and hard-clip the
         // prior-week numeral (audit R4-1). Matches the spike-annotation branch's look.
-        <span style={{ display: "block", color: "var(--text-muted)", fontWeight: 500, marginTop: "2px", lineHeight: 1.35 }}>
-          prior 7d {prior.toLocaleString()}
-        </span>
+        <Text type="supporting">prior 7d {prior.toLocaleString()}</Text>
       )}
-    </div>
+    </VStack>
   );
 }
 
@@ -96,25 +97,14 @@ function Tile({
   delta?: React.ReactNode;
 }) {
   return (
-    <Card
-      role="group"
-      aria-label={`${label}: ${value.toLocaleString()}`}
-      className="rf-analytics-kpi"
-      padding="sm"
-    >
-      <div className="rf-analytics-kpi__value">
-        {value.toLocaleString()}
-      </div>
-      <div className="rf-analytics-kpi__label">
-        {gloss ? (
-          <InfoTip term={glossTerm ?? label} gloss={gloss} labelStyle={{ color: "var(--text-secondary)" }}>
-            {label}
-          </InfoTip>
-        ) : (
-          label
-        )}
-      </div>
-      {delta}
+    <Card role="group" aria-label={`${label}: ${value.toLocaleString()}`} padding={3}>
+      <VStack gap={1}>
+        <Text as="div" size="2xl" weight="bold" hasTabularNumbers className="analytics-kpi-value">{value.toLocaleString()}</Text>
+        <Text as="div" type="supporting" weight="semibold">
+          {gloss ? <InfoTip term={glossTerm ?? label} gloss={gloss}>{label}</InfoTip> : label}
+        </Text>
+        {delta}
+      </VStack>
     </Card>
   );
 }
@@ -134,8 +124,8 @@ export function KpiStrip({ snapshot, series, nowIso }: { snapshot: PipelineSnaps
   const approvedPriorSpike = priorSpikeDay(series.review, "approved", endMs, 13, 6);
 
   return (
-    <div id="overview" className="rf-analytics-overview">
-      <div className="rf-analytics-kpi-grid">
+    <div id="overview" className="analytics-overview">
+      <Grid columns={{ minWidth: 170, repeat: "fit" }} gap={3}>
         <Tile
           value={j.open}
           label="Discovery jobs"
@@ -168,16 +158,16 @@ export function KpiStrip({ snapshot, series, nowIso }: { snapshot: PipelineSnaps
           gloss={GLOSSARY.included.gloss}
           glossTerm="Companies tracked"
         />
-      </div>
+      </Grid>
 
-      <p className="rf-analytics-summary">
-        Rolefit is tracking <strong style={{ color: "var(--text-primary)" }}>{j.open.toLocaleString()}</strong> open jobs at{" "}
-        <strong style={{ color: "var(--text-primary)" }}>{c.include.toLocaleString()}</strong> companies;{" "}
-        <strong style={{ color: "var(--text-primary)" }}>{j.reviewed.toLocaleString()}</strong> have been reviewed,{" "}
-        <strong style={{ color: "var(--text-primary)" }}>{j.approved.toLocaleString()}</strong> look like a fit, and{" "}
-        <strong style={{ color: "var(--text-primary)" }}>{j.applied.toLocaleString()}</strong>{" "}
+      <Text as="p" color="secondary" className="analytics-summary">
+        Rolefit is tracking <strong>{j.open.toLocaleString()}</strong> open jobs at{" "}
+        <strong>{c.include.toLocaleString()}</strong> companies;{" "}
+        <strong>{j.reviewed.toLocaleString()}</strong> have been reviewed,{" "}
+        <strong>{j.approved.toLocaleString()}</strong> look like a fit, and{" "}
+        <strong>{j.applied.toLocaleString()}</strong>{" "}
         {j.applied === 1 ? "has" : "have"} been applied to.
-      </p>
+      </Text>
     </div>
   );
 }

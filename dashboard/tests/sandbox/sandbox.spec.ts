@@ -2289,7 +2289,7 @@ test.describe("a view's ask (PR 6)", () => {
        * Follow-up round: "did not move again" is checked as what it is for, that the view did
        * not slide again (no new slidN probe) and the host left the frame's height as it was.
        * The tracker's rect clock is not compared: the early press itself moves the button 1 px
-       * (`.rf-button:active` translateY), which the tracker can sample.
+       * (the pressed button's own `:active` movement), which the tracker can sample.
        */
       const pressArmed = async (what: string, sel: string, at: ArmedAt) => {
         const until = at.movedAt + ARMED_AFTER_MS - (await slideRec()).now;

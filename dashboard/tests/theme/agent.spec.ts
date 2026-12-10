@@ -65,7 +65,7 @@ function smallControls(page: Page) {
     const seen = new Set<Element>();
     for (const el of document.querySelectorAll<HTMLElement>(sel)) {
       if (el.closest("[hidden],[aria-hidden=true],[inert]") || getComputedStyle(el).visibility === "hidden") continue;
-      // A link inside running text, and the view frames (Task 11's sandbox) are not this task's.
+      // A link inside running text is exempt.
       if (el.tagName === "A" && el.closest("p, td, th, li, .astryx-text, .astryx-markdown")) continue;
       const root = el.closest(FIELD);
       const target = root && el !== root && el.matches("input, textarea, [role=combobox]") ? root : el;
@@ -84,6 +84,29 @@ function smallControls(page: Page) {
   });
 }
 
+/**
+ * Console errors of a page, with the one a code view's frame is known to cause set apart. The frame's document carries a
+ * CSP with `webrtc 'block'` (lib/agent/surfaces/v3/document.ts: frozen, the kit's security contract), which this
+ * Chromium does not know and reports once per policy element it parses. It is not this app's to fix, so exactly that
+ * text is let through, and only on a page that has a code view: `unknownWebrtc` is checked against the number of frames.
+ */
+const WEBRTC_CSP_ERROR = "Unrecognized Content-Security-Policy directive 'webrtc'.";
+function watchConsole(page: Page) {
+  const seen = { errors: [] as string[], unknownWebrtc: 0 };
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    if (m.text() === WEBRTC_CSP_ERROR) seen.unknownWebrtc += 1;
+    else seen.errors.push(m.text());
+  });
+  page.on("pageerror", (e) => seen.errors.push(`pageerror: ${e.message}`));
+  return seen;
+}
+/** The webrtc message may only come from a code view's frame, at most two per frame (its two policy elements). */
+const expectOnlyFrameCspNoise = async (page: Page, seen: { unknownWebrtc: number }) => {
+  const frames = await page.locator("iframe[data-sandbox-frame]").count();
+  expect(seen.unknownWebrtc, `the unknown-directive message needs a code view to come from (${frames} frames)`).toBeLessThanOrEqual(frames * 2);
+};
+
 // The states each layout check runs on: the empty page, every message kind and renderer (long), a reply streaming,
 // an approval waiting, a failed turn, and the workspace shown first below 1100px.
 const LAYOUT_STATES = ["agent-page-empty", "agent-page-conversation", "agent-page-long", "agent-page-streaming", "agent-page-approval", "agent-page-failed", "agent-page-pane-workspace", "agent-page-workspace-tabs"] as const;
@@ -95,16 +118,13 @@ test.describe("every state is served by the server-rendered harness without an e
   for (const state of AGENT_HARNESS_STATES) {
     for (const extra of state === "agent-page-conversation" || state === "agent-page-empty" ? ["", "&fail=1"] : [""]) {
       test(`${state}${extra}: 200, one h1, no error page, no console error`, async ({ page }) => {
-        const errors: string[] = [];
-        // A code view's sandboxed frame carries a CSP with the webrtc directive (lib/agent/surfaces/v3/document.ts,
-        // Task 11's), which Chromium does not know yet and reports as an error; nothing else is let through.
-        page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("Content-Security-Policy directive 'webrtc'")) errors.push(m.text()); });
-        page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+        const seen = watchConsole(page);
         const response = await page.goto(URL(state, extra), { waitUntil: "networkidle" });
         expect(response?.status(), "HTTP status").toBe(200);
         await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
         await expect(page.getByText("Something went wrong")).toHaveCount(0);
-        expect(errors, "console errors").toEqual([]);
+        expect(seen.errors, "console errors").toEqual([]);
+        await expectOnlyFrameCspNoise(page, seen);
       });
     }
   }
@@ -152,10 +172,7 @@ for (const mode of ["light", "dark"] as const) {
       await page.setViewportSize({ width: 1440, height: 900 });
       const sweeps = async (state: string) => {
         await page.waitForTimeout(450); // a colour transition or a fade has settled
-        // A code view's sandboxed iframe paints its own fill (the sandbox frame, Task 11's); what is drawn inside the
-        // frame is not this page's DOM. Everything else is swept.
-        const offPalette = (await offPaletteColours(page, mode === "light" ? 0 : 1)).filter((f) => !f.startsWith("iframe."));
-        expect(offPalette, `${state}: palette`).toEqual([]);
+        expect(await offPaletteColours(page, mode === "light" ? 0 : 1), `${state}: palette`).toEqual([]);
         const reading = await unreadableText(page);
         expect(reading.failures, `${state}: reading`).toEqual([]);
         expect(reading.unassessed, `${state}: text over a background-image`).toEqual([]);
@@ -1052,7 +1069,7 @@ test.describe("fix round 1: toasts (B5)", () => {
         await expect(toast).toContainText(tone === "error" ? "could not run" : "Nothing was saved");
         await page.mouse.move(0, 0);
         await page.waitForTimeout(450);
-        expect((await offPaletteColours(page, mode === "light" ? 0 : 1)).filter((f) => !f.startsWith("iframe.")), "palette").toEqual([]);
+        expect(await offPaletteColours(page, mode === "light" ? 0 : 1), "palette").toEqual([]);
         const reading = await unreadableText(page);
         expect(reading.failures, "reading").toEqual([]);
       });
@@ -1513,3 +1530,101 @@ test.describe("fix round 4: a failed reload's message sits in the header's row (
   }
 });
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// Task 11: the sandbox kit. A code view is a sandboxed srcdoc iframe with its own document, which cannot read the page's
+// variables: the kit ships both palette-built token blocks and the host sends the resolved mode (init, then a theme
+// message). Playwright can evaluate inside the frame, so the fill and the data colours are read where they are drawn.
+
+const SANDBOX_STATES = ["agent-page-code-chart", "agent-page-visual-pivot", "agent-page-workspace-code", "agent-page-ask-pending"] as const;
+const hexOf = (value: string) => {
+  const m = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  return m ? `#${[m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("")}` : value.trim().toLowerCase();
+};
+
+/** The page's first code view's document, once its kit has taken the page's mode. */
+async function sandboxDocument(page: Page, mode: "light" | "dark") {
+  const handle = await page.locator("iframe[data-sandbox-frame]").first().elementHandle({ timeout: 10_000 });
+  const frame = await handle!.contentFrame();
+  expect(frame, "the code view's frame").not.toBeNull();
+  await frame!.waitForFunction((m) => document.documentElement.getAttribute("data-theme") === m && document.readyState !== "loading", mode, { timeout: 10_000 });
+  return { handle: handle!, frame: frame! };
+}
+
+for (const mode of ["light", "dark"] as const) {
+  const m = mode === "light" ? 0 : 1;
+  test.describe(`Task 11: the sandbox kit in ${mode}`, () => {
+    test.use({ colorScheme: mode });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+    });
+
+    for (const state of SANDBOX_STATES) {
+      test(`${state}: the frame's fill, inside and out, is the palette surface; the kit's colours are the palette's`, async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page, state);
+        const { handle, frame } = await sandboxDocument(page, mode);
+        const outside = await handle.evaluate((el) => getComputedStyle(el).backgroundColor);
+        expect(hexOf(outside), "the iframe element's fill").toBe(palette.surface[m]);
+        const inside = await frame.evaluate(() => {
+          const root = getComputedStyle(document.documentElement);
+          const read = (n: string) => root.getPropertyValue(n).trim();
+          return { body: getComputedStyle(document.body).backgroundColor, tokens: Object.fromEntries(["--bg-surface", "--accent-solid", "--text-on-accent", "--chart-stage", "--chart-good", "--chart-bad", "--chart-amber", "--chart-violet", "--chart-muted", "--focus-ring"].map((n) => [n, read(n).toLowerCase()])) };
+        });
+        expect(hexOf(inside.body), "the document's own fill").toBe(palette.surface[m]);
+        expect(inside.tokens).toEqual({
+          "--bg-surface": palette.surface[m], "--accent-solid": palette.main[m], "--text-on-accent": palette.onMain[m],
+          "--chart-stage": palette.data4[m], "--chart-good": palette.data2[m], "--chart-bad": palette.data5[m], "--chart-amber": palette.data3[m],
+          "--chart-violet": palette.data1[m], "--chart-muted": palette.data6[m], "--focus-ring": palette.focus[m],
+        });
+      });
+
+      test(`${state}: no console error and no off-palette colour on the page, the reading sweep passes`, async ({ page }) => {
+        const seen = watchConsole(page);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page, state);
+        await sandboxDocument(page, mode);
+        await page.waitForTimeout(450);
+        expect(await offPaletteColours(page, m), "palette").toEqual([]);
+        const reading = await unreadableText(page);
+        expect(reading.failures, "reading").toEqual([]);
+        expect(reading.unassessed, "text over a background-image").toEqual([]);
+        expect(seen.errors, "console errors").toEqual([]);
+        await expectOnlyFrameCspNoise(page, seen);
+      });
+    }
+
+    test("agent-page-ask-pending: the view's own Send is not a main-fill action, so the composer's is the only one; Dismiss is readable", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-ask-pending");
+      const pending = page.locator("[data-sandbox-ask]");
+      await expect(pending).toBeVisible();
+      await page.waitForTimeout(450);
+      const fills = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("button")].filter((b) => b.getClientRects().length > 0).map((b) => ({ name: b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "", fill: getComputedStyle(b).backgroundColor })));
+      const main = fills.filter((f) => hexOf(f.fill) === palette.main[m]);
+      expect(main.map((f) => f.name), "main-fill actions on the view").toHaveLength(1);
+      expect(main[0].name).toMatch(/send/i);
+      expect(main[0].name).not.toMatch(/^Send: /);
+      await expect(pending.getByRole("button", { name: /^Send: / })).toBeVisible();
+      await expect(pending.getByRole("button", { name: /^Dismiss: / })).toBeVisible();
+    });
+  });
+}
+
+test.describe("Task 11: the frame follows the page's mode without a remount", () => {
+  test("under System, the OS flipping to dark changes the frame's tokens and fill in the same document", async ({ page, context, baseURL }) => {
+    await context.addCookies([{ name: "rolefit-theme", value: "system", url: baseURL! }]);
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-code-chart");
+    const { handle, frame } = await sandboxDocument(page, "light");
+    await frame.evaluate(() => { (window as unknown as { __marker: number }).__marker = 7; });
+    expect(hexOf(await handle.evaluate((el) => getComputedStyle(el).backgroundColor))).toBe(palette.surface[0]);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await frame.waitForFunction(() => document.documentElement.getAttribute("data-theme") === "dark", undefined, { timeout: 10_000 });
+    await expect.poll(async () => hexOf(await handle.evaluate((el) => getComputedStyle(el).backgroundColor))).toBe(palette.surface[1]);
+    expect(await frame.evaluate(() => (window as unknown as { __marker?: number }).__marker), "the same document, not a remount").toBe(7);
+    expect(hexOf(await frame.evaluate(() => getComputedStyle(document.body).backgroundColor))).toBe(palette.surface[1]);
+    expect(await frame.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--chart-stage").trim().toLowerCase())).toBe(palette.data4[1]);
+  });
+});

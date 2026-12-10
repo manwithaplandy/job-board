@@ -1121,3 +1121,31 @@ These supersede the round-1 and round-2 notes above where they differ.
   none to restyle or test; a code view's sandboxed iframe paints its own dark fill (`#1a1f2a`, from
   `lib/agent/surfaces/v3/kitTokens.ts`) and the kit inside the frame still uses `--chart-*` (Task 11's);
   `components/ui/ui.css`'s `.rf-visual-bars` still reads `--chart-stage` (Task 13's).
+
+## Sandbox kit reskin (Task 11)
+
+- **Where the kit's colours come from:** `lib/agent/surfaces/v3/kitTokens.ts` builds the kit's light and dark token blocks from
+  `themes/sunny/palette.ts`: `KIT_TOKEN_SOURCES` (a token and the palette entry it is, in both modes; `--accent` is `link`,
+  the primary fill `main` on `onMain`, `--border-strong` the palette's `fieldBorder`, the `--chart-*` tokens the categorical
+  data colours in `components/analytics/chartColors.ts`'s pairing), `KIT_TOKEN_DERIVED` (the focus halo and the popup
+  shadow: a palette entry's channels at an alpha) and `KIT_LITERAL_TOKENS` (type sizes, spacing, radii, targets, motion; no
+  colour). Each of the 55 names (the brief says 56; the list had 55) is in exactly one. `kit.test.ts` holds it.
+- **How theme values reach the frame:** both blocks ship inside `KIT_CSS` (`:root` for light, `:root[data-theme="dark"]` for
+  dark); the host sends the page's resolved mode (`useTheme().mode`) in `init`, then a `{ type: "theme", theme }` message
+  when it changes, and the kit sets `data-theme`. Nothing is read from the page's CSS, and the document's own fill is the
+  palette surface, so the frame's dark fill is the Aubergine surface (it was the literal `#1a1f2a`).
+- **Shapes:** every control (`jb-button`, `jb-field`, `jb-select`, `jb-toggle`, `jb-segmented`, `jb-tabs`, the chart picks, the
+  table's "more") is a pill at 44px; `--radius-card` is 18px and a card is flat; `jb-badge` is a pill but not 44px (it is a
+  label, not a control, and the theme keeps badges at one line's height). Selected, checked and progress states (slider,
+  switch, meter, timeline dot, tab underline) take the interaction colour (`--focus-ring`), never the marigold fill. The
+  focus ring is the outline alone (Astryx has no halo).
+- **Host:** `components/agent/sandbox/SandboxFrame.tsx` is on Astryx `Card`, `HStack`, `Text` and `Button`; its hooks are
+  `data-sandbox-*` attributes (holder, frame, requests, request, ask, ask text), no `rf-` class. A disabled ask Send is
+  `aria-disabled` (Astryx keeps it focusable), not the native `disabled`.
+- **Surviving CSS (Astryx tokens only):** `components/agent/sandbox/sandbox-layout.css`: the imperative iframe's own box (it is
+  created with `document.createElement`, so no prop can style it) and the ask text's dashed outline and anywhere-wrapping.
+  `sandbox.css` and its `@import` in `app/globals.css` are gone; its rule for an expanded view's frame is not carried, since
+  no view is expanded any more (`ViewFrame` passes `expanded: false`).
+- **CSP `webrtc` console error:** left, and justified: the frame's policy string (`document.ts`, frozen) carries
+  `webrtc 'block'`, which this Chromium reports as "Unrecognized Content-Security-Policy directive 'webrtc'." `tests/theme/agent.spec.ts`
+  now lets through exactly that text, and fails if it comes from a page with fewer than half as many code views.

@@ -1465,10 +1465,10 @@ describe("a view's ask", () => {
   test("Send is disabled while a turn runs, with the reason as its description", async () => {
     fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
     render(<AgentChat threadId={THREAD} initialMessages={history()} notice={null} workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />);
-    expect(askSend().disabled).toBe(false);
+    expect(isOff(askSend())).toBe(false);
     fireEvent.change(composer(), { target: { value: "Another question" } });
     fireEvent.click(sendButton());
-    await waitFor(() => expect(askSend().disabled).toBe(true));
+    await waitFor(() => expect(isOff(askSend())).toBe(true));
     expect(describedBy(askSend())).toBe("Wait for the current reply.");
     fireEvent.click(askSend());
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1476,7 +1476,7 @@ describe("a view's ask", () => {
 
   test("a blocking notice disables Send with the notice's own sentence", () => {
     render(<AgentChat threadId={THREAD} initialMessages={history()} notice="daily_ceiling" workspace={wsOf([codeChain()])} fixture={{ askFor: { surfaceId: CODE, text: ASK_TEXT } }} />);
-    expect(askSend().disabled).toBe(true);
+    expect(isOff(askSend())).toBe(true);
     expect(describedBy(askSend())).toBe("Today's agent budget is used up");
   });
 
@@ -1490,7 +1490,7 @@ describe("a view's ask", () => {
     expect(container.querySelector('[data-message-id^="view-"]')).toBeNull();
     expect(composer().value).toBe("");
     // PR 6 review, minor 9: it goes back to its frame as the pending ask, to retry or dismiss.
-    expect(askSend().disabled).toBe(false);
+    expect(isOff(askSend())).toBe(false);
     expect(container.querySelector("[data-sandbox-ask]")?.textContent).toContain(ASK_TEXT);
   });
 

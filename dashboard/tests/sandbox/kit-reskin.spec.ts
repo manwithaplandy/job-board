@@ -26,8 +26,12 @@ async function openKit(page: Page, mode: "light" | "dark"): Promise<Frame> {
 }
 
 type Box = { x: number; y: number; w: number; h: number };
-const boxes = (frame: Frame, selector: string) =>
-  frame.evaluate((sel) => [...document.querySelectorAll(sel)].map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }), selector) as Promise<Box[]>;
+/** Each item's box relative to its group, so a scroll the click caused (Playwright scrolls the target into view) is not a move. */
+const boxes = (frame: Frame, group: string, item: string) =>
+  frame.evaluate(({ g, i }) => {
+    const base = document.querySelector(g)!.getBoundingClientRect();
+    return [...document.querySelectorAll(`${g} ${i}`)].map((el) => { const r = el.getBoundingClientRect(); return { x: r.x - base.x, y: r.y - base.y, w: r.width, h: r.height }; });
+  }, { g: group, i: item }) as Promise<Box[]>;
 
 for (const mode of ["light", "dark"] as const) {
   const m = mode === "light" ? 0 : 1;
@@ -45,14 +49,14 @@ for (const mode of ["light", "dark"] as const) {
           expect(o.border, `${item}: an unselected one's border is transparent`).toBe("rgba(0, 0, 0, 0)");
           expect(o.width, `${item}: every option reserves the same border`).toBe(selected.width);
         }
-        const positions = await boxes(frame, `${group} ${item}`);
+        const positions = await boxes(frame, group, item);
         // Press an unselected option: the selection moves, no option moves or changes size by a pixel.
         await frame.locator(`${group} ${item}`).nth(before.findIndex((o) => !o.selected)).click();
         const after = await read();
         expect(after.map((o) => o.selected), `${item}: the selection moved`).not.toEqual(before.map((o) => o.selected));
         expect(hex(after.find((o) => o.selected)!.border), `${item}: the new selection's border`).toBe(palette.focus[m]);
         expect(after.filter((o) => !o.selected).every((o) => o.border === "rgba(0, 0, 0, 0)"), `${item}: the rest are transparent`).toBe(true);
-        expect(await boxes(frame, `${group} ${item}`), `${item}: nothing moved when the selection changed`).toEqual(positions);
+        expect(await boxes(frame, group, item), `${item}: nothing moved when the selection changed`).toEqual(positions);
       }
     });
 

@@ -268,7 +268,7 @@ test("a pane scroll that arrived is left alone", () => {
 
 // Task 10 fix round 2 (A2): a pane command is corrected when its scroll has ended, and only while it is still the
 // current command: a new gesture of the user's on the track cancels it, and the observer decides.
-describe("fix round 2, A2: a new gesture cancels the pending command; the correction waits for the scroll's end", () => {
+describe("fix round 2, A2: the correction waits for the scroll's end", () => {
   let report: ((entries: Partial<IntersectionObserverEntry>[]) => void) | null = null;
   beforeEach(() => {
     report = null;
@@ -305,30 +305,18 @@ describe("fix round 2, A2: a new gesture cancels the pending command; the correc
     return { el, calls, hook, settledOn };
   }
 
-  for (const gesture of ["touchstart", "pointerdown", "wheel"] as const) {
-    test(`Workspace pressed, then a ${gesture} drag back to the chat: the track ends on the chat and the switch agrees`, () => {
-      const { el, calls, hook, settledOn } = mountCancelling();
-      act(() => hook.result.current.setPane("workspace"));
-      expect(hook.result.current.pane).toBe("workspace");
-      // The user's finger goes down on the track before the workspace is in view, and drags back to the chat.
-      act(() => void el.dispatchEvent(new Event(gesture, { bubbles: true })));
-      settledOn("chat");
-      expect(hook.result.current.pane, "the switch follows the drag").toBe("chat");
-      act(() => void vi.advanceTimersByTime(2_000));
-      expect(calls.filter((c) => c.behavior === "instant"), "nothing moves the track back to the workspace").toEqual([]);
-      expect(hook.result.current.pane).toBe("chat");
-      el.remove();
-    });
-  }
-
-  test("a scroll key pressed on the track cancels the command too", () => {
-    const { el, calls, hook, settledOn } = mountCancelling();
+  // Fix round 3 (A3): a report at the settled threshold (90%) is the scroll passing through, not its end: the command
+  // is not released there, and a scroll that stopped at 90% is still put right when it has gone idle.
+  test("a report at exactly the threshold does not release the command before the final alignment", () => {
+    const { el, calls, hook } = mountCancelling();
     act(() => hook.result.current.setPane("workspace"));
-    act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
-    settledOn("chat");
-    act(() => void vi.advanceTimersByTime(2_000));
-    expect(hook.result.current.pane).toBe("chat");
-    expect(calls.filter((c) => c.behavior === "instant")).toEqual([]);
+    // The smooth scroll stopped with 90% of the workspace in view, and the observer reports exactly that.
+    el.scrollLeft = 351;
+    act(() => report?.([{ target: el.querySelector(`:scope > [data-agent="${PANE_HOOK.workspace}"]`)!, isIntersecting: true, intersectionRatio: 0.9 }]));
+    expect(calls.filter((c) => c.behavior === "instant"), "not yet: the scroll may still be moving").toEqual([]);
+    act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+    expect(calls.at(-1), "aligned once the scrolling has gone idle").toEqual({ left: 390, behavior: "instant" });
+    expect(hook.result.current.pane).toBe("workspace");
     el.remove();
   });
 
@@ -377,4 +365,106 @@ describe("fix round 2, A2: a new gesture cancels the pending command; the correc
     expect(calls.at(-1)).toEqual({ left: 390, behavior: "instant" });
     el.remove();
   });
+});
+
+// Task 10 fix round 3 (A3): only a sideways interaction with the track cancels a pane command; a cancelled command,
+// once the track's scrolling has ended or gone idle (or at once if none follows), takes the pane the track shows, the
+// way a swipe does, history included. jsdom has no IntersectionObserver here: no observer report is involved at all.
+describe("fix round 3, A3: a cancelled command is reconciled from the track's final geometry", () => {
+  /** The track, with a smooth scroll that never moves it (the user took it over) and an instant one that does. */
+  function mountTrack() {
+    vi.useFakeTimers();
+    const el = track();
+    const calls: ScrollToOptions[] = [];
+    el.scrollTo = ((o: ScrollToOptions) => {
+      calls.push(o);
+      if (o.behavior === "instant") el.scrollLeft = o.left ?? 0;
+    }) as typeof el.scrollTo;
+    const field = document.createElement("textarea");
+    el.querySelector(`:scope > [data-agent="${PANE_HOOK.chat}"]`)!.append(field);
+    const scrollerRef = { current: el };
+    const hook = renderHook(() => usePanes({ enabled: true, scrollerRef }));
+    act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+    calls.length = 0;
+    return { el, calls, hook, field };
+  }
+  const touch = (target: EventTarget, type: "touchstart" | "touchmove" | "touchend", x = 0, y = 0) => {
+    const e = new Event(type, { bubbles: true });
+    Object.defineProperty(e, "touches", { value: type === "touchend" ? [] : [{ clientX: x, clientY: y }] });
+    act(() => void target.dispatchEvent(e));
+  };
+  const drag = (target: EventTarget, dx: number, dy: number) => {
+    touch(target, "touchstart", 200, 300);
+    touch(target, "touchmove", 200 + dx, 300 + dy);
+  };
+
+  const CANCELLING: Array<[string, (el: HTMLElement) => void]> = [
+    ["a sideways touch drag", (el) => drag(el, -40, 3)],
+    ["a sideways wheel", (el) => act(() => void el.dispatchEvent(new WheelEvent("wheel", { deltaX: -30, bubbles: true })))],
+    ["shift and a wheel", (el) => act(() => void el.dispatchEvent(new WheelEvent("wheel", { deltaY: 30, shiftKey: true, bubbles: true })))],
+    ["ArrowLeft on the track itself", (el) => act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })))],
+  ];
+  for (const [what, cancel] of CANCELLING) {
+    test(`Workspace pressed, then ${what}: the track stays on the chat, so the state, the switch and history say Chat`, () => {
+      const { el, calls, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      expect(window.history.state, "the workspace entry was pushed").toEqual({ rfPane: "workspace" });
+      cancel(el);
+      // No scroll event follows at all: the track never left the chat.
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(hook.result.current.pane, "the switch says Chat").toBe("chat");
+      expect(back, "the workspace entry is taken off, as a swipe back does").toHaveBeenCalledTimes(1);
+      expect(calls.filter((c) => c.behavior === "instant"), "nothing pulls the track to the workspace").toEqual([]);
+      act(() => void vi.advanceTimersByTime(2_000));
+      expect(hook.result.current.pane).toBe("chat");
+      el.remove();
+    });
+  }
+
+  test("cancelled while the track still scrolls: reconciled at scrollend, from where the track came to rest", () => {
+    const { el, hook } = mountTrack();
+    act(() => hook.result.current.setPane("workspace"));
+    drag(el, -40, 0);
+    act(() => void el.dispatchEvent(new Event("scroll")));
+    expect(hook.result.current.pane, "not before the scroll has ended").toBe("workspace");
+    act(() => void el.dispatchEvent(new Event("scrollend")));
+    expect(hook.result.current.pane).toBe("chat");
+    expect(back).toHaveBeenCalledTimes(1);
+    el.remove();
+  });
+
+  test("cancelled, but the drag carried the track on to the workspace: the state stays Workspace, history untouched", () => {
+    const { el, hook } = mountTrack();
+    act(() => hook.result.current.setPane("workspace"));
+    drag(el, -40, 0);
+    el.scrollLeft = 390;
+    act(() => void el.dispatchEvent(new Event("scrollend")));
+    expect(hook.result.current.pane).toBe("workspace");
+    expect(back).not.toHaveBeenCalled();
+    el.remove();
+  });
+
+  const NOT_CANCELLING: Array<[string, (el: HTMLElement, field: HTMLTextAreaElement) => void]> = [
+    ["a vertical wheel", (el) => act(() => void el.dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true })))],
+    ["a tap inside a pane", (el) => {
+      touch(el.querySelector(`:scope > [data-agent="${PANE_HOOK.chat}"]`)!, "touchstart", 120, 300);
+      touch(el.querySelector(`:scope > [data-agent="${PANE_HOOK.chat}"]`)!, "touchend");
+    }],
+    ["a vertical touch scroll inside a pane", (el) => drag(el.querySelector(`:scope > [data-agent="${PANE_HOOK.chat}"]`)!, 4, -60)],
+    ["Space typed in a text field", (_el, field) => act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })))],
+    ["ArrowLeft typed in a text field", (_el, field) => act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })))],
+  ];
+  for (const [what, input] of NOT_CANCELLING) {
+    test(`${what} does not cancel the command: it completes on the workspace`, () => {
+      const { el, calls, hook, field } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      input(el, field);
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(calls.at(-1), "the command was put right: the track is on the workspace").toEqual({ left: 390, behavior: "instant" });
+      expect(el.scrollLeft).toBe(390);
+      expect(hook.result.current.pane).toBe("workspace");
+      expect(back).not.toHaveBeenCalled();
+      el.remove();
+    });
+  }
 });

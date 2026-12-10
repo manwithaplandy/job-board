@@ -137,11 +137,15 @@ function fetchBeforeHarness(): typeof fetch {
   return original ?? window.fetch;
 }
 
-/** Installs `stub` for one mounted provider; the returned cleanup removes it, restoring the original after the last. */
-function mountHarnessFetch(stub: typeof fetch): () => void {
-  if (mountedStubs.length === 0) original = window.fetch;
-  mountedStubs.push(stub);
+/**
+ * Installs `stub` for one mounted provider; the returned cleanup removes it, restoring the original after the last.
+ * The stub is installed first and recorded after (fix round 3, A7), so an assignment that throws leaves no entry.
+ */
+export function mountHarnessFetch(stub: typeof fetch): () => void {
+  const before = window.fetch;
   window.fetch = stub;
+  if (mountedStubs.length === 0) original = before;
+  mountedStubs.push(stub);
   return () => {
     const i = mountedStubs.lastIndexOf(stub);
     if (i !== -1) mountedStubs.splice(i, 1);

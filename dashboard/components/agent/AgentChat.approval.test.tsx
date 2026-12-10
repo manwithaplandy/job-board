@@ -5,7 +5,7 @@
 // refused or failed request arrives in onError. Only fetch is stubbed.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { UIMessage } from "ai";
+import { createUIMessageStreamResponse, type UIMessage, type UIMessageChunk } from "ai";
 
 const actions = vi.hoisted(() => ({
   renameThreadAction: vi.fn(),
@@ -106,6 +106,42 @@ test("the guard holds per approval: after the first's request fails, the next wa
   await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
   expect(agentCalls()).toHaveLength(2);
   expect(bodyOf(1)).toMatchObject({ kind: "approval", approvalId: "ap-2", approved: false });
+});
+
+// Fix round 3, A4: the same approval, presented again on the same mounted chat after its request failed, can be
+// answered: the failure released its guard. (The test above would pass with the first approval's id still held.)
+test("after a failed answer request, the same approval presented again sends a request when pressed", async () => {
+  fetchMock
+    .mockImplementationOnce(async () => Response.json({ error: "internal" }, { status: 500 }))
+    .mockImplementationOnce(async () =>
+      createUIMessageStreamResponse({
+        stream: new ReadableStream<UIMessageChunk>({
+          start(controller) {
+            for (const c of [
+              { type: "start", messageId: "a2" },
+              { type: "tool-input-available", toolCallId: "c-3", toolName: "start_application_prep", input: { jobId: "j" } },
+              { type: "tool-approval-request", approvalId: "ap-1", toolCallId: "c-3" },
+              { type: "finish" },
+            ] satisfies UIMessageChunk[])
+              controller.enqueue(c);
+            controller.close();
+          },
+        }),
+      }),
+    )
+    .mockImplementation(() => new Promise<Response>(() => {}));
+  render(<AgentChat threadId={THREAD} initialMessages={conversation(approvalPart("c-1", "ap-1"))} notice={null} approvalsEnabled />);
+  fireEvent.click(within(await card(), "Prepare"));
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("group", { name: "Prepare this application?" }), "the failed card went").toBeNull();
+  // The next turn's reply asks for the same approval again.
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Try that again" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const again = await card();
+  await waitFor(() => expect(isOff(within(again, "Prepare")), "the card is not held by the failed request's guard").toBe(false));
+  fireEvent.click(within(again, "Prepare"));
+  await waitFor(() => expect(agentCalls()).toHaveLength(3));
+  expect(bodyOf(2)).toMatchObject({ kind: "approval", approvalId: "ap-1", approved: true });
 });
 
 test("a refused answer request (409) also shows the general alert once and nothing beside a card", async () => {

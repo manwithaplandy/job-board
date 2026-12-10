@@ -42,8 +42,11 @@ export const PENDING_BACK_MS = 500;
  */
 export const SCROLL_IDLE_MS = 150;
 
-/** Keys that scroll the track: pressed on it, they are the user's gesture, as a drag or a wheel is. */
-const SCROLL_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+/** Keys that scroll the track sideways: pressed on the track itself, they are the user's gesture, as a drag is. */
+const SIDEWAYS_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
+
+/** How far a finger or a pointer moves before its direction counts (a tap moves less). */
+const DRAG_SLOP_PX = 10;
 
 /** A pane counts as settled on screen once this much of it is in the track's box. */
 const SETTLED_RATIO = 0.9;
@@ -60,6 +63,26 @@ const PANE_SELECTOR: Record<Pane, string> = {
   chat: `:scope > [data-agent="${PANE_HOOK.chat}"]`,
   workspace: `:scope > [data-agent="${PANE_HOOK.workspace}"]`,
 };
+
+/** How much of `el` (0 to 1) is inside the track's box now; null when the track has no box (not laid out). */
+function shownShare(track: HTMLElement, el: Element): number | null {
+  const t = track.getBoundingClientRect();
+  if (t.width === 0) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width === 0) return 0;
+  return Math.max(0, Math.min(r.right, t.right) - Math.max(r.left, t.left)) / r.width;
+}
+
+/** The pane most in view now, from the track's geometry; null when that cannot be measured. */
+function paneInView(track: HTMLElement): Pane | null {
+  const chat = track.querySelector(PANE_SELECTOR.chat);
+  const workspace = track.querySelector(PANE_SELECTOR.workspace);
+  if (!chat || !workspace) return null;
+  const c = shownShare(track, chat);
+  const w = shownShare(track, workspace);
+  if (c === null || w === null || (c === 0 && w === 0)) return null;
+  return w > c ? "workspace" : "chat";
+}
 
 /** Whether a history entry is the workspace pane's. History state is untrusted input. */
 function isWorkspaceEntry(state: unknown): boolean {
@@ -84,12 +107,14 @@ export function usePanes({
     latest.current = { pane, enabled };
   });
 
-  // The pane command in flight: the pane a programmatic scroll is heading for. Until its scroll has ended, the
-  // observer's reports of the other pane are the scroll passing through, not a swipe. A new gesture of the user's on
-  // the track (a touch, a pointer press, a wheel, a scroll key) cancels it, and from then on the observer decides
-  // (fix round 2, A2). When its scroll ends (`scrollend`, or SCROLL_IDLE_MS with no scroll event) and it is still
-  // the current command, it is put right if the scroll did not arrive.
-  const heading = useRef<{ pane: Pane; settle(): void } | null>(null);
+  // The pane command in flight: the pane a programmatic scroll is heading for (null once the user took the track
+  // over). Until its scroll has ended (`scrollend`, or SCROLL_IDLE_MS with no scroll event), the observer's reports
+  // are the scroll passing through, not a swipe, even one at the settled threshold. Then, if it is still the current
+  // command, it is put right when the scroll did not arrive. A sideways interaction of the user's with the track
+  // cancels it (fix round 2, A2; round 3, A3): the command becomes a reconciliation, which, when that scrolling has
+  // ended or gone idle (or at once if none follows), reads the pane from the track's final geometry and takes it the
+  // way a swipe does, history included.
+  const heading = useRef<{ pane: Pane | null; settle(): void } | null>(null);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearHeading = useCallback(() => {
     heading.current = null;
@@ -132,37 +157,6 @@ export function usePanes({
     },
     [scrollerRef, clearHeading, waitForIdle],
   );
-
-  // The track's events while a command is in flight: its scroll moving (wait on), ending (settle it), or a new
-  // gesture of the user's (cancel it: the observer decides where the track comes to rest).
-  useEffect(() => {
-    const track = scrollerRef.current;
-    if (!enabled || !track) return;
-    const onScroll = () => {
-      if (heading.current) waitForIdle();
-    };
-    const onScrollEnd = () => heading.current?.settle();
-    const onGesture = () => {
-      if (heading.current) clearHeading();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(e.key)) onGesture();
-    };
-    track.addEventListener("scroll", onScroll, { passive: true });
-    track.addEventListener("scrollend", onScrollEnd);
-    track.addEventListener("pointerdown", onGesture, { passive: true });
-    track.addEventListener("touchstart", onGesture, { passive: true });
-    track.addEventListener("wheel", onGesture, { passive: true });
-    track.addEventListener("keydown", onKey);
-    return () => {
-      track.removeEventListener("scroll", onScroll);
-      track.removeEventListener("scrollend", onScrollEnd);
-      track.removeEventListener("pointerdown", onGesture);
-      track.removeEventListener("touchstart", onGesture);
-      track.removeEventListener("wheel", onGesture);
-      track.removeEventListener("keydown", onKey);
-    };
-  }, [enabled, scrollerRef, waitForIdle, clearHeading]);
 
   // Set while the page's own back() has not yet arrived as a popstate, for PENDING_BACK_MS at most.
   const pendingBack = useRef(false);
@@ -211,6 +205,92 @@ export function usePanes({
 
   const setPane = useCallback((next: Pane) => go(next, true), [go]);
 
+  // The track's events while a command is in flight: its scroll moving (wait on), ending (settle it), or a sideways
+  // interaction of the user's (cancel it: the track's final geometry decides, through the swipe's own path). Only
+  // sideways input cancels: a tap, a vertical wheel or drag inside a pane, and typing (Space in a field) do not.
+  useEffect(() => {
+    const track = scrollerRef.current;
+    if (!enabled || !track) return;
+    const onScroll = () => {
+      if (heading.current) waitForIdle();
+    };
+    const onScrollEnd = () => heading.current?.settle();
+    const cancel = () => {
+      const command = heading.current;
+      if (command === null || command.pane === null) return;
+      const reconcile = {
+        pane: null,
+        settle: () => {
+          if (heading.current !== reconcile) return;
+          clearHeading();
+          if (!latest.current.enabled) return;
+          const shown = paneInView(track);
+          if (shown !== null) go(shown, false);
+        },
+      };
+      heading.current = reconcile;
+      waitForIdle();
+    };
+    // A drag: where it started, until its direction is known.
+    let start: { x: number; y: number } | null = null;
+    const begin = (x: number, y: number) => void (start = { x, y });
+    const move = (x: number, y: number) => {
+      if (start === null) return;
+      const dx = Math.abs(x - start.x);
+      const dy = Math.abs(y - start.y);
+      if (dx < DRAG_SLOP_PX && dy < DRAG_SLOP_PX) return;
+      start = null;
+      if (dx > dy) cancel();
+    };
+    const end = () => void (start = null);
+    const onTouchStart = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (e.touches.length === 1 && t) begin(t.clientX, t.clientY);
+      else end();
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (t) move(t.clientX, t.clientY);
+    };
+    // A mouse or a pen (a finger is followed by its touch events).
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") begin(e.clientX, e.clientY);
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== "touch" && e.buttons !== 0) move(e.clientX, e.clientY);
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaX !== 0 || e.shiftKey) cancel();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target === track && SIDEWAYS_KEYS.has(e.key)) cancel();
+    };
+    track.addEventListener("scroll", onScroll, { passive: true });
+    track.addEventListener("scrollend", onScrollEnd);
+    track.addEventListener("touchstart", onTouchStart, { passive: true });
+    track.addEventListener("touchmove", onTouchMove, { passive: true });
+    track.addEventListener("touchend", end, { passive: true });
+    track.addEventListener("touchcancel", end, { passive: true });
+    track.addEventListener("pointerdown", onPointerDown, { passive: true });
+    track.addEventListener("pointermove", onPointerMove, { passive: true });
+    track.addEventListener("pointerup", end, { passive: true });
+    track.addEventListener("wheel", onWheel, { passive: true });
+    track.addEventListener("keydown", onKey);
+    return () => {
+      track.removeEventListener("scroll", onScroll);
+      track.removeEventListener("scrollend", onScrollEnd);
+      track.removeEventListener("touchstart", onTouchStart);
+      track.removeEventListener("touchmove", onTouchMove);
+      track.removeEventListener("touchend", end);
+      track.removeEventListener("touchcancel", end);
+      track.removeEventListener("pointerdown", onPointerDown);
+      track.removeEventListener("pointermove", onPointerMove);
+      track.removeEventListener("pointerup", end);
+      track.removeEventListener("wheel", onWheel);
+      track.removeEventListener("keydown", onKey);
+    };
+  }, [enabled, scrollerRef, waitForIdle, clearHeading, go]);
+
   useEffect(() => {
     const onPopState = (e: PopStateEvent) => {
       if (pendingBack.current) {
@@ -245,15 +325,12 @@ export function usePanes({
       if (el) paneOf.set(el, p);
     }
     // An entry is a snapshot from the frame it was taken in, and is delivered later. A command's scroll can start and
-    // end in between (an instant scroll, then its `scrollend`, clears the guard below): a report of the pane it left
+    // end in between (an instant scroll, then its `scrollend`, settles the command): a report of the pane it left
     // would then read as a swipe back. So the pane is measured again now. A track with no box (not laid out) has
     // nothing to measure, and the entry is taken as it is.
     const settledNow = (el: Element) => {
-      const t = track.getBoundingClientRect();
-      if (t.width === 0) return true;
-      const r = el.getBoundingClientRect();
-      const seen = Math.min(r.right, t.right) - Math.max(r.left, t.left);
-      return r.width > 0 && seen / r.width >= SETTLED_RATIO;
+      const share = shownShare(track, el);
+      return share === null || share >= SETTLED_RATIO;
     };
     const observer = new IntersectionObserver(
       (entries) => {
@@ -261,10 +338,8 @@ export function usePanes({
           const p = paneOf.get(entry.target);
           if (!p || !latest.current.enabled || !entry.isIntersecting || entry.intersectionRatio < SETTLED_RATIO) continue;
           if (!settledNow(entry.target)) continue;
-          if (heading.current !== null) {
-            if (p === heading.current.pane) clearHeading();
-            continue;
-          }
+          // A command in flight: the scroll passing through, even at the threshold. Its end settles it (fix round 3, A3).
+          if (heading.current !== null) continue;
           go(p, false);
         }
       },
@@ -272,7 +347,7 @@ export function usePanes({
     );
     for (const el of paneOf.keys()) observer.observe(el);
     return () => observer.disconnect();
-  }, [enabled, scrollerRef, go, clearHeading]);
+  }, [enabled, scrollerRef, go]);
 
   // Unmount drops pending timers (and their flags with them).
   useEffect(

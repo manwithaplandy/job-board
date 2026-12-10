@@ -91,6 +91,30 @@ function textOf(m: UIMessage): string {
 }
 
 /**
+ * A reply's text parts as one announcement (fix round 3, B2): each part on its own line, never glued end to end
+ * (text, a tool, more text reads as two sentences, not one run-on word).
+ */
+function spokenText(parts: UIMessage["parts"]): string {
+  return parts
+    .flatMap((p) => (p.type === "text" ? [p.text.trim()] : []))
+    .filter((t) => t !== "")
+    .join("\n");
+}
+
+/** How the page reads the end of a reply's stream (fix round 3, A2), the one place a turn's end is judged. */
+type StreamEnd = "completed" | "failed" | "cut";
+function streamEnd(e: { isAbort: boolean; isDisconnect: boolean; isError: boolean; finishReason?: string }): StreamEnd {
+  // A last step the model ended with "error" is a failed turn: the server stores it as failed (lib/agent/loop.ts),
+  // and the page shows it as it shows an error mid-stream.
+  if (e.isError || e.finishReason === "error") return "failed";
+  if (e.isAbort || e.isDisconnect || e.finishReason === "interrupted") return "cut";
+  return "completed";
+}
+
+/** How long a finished reply stays in the announcer (fix round 3, B3): React Aria's announcer interval. */
+export const ANNOUNCER_CLEAR_MS = 7_000;
+
+/**
  * A reply that never finished: a failed assistant row, or one still pending after the
  * stale-turn window (the server aborts such a run on the next turn, AGENT_LIMITS.staleTurnMs).
  */
@@ -595,6 +619,10 @@ export function AgentChat({
   // next turn starts. The replies already announced, so none is read twice.
   const [announced, setAnnounced] = useState("");
   const announcedReplies = useRef(new Set<string>());
+  // An approval's answer continues the waiting reply, the last message, from the parts it already has (fix round 3,
+  // A1): the SDK streams the continuation into that same message, even when its start names another id. How many
+  // parts it had when the answer was sent, so only what the continuation added is announced.
+  const continuing = useRef<{ partsBefore: number } | null>(null);
   // The approvals being answered (respondToApproval, below), and the one whose request is the running turn.
   const answering = useRef(new Set<string>());
   const [answeringIds, setAnsweringIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -610,57 +638,72 @@ export function AgentChat({
     if (id !== null) releaseApproval(id);
   };
 
+  // A turn that failed: a refusal, a network failure, an error mid-stream, or a finish the model ended with "error"
+  // (fix round 3, A2). `streamError` is the stream's error text, the route's fixed reason code ("" when none).
+  const failTurn = (streamError: string) => {
+    setTurnsEnded((n) => n + 1);
+    endApprovalTurn();
+    // A refusal or a network failure stored nothing; a 5xx or an error mid-stream may
+    // come after the server saved the message, so it stays.
+    const { rejected, sent } = book.take();
+    // No HTTP refusal: the turn failed mid-stream, and the stream's error text is the
+    // route's fixed reason code.
+    const r = rejected ?? { rollback: false, message: problemFromStreamError(streamError) };
+    if (sent && r.rollback && !sent.retry) {
+      setMessages((prev) => prev.filter((m) => m.id !== sent.id));
+      // A question card whose answers this was opens again (AskUserCard).
+      setTakenBack((n) => n + 1);
+      if (!sent.view) setDraft((d) => (d === "" ? sent.text : d));
+      // A view's ask never goes to the composer; it goes back to its frame's pending region.
+      else viewRefused.current.get(sent.id)?.();
+    }
+    viewRefused.current.clear();
+    // Kept: the reply that was streaming (if one arrived) failed. A refusal rolled back,
+    // so no reply is marked and earlier replies stay as they were.
+    if (!r.rollback) setPendingFailure({ afterUserId: sent?.id ?? null });
+    if ("notice" in r) {
+      setBlocking(r.notice);
+      setProblem(null);
+    } else {
+      // Retry resends a message; an approval's failure has none to resend.
+      // A failed Retry left the stored question in place, so it can be retried again.
+      setProblem({ text: r.message, retry: sent !== null && (sent.retry || !r.rollback) });
+    }
+  };
+
   const { messages, sendMessage, regenerate, setMessages, status, addToolApprovalResponse } = useChat<UIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
     generateId,
-    onFinish: ({ message, isAbort, isDisconnect, isError, finishReason }) => {
+    onFinish: (event) => {
+      const { message } = event;
       setTurnsEnded((n) => n + 1);
       viewRefused.current.clear();
       endApprovalTurn();
-      // The reply announcer reads this reply, once, only when its own stream completed (fix round 2, A1). The SDK
-      // calls onFinish after a failure too: a failed, aborted or interrupted turn announces nothing here (its alert
-      // or notice announces itself), so a refusal never reads out the reply before it.
-      if (isAbort || isDisconnect || isError || finishReason === "interrupted" || message.role !== "assistant") return;
-      const text = textOf(message).trim();
-      // Keyed by the reply and its text: an approval's continuation fills the waiting reply under the same id, and
-      // is a new answer; the same reply with the same text is never read twice.
+      const base = continuing.current;
+      continuing.current = null;
+      const end = streamEnd(event);
+      // A finish the model ended with "error" carries no error of its own: the page fails the turn here, as it
+      // does for an error mid-stream (onError has already done so when there was one).
+      if (end === "failed" && !event.isError) failTurn("");
+      // The reply announcer reads this reply, once, only when the page shows it as a completed reply (fix round 2,
+      // A1; round 3, A2). The SDK calls onFinish after a failure too: a failed, aborted or interrupted turn
+      // announces nothing here (its alert or notice announces itself), so a refusal never reads out the reply before it.
+      if (end !== "completed" || message.role !== "assistant") return;
+      // An approval's continuation: only what it added to the waiting reply (fix round 3, A1).
+      const added = base !== null ? message.parts.slice(base.partsBefore) : message.parts;
+      const text = spokenText(added);
+      // Keyed by the reply and the text announced: an approval's continuation fills the waiting reply under the same
+      // id and is a new answer; the same reply with the same text is never read twice.
       const key = `${message.id}\u0000${text}`;
       if (text === "" || announcedReplies.current.has(key)) return;
       announcedReplies.current.add(key);
       setAnnounced(text);
     },
     onError: (error) => {
-      setTurnsEnded((n) => n + 1);
       // An approval's request failed: its guard is released (the SDK calls onFinish after this too).
-      endApprovalTurn();
-      // A refusal or a network failure stored nothing; a 5xx or an error mid-stream may
-      // come after the server saved the message, so it stays.
-      const { rejected, sent } = book.take();
-      // No HTTP refusal: the turn failed mid-stream, and the stream's error text is the
-      // route's fixed reason code.
-      const r = rejected ?? { rollback: false, message: problemFromStreamError(error instanceof Error ? error.message : "") };
-      if (sent && r.rollback && !sent.retry) {
-        setMessages((prev) => prev.filter((m) => m.id !== sent.id));
-        // A question card whose answers this was opens again (AskUserCard).
-        setTakenBack((n) => n + 1);
-        if (!sent.view) setDraft((d) => (d === "" ? sent.text : d));
-        // A view's ask never goes to the composer; it goes back to its frame's pending region.
-        else viewRefused.current.get(sent.id)?.();
-      }
-      viewRefused.current.clear();
-      // Kept: the reply that was streaming (if one arrived) failed. A refusal rolled back,
-      // so no reply is marked and earlier replies stay as they were.
-      if (!r.rollback) setPendingFailure({ afterUserId: sent?.id ?? null });
-      if ("notice" in r) {
-        setBlocking(r.notice);
-        setProblem(null);
-      } else {
-        // Retry resends a message; an approval's failure has none to resend.
-        // A failed Retry left the stored question in place, so it can be retried again.
-        setProblem({ text: r.message, retry: sent !== null && (sent.retry || !r.rollback) });
-      }
+      failTurn(error instanceof Error ? error.message : "");
     },
   });
 
@@ -986,7 +1029,10 @@ export function AgentChat({
     }
     startTurn();
     const waitingReply = messages.at(-1);
-    if (waitingReply?.role === "assistant") clearFailed([waitingReply.id]);
+    if (waitingReply?.role === "assistant") {
+      clearFailed([waitingReply.id]);
+      continuing.current = { partsBefore: waitingReply.parts.length };
+    }
     approvalTurn.current = approvalId;
     void sendMessage(undefined, { body: { approval: { approvalId, approved } } });
   };
@@ -1165,14 +1211,26 @@ export function AgentChat({
     const atBottomNow = () => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK_PX;
     let height = el.clientHeight;
     let atBottom = atBottomNow();
+    // The reader leaves the bottom only by a scroll that moves up and does not land at the bottom, Astryx's own rule
+    // for its follow lock (fix round 3, B4). Astryx's chat layout follows the bottom a frame at a time, and a frame
+    // that is still short of it moves down: judged by its position alone, the reader looked as if they had left the
+    // bottom and the next resize was not anchored. Reaching the bottom counts at once.
+    let lastTop = el.scrollTop;
     const onScroll = () => {
-      atBottom = atBottomNow();
+      const top = el.scrollTop;
+      if (atBottomNow()) atBottom = true;
+      else if (top < lastTop) atBottom = false;
+      lastTop = top;
     };
     const observer = new ResizeObserver(() => {
       const next = el.clientHeight;
-      if (next < height && atBottom) el.scrollTop += height - next;
+      // At the bottom before the resize: at the bottom after it (fix round 3, B4). Not a delta: a composer that grows
+      // a line at a time resizes many times, and a delta that fell short once left the reader short ever after.
+      if (next !== height && atBottom) {
+        el.scrollTop = el.scrollHeight - el.clientHeight;
+        lastTop = el.scrollTop;
+      }
       height = next;
-      atBottom = atBottomNow();
     });
     el.addEventListener("scroll", onScroll, { passive: true });
     observer.observe(el);
@@ -1196,6 +1254,14 @@ export function AgentChat({
     setAnnouncerBusy(busy);
     if (busy && announced !== "") setAnnounced("");
   }
+  // Emptied a while after it was set (fix round 3, B3): it sits after the last reply, so a virtual cursor would read
+  // the reply twice. Emptying a polite region announces nothing; the reply stays in announcedReplies, so it is not
+  // set again.
+  useEffect(() => {
+    if (announced === "") return;
+    const clear = setTimeout(() => setAnnounced(""), ANNOUNCER_CLEAR_MS);
+    return () => clearTimeout(clear);
+  }, [announced]);
 
   // The status line's outcome once a turn has ended. It shows only on the workspace pane below
   // 1100px, so a finished turn is a reply whatever it changed: the workspace is already in view.
@@ -1256,8 +1322,12 @@ export function AgentChat({
     if (!panesEnabled || left === pane) return;
     const gone = panesRef.current?.querySelector(`:scope > [data-agent="${PANE_HOOK[left]}"]`);
     const active = document.activeElement;
-    if (!gone || !active || !gone.contains(active)) return;
-    rootRef.current?.querySelector<HTMLElement>('[data-agent="pane-switch"] [role="radio"][aria-checked="true"]')?.focus();
+    const selected = rootRef.current?.querySelector<HTMLElement>('[data-agent="pane-switch"] [role="radio"][aria-checked="true"]');
+    if (!active || !selected) return;
+    // Focus already on the switch (fix round 3, B6): a swipe or the browser's Back changed the pane, and the focused
+    // segment is no longer the selected one. Focus follows the selection, as an arrow key would have moved it.
+    const onSwitch = active.closest('[data-agent="pane-switch"]') !== null;
+    if ((gone && gone.contains(active)) || (onSwitch && active !== selected)) selected.focus();
   }, [pane, panesEnabled]);
   // A hidden workspace has no pane to show: back to the chat (and over the pane's history entry).
   useEffect(() => {

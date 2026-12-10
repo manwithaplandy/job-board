@@ -73,3 +73,30 @@ for (const mode of ["light", "dark"] as const) {
     });
   });
 }
+
+// Fix round 3 (A6): a box-shadow is not drawn in forced colours, so the dark tooltip keeps its edge there as a 1px
+// outline in a system colour (CanvasText).
+test.describe("A6: dark mode in forced colours", () => {
+  for (const [where, url, open] of [
+    ["theme proof", "/ui-gallery/theme-proof", (page: Page) => page.locator('[data-proof="tooltip-trigger"]').hover()],
+    ["secondary info tip", "/ui-gallery/secondary?view=analytics", (page: Page) => page.getByRole("button", { name: /^Discovery jobs\./ }).first().click()],
+  ] as const) {
+    test(`the ${where}'s tooltip keeps a 1px edge`, async ({ page }) => {
+      await setMode(page, "dark");
+      await page.emulateMedia({ colorScheme: "dark", forcedColors: "active" });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(url, { waitUntil: "networkidle" });
+      await open(page);
+      const tooltip = page.getByRole("tooltip");
+      await expect(tooltip).toBeVisible();
+      await page.waitForTimeout(300);
+      const edge = await tooltip.evaluate((el) => {
+        const box = el.closest(".astryx-tooltip") ?? el.querySelector(".astryx-tooltip") ?? el;
+        const s = getComputedStyle(box);
+        return { style: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor, forced: matchMedia("(forced-colors: active)").matches };
+      });
+      expect(edge.forced, "forced colours are on").toBe(true);
+      expect({ style: edge.style, width: edge.width }, `${where}: the outline in forced colours`).toEqual({ style: "solid", width: "1px" });
+    });
+  }
+});

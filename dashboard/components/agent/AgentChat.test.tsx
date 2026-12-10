@@ -1626,8 +1626,10 @@ describe("fix round 2, A8: focus inside a pane that becomes inert goes to the pa
   // A pane command (the switch) is followed by its scroll settling before the user swipes again.
   const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 1_100))));
 
-  test("a swipe to the workspace while focus is in the chat: focus on the switch's Workspace", () => {
+  test("a swipe to the workspace while focus is in the chat: focus on the switch's Workspace", async () => {
     const { container } = open();
+    // Opening scrolled the track to the chat; a report is the scroll passing through until that has settled.
+    await settled();
     // A control in the chat pane (the composer sits in the dock below both panes, never inert).
     const inChat = container.querySelector<HTMLElement>('[data-agent="panes"] > [data-agent="chat"] button')!;
     inChat.focus();
@@ -1660,7 +1662,9 @@ describe("fix round 2, A8: focus inside a pane that becomes inert goes to the pa
     expect(document.activeElement).toBe(screen.getByRole("radio", { name: /^Chat/ }));
   });
 
-  test("focus elsewhere (on the switch itself) is left where it is", async () => {
+  // Fix round 3 (B6): focus already on the switch follows its selection when a swipe or Back changes the pane, so it
+  // never sits on the segment that is no longer selected. (Round 2 left it there.)
+  test("focus on the switch, then a swipe back to the chat: focus moves to the selected segment, Chat", async () => {
     const { container } = open();
     const ws = screen.getByRole("radio", { name: /^Workspace/ });
     ws.focus();
@@ -1668,8 +1672,28 @@ describe("fix round 2, A8: focus inside a pane that becomes inert goes to the pa
     expect(document.activeElement).toBe(ws);
     await settled();
     swipeTo(container, "chat");
-    // The switch moved its own selection; focus stays on the control the user is on.
-    expect(document.activeElement).toBe(ws);
+    expect(document.activeElement, "focus follows the selection").toBe(screen.getByRole("radio", { name: /^Chat/ }));
+    expect(document.activeElement).toBe(selectedSegment());
+  });
+
+  test("focus on the switch, then Back to the chat: focus moves to the selected segment, Chat", () => {
+    open();
+    const ws = screen.getByRole("radio", { name: /^Workspace/ });
+    ws.focus();
+    fireEvent.click(ws);
+    act(() => void window.dispatchEvent(new PopStateEvent("popstate", { state: null })));
+    expect(document.activeElement).toBe(selectedSegment());
+    expect(selectedSegment()).toBe(screen.getByRole("radio", { name: /^Chat/ }));
+  });
+
+  test("focus outside the panes and the switch (the composer) is left where it is", async () => {
+    const { container } = open();
+    fireEvent.click(screen.getByRole("radio", { name: /^Workspace/ }));
+    await settled();
+    const box = screen.getByRole("textbox", { name: "Message" });
+    box.focus();
+    swipeTo(container, "chat");
+    expect(document.activeElement).toBe(box);
   });
 });
 
@@ -1709,9 +1733,10 @@ describe("fix round 2, A5: a shrinking transcript keeps its bottom only when the
   test("scrolled up to read: the transcript shrinking (the composer grows, an alert arrives) leaves the reading position", () => {
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} />);
     const { el, box } = layOut(container);
-    // The reader scrolls up to an older message.
+    // The reader scrolls up to an older message, and stops there.
     box.top = 500;
     fireEvent.scroll(el);
+    fireEvent(el, new Event("scrollend"));
     // A taller composer, then an alert, take room from the transcript.
     box.client = 540;
     act(() => resized?.());
@@ -1729,5 +1754,49 @@ describe("fix round 2, A5: a shrinking transcript keeps its bottom only when the
     box.client = 520;
     act(() => resized?.());
     expect(box.top, "still at the bottom").toBe(box.scroll - box.client);
+  });
+
+  // Fix round 3 (B4): at the bottom before a resize means at the bottom after it, not a delta. A composer growing a
+  // line at a time resizes many times; when the content grows in the same frame (a line wraps, a notice arrives), a
+  // delta falls short, and once short the reader is no longer "at the bottom" for the next resize.
+  test("at the bottom: shrinking while the content grows, line after line, ends at the bottom", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} />);
+    const { el, box } = layOut(container);
+    box.top = box.scroll - box.client;
+    fireEvent.scroll(el);
+    for (let line = 0; line < 6; line++) {
+      box.client -= 20;
+      box.scroll += 8;
+      act(() => resized?.());
+      expect(box.scroll - box.top - box.client, `at the bottom after line ${line + 2}`).toBe(0);
+    }
+  });
+
+  // Astryx's chat layout follows the bottom with a spring of its own, a frame at a time: content grows, and its next
+  // frame moves down but lands short of the new bottom. That is not the reader leaving the bottom (they leave it only
+  // by a scroll that moves up).
+  test("at the bottom: a frame that moves down but lands short of the bottom does not stop the anchoring", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} />);
+    const { el, box } = layOut(container);
+    box.top = box.scroll - box.client;
+    fireEvent.scroll(el);
+    box.scroll += 30;
+    box.top += 14;
+    fireEvent.scroll(el);
+    box.client = 560;
+    act(() => resized?.());
+    expect(box.scroll - box.top - box.client, "at the bottom after the composer grew").toBe(0);
+  });
+
+  test("scrolled up by any means (a script, a screen reader's cursor): the reading position is kept", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} />);
+    const { el, box } = layOut(container);
+    box.top = box.scroll - box.client;
+    fireEvent.scroll(el);
+    box.top = 700;
+    fireEvent.scroll(el);
+    box.client = 560;
+    act(() => resized?.());
+    expect(box.top).toBe(700);
   });
 });

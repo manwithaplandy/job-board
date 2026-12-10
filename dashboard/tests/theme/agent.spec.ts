@@ -945,6 +945,9 @@ test.describe("fix round 1: renderers (A3, A9, B8) and code (B4)", () => {
       await toggle.click();
       await page.mouse.move(0, 0);
       await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      // The fill transitions in (Astryx's button, 125ms): read it once it has settled, not on its first frame.
+      await expect.poll(async () => (await look()).bg, "the fill differs").not.toBe(off.bg);
+      await page.waitForTimeout(200);
       const on = await look();
       expect(off.check, "no check while off").toBe(false);
       expect(on.check, "a check while on").toBe(true);
@@ -1076,27 +1079,52 @@ test.describe("fix round 1: the phone layout keeps the old spacing (B10)", () =>
 });
 
 /** Records every non-empty value the reply announcer element itself takes, from now on (fix round 2, A9). */
-async function recordAnnouncer(page: Page) {
-  await page.evaluate(() => {
-    const el = document.querySelector('[data-agent="reply-announcer"]');
-    if (!el) throw new Error("no reply announcer");
-    const values: string[] = [];
-    (window as unknown as { __announcer: string[] }).__announcer = values;
-    let last = el.textContent ?? "";
-    new MutationObserver(() => {
-      const now = el.textContent ?? "";
-      if (now !== last && now.trim() !== "") values.push(now.trim());
-      last = now;
-    }).observe(el, { subtree: true, childList: true, characterData: true });
+/**
+ * Opens a state with the reply announcer recorded from the page's first parse (fix round 3, A5): its text when it
+ * first exists (must be empty), and every value it took, read from the mutation records themselves (a text node's
+ * old value on each change, the text of nodes removed), so a partial value replaced within one delivery is kept.
+ */
+async function openRecordingAnnouncer(page: Page, state: string, extra = "") {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __announcer: string[]; __announcerAtLoad: string | null };
+    w.__announcer = [];
+    w.__announcerAtLoad = null;
+    const seen = (text: string | null | undefined) => {
+      const t = (text ?? "").trim();
+      if (t !== "" && w.__announcer.at(-1) !== t) w.__announcer.push(t);
+    };
+    const watch = (el: Element) => {
+      w.__announcerAtLoad = el.textContent ?? "";
+      new MutationObserver((records) => {
+        for (const r of records) {
+          if (r.type === "characterData") seen(r.oldValue);
+          for (const n of r.removedNodes) seen(n.textContent);
+        }
+        seen(el.textContent);
+      }).observe(el, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
+    };
+    const find = () => document.querySelector('[data-agent="reply-announcer"]');
+    const first = find();
+    if (first) watch(first);
+    else {
+      const wait = new MutationObserver(() => {
+        const el = find();
+        if (!el) return;
+        wait.disconnect();
+        watch(el);
+      });
+      wait.observe(document, { subtree: true, childList: true });
+    }
   });
+  await open(page, state, extra);
+  expect(await page.evaluate(() => (window as unknown as { __announcerAtLoad: string | null }).__announcerAtLoad), "the announcer is empty at load").toBe("");
 }
 const announcerValues = (page: Page) => page.evaluate(() => (window as unknown as { __announcer?: string[] }).__announcer ?? []);
 
 test.describe("fix round 2: the reply announcer (A1, A9)", () => {
   test("A9: a streamed reply is announced once, whole: the announcer's every value is that one reply", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, "agent-page-conversation");
-    await recordAnnouncer(page);
+    await openRecordingAnnouncer(page, "agent-page-conversation");
     await composer(page).fill("Which roles fit?");
     await page.keyboard.press("Enter");
     await expect(page.locator('[data-agent="transcript"]').getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
@@ -1106,7 +1134,7 @@ test.describe("fix round 2: the reply announcer (A1, A9)", () => {
 
   test("A1: a blocking refusal after a reply announces nothing: the previous reply is not read out again", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, "agent-page-conversation");
+    await openRecordingAnnouncer(page, "agent-page-conversation");
     // The route refuses the send for the budget (a 429), as production can; only this page's fetch is changed.
     await page.evaluate(() => {
       const before = window.fetch;
@@ -1115,13 +1143,29 @@ test.describe("fix round 2: the reply announcer (A1, A9)", () => {
           ? Promise.resolve(Response.json({ error: "agent_budget_exhausted", reason: "daily_ceiling" }, { status: 429 }))
           : before(input, init);
     });
-    await recordAnnouncer(page);
     await composer(page).fill("One more question");
     await page.keyboard.press("Enter");
     await expect(page.getByText("Today's agent budget is used up")).toBeVisible();
     await page.waitForTimeout(800);
     expect(await announcerValues(page), "nothing: the notice announces itself").toEqual([]);
   });
+
+  // Fix round 3 (A1, B2): the waiting reply already says "Approve it below."; the reply after the approval is announced
+  // as only what the continuation added, never the earlier text again and never glued to it.
+  for (const answer of ["Start preparing", "Cancel"] as const) {
+    test(`A1/B2: after "${answer}" on an approval, only the continuation is announced`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await openRecordingAnnouncer(page, "agent-page-approval");
+      const card = page.getByRole("group", { name: APPROVAL_TITLE });
+      await expect(card).toBeVisible();
+      const before = (await page.locator('[data-agent="transcript"]').textContent()) ?? "";
+      expect(before, "the waiting reply has text of its own").toContain("Approve it below.");
+      await card.getByRole("button", { name: answer }).click();
+      await expect(page.locator('[data-agent="transcript"]').getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
+      await page.waitForTimeout(800);
+      expect(await announcerValues(page)).toEqual([HARNESS_REPLY]);
+    });
+  }
 });
 
 test.describe("fix round 2: panes (A2, A8, B2)", () => {
@@ -1347,5 +1391,62 @@ test.describe("fix round 2: pressed toggles keep their size (B1)", () => {
       await page.waitForTimeout(150);
       expect(await toggleBoxes(toggle), "pressed").toEqual(before);
     });
+  }
+});
+
+// Task 10 fix round 3 (B4): at the bottom of the transcript, a composer that grows to seven lines as the person types
+// them (Shift+Enter, one resize per line) leaves the reader at the bottom, at every layout width. (Filling the box in one
+// step resizes once and was already anchored; typing line by line was not: 56px short in the long state at 1440.)
+test.describe("fix round 3: at the bottom, a growing composer keeps the reader at the bottom (B4)", () => {
+  for (const width of [1440, 1100, 390] as const) {
+    for (const state of ["agent-page-long", "agent-page-conversation"] as const) {
+      test(`B4: ${state} at ${width}${width === 390 ? " @size" : ""}`, async ({ page }) => {
+        if (!isTouch()) await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        else test.skip(width !== 390, "the touch project is a phone");
+        await open(page, state);
+        const transcript = page.locator('[data-agent="transcript"]');
+        await transcript.evaluate((el) => void (el.scrollTop = el.scrollHeight));
+        await page.waitForTimeout(200);
+        const box = composer(page);
+        await box.click();
+        const lines = ["one", "two", "three", "four", "five", "six", "seven"];
+        for (const [i, w] of lines.entries()) {
+          await page.keyboard.type(w);
+          if (i < lines.length - 1) await page.keyboard.press("Shift+Enter");
+        }
+        await page.waitForTimeout(800);
+        const gap = await transcript.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+        expect(gap, "the transcript is at its end: nothing of the last item below the fold").toBeLessThanOrEqual(1);
+      });
+    }
+  }
+});
+
+// Task 10 fix round 3 (B1): at 390 a job row's Shortlist toggle stays under the finger. Pressing it reloads the
+// workspace; what appears in the pane's header then (in the gallery the reload "fails": "The workspace could not be
+// loaded." with Retry) used to wrap onto a new line and push the rows down 52 to 84px. Its room is kept now.
+test.describe("fix round 3: a pressed job row toggle stays where it was pressed (B1)", () => {
+  for (const mode of ["light", "dark"] as const) {
+    for (const state of ["agent-page-pane-workspace", "agent-page-tradeoff-matrix"] as const) {
+      test(`B1: ${state} at 390, ${mode} @size`, async ({ page }) => {
+        if (!isTouch()) await page.setViewportSize({ width: 390, height: 844 });
+        await page.context().addCookies([{ name: "rolefit-theme", value: mode, url: test.info().project.use.baseURL! }]);
+        await page.emulateMedia({ colorScheme: mode });
+        await open(page, state);
+        const sw = page.locator('[data-agent="pane-switch"]');
+        await press(page, sw.getByRole("radio", { name: /^Workspace/ }));
+        await expect.poll(async () => (await paneGeometry(page)).ws.inView).toBe(true);
+        const toggle = page.locator('[data-agent="workspace"]').getByRole("button", { name: /^Shortlist/ }).first();
+        await toggle.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(300);
+        const before = await toggle.boundingBox();
+        await press(page, toggle);
+        await page.waitForTimeout(1_000);
+        const after = await toggle.boundingBox();
+        expect(after, "the toggle is still there").not.toBeNull();
+        const at = (b: { x: number; y: number; width: number; height: number } | null) => b && { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) };
+        expect(at(after), "the pressed toggle's box in the viewport, 1s after the press").toEqual(at(before));
+      });
+    }
   }
 });

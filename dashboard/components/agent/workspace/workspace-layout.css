@@ -33,7 +33,10 @@
 /* An unselected tab answers the pointer: Astryx's tab draws no hover of its own (carried from Task 8: the
    workspace tabs showed no hover change). The selected tab keeps its indicator. */
 .agent-ws-tabs [role="tab"][aria-selected="false"]:hover { color: var(--color-text-primary); background-color: var(--color-overlay-hover); }
-.agent-ws-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); min-width: 0; }
+/* The status line has its own line under the title and Hide, its room kept while it is empty (Task 10 fix round 3,
+   B1): a reload that fails after a press ("could not be loaded" with Retry) or an update ("Updating") would otherwise
+   wrap onto a new line and push the pane's rows down under the pointer. Kept at the height of the Retry it can hold. */
+.agent-ws-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); min-width: 0; order: 1; flex: 1 0 100%; min-block-size: var(--size-element-sm); }
 .agent-ws-status__text { min-width: 0; }
 .agent-ws-status__text[data-error="true"] { color: var(--color-text-error); }
 .agent-ws-hide { flex: none; margin-inline-start: auto; }

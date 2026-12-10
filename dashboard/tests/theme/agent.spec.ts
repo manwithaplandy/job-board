@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AGENT_HARNESS_STATES, APPROVAL_TITLE, LONG_TOKEN } from "../../components/agent/agentPageFixtureStates";
+import { KIT_CSS } from "../../lib/agent/surfaces/v3/kit";
 import { palette } from "../../themes/sunny/palette";
 import { offPaletteColours, unreadableText } from "./paletteSweep";
 
@@ -1541,7 +1542,7 @@ test.describe("fix round 4: a failed reload's message sits in the header's row (
 // variables: the kit ships both palette-built token blocks and the host sends the resolved mode (init, then a theme
 // message). Playwright can evaluate inside the frame, so the fill and the data colours are read where they are drawn.
 
-const SANDBOX_STATES = ["agent-page-code-chart", "agent-page-visual-pivot", "agent-page-workspace-code", "agent-page-ask-pending"] as const;
+const SANDBOX_STATES = ["agent-page-code-chart", "agent-page-visual-pivot", "agent-page-workspace-code", "agent-page-ask-pending", "agent-page-code-kit"] as const;
 const hexOf = (value: string) => {
   const m = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
   return m ? `#${[m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("")}` : value.trim().toLowerCase();
@@ -1599,6 +1600,46 @@ for (const mode of ["light", "dark"] as const) {
       });
     }
 
+    // The kit view: every class the kit's stylesheet defines is drawn in the frame, and the frame passes the same sweeps
+    // as the page (the page's own sweep cannot see inside a frame).
+    test("agent-page-code-kit: every class of the kit's stylesheet is drawn, and the frame has no off-palette colour and no unreadable text", async ({ page }) => {
+      const seen = watchConsole(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-code-kit");
+      const { frame } = await sandboxDocument(page, mode);
+      await page.waitForTimeout(600);
+      // jb-active is on an open select's option only: open the first select and move down once.
+      await frame.locator("jb-select button, jb-select [role=combobox]").first().click();
+      await page.keyboard.press("ArrowDown");
+      const classes = [...new Set([...KIT_CSS.matchAll(/([^{}]+)\{/g)].flatMap((x) => [...x[1].matchAll(/\.([A-Za-z_][\w-]*)/g)].map((y) => y[1])))];
+      // jb-chart-probe: a measuring element the kit removes at once. jb-chart-ring: a rule no kit code uses (dead CSS, reported).
+      const missing = await frame.evaluate((names) => names.filter((n) => n !== "jb-chart-probe" && n !== "jb-chart-ring" && !document.querySelector("." + n)), classes);
+      expect(missing, "kit classes drawn nowhere in the frame").toEqual([]);
+      await page.keyboard.press("Escape");
+      // KIT DEFECT (reported in Task 12, kit not changed): in dark the unfilled part of jb-slider's native range track is the
+      // browser's own grey (#3b3b3b), because the kit sets accent-color and nothing else on it. Named here so the sweep
+      // stays strict for everything else; remove the entry when the kit draws the track from its tokens.
+      const nativeSliderTrack = mode === "dark" ? ["#3b3b3b"] : [];
+      expect(await offPaletteColours(frame, m, nativeSliderTrack), "palette, inside the frame").toEqual([]);
+      const reading = await unreadableText(frame);
+      expect(reading.failures, "reading, inside the frame").toEqual([]);
+      expect(reading.unassessed, "text over a background-image, inside the frame").toEqual([]);
+      expect(reading.read, "the sweep read the frame's text").toBeGreaterThan(40);
+      expect(seen.errors, "console errors").toEqual([]);
+      await expectOnlyFrameCspNoise(page, seen);
+    });
+
+    test("agent-page-code-kit: the meters are filled to their value, and the donut shows its total", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-code-kit");
+      const { frame } = await sandboxDocument(page, mode);
+      await page.waitForTimeout(600);
+      const fills = await frame.evaluate(() => [...document.querySelectorAll<HTMLElement>(".jb-meter__fill")].map((f) => ({ want: Number(f.dataset.fill), got: Math.round((f.getBoundingClientRect().width / (f.parentElement as HTMLElement).getBoundingClientRect().width) * 100) })));
+      expect(fills.length).toBeGreaterThanOrEqual(2);
+      for (const f of fills) expect(Math.abs(f.got - f.want), `meter ${f.want}`).toBeLessThanOrEqual(1);
+      expect(await frame.locator("svg.jb-chart text").count(), "the charts drew labels").toBeGreaterThan(5);
+    });
+
     test("agent-page-ask-pending: the view's own Send is not a main-fill action, so the composer's is the only one; Dismiss is readable", async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await open(page, "agent-page-ask-pending");
@@ -1651,7 +1692,8 @@ for (const mode of ["light", "dark"] as const) {
         const { frame } = await sandboxDocument(page, mode);
         await page.waitForTimeout(600);
         const { scrollWidth, clientWidth } = await frame.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
-        expect(scrollWidth, "the frame document's scrollWidth").toBeLessThanOrEqual(clientWidth);
+        const wide = await frame.evaluate((w) => [...document.querySelectorAll("body *")].filter((el) => !el.closest(".jb-sr-only") && el.getBoundingClientRect().right > w + 0.5).slice(0, 6).map((el) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""}`), clientWidth);
+        expect(scrollWidth, `the frame document's scrollWidth (wider than ${clientWidth}: ${wide.join(", ")})`).toBeLessThanOrEqual(clientWidth);
       });
     }
 

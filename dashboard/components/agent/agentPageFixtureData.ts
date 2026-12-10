@@ -4,7 +4,7 @@ import type { WorkspaceLoad } from "@/app/actions/agent";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfacePayload } from "@/lib/agent/surfaces/native/schema";
 import type { SurfacePayloadV3 } from "@/lib/agent/surfaces/v3/document";
-import { CODE_FIXTURE_DOCUMENT } from "@/lib/agent/surfaces/v3/galleryDocuments";
+import { CODE_FIXTURE_DOCUMENT, CODE_KIT_FIXTURE_DOCUMENT } from "@/lib/agent/surfaces/v3/galleryDocuments";
 import type { PresentToolOutput } from "@/lib/agent/tools/present";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { HostWorkspace } from "@/lib/agent/workspace/host";
@@ -44,6 +44,8 @@ const SURFACE = "00000000-0000-4000-8000-0000000000b1";
 const SURFACE_CODE = "00000000-0000-4000-8000-0000000000b3";
 // The variant 3 (code) chart view of agent-page-code-chart.
 const SURFACE_CODE_CHART = "00000000-0000-4000-8000-0000000000b5";
+// The variant 3 (code) kit view of agent-page-code-kit (a harness-only state).
+const SURFACE_CODE_KIT = "00000000-0000-4000-8000-0000000000bb";
 const SURFACE_MATRIX = "00000000-0000-4000-8000-0000000000b6";
 const SURFACE_FUNNEL = "00000000-0000-4000-8000-0000000000b8";
 const SURFACE_VISUAL_PIVOT = "00000000-0000-4000-8000-0000000000b9";
@@ -250,6 +252,15 @@ host.chart(document.getElementById("stages"), { viz: "bar", title: "Applications
 </script>`,
 };
 
+const CODE_KIT_REPLY: UIMessage[] = [
+  ...CONVERSATION.slice(0, 3),
+  assistant("a2", [
+    lookup("c2", "query_metrics"),
+    { type: "text", text: "Here is everything the view kit can draw." },
+    present("c3", SURFACE_CODE_KIT, 3),
+  ]),
+];
+
 const CODE_CHART_REPLY: UIMessage[] = [
   ...CONVERSATION.slice(0, 3),
   assistant("a2", [
@@ -267,6 +278,10 @@ const CODE_CHAINS: HostChain[] = [
 
 const CODE_CHART_CHAINS: HostChain[] = [
   sandboxChain({ id: SURFACE_CODE_CHART, threadId: THREAD, payload: CODE_CHART_FIXTURE_DOCUMENT, gathered: FIXTURE_GATHERED, fallback: JOBS_FIXTURE_PAYLOAD, rows: JOBS_FIXTURE_ROWS }),
+];
+
+const CODE_KIT_CHAINS: HostChain[] = [
+  sandboxChain({ id: SURFACE_CODE_KIT, threadId: THREAD, payload: CODE_KIT_FIXTURE_DOCUMENT, gathered: FIXTURE_GATHERED, fallback: JOBS_FIXTURE_PAYLOAD, rows: JOBS_FIXTURE_ROWS }),
 ];
 
 const FIXTURE_SURFACE: HostSurface = {
@@ -420,6 +435,7 @@ const MESSAGES_OF: Partial<Record<AgentHarnessState, UIMessage[]>> = {
   "agent-page-steps-open": STEPS_DONE,
   "agent-page-ask-pending": CODE_REPLY,
   "agent-page-code-chart": CODE_CHART_REPLY,
+  "agent-page-code-kit": CODE_KIT_REPLY,
   "agent-page-tradeoff-matrix": MATRIX_REPLY,
   "agent-page-funnel-diagnostic": FUNNEL_REPLY,
   "agent-page-visual-pivot": VISUAL_PIVOT_REPLY,
@@ -438,6 +454,7 @@ const CHAINS_OF: Partial<Record<AgentHarnessState, HostChain[]>> = {
   "agent-page-steps-open": CHAINS,
   "agent-page-ask-pending": CODE_CHAINS,
   "agent-page-code-chart": CODE_CHART_CHAINS,
+  "agent-page-code-kit": CODE_KIT_CHAINS,
   "agent-page-tradeoff-matrix": MATRIX_CHAINS,
   "agent-page-funnel-diagnostic": FUNNEL_CHAINS,
   "agent-page-visual-pivot": VISUAL_PIVOT_CHAINS,
@@ -581,6 +598,7 @@ const CHAT_FIXTURE_OF: Partial<Record<AgentHarnessState, AgentChatFixture>> = {
   // PR 6: the code view's ask, pending on host chrome (armed at once: a fixture has no arm wait).
   "agent-page-ask-pending": { askFor: { surfaceId: SURFACE_CODE, text: ASK_PENDING_TEXT }, pane: "workspace" },
   "agent-page-code-chart": { pane: "workspace" },
+  "agent-page-code-kit": { pane: "workspace" },
   "agent-page-workspace-tabs": { markedTabIds: ["applications"] },
   "agent-page-workspace-legacy": { markedTabIds: ["weigh"] },
   "agent-page-pane-workspace": { pane: "workspace" },

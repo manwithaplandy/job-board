@@ -25,6 +25,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));
 
 import { validateSurfaceV3 } from "@/lib/agent/surfaces/v3/document";
+import { CODE_KIT_FIXTURE_DOCUMENT } from "@/lib/agent/surfaces/v3/galleryDocuments";
 import {
   AGENT_PAGE_FIXTURE_PAYLOADS,
   AgentPageFixture,
@@ -270,7 +271,7 @@ describe("which pane shows first below 1100px", () => {
     expect(container.querySelector('[data-agent="dock"]')?.contains(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }))).toBe(true);
   });
 
-  test.each(["agent-page-pane-workspace", "agent-page-ask-pending", "agent-page-code-chart", "agent-page-workspace-long-tabs"] as const)(
+  test.each(["agent-page-pane-workspace", "agent-page-ask-pending", "agent-page-code-chart", "agent-page-code-kit", "agent-page-workspace-long-tabs"] as const)(
     "%s starts on the workspace pane: the chat is the only inert element",
     (state) => {
       const { container } = render(<AgentPageFixture state={state} />);
@@ -310,6 +311,17 @@ test("agent-page-code-chart shows a code view whose valid document draws the six
   expect(view.dataset.expanded).not.toBe("true");
   expect(view.querySelector("iframe[sandbox]")).not.toBeNull();
   expect(view.getAttribute("aria-label")).toBe("View: Where your applications are");
+});
+
+test("agent-page-code-kit shows a code view of the kit's whole surface; it is harness-only, so no visual inventory holds it", () => {
+  expect(validateSurfaceV3(CODE_KIT_FIXTURE_DOCUMENT).ok).toBe(true);
+  expect(AGENT_HARNESS_ONLY_STATES).toContain("agent-page-code-kit");
+  expect(AGENT_PAGE_FIXTURE_STATES).not.toContain("agent-page-code-kit");
+  const { container } = render(<AgentPageFixture state="agent-page-code-kit" />);
+  const view = container.querySelector<HTMLElement>("[data-view]")!;
+  expect(view.dataset.variant).toBe("3");
+  expect(view.querySelector("iframe[sandbox]")).not.toBeNull();
+  expect(view.getAttribute("aria-label")).toBe(`View: ${CODE_KIT_FIXTURE_DOCUMENT.title}`);
 });
 
 // PR 4 (spec 08 S4.4): present's tool output carries no payload, so neither do the fixtures'.

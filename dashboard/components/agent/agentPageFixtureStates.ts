@@ -35,15 +35,17 @@ export function isAgentPageFixtureState(state: string): state is AgentPageFixtur
 
 /**
  * The agent harness's states (app/ui-gallery/agent, driven by tests/theme/agent.spec.ts): every gallery
- * state, and three only the harness draws (they are not in the visual-regression suite):
+ * state, and four only the harness draws (they are not in the visual-regression suite):
  * - agent-page-long: a long conversation with every message kind (the user's words, a message sent from
  *   a view, markdown with a 300-character token, a wide table and a long code block, steps done and
  *   failed, receipts, the question and memo cards) and a workspace holding every renderer family
  *   (native elements, a blocks view, a tree view and a code view);
  * - agent-page-streaming: a reply streaming in (its text so far, the working steps row);
- * - agent-page-approval: a tool waiting on the user's approval, its confirm card in the dock.
+ * - agent-page-approval: a tool waiting on the user's approval, its confirm card in the dock;
+ * - agent-page-code-kit (Astryx plan Task 12): one code view that draws every component and class the kit defines
+ *   that the other gallery views do not (lib/agent/surfaces/v3/galleryDocuments.ts, CODE_KIT_FIXTURE_DOCUMENT).
  */
-export const AGENT_HARNESS_ONLY_STATES = ["agent-page-long", "agent-page-streaming", "agent-page-approval"] as const;
+export const AGENT_HARNESS_ONLY_STATES = ["agent-page-long", "agent-page-streaming", "agent-page-approval", "agent-page-code-kit"] as const;
 export const AGENT_HARNESS_STATES = [...AGENT_PAGE_FIXTURE_STATES, ...AGENT_HARNESS_ONLY_STATES] as const;
 export type AgentHarnessState = (typeof AGENT_HARNESS_STATES)[number];
 

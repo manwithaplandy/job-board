@@ -26,7 +26,7 @@ import { palette } from "../../themes/sunny/palette";
  * fill), and a field's own ink, which has no text node: the value colour of a text-like input, a textarea or a select
  * that shows a value, and the `::placeholder` colour of one that shows its placeholder.
  */
-export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: string[] = []): Promise<string[]> {
+export async function offPaletteColours(page: Pick<Page, "evaluate">, mode: 0 | 1, alsoAllowed: string[] = []): Promise<string[]> {
   const allowed = [...new Set([...Object.values(palette).map((pair) => pair[mode]), ...alsoAllowed].filter((c) => /^#[0-9a-f]{6}$/i.test(c)))].map((c) => {
     const n = Number.parseInt(c.slice(1), 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -103,7 +103,8 @@ export async function offPaletteColours(page: Page, mode: 0 | 1, alsoAllowed: st
       if (style.backgroundImage !== "none") for (const c of stops(style.backgroundImage)) check(el, "background-image", c);
       // An svg's drawn parts (its root only passes the paint on).
       if (isSvgPart) {
-        if (style.fill !== "none") check(el, "fill", style.fill);
+        // A line has no interior, so its fill (the black default the kit's axis and grid lines pass on) paints nothing.
+        if (style.fill !== "none" && el.tagName.toLowerCase() !== "line") check(el, "fill", style.fill);
         if (style.stroke !== "none") check(el, "stroke", style.stroke);
       }
       check(el, "background-color", style.backgroundColor, true);
@@ -163,7 +164,7 @@ export const READING_ALLOWED: { selector: string; floor: number; reason: string 
  * Returns the failures, the text it could not judge, how many text elements it read (fields among them), and how many
  * of those sit inside a tooltip.
  */
-export async function unreadableText(page: Page): Promise<{ failures: string[]; unassessed: string[]; read: number; fields: number; tooltips: number }> {
+export async function unreadableText(page: Pick<Page, "evaluate">): Promise<{ failures: string[]; unassessed: string[]; read: number; fields: number; tooltips: number }> {
   return page.evaluate(({ unassessedAllowed, readingAllowed }) => {
     type Rgba = [number, number, number, number];
     const parse = (value: string): Rgba | null => {

@@ -352,6 +352,29 @@ describe("a prep started through the approval tool (PR I3b review I3)", () => {
 });
 
 describe("undo and uploads", () => {
+  // Task 10 fix round 5 (A2, ruling): every workspace action keeps its own toast and its own Undo. Round 4 keyed the
+  // toast by action and job, so a second press replaced the first toast, and the surviving Undo restored the state
+  // the first press had written: the first change could no longer be undone.
+  test("four presses of a workspace control raise four toasts, each with an Undo of its own action, none replacing another", async () => {
+    const chains: HostChain[] = [{ chainId: S1, memberIds: [S1], surface: surface(S1, "x", null, [{ type: "JobCard", jobId: JOB_A }]) }];
+    const messages: UIMessage[] = [{ id: "a1", role: "assistant", parts: [presentPart("c1", S1)] }];
+    let next = 100;
+    actions.executeIntentAction.mockImplementation(async () => ({ kind: "done", toast: "Shortlisted.", actionId: ++next }));
+    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} workspace={wsOf(chains)} />);
+    for (let i = 1; i <= 4; i++) {
+      fireEvent.click(screen.getByRole("button", { name: "Shortlist" }));
+      await waitFor(() => expect(appToast.info.mock.calls.filter((c) => c[0] === "Shortlisted.")).toHaveLength(i));
+    }
+    const calls = appToast.info.mock.calls.filter((c) => c[0] === "Shortlisted.");
+    for (const call of calls) expect(call[2] ?? {}, "no key that would replace an earlier toast").not.toHaveProperty("key");
+    for (const call of calls) {
+      const list = (Array.isArray(call[1]) ? call[1] : [call[1]]) as ToastAction[];
+      list.find((a) => a.label === "Undo")!.onAction();
+    }
+    await waitFor(() => expect(actions.undoAgentAction).toHaveBeenCalledTimes(4));
+    expect(actions.undoAgentAction.mock.calls.map((c) => c[0]), "each Undo undoes its own action").toEqual([101, 102, 103, 104]);
+  });
+
   test("a write tool result shows Undo, and Undo calls undoAgentAction with its actionId", async () => {
     agentReply = () => stream(toolReply("set_shortlist_state", { jobId: JOB_A, state: "shortlisted" }, { status: "done", state: "shortlisted", actionId: 42 }));
     render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);

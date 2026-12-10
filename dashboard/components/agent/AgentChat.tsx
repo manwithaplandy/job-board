@@ -33,7 +33,7 @@ import { ConfirmCard } from "./ConfirmCard";
 import { EmptyState } from "./EmptyState";
 import { stashFirstMessage, takeFirstMessage } from "./firstMessage";
 import { ReviewProgress } from "./ReviewProgress";
-import { intentToastKey, intentViewHref, showUndoToast, showViewToast, writeToastText, writeViewHref, type ToastView } from "./UndoToast";
+import { intentViewHref, showUndoToast, showViewToast, writeToastText, writeViewHref, type ToastView } from "./UndoToast";
 import { currentStepLabel, summarizeSteps, type StepsState } from "@/lib/agent/steps";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { StepsRow } from "./StepsRow";
@@ -1081,10 +1081,8 @@ export function AgentChat({
     switch (outcome.kind) {
       case "done": {
         const view = intent && outcome.refused !== true ? viewAt(intentViewHref(intent)) : null;
-        // One toast per control: a repeated press replaces the one it raised (fix round 4, B2).
-        const key = (intent && intentToastKey(intent)) ?? undefined;
-        if (outcome.actionId !== undefined) showUndoToast(appToast, { text: outcome.toast, actionId: outcome.actionId, undo: host.undo, onUndone, view, key });
-        else showViewToast(appToast, { text: outcome.toast, view, key });
+        if (outcome.actionId !== undefined) showUndoToast(appToast, { text: outcome.toast, actionId: outcome.actionId, undo: host.undo, onUndone, view });
+        else showViewToast(appToast, { text: outcome.toast, view });
         // The user acted in the workspace (shortlist, skip, stage change): read it again now the
         // write has returned, so every tab that shows the job agrees.
         void refreshWorkspace();

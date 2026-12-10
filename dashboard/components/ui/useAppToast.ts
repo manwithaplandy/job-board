@@ -17,11 +17,6 @@ export interface AppToastOptions {
   durationMs?: number;
   /** Runs once the toast is taken down, by its action, its close control, its timer or a dismiss. */
   onHide?: () => void;
-  /**
-   * A toast with the same key that is still up is replaced by this one (Astryx's uniqueID, overwrite): repeated
-   * presses of one control show one toast, not a stack (Task 10 fix round 4, B2).
-   */
-  key?: string;
 }
 
 /** One action, or several side by side in the order given (Undo, then View). */
@@ -51,8 +46,7 @@ export function useAppToast(): AppToast {
     const show = (type: "info" | "error", body: string, action?: AppToastActions, options: AppToastOptions = {}): DismissToast => {
       const onHide = options.onHide ? () => options.onHide?.() : undefined;
       const list: readonly AppToastAction[] = action === undefined ? [] : isActionList(action) ? action : [action];
-      const unique = options.key === undefined ? null : { uniqueID: options.key };
-      if (list.length === 0) return showToast({ type, body, onHide, ...unique });
+      if (list.length === 0) return showToast({ type, body, onHide });
       let dismiss: () => void = () => {};
       // One press per toast: the first action taken runs, the toast goes, any later press is ignored.
       let done = false;
@@ -74,7 +68,6 @@ export function useAppToast(): AppToast {
         ...(type === "info" ? { autoHideDuration: options.durationMs ?? ACTION_TOAST_MS } : null),
         endContent: list.length === 1 ? button(list[0]) : createElement(Fragment, null, ...list.map(button)),
         onHide,
-        ...unique,
       });
       return () => dismiss();
     };

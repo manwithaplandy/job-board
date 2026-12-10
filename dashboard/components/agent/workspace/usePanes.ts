@@ -211,6 +211,11 @@ export function usePanes({
   // While a finger or a pointer is still down, the reconciliation waits (fix round 4, A1): a paused drag is not where
   // the track comes to rest. Its release starts the wait for scrollend or the idle fallback; a wheel or a key has no
   // "down" phase and keeps that timing from the cancel.
+  // The contact is followed by identity (fix round 5, A1): a finger by its Touch.identifier, ended only when that
+  // touch is in a touchend's or touchcancel's changedTouches (not by another finger lifting, and not by the
+  // pointercancel the browser sends when it takes a pan over with the finger still down: touch pointers are ignored);
+  // a mouse or a pen by its pointerId. A contact that can no longer report its release (the window lost focus, the
+  // document was hidden) is dropped. No fixed timeout while a contact is genuinely down.
   useEffect(() => {
     const track = scrollerRef.current;
     if (!enabled || !track) return;
@@ -218,15 +223,15 @@ export function usePanes({
       if (heading.current) waitForIdle();
     };
     const onScrollEnd = () => heading.current?.settle();
-    /** A finger or a pointer is down on the track. */
-    let down = false;
+    /** The finger or the pointer down on the track, by identity. */
+    let contact: { kind: "touch" | "pointer"; id: number } | null = null;
     const cancel = () => {
       const command = heading.current;
       if (command === null || command.pane === null) return;
       const reconcile = {
         pane: null,
         settle: () => {
-          if (heading.current !== reconcile || down) return;
+          if (heading.current !== reconcile || contact !== null) return;
           clearHeading();
           if (!latest.current.enabled) return;
           const shown = paneInView(track);
@@ -238,8 +243,8 @@ export function usePanes({
     };
     // A drag: where it started, until its direction is known.
     let start: { x: number; y: number } | null = null;
-    const begin = (x: number, y: number) => {
-      down = true;
+    const begin = (kind: "touch" | "pointer", id: number, x: number, y: number) => {
+      contact = { kind, id };
       start = { x, y };
     };
     const move = (x: number, y: number) => {
@@ -250,27 +255,46 @@ export function usePanes({
       start = null;
       if (dx > dy) cancel();
     };
-    const end = () => {
+    /** The contact is gone: a reconciliation in flight waits for the scroll's end or the idle fallback. */
+    const release = () => {
       start = null;
-      if (!down) return;
-      down = false;
+      if (contact === null) return;
+      contact = null;
       if (heading.current?.pane === null) waitForIdle();
     };
+    const isOurs = (kind: "touch" | "pointer", id: number) => contact !== null && contact.kind === kind && contact.id === id;
+    const ourTouch = (list: TouchList) => {
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        if (t && isOurs("touch", t.identifier)) return t;
+      }
+      return null;
+    };
     const onTouchStart = (e: TouchEvent) => {
-      const t = e.touches[0];
-      if (e.touches.length === 1 && t) begin(t.clientX, t.clientY);
+      const t = e.changedTouches[0];
+      // One finger starts a drag; a second finger on the screen leaves the first one's contact as it is.
+      if (e.touches.length === 1 && t) begin("touch", t.identifier, t.clientX, t.clientY);
       else start = null;
     };
     const onTouchMove = (e: TouchEvent) => {
-      const t = e.touches[0];
+      const t = ourTouch(e.touches);
       if (t) move(t.clientX, t.clientY);
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (ourTouch(e.changedTouches)) release();
     };
     // A mouse or a pen (a finger is followed by its touch events).
     const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== "touch") begin(e.clientX, e.clientY);
+      if (e.pointerType !== "touch") begin("pointer", e.pointerId, e.clientX, e.clientY);
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (e.pointerType !== "touch" && e.buttons !== 0) move(e.clientX, e.clientY);
+      if (e.pointerType !== "touch" && e.buttons !== 0 && isOurs("pointer", e.pointerId)) move(e.clientX, e.clientY);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType !== "touch" && isOurs("pointer", e.pointerId)) release();
+    };
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") release();
     };
     const onWheel = (e: WheelEvent) => {
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) cancel();
@@ -282,13 +306,15 @@ export function usePanes({
     track.addEventListener("scrollend", onScrollEnd);
     track.addEventListener("touchstart", onTouchStart, { passive: true });
     track.addEventListener("touchmove", onTouchMove, { passive: true });
-    track.addEventListener("touchend", end, { passive: true });
-    track.addEventListener("touchcancel", end, { passive: true });
+    track.addEventListener("touchend", onTouchEnd, { passive: true });
+    track.addEventListener("touchcancel", onTouchEnd, { passive: true });
     track.addEventListener("pointerdown", onPointerDown, { passive: true });
     track.addEventListener("pointermove", onPointerMove, { passive: true });
     // On the window: a mouse released outside the track still ends its drag.
-    window.addEventListener("pointerup", end, { passive: true });
-    window.addEventListener("pointercancel", end, { passive: true });
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", onPointerUp, { passive: true });
+    window.addEventListener("blur", release);
+    document.addEventListener("visibilitychange", onHidden);
     track.addEventListener("wheel", onWheel, { passive: true });
     track.addEventListener("keydown", onKey);
     return () => {
@@ -296,12 +322,14 @@ export function usePanes({
       track.removeEventListener("scrollend", onScrollEnd);
       track.removeEventListener("touchstart", onTouchStart);
       track.removeEventListener("touchmove", onTouchMove);
-      track.removeEventListener("touchend", end);
-      track.removeEventListener("touchcancel", end);
+      track.removeEventListener("touchend", onTouchEnd);
+      track.removeEventListener("touchcancel", onTouchEnd);
       track.removeEventListener("pointerdown", onPointerDown);
       track.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("blur", release);
+      document.removeEventListener("visibilitychange", onHidden);
       track.removeEventListener("wheel", onWheel);
       track.removeEventListener("keydown", onKey);
     };

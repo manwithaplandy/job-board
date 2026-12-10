@@ -1773,9 +1773,9 @@ describe("fix round 2, A5: a shrinking transcript keeps its bottom only when the
     }
   });
 
-  // Astryx's chat layout follows the bottom with a spring of its own, a frame at a time: content grows, and its next
-  // frame moves down but lands short of the new bottom. That is not the reader leaving the bottom (they leave it only
-  // by a scroll that moves up).
+  // Simulated: the content grows, and a scroll moves down but stops short of the new bottom (the browser reported one
+  // while a composer grew line by line). That is not the reader leaving the bottom: they leave it only by a scroll
+  // that moves up.
   test("at the bottom: a frame that moves down but lands short of the bottom does not stop the anchoring", () => {
     const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} />);
     const { el, box } = layOut(container);

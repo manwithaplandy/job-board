@@ -388,9 +388,22 @@ describe("fix round 3, A3: a cancelled command is reconciled from the track's fi
     calls.length = 0;
     return { el, calls, hook, field };
   }
-  const touch = (target: EventTarget, type: "touchstart" | "touchmove" | "touchend" | "touchcancel", x = 0, y = 0) => {
+  /**
+   * A touch event for one finger (`id`, its Touch.identifier). `others` are fingers that stay on the screen: they are
+   * in `touches` too (fix round 5, A1: a contact is ended only by its own touch in `changedTouches`).
+   */
+  const touch = (
+    target: EventTarget,
+    type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
+    x = 0,
+    y = 0,
+    { id = 0, others = [] as Array<{ identifier: number; clientX: number; clientY: number }> } = {},
+  ) => {
     const e = new Event(type, { bubbles: true });
-    Object.defineProperty(e, "touches", { value: type === "touchend" || type === "touchcancel" ? [] : [{ clientX: x, clientY: y }] });
+    const self = { identifier: id, clientX: x, clientY: y };
+    const lifted = type === "touchend" || type === "touchcancel";
+    Object.defineProperty(e, "touches", { value: lifted ? others : [...others, self] });
+    Object.defineProperty(e, "changedTouches", { value: [self] });
     act(() => void target.dispatchEvent(e));
   };
   /** A finger put down, moved, and (unless `hold`) lifted again (fix round 4, A1: the round-3 helper never lifted it). */
@@ -399,9 +412,15 @@ describe("fix round 3, A3: a cancelled command is reconciled from the track's fi
     touch(target, "touchmove", 200 + dx, 300 + dy);
     if (!hold) touch(target, "touchend");
   };
-  const pointer = (target: EventTarget, type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel", x = 0, y = 0) => {
+  const pointer = (
+    target: EventTarget,
+    type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+    x = 0,
+    y = 0,
+    { pointerType = "mouse", pointerId = 1 } = {},
+  ) => {
     const e = new Event(type, { bubbles: true });
-    Object.assign(e, { pointerType: "mouse", clientX: x, clientY: y, buttons: type === "pointerup" || type === "pointercancel" ? 0 : 1 });
+    Object.assign(e, { pointerType, pointerId, clientX: x, clientY: y, buttons: type === "pointerup" || type === "pointercancel" ? 0 : 1 });
     act(() => void target.dispatchEvent(e));
   };
 
@@ -454,6 +473,89 @@ describe("fix round 3, A3: a cancelled command is reconciled from the track's fi
     expect(calls.filter((c) => c.behavior === "instant"), "nothing pulls the track back to the chat").toEqual([]);
     expect(el.scrollLeft).toBe(390);
     el.remove();
+  });
+
+  describe("fix round 5, A1: the hold ends only when the cancelling contact itself is released", () => {
+    test("the browser takes the pan over (pointercancel for the touch) with the finger still down: nothing settles; touchend reconciles once", () => {
+      const { el, calls, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      touch(el, "touchstart", 200, 300);
+      touch(el, "touchmove", 160, 303);
+      // The browser's own pan begins: it cancels the touch's pointer stream; the finger stays on the screen.
+      pointer(el, "pointercancel", 160, 303, { pointerType: "touch", pointerId: 7 });
+      el.scrollLeft = 150;
+      act(() => void el.dispatchEvent(new Event("scroll")));
+      act(() => void vi.advanceTimersByTime(200));
+      expect(hook.result.current.pane, "no state change while the finger is down").toBe("workspace");
+      expect(back, "no history call while the finger is down").not.toHaveBeenCalled();
+      expect(calls.filter((c) => c.behavior === "instant")).toEqual([]);
+      touch(el, "touchend", 160, 303);
+      el.scrollLeft = 0;
+      act(() => void el.dispatchEvent(new Event("scrollend")));
+      expect(hook.result.current.pane).toBe("chat");
+      expect(back).toHaveBeenCalledTimes(1);
+      act(() => void vi.advanceTimersByTime(2_000));
+      expect(back).toHaveBeenCalledTimes(1);
+      el.remove();
+    });
+
+    test("two fingers: lifting the second leaves the hold in force; lifting the first ends it", () => {
+      const { el, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      const first = { identifier: 1, clientX: 160, clientY: 303 };
+      touch(el, "touchstart", 200, 300, { id: 1 });
+      touch(el, "touchmove", 160, 303, { id: 1 });
+      touch(el, "touchstart", 300, 400, { id: 2, others: [first] });
+      touch(el, "touchend", 300, 400, { id: 2, others: [first] });
+      act(() => void vi.advanceTimersByTime(200));
+      expect(hook.result.current.pane, "the first finger is still down").toBe("workspace");
+      expect(back).not.toHaveBeenCalled();
+      touch(el, "touchend", 160, 303, { id: 1 });
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(hook.result.current.pane).toBe("chat");
+      expect(back).toHaveBeenCalledTimes(1);
+      el.remove();
+    });
+
+    for (const [what, lose] of [
+      ["the window loses focus", () => act(() => void window.dispatchEvent(new Event("blur")))],
+      [
+        "the document is hidden",
+        () => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+          act(() => void document.dispatchEvent(new Event("visibilitychange")));
+        },
+      ],
+    ] as const) {
+      test(`a mouse held, then ${what}: the hold ends and the reconciliation follows`, () => {
+        const { el, hook } = mountTrack();
+        act(() => hook.result.current.setPane("workspace"));
+        pointer(el, "pointerdown", 200, 300);
+        pointer(el, "pointermove", 160, 302);
+        act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS * 4));
+        expect(hook.result.current.pane, "held").toBe("workspace");
+        lose();
+        act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+        expect(hook.result.current.pane).toBe("chat");
+        expect(back).toHaveBeenCalledTimes(1);
+        Reflect.deleteProperty(document, "visibilityState");
+        el.remove();
+      });
+    }
+
+    test("another mouse button's or pen's release does not end the held mouse's drag", () => {
+      const { el, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      pointer(el, "pointerdown", 200, 300, { pointerId: 1 });
+      pointer(el, "pointermove", 160, 302, { pointerId: 1 });
+      pointer(document.body, "pointerup", 0, 0, { pointerType: "pen", pointerId: 9 });
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS * 4));
+      expect(hook.result.current.pane).toBe("workspace");
+      pointer(document.body, "pointerup", 0, 0, { pointerId: 1 });
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(hook.result.current.pane).toBe("chat");
+      el.remove();
+    });
   });
 
   describe("fix round 4, A1: no reconciliation while the cancelling drag is still down", () => {

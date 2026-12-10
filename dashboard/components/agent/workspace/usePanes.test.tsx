@@ -543,6 +543,59 @@ describe("fix round 3, A3: a cancelled command is reconciled from the track's fi
       });
     }
 
+    // Astra's re-review of fix round 5: a second device must not take the hold over, and a hold whose release
+    // never arrives must not leave the switch dead.
+    test("a pen pressed and released on the track while the mouse is held does not end the mouse's hold", () => {
+      const { el, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      pointer(el, "pointerdown", 200, 300, { pointerId: 1 });
+      pointer(el, "pointermove", 160, 302, { pointerId: 1 });
+      pointer(el, "pointerdown", 100, 100, { pointerType: "pen", pointerId: 9 });
+      pointer(el, "pointerup", 100, 100, { pointerType: "pen", pointerId: 9 });
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS * 4));
+      expect(hook.result.current.pane, "the mouse is still down").toBe("workspace");
+      expect(back).not.toHaveBeenCalled();
+      pointer(document.body, "pointerup", 0, 0, { pointerId: 1 });
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(hook.result.current.pane).toBe("chat");
+      expect(back).toHaveBeenCalledTimes(1);
+      el.remove();
+    });
+
+    test("the finger's release never arrives: pressing the same pane on the switch drops the hold and goes there", () => {
+      const { el, calls, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      touch(el, "touchstart", 200, 300);
+      touch(el, "touchmove", 160, 303);
+      // No touchend (the finger slid off the screen edge); the page keeps focus. The chat is on screen.
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS * 10));
+      expect(hook.result.current.pane, "still waiting on the lost release").toBe("workspace");
+      calls.length = 0;
+      act(() => hook.result.current.setPane("workspace"));
+      expect(calls, "the press scrolls to the workspace though the state already names it").toEqual([{ left: 390 }]);
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(el.scrollLeft, "and it arrives").toBe(390);
+      expect(hook.result.current.pane).toBe("workspace");
+      expect(back).not.toHaveBeenCalled();
+      el.remove();
+    });
+
+    test("the finger's release never arrives: pressing the other pane drops the hold, so a later cancel is reconciled", () => {
+      const { el, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      touch(el, "touchstart", 200, 300);
+      touch(el, "touchmove", 160, 303);
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS * 10));
+      act(() => hook.result.current.setPane("chat"));
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(hook.result.current.pane).toBe("chat");
+      act(() => hook.result.current.setPane("workspace"));
+      act(() => void el.dispatchEvent(new WheelEvent("wheel", { deltaX: -30, bubbles: true })));
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(hook.result.current.pane, "the stale finger no longer blocks the reconciliation").toBe("chat");
+      el.remove();
+    });
+
     test("another mouse button's or pen's release does not end the held mouse's drag", () => {
       const { el, hook } = mountTrack();
       act(() => hook.result.current.setPane("workspace"));

@@ -203,7 +203,24 @@ export function usePanes({
     [clearPendingBack, settleBack, scrollTo, pushWorkspaceEntry],
   );
 
-  const setPane = useCallback((next: Pane) => go(next, true), [go]);
+  // Drops the finger or pointer the track is holding for, if any (set by the track's effect below).
+  const dropContact = useRef<() => void>(() => {});
+
+  // An explicit press (the switch, a receipt, the status line) outranks a hold whose release may never arrive (a
+  // finger that slid off the screen edge sends no touchend, and the page keeps focus): the hold is dropped. And when
+  // a cancelled command is still waiting to be reconciled, a press on the pane the state already names goes there
+  // all the same: the other pane may be the one on screen.
+  const setPane = useCallback(
+    (next: Pane) => {
+      dropContact.current();
+      if (latest.current.pane === next) {
+        if (heading.current?.pane === null && latest.current.enabled) scrollTo(next);
+        return;
+      }
+      go(next, true);
+    },
+    [go, scrollTo],
+  );
 
   // The track's events while a command is in flight: its scroll moving (wait on), ending (settle it), or a sideways
   // interaction of the user's (cancel it: the track's final geometry decides, through the swipe's own path). Only
@@ -244,6 +261,10 @@ export function usePanes({
     // A drag: where it started, until its direction is known.
     let start: { x: number; y: number } | null = null;
     const begin = (kind: "touch" | "pointer", id: number, x: number, y: number) => {
+      // A contact already down keeps the hold: another device starting on the track (a pen while the mouse is held)
+      // does not take it over. The same contact starting again means its release was missed, and replaces it: a
+      // lone finger (touchstart with one touch on the screen: the earlier finger is gone), or the same pointer.
+      if (contact !== null && (contact.kind !== kind || (kind === "pointer" && contact.id !== id))) return;
       contact = { kind, id };
       start = { x, y };
     };
@@ -302,6 +323,10 @@ export function usePanes({
     const onKey = (e: KeyboardEvent) => {
       if (e.target === track && SIDEWAYS_KEYS.has(e.key)) cancel();
     };
+    dropContact.current = () => {
+      contact = null;
+      start = null;
+    };
     track.addEventListener("scroll", onScroll, { passive: true });
     track.addEventListener("scrollend", onScrollEnd);
     track.addEventListener("touchstart", onTouchStart, { passive: true });
@@ -332,6 +357,10 @@ export function usePanes({
       document.removeEventListener("visibilitychange", onHidden);
       track.removeEventListener("wheel", onWheel);
       track.removeEventListener("keydown", onKey);
+      // The track is gone or the panes are off: nothing is held for and no command is in flight (enabling again
+      // scrolls to the current pane at once).
+      dropContact.current = () => {};
+      clearHeading();
     };
   }, [enabled, scrollerRef, waitForIdle, clearHeading, go]);
 

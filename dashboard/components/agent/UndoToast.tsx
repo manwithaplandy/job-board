@@ -53,6 +53,15 @@ export function intentViewHref(intent: ActionIntent): string | null {
   return INTENT_VIEW[intent.name] ?? null;
 }
 
+/**
+ * The key a workspace intent's toast is shown under: its action and its job, so a repeated press of the same control
+ * replaces the toast it raised before instead of stacking another over the row (Task 10 fix round 4, B2). An intent
+ * with no single job has none.
+ */
+export function intentToastKey(intent: ActionIntent): string | null {
+  return "jobId" in intent && typeof intent.jobId === "string" ? `${intent.name}:${intent.jobId}` : null;
+}
+
 /** Where a toast's View button goes, and how to get there (the caller's router). */
 export type ToastView = { href: string; go: (href: string) => void };
 
@@ -71,9 +80,12 @@ export function showUndoToast(
     undo: undoAction,
     onUndone,
     view,
+    key,
   }: {
     text: string;
     actionId: number;
+    /** Replaces a toast up under the same key (intentToastKey). */
+    key?: string;
     /** The agent host's undo (useAgentHost().undo). */
     undo: typeof undoAgentAction;
     onUndone?: () => void;
@@ -94,14 +106,14 @@ export function showUndoToast(
       );
     },
   };
-  toast.info(text, view ? [undo, viewAction(view)] : [undo], { durationMs: UNDO_TOAST_MS });
+  toast.info(text, view ? [undo, viewAction(view)] : [undo], { durationMs: UNDO_TOAST_MS, key });
 }
 
 /** A toast with only a View (a change with nothing to undo); a plain toast without one. */
-export function showViewToast(toast: AppToast, { text, view }: { text: string; view?: ToastView | null }): void {
+export function showViewToast(toast: AppToast, { text, view, key }: { text: string; view?: ToastView | null; key?: string }): void {
   if (!view) {
-    toast.info(text);
+    toast.info(text, undefined, { key });
     return;
   }
-  toast.info(text, [viewAction(view)], { durationMs: UNDO_TOAST_MS });
+  toast.info(text, [viewAction(view)], { durationMs: UNDO_TOAST_MS, key });
 }

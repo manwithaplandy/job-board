@@ -40,6 +40,7 @@ import {
   RATE_LIMITED_PROBLEM,
   UNAVAILABLE_PROBLEM,
   problemFromStreamError,
+  turnEnder,
 } from "./AgentChat";
 import type { WorkspaceLoad } from "@/app/actions/agent";
 import type { HostChain, HostSurface } from "@/lib/agent/surfaces/host";
@@ -1798,5 +1799,36 @@ describe("fix round 2, A5: a shrinking transcript keeps its bottom only when the
     box.client = 560;
     act(() => resized?.());
     expect(box.top).toBe(700);
+  });
+});
+
+
+describe("fix round 4, A2: the end-of-turn bookkeeping runs once per turn", () => {
+  test("an SDK error (onError, then onFinish) ends the turn once", () => {
+    const bookkeeping = vi.fn();
+    const turn = turnEnder(bookkeeping);
+    turn.start();
+    turn.end(); // onError's failTurn
+    turn.end(); // the onFinish the SDK calls after it
+    expect(bookkeeping).toHaveBeenCalledTimes(1);
+  });
+  test("a finish-only error (onFinish fails the turn, then ends it) ends the turn once", () => {
+    const bookkeeping = vi.fn();
+    const turn = turnEnder(bookkeeping);
+    turn.start();
+    turn.end(); // failTurn("") from onFinish
+    turn.end(); // onFinish's own end
+    expect(bookkeeping).toHaveBeenCalledTimes(1);
+  });
+  test("each turn ends once: the next turn's start opens it again; a turn sent on mount (no start) ends once", () => {
+    const bookkeeping = vi.fn();
+    const turn = turnEnder(bookkeeping);
+    turn.end();
+    turn.end();
+    expect(bookkeeping).toHaveBeenCalledTimes(1);
+    turn.start();
+    turn.end();
+    turn.end();
+    expect(bookkeeping).toHaveBeenCalledTimes(2);
   });
 });

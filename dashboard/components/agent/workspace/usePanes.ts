@@ -208,6 +208,9 @@ export function usePanes({
   // The track's events while a command is in flight: its scroll moving (wait on), ending (settle it), or a sideways
   // interaction of the user's (cancel it: the track's final geometry decides, through the swipe's own path). Only
   // sideways input cancels: a tap, a vertical wheel or drag inside a pane, and typing (Space in a field) do not.
+  // While a finger or a pointer is still down, the reconciliation waits (fix round 4, A1): a paused drag is not where
+  // the track comes to rest. Its release starts the wait for scrollend or the idle fallback; a wheel or a key has no
+  // "down" phase and keeps that timing from the cancel.
   useEffect(() => {
     const track = scrollerRef.current;
     if (!enabled || !track) return;
@@ -215,13 +218,15 @@ export function usePanes({
       if (heading.current) waitForIdle();
     };
     const onScrollEnd = () => heading.current?.settle();
+    /** A finger or a pointer is down on the track. */
+    let down = false;
     const cancel = () => {
       const command = heading.current;
       if (command === null || command.pane === null) return;
       const reconcile = {
         pane: null,
         settle: () => {
-          if (heading.current !== reconcile) return;
+          if (heading.current !== reconcile || down) return;
           clearHeading();
           if (!latest.current.enabled) return;
           const shown = paneInView(track);
@@ -233,7 +238,10 @@ export function usePanes({
     };
     // A drag: where it started, until its direction is known.
     let start: { x: number; y: number } | null = null;
-    const begin = (x: number, y: number) => void (start = { x, y });
+    const begin = (x: number, y: number) => {
+      down = true;
+      start = { x, y };
+    };
     const move = (x: number, y: number) => {
       if (start === null) return;
       const dx = Math.abs(x - start.x);
@@ -242,11 +250,16 @@ export function usePanes({
       start = null;
       if (dx > dy) cancel();
     };
-    const end = () => void (start = null);
+    const end = () => {
+      start = null;
+      if (!down) return;
+      down = false;
+      if (heading.current?.pane === null) waitForIdle();
+    };
     const onTouchStart = (e: TouchEvent) => {
       const t = e.touches[0];
       if (e.touches.length === 1 && t) begin(t.clientX, t.clientY);
-      else end();
+      else start = null;
     };
     const onTouchMove = (e: TouchEvent) => {
       const t = e.touches[0];
@@ -260,7 +273,7 @@ export function usePanes({
       if (e.pointerType !== "touch" && e.buttons !== 0) move(e.clientX, e.clientY);
     };
     const onWheel = (e: WheelEvent) => {
-      if (e.deltaX !== 0 || e.shiftKey) cancel();
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) cancel();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.target === track && SIDEWAYS_KEYS.has(e.key)) cancel();
@@ -273,7 +286,9 @@ export function usePanes({
     track.addEventListener("touchcancel", end, { passive: true });
     track.addEventListener("pointerdown", onPointerDown, { passive: true });
     track.addEventListener("pointermove", onPointerMove, { passive: true });
-    track.addEventListener("pointerup", end, { passive: true });
+    // On the window: a mouse released outside the track still ends its drag.
+    window.addEventListener("pointerup", end, { passive: true });
+    window.addEventListener("pointercancel", end, { passive: true });
     track.addEventListener("wheel", onWheel, { passive: true });
     track.addEventListener("keydown", onKey);
     return () => {
@@ -285,7 +300,8 @@ export function usePanes({
       track.removeEventListener("touchcancel", end);
       track.removeEventListener("pointerdown", onPointerDown);
       track.removeEventListener("pointermove", onPointerMove);
-      track.removeEventListener("pointerup", end);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
       track.removeEventListener("wheel", onWheel);
       track.removeEventListener("keydown", onKey);
     };

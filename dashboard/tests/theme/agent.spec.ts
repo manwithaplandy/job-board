@@ -1423,8 +1423,10 @@ test.describe("fix round 3: at the bottom, a growing composer keeps the reader a
 });
 
 // Task 10 fix round 3 (B1): at 390 a job row's Shortlist toggle stays under the finger. Pressing it reloads the
-// workspace; what appears in the pane's header then (in the gallery the reload "fails": "The workspace could not be
-// loaded." with Retry) used to wrap onto a new line and push the rows down 52 to 84px. Its room is kept now.
+// workspace. The gallery's reload stand-in answered every reload as a failure, so "The workspace could not be loaded."
+// with Retry appeared in the pane's header, wrapped onto a new line and pushed the rows down 52 to 84px. Fix round 4
+// (B1, ruling): the reload reads the state's workspace back, as a successful reload does in production; no room is
+// reserved for the status line.
 test.describe("fix round 3: a pressed job row toggle stays where it was pressed (B1)", () => {
   for (const mode of ["light", "dark"] as const) {
     for (const state of ["agent-page-pane-workspace", "agent-page-tradeoff-matrix"] as const) {
@@ -1450,3 +1452,64 @@ test.describe("fix round 3: a pressed job row toggle stays where it was pressed 
     }
   }
 });
+
+// Fix round 4 (B1): a failed reload (?fail=1: the send fails, and the reload at the turn's end fails too) puts its
+// message and Retry in the pane header's row, between the title and Hide, with no row reserved for it. At 1440 and
+// 1100 it fits there, so the rows below do not move; at phone width it wraps and moves them by its height (a known
+// limit, recorded for the owner). Tab order follows what is drawn: Retry, then Hide.
+test.describe("fix round 4: a failed reload's message sits in the header's row (B1)", () => {
+  const failedReload = async (page: Page) => {
+    await composer(page).fill("Which roles fit?");
+    await page.keyboard.press("Enter");
+    await expect(page.locator('[data-agent="workspace"]').getByText("The workspace could not be loaded.")).toBeAttached({ timeout: 10_000 });
+    await page.waitForTimeout(500);
+  };
+  const box = async (l: Locator) => {
+    const b = await l.boundingBox();
+    if (!b) throw new Error("no box");
+    return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) };
+  };
+  const header = (page: Page) => page.locator('[data-agent="workspace"] [data-workspace-part="header"]');
+  const retry = (page: Page) => header(page).getByRole("button", { name: "Retry" });
+  const hide = (page: Page) => header(page).getByRole("button", { name: "Hide", exact: true });
+
+  for (const width of [1440, 1100]) {
+    test(`B1: at ${width}, the message and Retry share the header's row, and the rows below stay put @size`, async ({ page }) => {
+      test.skip(isTouch(), "a desktop width");
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "agent-page-pane-workspace", "&fail=1");
+      const row = page.locator('[data-agent="workspace"]').getByRole("button", { name: /^Shortlist/ }).first();
+      const before = await box(row);
+      const headerBefore = await box(header(page));
+      await failedReload(page);
+      const [r, h, t] = await Promise.all([box(retry(page)), box(hide(page)), box(header(page).locator('[data-workspace-part="title"]'))]);
+      const mid = (b: { y: number; h: number }) => b.y + b.h / 2;
+      expect(Math.abs(mid(r) - mid(h)), "Retry and Hide on one line").toBeLessThanOrEqual(2);
+      expect(Math.abs(mid(t) - mid(h)), "the title on that line too").toBeLessThanOrEqual(2);
+      expect(r.x, "Retry drawn before Hide").toBeLessThan(h.x);
+      expect(await box(header(page)), "the header keeps its size").toEqual(headerBefore);
+      expect(await box(row), "the rows below do not move").toEqual(before);
+    });
+  }
+
+  for (const width of [1440, 390]) {
+    test(`B1: at ${width}, Tab goes from Retry to Hide, the order they are drawn in @size`, async ({ page }) => {
+      if (!isTouch()) await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      else test.skip(width !== 390, "the touch project is a phone");
+      await open(page, "agent-page-pane-workspace", "&fail=1");
+      await failedReload(page);
+      if (width === 390) {
+        await press(page, page.locator('[data-agent="pane-switch"]').getByRole("radio", { name: /^Workspace/ }));
+        await expect.poll(async () => (await paneGeometry(page)).ws.inView).toBe(true);
+        await page.waitForTimeout(300);
+      }
+      const [r, h] = await Promise.all([box(retry(page)), box(hide(page))]);
+      const drawnFirst = r.y + r.h <= h.y || (Math.abs(r.y - h.y) < r.h && r.x < h.x) ? "Retry" : "Hide";
+      expect(drawnFirst, `drawn order (Retry ${JSON.stringify(r)}, Hide ${JSON.stringify(h)})`).toBe("Retry");
+      await retry(page).focus();
+      await page.keyboard.press("Tab");
+      await expect(hide(page), "Tab from Retry reaches Hide next").toBeFocused();
+    });
+  }
+});
+

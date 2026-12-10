@@ -86,3 +86,30 @@ describe("useAppToast", () => {
     expect(undo).not.toHaveBeenCalled();
   });
 });
+
+// Fix round 4 (B2): a toast given a key replaces the one up with the same key (Astryx's uniqueID, overwrite), so
+// repeated presses of one control do not stack toasts over the row. Without a key toasts still stack.
+describe("fix round 4, B2: a keyed toast replaces the one with the same key", () => {
+  function Keyed() {
+    const toast = useAppToast();
+    return (
+      <>
+        <button type="button" onClick={() => toast.info("Shortlisted", { label: "Undo", onAction() {} }, { key: "shortlist.set:j1" })}>keyed</button>
+        <button type="button" onClick={() => toast.info("Saved", { label: "Undo", onAction() {} })}>plain</button>
+      </>
+    );
+  }
+  const rows = () => document.querySelectorAll("[data-toast-id]").length;
+  test("four presses with one key leave one toast", async () => {
+    render(<LayerProvider><Keyed /></LayerProvider>);
+    for (let i = 0; i < 4; i++) act(() => fireEvent.click(screen.getByRole("button", { name: "keyed" })));
+    await waitFor(() => expect(rows()).toBeGreaterThan(0));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(rows()).toBe(1);
+  });
+  test("without a key, toasts stack as before", async () => {
+    render(<LayerProvider><Keyed /></LayerProvider>);
+    for (let i = 0; i < 2; i++) act(() => fireEvent.click(screen.getByRole("button", { name: "plain" })));
+    await waitFor(() => expect(rows()).toBe(2));
+  });
+});

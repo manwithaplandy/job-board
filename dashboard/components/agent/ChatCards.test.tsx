@@ -34,7 +34,7 @@ import { MemoProposalCard } from "./MemoProposalCard";
 
 // A finished reply is also read out by the polite live region (fix round 2, A1); a lookup for the
 // reply in the transcript leaves that region out.
-const TRANSCRIPT_ONLY = { ignore: 'script, style, [data-agent="reply-announcer"]' };
+const TRANSCRIPT_ONLY = { ignore: 'script, style, [data-agent="reply-announcer"], [data-agent="reply-announcer"] *' };
 
 // Astryx controls say disabled through aria-disabled; native ones through the property.
 const isDisabled = (el: Element) => (el as HTMLButtonElement).disabled === true || el.getAttribute("aria-disabled") === "true";

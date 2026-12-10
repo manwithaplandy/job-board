@@ -518,11 +518,9 @@ body {
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) .astryx-tooltip { color: var(--color-text-primary); box-shadow: 0 0 0 1px var(--color-border-control); }
 }
-/* In forced colours a box-shadow is not drawn (Task 10 fix round 3, A6): the same tooltips keep their edge as a 1px
-   outline in the system text colour. An outline takes no room, so the size does not change. */
+/* In forced colours a box-shadow is not drawn and the system canvas replaces the fill (Task 10 fix round 3, A6;
+   round 4, B3: light mode too), so the tooltip keeps an edge as a 1px outline in the system text colour, in both
+   modes. An outline takes no room, so the size does not change. */
 @media (forced-colors: active) {
-  :root[data-theme="dark"] .astryx-tooltip { outline: 1px solid CanvasText; }
-}
-@media (forced-colors: active) and (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .astryx-tooltip { outline: 1px solid CanvasText; }
+  .astryx-tooltip { outline: 1px solid CanvasText; }
 }

@@ -33,7 +33,7 @@ import { ConfirmCard } from "./ConfirmCard";
 import { EmptyState } from "./EmptyState";
 import { stashFirstMessage, takeFirstMessage } from "./firstMessage";
 import { ReviewProgress } from "./ReviewProgress";
-import { intentViewHref, showUndoToast, showViewToast, writeToastText, writeViewHref, type ToastView } from "./UndoToast";
+import { intentToastKey, intentViewHref, showUndoToast, showViewToast, writeToastText, writeViewHref, type ToastView } from "./UndoToast";
 import { currentStepLabel, summarizeSteps, type StepsState } from "@/lib/agent/steps";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { StepsRow } from "./StepsRow";
@@ -113,6 +113,23 @@ function streamEnd(e: { isAbort: boolean; isDisconnect: boolean; isError: boolea
 
 /** How long a finished reply stays in the announcer (fix round 3, B3): React Aria's announcer interval. */
 export const ANNOUNCER_CLEAR_MS = 7_000;
+
+/**
+ * The end-of-turn bookkeeping, run once per turn however the turn ended (fix round 4, A2). The SDK reports a failed
+ * turn twice (onError, then onFinish) and the page fails a finish-only error from onFinish, so both callbacks call
+ * `end`; only the first call of a turn runs `bookkeeping`. `start` opens the next turn.
+ */
+export function turnEnder(bookkeeping: () => void): { start(): void; end(): void } {
+  let ended = false;
+  return {
+    start: () => void (ended = false),
+    end: () => {
+      if (ended) return;
+      ended = true;
+      bookkeeping();
+    },
+  };
+}
 
 /**
  * A reply that never finished: a failed assistant row, or one still pending after the
@@ -617,7 +634,12 @@ export function AgentChat({
   const [{ transport, book }] = useState(() => chatTransport(threadId));
   // The reply announcer's text (fix round 2, A1): set from a reply's own completion (onFinish below), cleared when the
   // next turn starts. The replies already announced, so none is read twice.
-  const [announced, setAnnounced] = useState("");
+  // `seq` counts announcements (fix round 4, A3): the text is drawn keyed by it, so the same words announced again are
+  // a new node a screen reader reads, even when the emptying at the turn's start was batched away with its end.
+  const [spoken, setSpoken] = useState({ text: "", seq: 0 });
+  const announced = spoken.text;
+  const setAnnounced = (text: string) =>
+    setSpoken((prev) => (text === "" ? (prev.text === "" ? prev : { text: "", seq: prev.seq }) : { text, seq: prev.seq + 1 }));
   const announcedReplies = useRef(new Set<string>());
   // An approval's answer continues the waiting reply, the last message, from the parts it already has (fix round 3,
   // A1): the SDK streams the continuation into that same message, even when its start names another id. How many
@@ -638,11 +660,21 @@ export function AgentChat({
     if (id !== null) releaseApproval(id);
   };
 
+  // The end of a turn, once (fix round 4, A2): the count the turn-end reload reads, the views' ways back, the
+  // approval's guard. Made on first use, from a callback (never during render); everything it touches is a ref or a
+  // state setter, so one instance serves the chat.
+  const turnRef = useRef<ReturnType<typeof turnEnder> | null>(null);
+  const turn = () =>
+    (turnRef.current ??= turnEnder(() => {
+      setTurnsEnded((n) => n + 1);
+      viewRefused.current.clear();
+      endApprovalTurn();
+    }));
+
   // A turn that failed: a refusal, a network failure, an error mid-stream, or a finish the model ended with "error"
   // (fix round 3, A2). `streamError` is the stream's error text, the route's fixed reason code ("" when none).
+  // The rollback runs before the turn's end clears the views' ways back.
   const failTurn = (streamError: string) => {
-    setTurnsEnded((n) => n + 1);
-    endApprovalTurn();
     // A refusal or a network failure stored nothing; a 5xx or an error mid-stream may
     // come after the server saved the message, so it stays.
     const { rejected, sent } = book.take();
@@ -657,7 +689,6 @@ export function AgentChat({
       // A view's ask never goes to the composer; it goes back to its frame's pending region.
       else viewRefused.current.get(sent.id)?.();
     }
-    viewRefused.current.clear();
     // Kept: the reply that was streaming (if one arrived) failed. A refusal rolled back,
     // so no reply is marked and earlier replies stay as they were.
     if (!r.rollback) setPendingFailure({ afterUserId: sent?.id ?? null });
@@ -669,6 +700,7 @@ export function AgentChat({
       // A failed Retry left the stored question in place, so it can be retried again.
       setProblem({ text: r.message, retry: sent !== null && (sent.retry || !r.rollback) });
     }
+    turn().end();
   };
 
   const { messages, sendMessage, regenerate, setMessages, status, addToolApprovalResponse } = useChat<UIMessage>({
@@ -678,15 +710,13 @@ export function AgentChat({
     generateId,
     onFinish: (event) => {
       const { message } = event;
-      setTurnsEnded((n) => n + 1);
-      viewRefused.current.clear();
-      endApprovalTurn();
       const base = continuing.current;
       continuing.current = null;
       const end = streamEnd(event);
       // A finish the model ended with "error" carries no error of its own: the page fails the turn here, as it
       // does for an error mid-stream (onError has already done so when there was one).
       if (end === "failed" && !event.isError) failTurn("");
+      turn().end();
       // The reply announcer reads this reply, once, only when the page shows it as a completed reply (fix round 2,
       // A1; round 3, A2). The SDK calls onFinish after a failure too: a failed, aborted or interrupted turn
       // announces nothing here (its alert or notice announces itself), so a refusal never reads out the reply before it.
@@ -694,9 +724,10 @@ export function AgentChat({
       // An approval's continuation: only what it added to the waiting reply (fix round 3, A1).
       const added = base !== null ? message.parts.slice(base.partsBefore) : message.parts;
       const text = spokenText(added);
-      // Keyed by the reply and the text announced: an approval's continuation fills the waiting reply under the same
-      // id and is a new answer; the same reply with the same text is never read twice.
-      const key = `${message.id}\u0000${text}`;
+      // Keyed by the reply, where the announced part starts and the text: an approval's continuation fills the waiting
+      // reply under the same id and is a new answer, even in the same words as an earlier one (fix round 4, A3); the
+      // same stretch of a reply is never read twice.
+      const key = `${message.id}\u0000${base?.partsBefore ?? 0}\u0000${text}`;
       if (text === "" || announcedReplies.current.has(key)) return;
       announcedReplies.current.add(key);
       setAnnounced(text);
@@ -718,6 +749,7 @@ export function AgentChat({
     setTurnStartedAt(at);
     setNow(at);
     covering.current = null;
+    turn().start();
     ws.startTurn();
   };
   const busy = status === "submitted" || status === "streaming";
@@ -1049,8 +1081,10 @@ export function AgentChat({
     switch (outcome.kind) {
       case "done": {
         const view = intent && outcome.refused !== true ? viewAt(intentViewHref(intent)) : null;
-        if (outcome.actionId !== undefined) showUndoToast(appToast, { text: outcome.toast, actionId: outcome.actionId, undo: host.undo, onUndone, view });
-        else showViewToast(appToast, { text: outcome.toast, view });
+        // One toast per control: a repeated press replaces the one it raised (fix round 4, B2).
+        const key = (intent && intentToastKey(intent)) ?? undefined;
+        if (outcome.actionId !== undefined) showUndoToast(appToast, { text: outcome.toast, actionId: outcome.actionId, undo: host.undo, onUndone, view, key });
+        else showViewToast(appToast, { text: outcome.toast, view, key });
         // The user acted in the workspace (shortlist, skip, stage change): read it again now the
         // write has returned, so every tab that shows the job agrees.
         void refreshWorkspace();
@@ -1211,10 +1245,11 @@ export function AgentChat({
     const atBottomNow = () => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK_PX;
     let height = el.clientHeight;
     let atBottom = atBottomNow();
-    // The reader leaves the bottom only by a scroll that moves up and does not land at the bottom, Astryx's own rule
-    // for its follow lock (fix round 3, B4). Astryx's chat layout follows the bottom a frame at a time, and a frame
-    // that is still short of it moves down: judged by its position alone, the reader looked as if they had left the
-    // bottom and the next resize was not anchored. Reaching the bottom counts at once.
+    // The reader leaves the bottom only by a scroll that moves up and does not land at the bottom, the same rule as
+    // Astryx's follow lock (fix round 3, B4). While a composer grew line by line, the browser reported a scroll that
+    // moved down but stopped short of the bottom: judged by its position alone, the reader looked as if they had left
+    // the bottom and the next resize was not anchored. Reaching the bottom counts at once. (This transcript is a bare
+    // ChatMessageList: Astryx's ChatLayout and its stream-scroll spring are not mounted, fix round 4, A4.)
     let lastTop = el.scrollTop;
     const onScroll = () => {
       const top = el.scrollTop;
@@ -1258,10 +1293,10 @@ export function AgentChat({
   // the reply twice. Emptying a polite region announces nothing; the reply stays in announcedReplies, so it is not
   // set again.
   useEffect(() => {
-    if (announced === "") return;
-    const clear = setTimeout(() => setAnnounced(""), ANNOUNCER_CLEAR_MS);
+    if (spoken.text === "") return;
+    const clear = setTimeout(() => setSpoken((prev) => (prev.seq === spoken.seq ? { text: "", seq: prev.seq } : prev)), ANNOUNCER_CLEAR_MS);
     return () => clearTimeout(clear);
-  }, [announced]);
+  }, [spoken]);
 
   // The status line's outcome once a turn has ended. It shows only on the workspace pane below
   // 1100px, so a finished turn is a reply whatever it changed: the workspace is already in view.
@@ -1495,7 +1530,7 @@ export function AgentChat({
             </div>
           )}
           <div className="sr-only" role="status" data-agent="reply-announcer">
-            {announced}
+            {announced !== "" && <span key={spoken.seq}>{announced}</span>}
           </div>
           {messages.length === 0 && (
             <>

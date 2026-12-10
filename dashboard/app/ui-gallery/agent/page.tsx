@@ -18,8 +18,8 @@ const ACTIVITY: ActivityItem[] = [
 ];
 
 // The agent page with fixed threads, messages and workspaces, driven by tests/theme/agent.spec.ts. ?state= picks
-// one of the gallery's agent-page-* states or a harness-only one (agentPageFixtureStates.ts); ?fail=1 makes a send
-// and an upload fail, for the error paths.
+// one of the gallery's agent-page-* states or a harness-only one (agentPageFixtureStates.ts); ?fail=1 makes a send,
+// an upload and a workspace reload fail, for the error paths.
 //
 // THIS IS A SERVER COMPONENT, composed exactly as app/agent/page.tsx is: AppShell, the header, the test-data badge
 // and the page's props are built on the server, and AgentPageView, AgentChat and StartConversation are the client
@@ -57,7 +57,7 @@ export default async function AgentHarnessPage({
   const pair = compare?.split(",");
   const compared = other !== null && pair?.length === 2 && pair[0] !== pair[1] ? ([pair[0], pair[1]] as const) : null;
   return (
-    <AgentHarnessStubs state={state} fail={fail === "1"}>
+    <AgentHarnessStubs state={state} fail={fail === "1"} workspace={page.workspace}>
       <AppShell height="fill" className="agent-page-frame" header={<AppHeader current="agent" email="sam@example.com" isAdmin showAccount={false} />}>
         <AgentPageView badge={<TestDataBadge admin clock={page.clock} />} threads={page.threads} currentId={page.currentId} notFound={false} activity={ACTIVITY}>
           {page.open ? (

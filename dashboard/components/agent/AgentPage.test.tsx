@@ -56,7 +56,7 @@ import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 
 // A finished reply is also read out by the polite live region (fix round 2, A1); a lookup for the
 // reply in the transcript leaves that region out.
-const TRANSCRIPT_ONLY = { ignore: 'script, style, [data-agent="reply-announcer"]' };
+const TRANSCRIPT_ONLY = { ignore: 'script, style, [data-agent="reply-announcer"], [data-agent="reply-announcer"] *' };
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
 const S1 = "aaaaaaaa-0000-4000-8000-000000000001";

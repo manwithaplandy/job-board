@@ -3,6 +3,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
+import type { WorkspaceLoad } from "@/app/actions/agent";
 import { AgentHostProvider, type AgentHost } from "@/components/agent/agentHost";
 import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 
@@ -158,7 +159,18 @@ export function mountHarnessFetch(stub: typeof fetch): () => void {
   };
 }
 
-export function AgentHarnessStubs({ state, fail, children }: { state: string; fail: boolean; children: ReactNode }) {
+export function AgentHarnessStubs({
+  state,
+  fail,
+  workspace,
+  children,
+}: {
+  state: string;
+  fail: boolean;
+  /** The state's workspace and memo rows, as the page was given them: what a reload reads back. */
+  workspace?: WorkspaceLoad;
+  children: ReactNode;
+}) {
   const router = useRouter();
   const [posted, setPosted] = useState<Posted[]>([]);
   const [calls, setCalls] = useState<HostCall[]>([]);
@@ -195,7 +207,13 @@ export function AgentHarnessStubs({ state, fail, children }: { state: string; fa
       },
       executeMemoIntent: async (threadId, raw) => (log("executeMemoIntent", threadId, raw), { kind: "done", toast: GALLERY_TOAST }),
       confirmIntent: async (token) => (log("confirmIntent", token), { kind: "done", toast: GALLERY_TOAST }),
-      loadWorkspace: async (threadId) => (log("loadWorkspace", threadId), null),
+      // A reload reads back the state's workspace, as a successful reload does in production (fix round 4, B1: it
+      // answered null, the page's failed reload, so every press in the gallery showed "could not be loaded"). With
+      // `fail` it fails. A state with no workspace reloads to none.
+      loadWorkspace: async (threadId) => {
+        log("loadWorkspace", threadId);
+        return fail ? null : (workspace ?? { workspace: null, memo: null });
+      },
       undo: async (actionId) => (log("undo", actionId), { ok: true }),
       refreshSuggested: async () => (log("refreshSuggested"), 0),
       threadHref: (id, compare) => harnessThreadHref(state, id, compare),
@@ -209,7 +227,7 @@ export function AgentHarnessStubs({ state, fail, children }: { state: string; fa
         report: async (surfaceId, reason) => (log("frame.report", surfaceId, reason), null),
       },
     };
-  }, [router, state, fail]);
+  }, [router, state, fail, workspace]);
 
   const workspaceActions = useMemo<Partial<WorkspaceActions>>(
     () => ({ undoAgent: host.undo, refreshSuggested: host.refreshSuggested }),

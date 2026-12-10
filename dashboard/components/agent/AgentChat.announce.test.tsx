@@ -71,12 +71,21 @@ function recordAnnouncer(container: HTMLElement): string[] {
   const values: string[] = [];
   let last = el.textContent ?? "";
   if (last.trim() !== "") values.push(last.trim());
-  observer = new MutationObserver(() => {
-    const now = el.textContent ?? "";
+  // From the records, not the element's text when the callback runs: one callback can hold an emptying and the same
+  // reply set again (fix round 4, A3), which the final text alone would show as no change.
+  const take = (now: string) => {
     if (now !== last && now.trim() !== "") values.push(now.trim());
     last = now;
+  };
+  observer = new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === "characterData") take(r.oldValue ?? "");
+      else if (r.removedNodes.length > 0 && r.addedNodes.length === 0) take("");
+      else for (const n of r.addedNodes) take(n.textContent ?? "");
+    }
+    take(el.textContent ?? "");
   });
-  observer.observe(el, { childList: true, characterData: true, subtree: true });
+  observer.observe(el, { childList: true, characterData: true, characterDataOldValue: true, subtree: true });
   return values;
 }
 
@@ -232,6 +241,40 @@ describe("fix round 3, A1: the reply after an approval announces only the contin
     const values = await approve(container);
     await screen.findByText("Application prepared.", { selector: IN_TRANSCRIPT });
     expect(values).toEqual(["Application prepared."]);
+  });
+
+  test("fix round 4, A3: two approvals in one reply, each continued with the same text: announced twice", async () => {
+    fetchMock
+      .mockImplementationOnce(async () =>
+        streamChunks([
+          { type: "start", messageId: "a1" },
+          { type: "text-start", id: "t2" },
+          { type: "text-delta", id: "t2", delta: "Done." },
+          { type: "text-end", id: "t2" },
+          { type: "tool-input-available", toolCallId: "c-2", toolName: "start_application_prep", input: { jobId: "k" } },
+          { type: "tool-approval-request", approvalId: "ap-2", toolCallId: "c-2" },
+          { type: "finish" },
+        ]),
+      )
+      .mockImplementationOnce(async () =>
+        streamChunks([
+          { type: "start", messageId: "a1" },
+          { type: "text-start", id: "t3" },
+          { type: "text-delta", id: "t3", delta: "Done." },
+          { type: "text-end", id: "t3" },
+          { type: "finish" },
+        ]),
+      );
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={waiting} notice={null} approvalsEnabled />);
+    const values = await approve(container);
+    expect(values, "the first continuation").toEqual(["Done."]);
+    // The second approval, in the same reply.
+    await waitFor(() => expect(screen.getAllByRole("group", { name: "Prepare this application?" })).toHaveLength(1));
+    fireEvent.click(within(screen.getByRole("group", { name: "Prepare this application?" })).getByRole("button", { name: "Prepare" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" }).getAttribute("aria-busy")).not.toBe("true"));
+    await settle();
+    expect(values, "the second continuation, the same words, is a new answer").toEqual(["Done.", "Done."]);
   });
 
   test("a continuation that adds no text announces nothing", async () => {

@@ -2,10 +2,12 @@
 // Task 10 fix round 2 (A7): the gallery's fetch stub is installed while any harness provider is mounted and the
 // page's own fetch is back once none is, whatever order they unmount in.
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
 
+import type { WorkspaceLoad } from "@/app/actions/agent";
+import { useAgentHost, type AgentHost } from "@/components/agent/agentHost";
 import { AgentHarnessStubs, mountHarnessFetch } from "./AgentHarnessStubs";
 
 afterEach(cleanup);
@@ -58,4 +60,34 @@ test("an installation that throws leaves no entry: the next provider's cleanup r
     if (own) Object.defineProperty(window, "fetch", own);
     else Reflect.deleteProperty(window, "fetch");
   }
+});
+
+// Fix round 4 (B1): the gallery's workspace reload answers as a successful reload does in production, with the
+// state's workspace; it fails (null, the page's "could not be loaded") only with ?fail=1.
+describe("fix round 4, B1: the workspace reload stand-in", () => {
+  const SHOWN: WorkspaceLoad = { workspace: null, memo: null };
+  const loadWith = async (props: { fail: boolean; workspace?: WorkspaceLoad }) => {
+    let host: AgentHost | null = null;
+    function Grab() {
+      host = useAgentHost();
+      return null;
+    }
+    render(
+      <AgentHarnessStubs state="agent-page-pane-workspace" {...props}>
+        <Grab />
+      </AgentHarnessStubs>,
+    );
+    if (host === null) throw new Error("no host");
+    return (host as AgentHost).loadWorkspace("thread-1");
+  };
+  test("a reload returns the state's workspace", async () => {
+    const workspace = { ...SHOWN, memo: null };
+    expect(await loadWith({ fail: false, workspace })).toBe(workspace);
+  });
+  test("a state with no workspace reloads to none, which is not a failure", async () => {
+    expect(await loadWith({ fail: false })).toEqual({ workspace: null, memo: null });
+  });
+  test("with ?fail=1 the reload fails", async () => {
+    expect(await loadWith({ fail: true, workspace: SHOWN })).toBeNull();
+  });
 });

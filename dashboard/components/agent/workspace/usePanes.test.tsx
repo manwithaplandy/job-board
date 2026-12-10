@@ -388,14 +388,21 @@ describe("fix round 3, A3: a cancelled command is reconciled from the track's fi
     calls.length = 0;
     return { el, calls, hook, field };
   }
-  const touch = (target: EventTarget, type: "touchstart" | "touchmove" | "touchend", x = 0, y = 0) => {
+  const touch = (target: EventTarget, type: "touchstart" | "touchmove" | "touchend" | "touchcancel", x = 0, y = 0) => {
     const e = new Event(type, { bubbles: true });
-    Object.defineProperty(e, "touches", { value: type === "touchend" ? [] : [{ clientX: x, clientY: y }] });
+    Object.defineProperty(e, "touches", { value: type === "touchend" || type === "touchcancel" ? [] : [{ clientX: x, clientY: y }] });
     act(() => void target.dispatchEvent(e));
   };
-  const drag = (target: EventTarget, dx: number, dy: number) => {
+  /** A finger put down, moved, and (unless `hold`) lifted again (fix round 4, A1: the round-3 helper never lifted it). */
+  const drag = (target: EventTarget, dx: number, dy: number, { hold = false } = {}) => {
     touch(target, "touchstart", 200, 300);
     touch(target, "touchmove", 200 + dx, 300 + dy);
+    if (!hold) touch(target, "touchend");
+  };
+  const pointer = (target: EventTarget, type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel", x = 0, y = 0) => {
+    const e = new Event(type, { bubbles: true });
+    Object.assign(e, { pointerType: "mouse", clientX: x, clientY: y, buttons: type === "pointerup" || type === "pointercancel" ? 0 : 1 });
+    act(() => void target.dispatchEvent(e));
   };
 
   const CANCELLING: Array<[string, (el: HTMLElement) => void]> = [
@@ -433,19 +440,85 @@ describe("fix round 3, A3: a cancelled command is reconciled from the track's fi
     el.remove();
   });
 
-  test("cancelled, but the drag carried the track on to the workspace: the state stays Workspace, history untouched", () => {
-    const { el, hook } = mountTrack();
+  test("Chat pressed, but the drag carried the track on to the workspace: the state follows the track, which stays there", () => {
+    // Fix round 4, A1: started from a Chat command, so a cancel that did nothing would pull the track back to the chat.
+    const { el, calls, hook } = mountTrack();
     act(() => hook.result.current.setPane("workspace"));
-    drag(el, -40, 0);
-    el.scrollLeft = 390;
     act(() => void el.dispatchEvent(new Event("scrollend")));
-    expect(hook.result.current.pane).toBe("workspace");
-    expect(back).not.toHaveBeenCalled();
+    el.scrollLeft = 390;
+    calls.length = 0;
+    act(() => hook.result.current.setPane("chat"));
+    drag(el, -40, 0);
+    act(() => void el.dispatchEvent(new Event("scrollend")));
+    expect(hook.result.current.pane, "the switch says Workspace").toBe("workspace");
+    expect(calls.filter((c) => c.behavior === "instant"), "nothing pulls the track back to the chat").toEqual([]);
+    expect(el.scrollLeft).toBe(390);
     el.remove();
+  });
+
+  describe("fix round 4, A1: no reconciliation while the cancelling drag is still down", () => {
+    const HOLDS: Array<[string, (el: HTMLElement) => void, (el: HTMLElement) => void]> = [
+      ["a finger", (el) => drag(el, -40, 3, { hold: true }), (el) => touch(el, "touchend")],
+      ["a finger, then touchcancel", (el) => drag(el, -40, 3, { hold: true }), (el) => touch(el, "touchcancel")],
+      ["a mouse", (el) => { pointer(el, "pointerdown", 200, 300); pointer(el, "pointermove", 160, 302); }, (el) => pointer(el, "pointerup")],
+      ["a mouse, then pointercancel", (el) => { pointer(el, "pointerdown", 200, 300); pointer(el, "pointermove", 160, 302); }, (el) => pointer(el, "pointercancel")],
+    ];
+    for (const [what, hold, release] of HOLDS) {
+      test(`${what} held past ${SCROLL_IDLE_MS} ms with the chat more visible changes nothing; the release reconciles once`, () => {
+        const { el, calls, hook } = mountTrack();
+        act(() => hook.result.current.setPane("workspace"));
+        hold(el);
+        // Paused mid-drag, the chat more visible than the workspace.
+        el.scrollLeft = 150;
+        act(() => void el.dispatchEvent(new Event("scroll")));
+        act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS * 4));
+        act(() => void el.dispatchEvent(new Event("scrollend")));
+        expect(hook.result.current.pane, "no state change while held").toBe("workspace");
+        expect(back, "no history call while held").not.toHaveBeenCalled();
+        expect(calls.filter((c) => c.behavior === "instant"), "no scroll while held").toEqual([]);
+        // Released: the snap takes the track to the chat, and that geometry decides, once.
+        release(el);
+        el.scrollLeft = 0;
+        act(() => void el.dispatchEvent(new Event("scrollend")));
+        expect(hook.result.current.pane).toBe("chat");
+        expect(back).toHaveBeenCalledTimes(1);
+        act(() => void vi.advanceTimersByTime(2_000));
+        expect(back).toHaveBeenCalledTimes(1);
+        expect(push).toHaveBeenCalledTimes(1);
+        el.remove();
+      });
+    }
+
+    test("a mouse released outside the track still ends the drag", () => {
+      const { el, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      pointer(el, "pointerdown", 200, 300);
+      pointer(el, "pointermove", 160, 302);
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS * 4));
+      expect(hook.result.current.pane).toBe("workspace");
+      pointer(document.body, "pointerup");
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(hook.result.current.pane).toBe("chat");
+      el.remove();
+    });
+
+    test("released with no scroll after it: reconciled at the idle fallback", () => {
+      const { el, hook } = mountTrack();
+      act(() => hook.result.current.setPane("workspace"));
+      drag(el, -40, 3, { hold: true });
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS * 4));
+      expect(hook.result.current.pane).toBe("workspace");
+      touch(el, "touchend");
+      act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+      expect(hook.result.current.pane).toBe("chat");
+      expect(back).toHaveBeenCalledTimes(1);
+      el.remove();
+    });
   });
 
   const NOT_CANCELLING: Array<[string, (el: HTMLElement, field: HTMLTextAreaElement) => void]> = [
     ["a vertical wheel", (el) => act(() => void el.dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true })))],
+    ["a mostly vertical wheel with a small sideways delta", (el) => act(() => void el.dispatchEvent(new WheelEvent("wheel", { deltaX: 3, deltaY: 60, bubbles: true })))],
     ["a tap inside a pane", (el) => {
       touch(el.querySelector(`:scope > [data-agent="${PANE_HOOK.chat}"]`)!, "touchstart", 120, 300);
       touch(el.querySelector(`:scope > [data-agent="${PANE_HOOK.chat}"]`)!, "touchend");

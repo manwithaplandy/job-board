@@ -1,0 +1,33 @@
+/* The review galleries' page (Astryx tokens only; the parts are Astryx). What stays here is what no
+   component prop says: the page's width and its padding at the phone breakpoint, the auto-fit grid
+   of a gallery section, and the named container the surface replay gives a view (the views size
+   against the workspace pane's `workspace` container, which the replay page does not have). */
+.gallery-page {
+  width: min(100%, var(--content-standard));
+  margin-inline: auto;
+  padding: var(--spacing-8) var(--spacing-5) 64px;
+}
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--spacing-4);
+}
+.gallery-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-element-md);
+  height: var(--size-element-md);
+}
+.gallery-stack[data-replay-surface] { container: workspace / inline-size; }
+@media (max-width: 560px) {
+  .gallery-page { padding: var(--spacing-5) var(--spacing-4) 48px; }
+}
+
+/* A visual state's framed surface (components/ui/VisualStateFixture.tsx). */
+.visual-state-surface { min-height: 280px; }
+/* The "Focused" button of the focus state, held in its keyboard-focus look: the theme's ring. */
+.gallery-force-focus {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}

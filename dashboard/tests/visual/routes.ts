@@ -113,6 +113,9 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   { id: "admin-classification", path: "/admin/classification", access: "authenticated", family: "admin", state: "classification", shell: "app", source: "app/admin/classification/page.tsx", adminOnly: true },
   { id: "onboarding", path: "/onboarding", access: "authenticated", family: "onboarding", state: "default", shell: "entry", source: "app/onboarding/page.tsx", authState: "onboarding" },
   ...["selected", "filter-empty", "rejected", "applied", "loading", "error-retry", "generation", "application-package"].map((state) => fixture("board", state)),
+  // Long content (Astryx plan Task 12, Review Focus 3): a job card and detail with a long title, a long company and a long
+  // primary label, so a pill-shaped control that does not wrap or truncate shows up at 390px. The path is the bare state name.
+  { id: "board-long-content-fixture", path: "/ui-gallery/states/long-content", access: "public", family: "board", state: "long-content", shell: "none", fixtureFor: "board" },
   fixture("companies", "empty"), fixture("analytics", "data-viz"), fixture("billing", "current"),
   fixture("profile", "error"), fixture("profile", "disabled"), fixture("profile", "destructive"),
   fixture("admin", "empty"), fixture("agent", "empty"), fixture("agent", "budget"), fixture("agent", "disabled"),

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { GalleryIntro, GalleryPage, GalleryStack } from "../GalleryPage";
 import { HARNESS_ENABLE_ENV, SANDBOX_CASES, isSandboxCaseName, type SandboxLane } from "./fixtures";
 import { SandboxHarness } from "./SandboxHarness";
 
@@ -29,22 +30,19 @@ export async function HarnessPage({
   const enabled = harnessEnabled();
   if (enabled && isSandboxCaseName(requested)) return <SandboxHarness caseName={requested} lane={lane} />;
   return (
-    <main className="rf-gallery" data-sandbox-harness="index" data-sandbox-lane={lane} data-sandbox-enabled={enabled ? "yes" : "no"}>
-      <div className="rf-gallery__intro">
-        <h1>Sandbox harness ({lane})</h1>
-        <p>
-          {enabled
-            ? "Real-browser enforcement cases for the variant 3 sandbox. Each runs from tests/sandbox/sandbox.spec.ts with ?case= set to one of these names."
-            : "The enforcement cases are not enabled on this server."}
-        </p>
-      </div>
-      <ul className="rf-gallery__stack">
+    <GalleryPage data-sandbox-harness="index" data-sandbox-lane={lane} data-sandbox-enabled={enabled ? "yes" : "no"}>
+      <GalleryIntro title={`Sandbox harness (${lane})`}>
+        {enabled
+          ? "Real-browser enforcement cases for the variant 3 sandbox. Each runs from tests/sandbox/sandbox.spec.ts with ?case= set to one of these names."
+          : "The enforcement cases are not enabled on this server."}
+      </GalleryIntro>
+      <GalleryStack as="ul">
         {SANDBOX_CASES.map((c) => (
           <li key={c.name}>
             <code>{c.name}</code>: {c.title}
           </li>
         ))}
-      </ul>
-    </main>
+      </GalleryStack>
+    </GalleryPage>
   );
 }

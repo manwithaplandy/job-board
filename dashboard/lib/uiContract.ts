@@ -38,6 +38,8 @@ export const MIGRATED_ROOTS: string[] = [
   // Task 10: the agent page, its chat and the generated-UI renderers (blocks, native, tree, workspace); Task 11: the
   // sandbox kit's host (components/agent/sandbox), so the whole of components/agent is migrated.
   "app/agent", "components/agent", "app/ui-gallery/agent",
+  // Task 12: every gallery and harness page under app/ui-gallery, and the renderer of their visual states.
+  "app/ui-gallery", "components/ui/VisualStateFixture.tsx",
 ];
 // Paths under a migrated root that a later task migrates; the legacy-ui rule skips them until then.
 export const MIGRATED_EXCEPT: string[] = [];

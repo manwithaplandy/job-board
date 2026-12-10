@@ -7,6 +7,7 @@
 // view sits in the page's view frame (ViewFrame, spec 08 S5, plan D9) as in the agent page's
 // workspace (spec 08 S15.2 layer 4).
 import { useMemo, useState, type ReactNode } from "react";
+import { GalleryIntro, GalleryPage, GalleryStack } from "../GalleryPage";
 import { BlockList } from "@/components/agent/blocks/BlockList";
 import { TreeRenderer } from "@/components/agent/tree/TreeRenderer";
 import { SandboxFrame, type SandboxFrameServer, type SandboxSurface } from "@/components/agent/sandbox/SandboxFrame";
@@ -55,17 +56,14 @@ export function ReplayView({
     : { id: surfaceId, threadId, supersedes: null, rerenderOf: null, createdAt: "1970-01-01T00:00:00.000Z", variant, view, payload, gathered, rows: {}, degraded, outcome: "valid" };
 
   return (
-    <main
-      className="rf-gallery"
+    <GalleryPage
       data-surface-replay={name}
       data-replay-variant={variant}
       data-replay-view={view.kind}
       data-replay-degraded={degraded ? "yes" : "no"}
     >
-      <div className="rf-gallery__intro">
-        <h1>{title}</h1>
-      </div>
-      <div className="rf-gallery__stack" data-replay-surface>
+      <GalleryIntro title={title} />
+      <GalleryStack data-replay-surface>
         <ReplayFrame surface={surface} onIntent={log}>
           {view.kind === "tree" ? (
             <TreeRenderer payload={view.tree} gathered={gathered} onIntent={log} />
@@ -75,14 +73,14 @@ export function ReplayView({
             <BlockList payload={payload} gathered={gathered} surfaceKey={surfaceId} onIntent={log} />
           )}
         </ReplayFrame>
-      </div>
+      </GalleryStack>
       <output data-replay-log="intents" hidden>
         {JSON.stringify(intents)}
       </output>
       <output data-replay-log="fallbacks" hidden>
         {JSON.stringify(fallbacks)}
       </output>
-    </main>
+    </GalleryPage>
   );
 }
 

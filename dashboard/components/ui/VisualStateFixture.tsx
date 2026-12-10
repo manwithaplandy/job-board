@@ -1,9 +1,16 @@
-import { Button } from "./Button";
-import { TextField } from "./FormControls";
+import { Sparkles } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { GalleryPage } from "@/app/ui-gallery/GalleryPage";
+import { TextField } from "./FormFields";
 import { PageHeader } from "./Navigation";
-import { Badge, Card } from "./Panel";
 import { Alert, EmptyState, ErrorState } from "./SystemStates";
-import { Icon } from "./Icon";
 import { VisualBoardState, type VisualBoardStateName } from "@/components/rolefit/VisualBoardState";
 import { HBarCard } from "@/components/analytics/Chart";
 import { AgentChat } from "@/components/agent/AgentChat";
@@ -50,6 +57,7 @@ const COPY: Record<string, { eyebrow: string; title: string; description: string
   "board-error-retry": { eyebrow: "Board · error", title: "The board could not load", description: "A specific recovery action remains available." },
   "board-generation": { eyebrow: "Board · generation", title: "Tailoring your résumé", description: "Generating grounded material for Senior Product Engineer…" },
   "board-application-package": { eyebrow: "Board · application", title: "Application package ready", description: "Résumé, cover letter, and screening answers are ready to review." },
+  "long-content": { eyebrow: "Board · long content", title: "Long titles and labels", description: "A job card and job detail whose title, company and primary action are long: they wrap or truncate, never overflow or clip." },
   "companies-empty": { eyebrow: "Companies · empty", title: "No companies found", description: "Try a broader name or switch the review bucket." },
   "analytics-data-viz": { eyebrow: "Analytics · data", title: "Review throughput", description: "Seven-day reviewed and approved job volume." },
   "billing-current": { eyebrow: "Billing · current", title: "Standard plan", description: "Your current plan and next billing action." },
@@ -76,8 +84,9 @@ export function VisualStateFixture({ state }: { state: string }) {
   if (isAgentPageFixtureState(state)) return <AgentPageFixture state={state} />;
   const copy = COPY[state];
   if (!copy) return <ErrorState title="Unknown visual state" description={state} />;
-  if (state.startsWith("board-")) {
-    return <main className="rf-gallery rf-visual-state" data-visual-state={state}><PageHeader eyebrow={copy.eyebrow} title={copy.title} description={copy.description} /><VisualBoardState state={state.slice("board-".length) as VisualBoardStateName} /></main>;
+  if (state.startsWith("board-") || state === "long-content") {
+    const story = (state === "long-content" ? state : state.slice("board-".length)) as VisualBoardStateName;
+    return <GalleryPage data-visual-state={state}><PageHeader eyebrow={copy.eyebrow} title={copy.title} description={copy.description} /><VisualBoardState state={story} /></GalleryPage>;
   }
   const content = (() => {
     // The production chat, with no messages and the page's notice for each state.
@@ -94,14 +103,15 @@ export function VisualStateFixture({ state }: { state: string }) {
     if (state === "workspaces-agent-marker") return <ShortlistBoard rows={[WS_AGENT_SKIPPED]} markers={{ [WS_AGENT_SKIPPED.jobId]: 1 }} browse={[]} filters={WS_NO_FILTERS} browseError={false} skippedOpen />;
     // The production memo confirm card with a fixed proposal.
     if (state === "workspaces-memo-diff") return <MemoDiffFixture />;
-    if (state === "companies-empty" || state === "admin-empty") return <EmptyState title={copy.title} description={copy.description} action={<Button variant="outline">Clear filters</Button>} />;
-    if (state === "profile-error") return <><Alert tone="danger" title="1 field needs attention">Review the inline message below.</Alert><TextField id="fixture-email" label="Email" error="Enter a valid email address." defaultValue="invalid" /><Button>Save changes</Button></>;
-    if (state === "profile-disabled") return <><TextField id="fixture-model" label="Reasoning level" value="High · Pro" disabled readOnly /><Button disabled>Save changes</Button></>;
-    if (state === "profile-destructive" || state === "system-states-destructive") return <Alert tone="danger" title={copy.title} action={<Button variant="destructive">Delete permanently</Button>}>{copy.description}</Alert>;
+    if (state === "companies-empty" || state === "admin-empty") return <EmptyState title={copy.title} description={copy.description} action={<Button variant="secondary" label="Clear filters" />} />;
+    if (state === "profile-error") return <><Alert tone="danger" title="1 field needs attention">Review the inline message below.</Alert><TextField name="email" label="Email" status={{ type: "error", message: "Enter a valid email address." }} defaultValue="invalid" /><Button variant="primary" label="Save changes" /></>;
+    if (state === "profile-disabled") return <><TextField name="model" label="Reasoning level" defaultValue="High · Pro" isDisabled isReadOnly /><Button variant="primary" label="Save changes" isDisabled /></>;
+    if (state === "profile-destructive" || state === "system-states-destructive") return <Alert tone="danger" title={copy.title} action={<Button variant="destructive" label="Delete permanently" />}>{copy.description}</Alert>;
     if (state === "analytics-data-viz") return <HBarCard title="Review throughput" subtitle="Seven-day reviewed and approved volume" data={[{ label: "Mon", count: 18 }, { label: "Tue", count: 29 }, { label: "Wed", count: 24 }, { label: "Thu", count: 34 }, { label: "Fri", count: 31 }]} />;
-    if (state === "billing-current") return <><div className="rf-gallery__row"><Badge tone="success">Current plan</Badge><Badge>Renews monthly</Badge></div><Button variant="outline">Manage billing</Button></>;
-    if (state === "system-states-focus") return <div className="rf-gallery__row"><Button className="rf-visual-force-focus">Focused</Button><Button variant="outline" aria-pressed="true">Selected</Button><Button disabled>Disabled</Button></div>;
-    return <><div className="rf-gallery__row"><Badge tone="success">Ready</Badge><Badge tone="accent">92% fit</Badge></div><Card padding="lg"><h2>{copy.title}</h2><p>{copy.description}</p><div className="rf-gallery__row"><Button><Icon name="sparkle" size={18} />Primary action</Button><Button variant="outline">Secondary action</Button></div></Card></>;
+    if (state === "billing-current") return <><HStack gap={3} vAlign="center" wrap="wrap"><Badge variant="success" label="Current plan" /><Badge label="Renews monthly" /></HStack><Button variant="secondary" label="Manage billing" /></>;
+    // Focus, selected and disabled side by side: the first button is held in its keyboard-focus state.
+    if (state === "system-states-focus") return <HStack gap={3} vAlign="center" wrap="wrap"><Button variant="primary" className="gallery-force-focus" label="Focused" /><Button variant="secondary" aria-pressed="true" label="Selected" /><Button variant="primary" label="Disabled" isDisabled /></HStack>;
+    return <><HStack gap={3} vAlign="center" wrap="wrap"><Badge variant="success" label="Ready" /><Badge variant="highlight" label="92% fit" /></HStack><Card padding={6}><VStack gap={4}><Heading level={2}>{copy.title}</Heading><Text as="p" color="secondary">{copy.description}</Text><HStack gap={3} vAlign="center" wrap="wrap"><Button variant="primary" label="Primary action" icon={<Icon icon={Sparkles} />} /><Button variant="secondary" label="Secondary action" /></HStack></VStack></Card></>;
   })();
-  return <main className="rf-gallery rf-visual-state" data-visual-state={state}><PageHeader eyebrow={copy.eyebrow} title={copy.title} description={copy.description} /><Card className="rf-visual-state__surface" padding="lg">{content}</Card></main>;
+  return <GalleryPage data-visual-state={state}><PageHeader eyebrow={copy.eyebrow} title={copy.title} description={copy.description} /><Card padding={6} className="visual-state-surface"><VStack gap={5}>{content}</VStack></Card></GalleryPage>;
 }

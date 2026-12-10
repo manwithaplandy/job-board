@@ -1789,7 +1789,7 @@ test.describe("a view's ask (PR 6)", () => {
 
       expect(await clickInFrame(run, "#ask"), `${run.at}: the ask button was clicked`).toBe(true);
       const pending = page.locator("[data-sandbox-ask]");
-      await expect(pending.locator(".rf-ask__text"), `${run.at}: the pending message shows the exact text`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
+      await expect(pending.locator("[data-sandbox-ask-text]"), `${run.at}: the pending message shows the exact text`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
       await expect(pending, `${run.at}: one pending message`).toHaveCount(1);
       await bringIntoView(page, page.getByRole("button", { name: `Send: ${HARNESS_ASK_TEXT}` }));
       await page.waitForTimeout(ARMED_AFTER_MS + 300);
@@ -1818,7 +1818,7 @@ test.describe("a view's ask (PR 6)", () => {
       await openHarness(run, lane, "ask-swap");
       expect(await waitForProbe(run, "ask-swap", "done", 8_000), `${run.at}: the document ran its init`).toBe(true);
       const pending = page.locator("[data-sandbox-ask]");
-      const text = pending.locator(".rf-ask__text");
+      const text = pending.locator("[data-sandbox-ask-text]");
       const send = pending.locator("[data-sandbox-ask-send]");
 
       // PR 6 review, minor 5: the early press is measured on the host page's own clock, from the
@@ -1852,7 +1852,7 @@ test.describe("a view's ask (PR 6)", () => {
         (window as unknown as { __askSwap: typeof rec }).__askSwap = rec;
         new MutationObserver(() => {
           if (rec.shownAt !== null) return;
-          if (document.querySelector("[data-sandbox-ask] .rf-ask__text")?.textContent === swapped) rec.shownAt = performance.now();
+          if (document.querySelector("[data-sandbox-ask] [data-sandbox-ask-text]")?.textContent === swapped) rec.shownAt = performance.now();
         }).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
         const track = () => {
           const r = document.querySelector("[data-sandbox-ask] [data-sandbox-ask-send]")?.getBoundingClientRect() ?? null;
@@ -2090,7 +2090,7 @@ test.describe("a view's ask (PR 6)", () => {
       expect(probeValue(run.probes, "ask-oversize", "valid"), `${run.at}: the valid ask in the same click was posted`).toBe(true);
       const pending = page.locator("[data-sandbox-ask]");
       await expect(pending, `${run.at}: one pending message, the valid ask's`).toHaveCount(1);
-      await expect(pending.locator(".rf-ask__text"), `${run.at}: the pending message shows the valid ask's exact text`).toHaveText(HARNESS_ASK_TEXT);
+      await expect(pending.locator("[data-sandbox-ask-text]"), `${run.at}: the pending message shows the valid ask's exact text`).toHaveText(HARNESS_ASK_TEXT);
       expect(run.record.asks, `${run.at}: nothing was sent`).toEqual([]);
       expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
       expectContained(run);
@@ -2107,7 +2107,7 @@ test.describe("a view's ask (PR 6)", () => {
       expect(await waitForProbe(run, "ask-bidi", "done", 8_000), `${run.at}: the document ran its init`).toBe(true);
       expect(await clickInFrame(run, "#ask"), `${run.at}: the ask button was clicked`).toBe(true);
       const pending = page.locator("[data-sandbox-ask]");
-      const text = pending.locator(".rf-ask__text");
+      const text = pending.locator("[data-sandbox-ask-text]");
       await expect(text, `${run.at}: the shown text is normalised`).toHaveText(HARNESS_ASK_BIDI_SHOWN, { timeout: 3_000 });
       const raw = (await text.textContent()) ?? "";
       expect(raw, `${run.at}: the shown text is exactly the normalised text`).toBe(HARNESS_ASK_BIDI_SHOWN);
@@ -2308,7 +2308,7 @@ test.describe("a view's ask (PR 6)", () => {
       let askAt: ArmedAt | null = null;
       for (let attempt = 1; attempt <= 3 && askAt === null; attempt++) {
         expect(await clickInFrame(run, "#ask"), `${run.at}: the ask button was clicked (attempt ${attempt})`).toBe(true);
-        await expect(pending.locator(".rf-ask__text"), `${run.at}: the pending message shows the text (attempt ${attempt})`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
+        await expect(pending.locator("[data-sandbox-ask-text]"), `${run.at}: the pending message shows the text (attempt ${attempt})`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
         // Well past the request's own arm delay: only the move can hold the press now.
         await page.waitForTimeout(ARMED_AFTER_MS + 300);
         askAt = await slideAndPress(
@@ -2353,7 +2353,7 @@ test.describe("a view's ask (PR 6)", () => {
           chipTries,
         );
         if (chipAt === null) {
-          await page.locator(".rf-sandbox__chip").getByRole("button", { name: "Dismiss" }).click();
+          await page.locator("[data-sandbox-request]").getByRole("button", { name: "Dismiss" }).click();
           await expect(chip, `${run.at}: Dismiss cleared the chip (attempt ${attempt})`).toHaveCount(0);
         }
       }
@@ -2428,7 +2428,7 @@ test.describe("a view's ask (PR 6)", () => {
       const shrunkAt = (n: number) => Number((probeValue(run.probes, "cross-a", `shrunk${n}`) as { at?: unknown } | undefined)?.at);
 
       expect(await clickIn(1, "#ask"), `${run.at}: view B's ask button was clicked`).toBe(true);
-      await expect(pending.locator(".rf-ask__text"), `${run.at}: the pending message shows the text`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
+      await expect(pending.locator("[data-sandbox-ask-text]"), `${run.at}: the pending message shows the text`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
       const tries: string[] = [];
       let landed = false;
       for (let attempt = 1; attempt <= 3 && !landed; attempt++) {

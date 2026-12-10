@@ -35,12 +35,12 @@ export const MIGRATED_ROOTS: string[] = [
   "app/ui-gallery/workspaces",
   // Task 9: analytics and admin (CopyButton, listed above, is part of components/admin), and the harness that drives them.
   "components/analytics", "components/admin", "app/analytics", "app/admin", "app/ui-gallery/secondary",
-  // Task 10: the agent page, its chat and the generated-UI renderers (blocks, native, tree, workspace). The sandbox
-  // kit's host (components/agent/sandbox) is Task 11's and stays out (MIGRATED_EXCEPT).
+  // Task 10: the agent page, its chat and the generated-UI renderers (blocks, native, tree, workspace); Task 11: the
+  // sandbox kit's host (components/agent/sandbox), so the whole of components/agent is migrated.
   "app/agent", "components/agent", "app/ui-gallery/agent",
 ];
 // Paths under a migrated root that a later task migrates; the legacy-ui rule skips them until then.
-export const MIGRATED_EXCEPT: string[] = ["components/agent/sandbox"];
+export const MIGRATED_EXCEPT: string[] = [];
 // The old design tokens: every custom property the old :root block in app/globals.css
 // declares, except the app-only families kept as theme-local tokens of the same names
 // (--logo-*, --status-*, --fit-tint-*, --content-*). app/ui-contract.test.ts holds the two

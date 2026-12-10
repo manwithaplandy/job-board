@@ -71,7 +71,7 @@ async function waitForFrameStill(page: Page, stillMs = 900, capMs = 8_000) {
       let since = t0;
       for (;;) {
         const now = performance.now();
-        const h = [...document.querySelectorAll<HTMLIFrameElement>(".rf-sandbox__frame")].map((f) => f.style.height).join(",");
+        const h = [...document.querySelectorAll<HTMLIFrameElement>("[data-sandbox-frame]")].map((f) => f.style.height).join(",");
         if (h !== last) {
           last = h;
           since = now;
@@ -282,7 +282,7 @@ for (const viewport of VIEWPORTS) {
       if (viewport.width < 1100) await expectOnScreen(page, "workspace", viewport);
       const pending = page.locator("[data-sandbox-ask]");
       await expect(pending).toHaveCount(1);
-      const text = pending.locator(".rf-ask__text");
+      const text = pending.locator("[data-sandbox-ask-text]");
       await expect(text).toHaveText(ASK_PENDING_TEXT);
       await expect(text).toBeVisible();
       const fit = await text.evaluate((el) => {

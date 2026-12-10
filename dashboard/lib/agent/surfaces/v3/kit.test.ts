@@ -1,46 +1,123 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { KIT_CSS, KIT_JS } from "@/lib/agent/surfaces/v3/kit";
-import { KIT_TOKENS, KIT_TOKEN_NAMES } from "@/lib/agent/surfaces/v3/kitTokens";
+import {
+  KIT_LITERAL_TOKENS,
+  KIT_TOKENS,
+  KIT_TOKEN_DERIVED,
+  KIT_TOKEN_NAMES,
+  KIT_TOKEN_SOURCES,
+} from "@/lib/agent/surfaces/v3/kitTokens";
 import { parseThemeTokens } from "@/lib/agent/surfaces/v3/themeTokens";
 import { buildSandboxDocument, checkV3Static } from "@/lib/agent/surfaces/v3/document";
 import { ASK_INVISIBLE_SOURCE, ASK_TEXT_MAX } from "@/lib/agent/surfaces/v3/bridge";
+import { contrast } from "@/lib/theme/contrast";
+import { palette } from "@/themes/sunny/palette";
 
 /** The kit's own cap: it is not counted against the model's 60,000 bytes (spec 08 S9, spec 09 S5.3 utility CSS + ui runtime). */
 const KIT_BYTES_BUDGET = 140_000;
 
-const GLOBALS_CSS = readFileSync(join(__dirname, "../../../../app/globals.css"), "utf8");
+/**
+ * The 55 token names stored, model-written views were generated against (the task brief says 56; the list had 55
+ * before this task). The kit's contract: a name never goes, only its value may change. A snapshot, not read from the module under test.
+ */
+const KIT_TOKEN_NAMES_BEFORE_THE_RESKIN = [
+  "--font-size-small", "--font-size-caption", "--font-size-help", "--font-size-control", "--font-size-body",
+  "--space-1", "--space-2", "--space-3", "--space-4", "--space-5", "--space-6", "--space-8",
+  "--radius-badge", "--radius-control", "--radius-card", "--target-size", "--control-height",
+  "--bg-page", "--bg-surface", "--bg-muted", "--border", "--border-strong",
+  "--text-primary", "--text-secondary", "--text-muted",
+  "--accent", "--accent-hover", "--accent-solid", "--accent-solid-hover", "--accent-bg", "--text-on-accent",
+  "--success", "--success-bg", "--warning", "--warning-bg", "--danger", "--danger-bg",
+  "--focus-ring", "--focus-halo",
+  "--chart-stage", "--chart-good", "--chart-bad", "--chart-amber", "--chart-muted", "--chart-violet",
+  "--accent-border", "--success-border", "--warning-border", "--danger-border",
+  "--font-size-heading", "--elevation-card", "--shadow-popover", "--motion-fast", "--ease-standard",
+  "--control-height-compact",
+];
 
 function varsUsed(text: string): string[] {
   return [...new Set([...text.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((m) => m[1]))];
 }
 
+/** The kit's two token blocks, cut out of KIT_CSS, so what is left is the rules alone. */
+function withoutTokenBlocks(css: string): string {
+  return css.replace(/:root(?:\[data-theme="dark"\])? \{[^}]*\}/g, "");
+}
+
 describe("variant 3 kit tokens", () => {
-  test("every kit token equals its value in app/globals.css, light and dark", () => {
-    const app = parseThemeTokens(GLOBALS_CSS);
-    expect(app).not.toBeNull();
-    for (const n of KIT_TOKEN_NAMES) {
-      expect({ token: n, value: KIT_TOKENS.light[n] }).toEqual({ token: n, value: app!.light[n] });
-      // A token the dark block does not restate keeps its light value.
-      expect({ token: n, value: KIT_TOKENS.dark[n] }).toEqual({ token: n, value: app!.dark[n] ?? app!.light[n] });
+  test("the kit's token names are exactly the 55 that stored views were written against", () => {
+    expect(KIT_TOKEN_NAMES_BEFORE_THE_RESKIN).toHaveLength(55);
+    expect([...KIT_TOKEN_NAMES].sort()).toEqual([...KIT_TOKEN_NAMES_BEFORE_THE_RESKIN].sort());
+    expect(Object.keys(KIT_TOKENS.light).sort()).toEqual([...KIT_TOKEN_NAMES_BEFORE_THE_RESKIN].sort());
+    expect(Object.keys(KIT_TOKENS.dark).sort()).toEqual([...KIT_TOKEN_NAMES_BEFORE_THE_RESKIN].sort());
+  });
+
+  test("every token name has exactly one origin: a palette source, a palette-derived value, or the marked literal block", () => {
+    const origins = (n: string) => [n in KIT_TOKEN_SOURCES, n in KIT_TOKEN_DERIVED, n in KIT_LITERAL_TOKENS].filter(Boolean).length;
+    for (const n of KIT_TOKEN_NAMES) expect({ token: n, origins: origins(n) }).toEqual({ token: n, origins: 1 });
+    // And nothing in a table that is not a kit token.
+    const names: readonly string[] = KIT_TOKEN_NAMES;
+    for (const n of [...Object.keys(KIT_TOKEN_SOURCES), ...Object.keys(KIT_TOKEN_DERIVED), ...Object.keys(KIT_LITERAL_TOKENS)]) {
+      expect({ token: n, listed: names.includes(n) }).toEqual({ token: n, listed: true });
     }
   });
 
-  // PR 5 Task 5.1 (spec 08 S9.1): the tokens a rich view needs, checked by the parity test above.
-  test("the kit carries the S9.1 tokens, light and dark, equal to app/globals.css", () => {
-    const app = parseThemeTokens(GLOBALS_CSS)!;
-    const added = [
-      "--accent-border", "--success-border", "--warning-border", "--danger-border", "--font-size-heading",
-      "--elevation-card", "--shadow-popover", "--motion-fast", "--ease-standard", "--control-height-compact",
-    ];
-    const names: readonly string[] = KIT_TOKEN_NAMES;
-    const kit = parseThemeTokens(KIT_CSS)!;
-    for (const n of added) {
-      expect({ token: n, listed: names.includes(n) }).toEqual({ token: n, listed: true });
-      expect({ token: n, light: kit.light[n] }).toEqual({ token: n, light: app.light[n] });
-      expect({ token: n, dark: kit.dark[n] }).toEqual({ token: n, dark: app.dark[n] ?? app.light[n] });
+  test("a sourced token's light value is palette[source][0] and its dark value palette[source][1]", () => {
+    const entries = Object.entries(KIT_TOKEN_SOURCES);
+    expect(entries.length).toBeGreaterThan(30);
+    for (const [name, source] of entries) {
+      const n = name as keyof typeof KIT_TOKENS.light;
+      expect({ token: name, light: KIT_TOKENS.light[n] }).toEqual({ token: name, light: palette[source][0] });
+      expect({ token: name, dark: KIT_TOKENS.dark[n] }).toEqual({ token: name, dark: palette[source][1] });
     }
+  });
+
+  test("the sources the plan names: --accent is the link colour, the primary fill is main on onMain, the surface is the frame's fill", () => {
+    expect(KIT_TOKEN_SOURCES["--accent"]).toBe("link");
+    expect(KIT_TOKEN_SOURCES["--accent-solid"]).toBe("main");
+    expect(KIT_TOKEN_SOURCES["--accent-solid-hover"]).toBe("mainHover");
+    expect(KIT_TOKEN_SOURCES["--text-on-accent"]).toBe("onMain");
+    expect(KIT_TOKEN_SOURCES["--bg-surface"]).toBe("surface");
+    expect(KIT_TOKEN_SOURCES["--focus-ring"]).toBe("focus");
+    // The chart tokens are the categorical data colours, the same pairing the app's own charts use
+    // (components/analytics/chartColors.ts).
+    expect(KIT_TOKEN_SOURCES).toMatchObject({
+      "--chart-stage": "data4", "--chart-good": "data2", "--chart-bad": "data5", "--chart-amber": "data3", "--chart-muted": "data6", "--chart-violet": "data1",
+    });
+    // The Aubergine surface, not the old blue-grey literal that the frame's dark fill used to be.
+    expect(KIT_TOKENS.dark["--bg-surface"]).toBe(palette.surface[1]);
+    expect(KIT_TOKENS.light["--bg-surface"]).toBe(palette.surface[0]);
+  });
+
+  test("a derived token is a palette colour at an alpha, and the literal block holds no colour", () => {
+    for (const [name, spec] of Object.entries(KIT_TOKEN_DERIVED)) {
+      const n = name as keyof typeof KIT_TOKENS.light;
+      for (const mode of [0, 1] as const) {
+        const hex = palette[spec.source][mode];
+        const rgb = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(",");
+        const value = KIT_TOKENS[mode === 0 ? "light" : "dark"][n];
+        expect({ token: name, mode, value }).toEqual({ token: name, mode, value: expect.stringContaining(`rgba(${rgb},`) });
+      }
+    }
+    for (const [name, value] of Object.entries(KIT_LITERAL_TOKENS)) {
+      expect({ token: name, colour: /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i.test(value) }).toEqual({ token: name, colour: false });
+    }
+  });
+
+  test("KIT_CSS declares exactly these values, light and dark", () => {
+    const kit = parseThemeTokens(KIT_CSS);
+    expect(kit).not.toBeNull();
+    for (const n of KIT_TOKEN_NAMES) {
+      expect({ token: n, light: kit!.light[n] }).toEqual({ token: n, light: KIT_TOKENS.light[n] });
+      expect({ token: n, dark: kit!.dark[n] }).toEqual({ token: n, dark: KIT_TOKENS.dark[n] });
+    }
+  });
+
+  test("outside the two token blocks the kit's CSS holds no colour of its own, and the old frame fill is gone", () => {
+    const rest = withoutTokenBlocks(KIT_CSS);
+    expect(rest.length).toBeGreaterThan(5_000);
+    expect(rest).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i);
+    expect(KIT_CSS.toLowerCase()).not.toContain("#1a1f2a");
   });
 
   test("KIT_CSS defines every token the kit uses for light and dark", () => {
@@ -50,6 +127,29 @@ describe("variant 3 kit tokens", () => {
     expect(used.length).toBeGreaterThan(10);
     for (const n of [...used, ...KIT_TOKEN_NAMES]) {
       expect({ token: n, light: n in kit!.light, dark: n in kit!.dark }).toEqual({ token: n, light: true, dark: true });
+    }
+  });
+
+  // The floors the palette was chosen to meet, held for the pairs the kit draws (WCAG: 4.5 for text, 3 for a
+  // control's boundary, a mark, or a focus ring).
+  test("the kit's own pairs meet the contrast floors in both modes", () => {
+    for (const [mode, t] of [["light", KIT_TOKENS.light], ["dark", KIT_TOKENS.dark]] as const) {
+      const text: Array<[string, string, string]> = [
+        ["--text-primary", "--bg-surface", "body text"], ["--text-secondary", "--bg-surface", "secondary text"],
+        ["--text-muted", "--bg-surface", "muted text"], ["--text-secondary", "--bg-muted", "secondary on muted"],
+        ["--text-primary", "--bg-muted", "primary on muted"], ["--accent", "--bg-surface", "link text"],
+        ["--accent", "--accent-bg", "accent chip"], ["--success", "--success-bg", "success chip"],
+        ["--warning", "--warning-bg", "warning chip"], ["--danger", "--danger-bg", "danger chip"],
+        ["--text-on-accent", "--accent-solid", "primary button"], ["--text-on-accent", "--accent-solid-hover", "primary button hovered"],
+      ];
+      for (const [fg, bg, what] of text) expect({ mode, what, ratio: contrast(t[fg as keyof typeof t], t[bg as keyof typeof t]) >= 4.5 }).toEqual({ mode, what, ratio: true });
+      const marks: Array<[string, string, string]> = [
+        ["--border-strong", "--bg-surface", "a field's boundary"], ["--focus-ring", "--bg-surface", "the focus ring"],
+        ["--focus-ring", "--bg-muted", "the focus ring on a tint"],
+        ["--chart-stage", "--bg-surface", "a chart mark"], ["--chart-good", "--bg-surface", "a chart mark"], ["--chart-bad", "--bg-surface", "a chart mark"],
+        ["--chart-amber", "--bg-surface", "a chart mark"], ["--chart-violet", "--bg-surface", "a chart mark"], ["--chart-muted", "--bg-surface", "a chart axis"],
+      ];
+      for (const [fg, bg, what] of marks) expect({ mode, what: `${what} ${fg}`, ratio: contrast(t[fg as keyof typeof t], t[bg as keyof typeof t]) >= 3 }).toEqual({ mode, what: `${what} ${fg}`, ratio: true });
     }
   });
 
@@ -261,5 +361,73 @@ describe("variant 3 kit script", () => {
       expect({ setup, before: code.indexOf(setup) > 0 && code.indexOf(setup) < hostAt }).toEqual({ setup, before: true });
     }
     expect(code).toMatch(/var host = \{[\s\S]*?ask: ask,/);
+  });
+});
+
+// Task 11 (the Sunny side reskin): the shapes. Controls are fully rounded pills at 44px, the card has 18px corners and
+// no shadow, the primary button is the palette's main on onMain. Only values and shapes changed: every class name in
+// the S9.3 table above is still defined.
+describe("variant 3 kit shapes (Task 11)", () => {
+  const all = rules(KIT_CSS.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, ""));
+  /** The declarations of every rule whose selector list names `selector` exactly. */
+  const bodyOf = (selector: string) => all.filter(([sel]) => sel.includes(selector)).map(([, body]) => body).join(" ");
+
+  const PILL_CONTROLS = [
+    "jb-button", "jb-field input", ".jb-select__button", ".jb-toggle__switch", ".jb-segmented__group", ".jb-segmented__option",
+    ".jb-tabs__tab", ".jb-chart-pick", ".jb-table__more",
+  ];
+  test("every control is fully rounded", () => {
+    for (const selector of PILL_CONTROLS) {
+      expect({ selector, radius: /border-radius: var\(--radius-badge\);/.test(bodyOf(selector)) }).toEqual({ selector, radius: true });
+    }
+    expect(KIT_TOKENS.light["--radius-badge"]).toBe("999px");
+  });
+
+  test("every control is at least 44px tall", () => {
+    for (const selector of ["jb-button", ".jb-select__button", ".jb-select__option", ".jb-toggle__switch", ".jb-segmented__option", ".jb-tabs__tab", ".jb-chart-pick", ".jb-table__more"]) {
+      expect({ selector, tall: /min-height: var\(--target-size\);/.test(bodyOf(selector)) }).toEqual({ selector, tall: true });
+    }
+    expect(bodyOf("jb-field input")).toMatch(/min-height: var\(--control-height\);/);
+  });
+
+  test("a badge is a pill too, but a label and not a control: it keeps one line's height", () => {
+    const badge = bodyOf(".jb-badge");
+    expect(badge).toMatch(/border-radius: var\(--radius-badge\);/);
+    expect(badge).not.toMatch(/min-height:\s*var\(--target-size\)/);
+    expect(badge).not.toMatch(/white-space:\s*nowrap/);
+  });
+
+  test("a card has 18px corners and is flat", () => {
+    expect(KIT_TOKENS.light["--radius-card"]).toBe("18px");
+    expect(KIT_TOKENS.dark["--radius-card"]).toBe("18px");
+    for (const selector of [".jb-card", ".card", ".card-muted"]) {
+      const body = bodyOf(selector);
+      expect({ selector, radius: /border-radius: var\(--radius-card\);/.test(body), flat: !/box-shadow/.test(body) }).toEqual({ selector, radius: true, flat: true });
+    }
+    expect(KIT_TOKENS.light["--elevation-card"]).toBe("none");
+  });
+
+  test("the primary button is the main fill with its on-colour; hover is the deeper main", () => {
+    const base = all.find(([sel]) => sel.length === 1 && sel[0] === "jb-button")![1];
+    expect(base).toMatch(/background: var\(--accent-solid\);/);
+    expect(base).toMatch(/color: var\(--text-on-accent\);/);
+    expect(bodyOf("jb-button:hover")).toMatch(/background: var\(--accent-solid-hover\);/);
+    expect(bodyOf('jb-button[variant="secondary"]')).toMatch(/background: var\(--bg-surface\);/);
+  });
+
+  test("selected, checked and progress states take the interaction colour, never the marigold fill", () => {
+    for (const selector of [".jb-slider__input", '.jb-toggle__switch[aria-checked="true"] .jb-toggle__track', ".jb-meter__fill", ".jb-timeline__item::before"]) {
+      const body = bodyOf(selector);
+      expect({ selector, interaction: /var\(--focus-ring\)/.test(body), marigold: /var\(--accent-solid/.test(body) }).toEqual({ selector, interaction: true, marigold: false });
+    }
+  });
+
+  test("the focus ring is the outline alone, as Astryx draws it: no halo", () => {
+    expect(KIT_CSS).toMatch(/outline: 2px solid var\(--focus-ring\);/);
+    expect(withoutTokenBlocks(KIT_CSS)).not.toContain("--focus-halo");
+  });
+
+  test("the font stack is still the system fonts (the frame's CSP has font-src 'none')", () => {
+    expect(KIT_CSS).toContain('font-family: system-ui, -apple-system, "Segoe UI", sans-serif;');
   });
 });

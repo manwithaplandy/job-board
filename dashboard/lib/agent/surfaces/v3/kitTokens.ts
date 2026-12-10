@@ -1,11 +1,20 @@
-// The design tokens the variant 3 kit gives the frame (plan Task 2.5): a subset of
-// app/globals.css, light and dark. A srcdoc frame cannot read the app's stylesheet, so the
-// values travel with the kit. They are generated from globals.css, not chosen here:
-// kit.test.ts parses globals.css and fails if any value below differs from it, so update
-// them from there (the test names the token that moved).
+// The design tokens the variant 3 kit gives the frame (plan Task 2.5, reskinned in Task 11).
+// A srcdoc frame cannot read the app's stylesheet or the Astryx theme, so the values travel
+// with the kit, as two token blocks in KIT_CSS (light on :root, dark on
+// :root[data-theme="dark"]); the host picks the block by sending the page's resolved mode on
+// the port (init, then a theme message), and the kit sets data-theme from it.
 //
-// lib/ is outside the UI contract's raw-colour scan on purpose: these values are the
-// tokens themselves, for a document the app's stylesheet does not reach.
+// Where each value comes from (kit.test.ts holds all of it):
+//   KIT_TOKEN_SOURCES  a colour that is a palette entry: the kit's light value is
+//                      palette[source][0] and its dark value palette[source][1]. The one place a
+//                      kit colour is chosen. themes/sunny/palette.ts is the only colour source.
+//   KIT_TOKEN_DERIVED  a colour the kit needs at an alpha (the focus halo, a popup's shadow):
+//                      a palette entry's channels with an alpha, built here, never typed.
+//   KIT_LITERAL_TOKENS the values with no palette counterpart (type sizes, spacing, radii,
+//                      target sizes, motion): the one block of literals, and no colour in it.
+// Every one of the 55 names is in exactly one of the three. The names are a contract with
+// stored, model-written views: a name never goes, only its value and shape may change.
+import { palette, type PaletteKey } from "@/themes/sunny/palette";
 
 export const KIT_TOKEN_NAMES = [
   "--font-size-small", "--font-size-caption", "--font-size-help", "--font-size-control", "--font-size-body",
@@ -25,7 +34,75 @@ export const KIT_TOKEN_NAMES = [
 
 export type KitTokenName = (typeof KIT_TOKEN_NAMES)[number];
 
-const SHARED = {
+/**
+ * Each palette-coloured token and the palette entry it takes, in both modes.
+ *
+ * - The primary fill is the brand's main with onMain on it (marigold with dark ink; lilac with dark ink in dark).
+ *   In light, marigold is a fill only, so no text or outline uses --accent-solid: selected, checked and progress states
+ *   draw with --focus-ring (the interaction colour, as Astryx does) and text links with --accent.
+ * - --border-strong is a control's boundary, so it takes the palette's field border (3:1 on the surface), as the app's
+ *   own fields do.
+ * - The chart tokens are the categorical data colours, in the pairing the app's charts use
+ *   (components/analytics/chartColors.ts): stage blue, good teal, bad pink, amber orange, violet purple, muted green.
+ * - Status text, icon and border share one colour on its own muted tint (the palette's note on status).
+ */
+export const KIT_TOKEN_SOURCES = {
+  "--bg-page": "page",
+  "--bg-surface": "surface",
+  "--bg-muted": "muted",
+  "--border": "border",
+  "--border-strong": "fieldBorder",
+  "--text-primary": "text",
+  "--text-secondary": "textSecondary",
+  "--text-muted": "textSecondary",
+  "--accent": "link",
+  "--accent-hover": "link",
+  "--accent-solid": "main",
+  "--accent-solid-hover": "mainHover",
+  "--accent-bg": "soft",
+  "--text-on-accent": "onMain",
+  "--success": "success",
+  "--success-bg": "successMuted",
+  "--warning": "warning",
+  "--warning-bg": "warningMuted",
+  "--danger": "error",
+  "--danger-bg": "errorMuted",
+  "--focus-ring": "focus",
+  "--chart-stage": "data4",
+  "--chart-good": "data2",
+  "--chart-bad": "data5",
+  "--chart-amber": "data3",
+  "--chart-muted": "data6",
+  "--chart-violet": "data1",
+  "--accent-border": "link",
+  "--success-border": "success",
+  "--warning-border": "warning",
+  "--danger-border": "error",
+} as const satisfies Partial<Record<KitTokenName, PaletteKey>>;
+
+type Mode = 0 | 1;
+
+/** A #rrggbb palette colour as rgba(r,g,b,alpha). */
+function rgba(hex: string, alpha: number): string {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+}
+
+/** A palette colour used at an alpha. `make` gets the entry's colour for the mode and returns the token's value. */
+export const KIT_TOKEN_DERIVED = {
+  // Astryx draws the focus ring as an outline alone; this stays for views that were written with a halo ring.
+  "--focus-halo": { source: "focus", make: (colour: string, mode: Mode) => rgba(colour, mode === 0 ? 0.18 : 0.3) },
+  // A floating layer's shadow, in the palette's dark ink (onMain is dark in both modes).
+  "--shadow-popover": { source: "onMain", make: (colour: string, mode: Mode) => `0 2px 4px ${rgba(colour, mode === 0 ? 0.08 : 0.3)}, 0 8px 24px ${rgba(colour, mode === 0 ? 0.16 : 0.42)}` },
+} as const satisfies Partial<Record<KitTokenName, { source: PaletteKey; make: (colour: string, mode: Mode) => string }>>;
+
+/**
+ * The values with no palette counterpart, the same in both modes. Not colours: type sizes, spacing, radii, target sizes
+ * and motion. Radii: the card is the theme's 18px container; a control is fully rounded where the kit draws one
+ * (--radius-badge, a pill), and --radius-control is the theme's element radius (10px) for what is not a pill. A card is
+ * flat, so --elevation-card is none (the token stays for views that name it).
+ */
+export const KIT_LITERAL_TOKENS = {
   "--font-size-small": "11px",
   "--font-size-caption": "13px",
   "--font-size-help": "14px",
@@ -39,89 +116,28 @@ const SHARED = {
   "--space-6": "24px",
   "--space-8": "32px",
   "--radius-badge": "999px",
-  "--radius-control": "11px",
-  "--radius-card": "16px",
+  "--radius-control": "10px",
+  "--radius-card": "18px",
   "--target-size": "44px",
   "--control-height": "44px",
   "--font-size-heading": "32px",
+  "--elevation-card": "none",
   "--motion-fast": "140ms",
   "--ease-standard": "cubic-bezier(.2,.8,.2,1)",
-  "--control-height-compact": "36px",
-} as const;
+  // The compact height is the target size too: no control in the kit is under 44px.
+  "--control-height-compact": "44px",
+} as const satisfies Partial<Record<KitTokenName, string>>;
 
-export const KIT_TOKENS: { light: Record<KitTokenName, string>; dark: Record<KitTokenName, string> } = {
-  light: {
-    ...SHARED,
-    "--bg-page": "#f4f6fa",
-    "--bg-surface": "#ffffff",
-    "--bg-muted": "#eef1f5",
-    "--border": "#e7eaf0",
-    "--border-strong": "#d7dce5",
-    "--text-primary": "#1f2430",
-    "--text-secondary": "#5b6472",
-    "--text-muted": "#676e7c",
-    "--accent": "#3a6bcc",
-    "--accent-hover": "#2f57a8",
-    "--accent-solid": "#3a6bcc",
-    "--accent-solid-hover": "#2f57a8",
-    "--accent-bg": "#eef3fc",
-    "--text-on-accent": "#ffffff",
-    "--success": "#2e7951",
-    "--success-bg": "#e3f1e9",
-    "--warning": "#8a5a12",
-    "--warning-bg": "#fdf3e6",
-    "--danger": "#b23b3b",
-    "--danger-bg": "#fdf6f5",
-    "--focus-ring": "#3b6fd4",
-    "--focus-halo": "rgba(59,111,212,.18)",
-    "--chart-stage": "#3b6fd4",
-    "--chart-good": "#22a06b",
-    "--chart-bad": "#e0607e",
-    "--chart-amber": "#f59e0b",
-    "--chart-muted": "#9aa3b0",
-    "--chart-violet": "#7c6cd4",
-    "--accent-border": "#d8e2f6",
-    "--success-border": "#cfe6d8",
-    "--warning-border": "#f3d9ad",
-    "--danger-border": "#ecd6d6",
-    "--elevation-card": "0 1px 2px rgba(20,28,40,.04)",
-    "--shadow-popover": "0 8px 24px rgba(15,22,35,.1)",
-  },
-  dark: {
-    ...SHARED,
-    "--bg-page": "#12161e",
-    "--bg-surface": "#1a1f2a",
-    "--bg-muted": "#161b24",
-    "--border": "#2c3444",
-    "--border-strong": "#3a4150",
-    "--text-primary": "#e7eaf1",
-    "--text-secondary": "#98a1b1",
-    "--text-muted": "#7e8795",
-    "--accent": "#6796f0",
-    "--accent-hover": "#7aa4f2",
-    "--accent-solid": "#4c74c3",
-    "--accent-solid-hover": "#4468b0",
-    "--accent-bg": "rgba(91,141,239,.15)",
-    "--text-on-accent": "#ffffff",
-    "--success": "#46b17e",
-    "--success-bg": "rgba(70,177,126,.16)",
-    "--warning": "#d7a24c",
-    "--warning-bg": "rgba(215,162,76,.15)",
-    "--danger": "#df6f6f",
-    "--danger-bg": "rgba(223,111,111,.15)",
-    "--focus-ring": "#5b8def",
-    "--focus-halo": "rgba(91,141,239,.30)",
-    "--chart-stage": "#5b8def",
-    "--chart-good": "#46b17e",
-    "--chart-bad": "#ea7389",
-    "--chart-amber": "#e6a53c",
-    "--chart-muted": "#808b9d",
-    "--chart-violet": "#9a8bec",
-    "--accent-border": "rgba(91,141,239,.32)",
-    "--success-border": "rgba(70,177,126,.32)",
-    "--warning-border": "rgba(215,162,76,.32)",
-    "--danger-border": "rgba(223,111,111,.30)",
-    "--elevation-card": "0 1px 2px rgba(0,0,0,.18)",
-    "--shadow-popover": "0 8px 24px rgba(0,0,0,.42)",
-  },
-};
+type Block = Record<KitTokenName, string>;
+
+function build(mode: Mode): Block {
+  const out: Partial<Block> = { ...KIT_LITERAL_TOKENS };
+  for (const [name, source] of Object.entries(KIT_TOKEN_SOURCES) as Array<[KitTokenName, PaletteKey]>) out[name] = palette[source][mode];
+  for (const [name, spec] of Object.entries(KIT_TOKEN_DERIVED) as Array<[KitTokenName, { source: PaletteKey; make: (c: string, m: Mode) => string }]>) {
+    out[name] = spec.make(palette[spec.source][mode], mode);
+  }
+  // Every name, in the contract's order: a missing one is a compile error above and a test failure here.
+  return Object.fromEntries(KIT_TOKEN_NAMES.map((n) => [n, out[n] ?? ""])) as Block;
+}
+
+export const KIT_TOKENS: { light: Block; dark: Block } = { light: build(0), dark: build(1) };

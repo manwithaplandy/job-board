@@ -538,7 +538,7 @@ describe("SandboxFrame", () => {
     const portB = ready(b.iframe).port;
     await flush();
     // Each frame's request region is observed; A's comes first in the document.
-    const regions = [...document.querySelectorAll(".rf-sandbox__requests")];
+    const regions = [...document.querySelectorAll("[data-sandbox-requests]")];
     expect(regions).toHaveLength(2);
     const regionA = regions[0];
     expect(a.container.contains(regionA!)).toBe(true);
@@ -925,7 +925,7 @@ describe("SandboxFrame", () => {
     await screen.findByText(FALLBACK_TEXT);
     const next = { ...s, id: "55555555-5555-4555-8555-555555555555" };
     rerender(<SandboxFrame surface={next} onIntent={onIntent} />);
-    expect(document.querySelector(".rf-sandbox__holder")).not.toBeNull();
+    expect(document.querySelector("[data-sandbox-holder]")).not.toBeNull();
     const fresh = document.querySelector("iframe");
     expect(fresh).not.toBeNull();
     expect(fresh).not.toBe(iframe);
@@ -971,7 +971,7 @@ describe("SandboxFrame", () => {
 });
 
 // PR 2 Task 2.2: the frame keeps only its holder; its chip region goes to the view frame
-// that hosts it (ViewHostContext.requestsEl), so the chip sits in `rf-view__requests`.
+// that hosts it (ViewHostContext.requestsEl), so the chip sits in the view frame's requests element.
 describe("SandboxFrame inside a view host", () => {
   /** A stand-in for ViewFrame: a requests element it owns, handed down through the context. */
   function Host({ s, onIntent, tag }: { s: SandboxSurface; onIntent: () => void; tag: string }) {
@@ -1000,7 +1000,7 @@ describe("SandboxFrame inside a view host", () => {
     const region = requests.querySelector('[role="region"]')!;
     expect(region.getAttribute("aria-live")).toBe("polite");
     expect(region.getAttribute("aria-label")).toBe("Requests from the generated view");
-    const holder = view.container.querySelector(".rf-sandbox__holder")!;
+    const holder = view.container.querySelector("[data-sandbox-holder]")!;
     // Nothing is rendered after the holder: the region lives only in the host's element.
     expect(holder.nextElementSibling).toBeNull();
     expect(view.container.querySelectorAll('[role="region"]')).toHaveLength(1);
@@ -1047,16 +1047,16 @@ describe("SandboxFrame inside a view host", () => {
     const { port } = ready(iframe);
     port.postMessage({ type: "action", name: "shortlist.set", args: { jobId: JOB_A, state: "shortlisted" } });
     const chip = await screen.findByRole("button", { name: "Shortlist Staff Engineer at Acme" });
-    const holder = container.querySelector(".rf-sandbox__holder")!;
+    const holder = container.querySelector("[data-sandbox-holder]")!;
     expect(holder.nextElementSibling?.getAttribute("role")).toBe("region");
     expect(holder.nextElementSibling?.contains(chip)).toBe(true);
   });
 
   test("the frame renders no header and no section of its own", () => {
     const { container } = mount();
-    expect(container.querySelector(".rf-sandbox__header")).toBeNull();
+    expect(container.querySelector("[data-sandbox-header]")).toBeNull();
     expect(container.querySelector("section")).toBeNull();
-    expect(container.querySelector(".rf-sandbox__holder")).not.toBeNull();
+    expect(container.querySelector("[data-sandbox-holder]")).not.toBeNull();
   });
 });
 
@@ -1156,14 +1156,14 @@ describe("a view's ask", () => {
   }
 
   const sendButton = () => screen.queryByRole("button", { name: /^Send: / });
-  const askText = () => document.querySelector(".rf-ask__text")?.textContent ?? null;
+  const askText = () => document.querySelector("[data-sandbox-ask-text]")?.textContent ?? null;
 
   test("the holder counts every ask message the host took, so one replaced by a newer request still counts (fix wave follow-up)", async () => {
     actions.describeFrameIntentAction.mockResolvedValueOnce(chipFor(SHORTLIST_A, "Shortlist Staff Engineer at Acme"));
     const { iframe, container } = mountAsk();
     const { port } = ready(iframe);
     await settle();
-    const holder = container.querySelector<HTMLElement>(".rf-sandbox__holder")!;
+    const holder = container.querySelector<HTMLElement>("[data-sandbox-holder]")!;
     expect(holder.dataset.sandboxAsksReceived).toBeUndefined();
     port.postMessage({ type: "ask", text: "Compare the top two" });
     await screen.findByText(ASK_CAPTION);
@@ -1404,7 +1404,7 @@ describe("a view's ask", () => {
     port.postMessage({ type: "ask", text: "Tell me more" });
     await screen.findByRole("button", { name: "Send: Tell me more" });
     expect(chips()).toHaveLength(0);
-    expect(document.querySelectorAll(".rf-sandbox__chip")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-sandbox-request]")).toHaveLength(1);
   });
 
   test("an ask that arrives while an action is being described wins: the late chip is not shown", async () => {
@@ -1429,7 +1429,7 @@ describe("a view's ask", () => {
     await settle();
     port.postMessage({ type: "ask", text: "Compare the top two" });
     const button = await screen.findByRole("button", { name: "Send: Compare the top two" });
-    expect(button).toHaveProperty("disabled", true);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
     const describedBy = button.getAttribute("aria-describedby");
     expect(describedBy).toBeTruthy();
     expect(document.getElementById(describedBy!)?.textContent).toBe("Wait for the current reply.");
@@ -1445,7 +1445,7 @@ describe("a view's ask", () => {
     await settle();
     port.postMessage({ type: "ask", text: "Compare the top two" });
     const button = await screen.findByRole("button", { name: "Send: Compare the top two" });
-    expect(button).toHaveProperty("disabled", true);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBeTruthy();
   });
 
@@ -1549,7 +1549,7 @@ describe("a view's ask", () => {
     a.port.postMessage({ type: "ask", text: "From A again" });
     await screen.findByRole("button", { name: "Send: From A again" });
     expect(fromB.isConnected).toBe(true);
-    expect(reqB.querySelectorAll(".rf-ask__text")).toHaveLength(1);
+    expect(reqB.querySelectorAll("[data-sandbox-ask-text]")).toHaveLength(1);
     pressChip(fromB);
     expect(sendB).toHaveBeenCalledWith("From B", SECOND_ID, expect.any(Function));
     expect(sendA).not.toHaveBeenCalled();

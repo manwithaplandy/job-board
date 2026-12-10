@@ -189,6 +189,8 @@ describe("client safety", () => {
       "zod",
       "@/lib/agent/surfaces/v3/sha256",
       "@/lib/agent/surfaces/v3/kitTokens",
+      // kitTokens builds the kit's colours from the palette: a plain data module.
+      "@/themes/sunny/palette",
       "@/lib/agent/surfaces/v3/document",
       "@/lib/agent/surfaces/v3/bridge",
     ];

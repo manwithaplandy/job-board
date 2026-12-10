@@ -218,7 +218,7 @@ async function assertAskPending(page: Page, width: number) {
   // The workspace panel scrolls inside itself: bring the ask into its view first.
   await pending.scrollIntoViewIfNeeded();
   const box = await pending.evaluate((el) => {
-    const text = el.querySelector(".rf-ask__text")!;
+    const text = el.querySelector("[data-sandbox-ask-text]")!;
     const rect = (sel: string) => {
       const r = document.querySelector(sel)?.getBoundingClientRect();
       return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
@@ -255,7 +255,7 @@ async function assertChartText(page: Page, width: number) {
   const view = await inlineSandboxView(page);
   expect(view, `agent-page-code-chart has a code view at ${width}px`).not.toBeNull();
   await view!.scrollIntoViewIfNeeded();
-  const handle = await view!.locator("iframe.rf-sandbox__frame").first().elementHandle({ timeout: 8_000 });
+  const handle = await view!.locator("iframe[data-sandbox-frame]").first().elementHandle({ timeout: 8_000 });
   const frame = handle ? await handle.contentFrame() : null;
   expect(frame, `the chart view has a document at ${width}px`).not.toBeNull();
   await expect

@@ -58,7 +58,7 @@
 //
 // The frame owns no chrome of its own (spec 08 S5): the dashed border, the "Generated view"
 // label and the title are ViewFrame's. It renders only the holder, and its chip region goes
-// into the view frame's `rf-view__requests` element through ViewHostContext. With no view
+// into the view frame's `[data-view-part="requests"]` element through ViewHostContext. With no view
 // host (the frame rendered alone) the region stays inline after the holder.
 //
 // What jsdom cannot show (the sandbox, the CSP, navigation, real message ports between
@@ -88,10 +88,14 @@ import {
   type FrameFailure,
 } from "@/lib/agent/surfaces/v3/bridge";
 import { describeFrameIntentAction, reportSurfaceFailure, type FrameChip } from "@/app/actions/agent";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
 import { BlockList } from "../blocks/BlockList";
 import type { BlockRows } from "../blocks/types";
 import { ViewHostContext } from "../ViewHostContext";
+import "./sandbox-layout.css";
 import { CHIP_ARM_MS, nextFrameHeight, noteFrameMoved, pageMovedAtNow, pressCounts, watchPageScroll, watchRegionHeight } from "./arming";
 
 /** The label of a variant 3 view; ViewFrame shows it in the view's header (spec 08 S5). */
@@ -434,7 +438,8 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     iframe.setAttribute("sandbox", "allow-scripts");
     iframe.setAttribute("referrerpolicy", "no-referrer");
     iframe.setAttribute("title", s.payload.title);
-    iframe.className = "rf-sandbox__frame";
+    iframe.className = "sandbox-frame";
+    iframe.setAttribute("data-sandbox-frame", "");
     iframe.style.height = "0px";
     iframe.srcdoc = srcdoc;
     iframe.addEventListener("load", onLoad);
@@ -474,7 +479,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
 
   if (fallback) {
     return (
-      <div className="rf-sandbox-fallback">
+      <div className="sandbox-fallback" data-sandbox-fallback="">
         <BlockList
           payload={fallback}
           gathered={surface.gathered}
@@ -504,89 +509,95 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     });
 
   const requests = (
-    <div ref={requestsRef} className="rf-sandbox__requests" role="region" aria-label={CHIP_REGION_LABEL} aria-live="polite">
+    <div ref={requestsRef} className="sandbox-requests" data-sandbox-requests="" role="region" aria-label={CHIP_REGION_LABEL} aria-live="polite">
       {entry && pending?.kind === "action" && (
-        <div className="rf-sandbox__chip" key={entry.seq}>
-          <p className="rf-sandbox__prompt">{CHIP_PROMPT}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            data-sandbox-chip=""
-            onClick={(e) => {
-              // A press within CHIP_ARM_MS of the chip appearing, changing or moving is ignored.
-              if (!armedPress(entry, e.detail)) return;
-              setRequestState(null);
-              onIntent(surface.id, pending.chip.intent, "frame");
-            }}
-          >
-            {pending.chip.label}
-          </Button>
-          {pending.chip.proposed && pending.chip.proposed.length > 0 && (
-            <ul className="rf-sandbox__proposed">
-              {pending.chip.proposed.map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
-            </ul>
-          )}
-          <Button variant="ghost" size="sm" onClick={() => setRequestState(null)}>
-            Dismiss
-          </Button>
-        </div>
+        <Card variant="muted" padding={3} key={entry.seq} className="sandbox-request" data-sandbox-request="">
+          <HStack gap={2} wrap="wrap" align="center">
+            <Text as="p" type="supporting" color="secondary" className="sandbox-request__prompt">
+              {CHIP_PROMPT}
+            </Text>
+            <Button
+              variant="secondary"
+              size="sm"
+              data-sandbox-chip=""
+              label={pending.chip.label}
+              onClick={(e) => {
+                // A press within CHIP_ARM_MS of the chip appearing, changing or moving is ignored.
+                if (!armedPress(entry, e.detail)) return;
+                setRequestState(null);
+                onIntent(surface.id, pending.chip.intent, "frame");
+              }}
+            />
+            {pending.chip.proposed && pending.chip.proposed.length > 0 && (
+              <ul className="sandbox-request__proposed">
+                {pending.chip.proposed.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            )}
+            <Button variant="ghost" size="sm" label="Dismiss" onClick={() => setRequestState(null)} />
+          </HStack>
+        </Card>
       )}
       {entry && pending?.kind === "ask" && (
-        <div className="rf-sandbox__chip rf-ask" key={entry.seq} data-sandbox-ask="">
-          <p className="rf-sandbox__prompt">{ASK_CAPTION}</p>
-          <p className="rf-ask__text">{pending.text}</p>
-          <div className="rf-ask__actions">
-            <Button
-              variant="primary"
-              size="sm"
-              data-sandbox-ask-send=""
-              aria-label={`${ASK_SEND_TEXT}: ${pending.text}`}
-              disabled={askBlocked !== null}
-              aria-describedby={askBlocked !== null ? reasonId : undefined}
-              onClick={(e) => {
-                // A press within CHIP_ARM_MS of the request appearing or changing is ignored,
-                // so a frame cannot swap the text in under a press aimed at the old one; and
-                // within CHIP_ARM_MS of the region moving (fix wave I1 and follow-up), so no
-                // frame can slide Send under a press aimed at something else.
-                if (!armedPress(entry, e.detail)) return;
-                const sink = viewHostRef.current?.ask ?? null;
-                if (sink === null || sink.disabledReason !== null) return;
-                setRequestState(null);
-                // PR 6 review, minor 9: if the page's request is refused or fails before the
-                // server accepts it, the ask shows again here, armed afresh, so the user can
-                // retry or dismiss it. Not when the document is gone, has failed, or has
-                // asked or acted again since: a newer request wins.
-                const live = liveRef.current;
-                const seqAtSend = live?.requestSeq ?? 0;
-                const id = surface.id;
-                const text = pending.text;
-                sink.send(text, id, () => {
-                  if (live !== null && (live.disposed || live.failed || live !== liveRef.current || live.requestSeq !== seqAtSend)) return;
-                  const seq = live === null ? seqAtSend + 1 : ++live.requestSeq;
-                  setRequestState((prev) => (prev === null || prev.id !== id ? { id, seq, shownAt: Date.now(), request: { kind: "ask", n: seq, text } } : prev));
-                });
-              }}
-            >
-              {ASK_SEND_TEXT}
-            </Button>
-            <Button variant="ghost" size="sm" aria-label={`${ASK_DISMISS_TEXT}: ${pending.text}`} onClick={() => setRequestState(null)}>
-              {ASK_DISMISS_TEXT}
-            </Button>
-          </div>
-          {askBlocked !== null && (
-            <p id={reasonId} className="rf-ask__reason">
-              {askBlocked}
-            </p>
-          )}
-        </div>
+        <Card variant="muted" padding={3} key={entry.seq} className="sandbox-request" data-sandbox-request="" data-sandbox-ask="">
+          <HStack gap={2} wrap="wrap" align="center">
+            <Text as="p" type="supporting" color="secondary" className="sandbox-request__prompt">
+              {ASK_CAPTION}
+            </Text>
+            <Text as="p" className="sandbox-ask__text" data-sandbox-ask-text="">
+              {pending.text}
+            </Text>
+            <HStack gap={2} wrap="wrap">
+              {/* One main-fill action per view: inside the chat the composer's Send is the main one, so the ask's own
+                  Send is secondary (the same ruling as MemoDiffCard). */}
+              <Button
+                variant="secondary"
+                size="sm"
+                data-sandbox-ask-send=""
+                label={ASK_SEND_TEXT}
+                aria-label={`${ASK_SEND_TEXT}: ${pending.text}`}
+                isDisabled={askBlocked !== null}
+                aria-describedby={askBlocked !== null ? reasonId : undefined}
+                onClick={(e) => {
+                  // A press within CHIP_ARM_MS of the request appearing or changing is ignored,
+                  // so a frame cannot swap the text in under a press aimed at the old one; and
+                  // within CHIP_ARM_MS of the region moving (fix wave I1 and follow-up), so no
+                  // frame can slide Send under a press aimed at something else.
+                  if (!armedPress(entry, e.detail)) return;
+                  const sink = viewHostRef.current?.ask ?? null;
+                  if (sink === null || sink.disabledReason !== null) return;
+                  setRequestState(null);
+                  // PR 6 review, minor 9: if the page's request is refused or fails before the
+                  // server accepts it, the ask shows again here, armed afresh, so the user can
+                  // retry or dismiss it. Not when the document is gone, has failed, or has
+                  // asked or acted again since: a newer request wins.
+                  const live = liveRef.current;
+                  const seqAtSend = live?.requestSeq ?? 0;
+                  const id = surface.id;
+                  const text = pending.text;
+                  sink.send(text, id, () => {
+                    if (live !== null && (live.disposed || live.failed || live !== liveRef.current || live.requestSeq !== seqAtSend)) return;
+                    const seq = live === null ? seqAtSend + 1 : ++live.requestSeq;
+                    setRequestState((prev) => (prev === null || prev.id !== id ? { id, seq, shownAt: Date.now(), request: { kind: "ask", n: seq, text } } : prev));
+                  });
+                }}
+              />
+              <Button variant="ghost" size="sm" label={ASK_DISMISS_TEXT} aria-label={`${ASK_DISMISS_TEXT}: ${pending.text}`} onClick={() => setRequestState(null)} />
+            </HStack>
+            {askBlocked !== null && (
+              <Text as="p" type="supporting" color="secondary" id={reasonId} className="sandbox-ask__reason">
+                {askBlocked}
+              </Text>
+            )}
+          </HStack>
+        </Card>
       )}
     </div>
   );
   return (
     <>
-      <div ref={holderRef} className="rf-sandbox__holder" />
+      <div ref={holderRef} className="sandbox-holder" data-sandbox-holder="" />
       {viewHost === null ? requests : viewHost.requestsEl === null ? null : createPortal(requests, viewHost.requestsEl)}
     </>
   );

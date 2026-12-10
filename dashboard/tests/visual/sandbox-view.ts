@@ -10,7 +10,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 /** The first view frame on the page that holds an inline sandbox frame, or null when there is none. */
 export async function inlineSandboxView(page: Page): Promise<Locator | null> {
-  const view = page.locator("[data-view]").filter({ has: page.locator("iframe.rf-sandbox__frame") }).first();
+  const view = page.locator("[data-view]").filter({ has: page.locator("iframe[data-sandbox-frame]") }).first();
   return (await view.count()) > 0 ? view : null;
 }
 
@@ -20,7 +20,7 @@ export async function inlineSandboxView(page: Page): Promise<Locator | null> {
  */
 export async function screenshotSandboxView(view: Locator, name: string) {
   await view.scrollIntoViewIfNeeded();
-  const handle = await view.locator("iframe.rf-sandbox__frame").first().elementHandle({ timeout: 8_000 });
+  const handle = await view.locator("iframe[data-sandbox-frame]").first().elementHandle({ timeout: 8_000 });
   const frame = handle ? await handle.contentFrame() : null;
   expect(frame, `${name}: the view's sandbox frame has a document`).not.toBeNull();
   await expect

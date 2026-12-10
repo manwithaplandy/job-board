@@ -82,8 +82,12 @@ export const KIT_TOKEN_SOURCES = {
 
 type Mode = 0 | 1;
 
-/** A #rrggbb palette colour as rgba(r,g,b,alpha). */
-function rgba(hex: string, alpha: number): string {
+/**
+ * A #rrggbb palette colour as rgba(r,g,b,alpha). Anything else (#abc, eight digits, an rgba() entry) throws when the
+ * module loads: reading channels from the wrong shape would give wrong colours without a sign.
+ */
+export function withAlpha(hex: string, alpha: number): string {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) throw new Error(`kitTokens: a derived colour needs a #rrggbb palette entry, got "${hex}"`);
   const n = Number.parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 }
@@ -91,9 +95,9 @@ function rgba(hex: string, alpha: number): string {
 /** A palette colour used at an alpha. `make` gets the entry's colour for the mode and returns the token's value. */
 export const KIT_TOKEN_DERIVED = {
   // Astryx draws the focus ring as an outline alone; this stays for views that were written with a halo ring.
-  "--focus-halo": { source: "focus", make: (colour: string, mode: Mode) => rgba(colour, mode === 0 ? 0.18 : 0.3) },
+  "--focus-halo": { source: "focus", make: (colour: string, mode: Mode) => withAlpha(colour, mode === 0 ? 0.18 : 0.3) },
   // A floating layer's shadow, in the palette's dark ink (onMain is dark in both modes).
-  "--shadow-popover": { source: "onMain", make: (colour: string, mode: Mode) => `0 2px 4px ${rgba(colour, mode === 0 ? 0.08 : 0.3)}, 0 8px 24px ${rgba(colour, mode === 0 ? 0.16 : 0.42)}` },
+  "--shadow-popover": { source: "onMain", make: (colour: string, mode: Mode) => `0 2px 4px ${withAlpha(colour, mode === 0 ? 0.08 : 0.3)}, 0 8px 24px ${withAlpha(colour, mode === 0 ? 0.16 : 0.42)}` },
 } as const satisfies Partial<Record<KitTokenName, { source: PaletteKey; make: (colour: string, mode: Mode) => string }>>;
 
 /**

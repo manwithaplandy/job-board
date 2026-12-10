@@ -123,6 +123,7 @@ jb-button:focus-visible, jb-field input:focus-visible {
   outline-offset: 2px;
 }
 jb-field { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0; }
+jb-field input::placeholder, input::placeholder, textarea::placeholder { color: var(--text-secondary); opacity: 1; }
 jb-field label { font-size: var(--font-size-caption); color: var(--text-secondary); }
 jb-field input {
   min-height: var(--control-height);
@@ -328,6 +329,7 @@ jb-select > option, jb-segmented > option { display: none; }
   min-height: var(--target-size);
   min-width: var(--target-size);
   padding: 0 var(--space-3);
+  border: 2px solid transparent;
   border-radius: var(--radius-badge);
   color: var(--text-secondary);
   font-size: var(--font-size-control);
@@ -335,7 +337,7 @@ jb-select > option, jb-segmented > option { display: none; }
   cursor: pointer;
   user-select: none;
 }
-.jb-segmented__option[aria-checked="true"] { background: var(--accent-bg); color: var(--text-primary); font-weight: 700; }
+.jb-segmented__option[aria-checked="true"] { background: var(--accent-bg); color: var(--text-primary); font-weight: 700; border-color: var(--focus-ring); }
 jb-tab { display: block; padding-top: var(--space-3); }
 jb-tab[hidden] { display: none; }
 .jb-tabs__list { display: flex; flex-wrap: wrap; gap: var(--space-1); border-bottom: 1px solid var(--border); }
@@ -345,15 +347,15 @@ jb-tab[hidden] { display: none; }
   min-height: var(--target-size);
   min-width: var(--target-size);
   padding: 0 var(--space-4);
+  border: 2px solid transparent;
   border-radius: var(--radius-badge);
-  border-bottom: 2px solid transparent;
   color: var(--text-secondary);
   font-size: var(--font-size-control);
   font-weight: 600;
   cursor: pointer;
   user-select: none;
 }
-.jb-tabs__tab[aria-selected="true"] { background: var(--accent-bg); color: var(--text-primary); font-weight: 700; border-bottom-color: var(--focus-ring); }
+.jb-tabs__tab[aria-selected="true"] { background: var(--accent-bg); color: var(--text-primary); font-weight: 700; border-color: var(--focus-ring); }
 .jb-select__button:focus-visible, .jb-slider__input:focus-visible, .jb-toggle__switch:focus-visible, .jb-segmented__option:focus-visible,
 .jb-tabs__tab:focus-visible, jb-tab:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -361,6 +363,16 @@ jb-tab[hidden] { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .jb-toggle__track, .jb-toggle__thumb { transition: none; }
+}
+/* Forced colours (Windows high contrast and the like) replace every colour above with the user's: the switch's track
+   and thumb would take the page colour and vanish, and a selected option or tab would differ by weight alone. System
+   colours (not palette colours: the user's own) keep an edge and a thumb, and mark the on switch and the selected one. */
+@media (forced-colors: active) {
+  .jb-toggle__track { forced-color-adjust: none; border: 2px solid ButtonText; background: Canvas; }
+  .jb-toggle__thumb { forced-color-adjust: none; background: ButtonText; }
+  .jb-toggle__switch[aria-checked="true"] .jb-toggle__track { background: Highlight; border-color: Highlight; }
+  .jb-toggle__switch[aria-checked="true"] .jb-toggle__thumb { background: HighlightText; }
+  .jb-segmented__option[aria-checked="true"], .jb-tabs__tab[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: ButtonText; }
 }
 `;
 

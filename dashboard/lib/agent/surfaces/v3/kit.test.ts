@@ -6,6 +6,7 @@ import {
   KIT_TOKEN_DERIVED,
   KIT_TOKEN_NAMES,
   KIT_TOKEN_SOURCES,
+  withAlpha,
 } from "@/lib/agent/surfaces/v3/kitTokens";
 import { parseThemeTokens } from "@/lib/agent/surfaces/v3/themeTokens";
 import { buildSandboxDocument, checkV3Static } from "@/lib/agent/surfaces/v3/document";
@@ -89,19 +90,28 @@ describe("variant 3 kit tokens", () => {
     expect(KIT_TOKENS.light["--bg-surface"]).toBe(palette.surface[0]);
   });
 
-  test("a derived token is a palette colour at an alpha, and the literal block holds no colour", () => {
-    for (const [name, spec] of Object.entries(KIT_TOKEN_DERIVED)) {
-      const n = name as keyof typeof KIT_TOKENS.light;
-      for (const mode of [0, 1] as const) {
-        const hex = palette[spec.source][mode];
-        const rgb = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(",");
-        const value = KIT_TOKENS[mode === 0 ? "light" : "dark"][n];
-        expect({ token: name, mode, value }).toEqual({ token: name, mode, value: expect.stringContaining(`rgba(${rgb},`) });
-      }
-    }
+  /** A #rrggbb colour's channels, read here and not through the module under test. */
+  const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(",");
+
+  test("a derived token is exactly a palette colour at its alpha, light and dark; the literal block holds no colour", () => {
+    const [halo, shadow] = [palette.focus, palette.onMain];
+    expect(KIT_TOKENS.light["--focus-halo"]).toBe(`rgba(${channels(halo[0])},0.18)`);
+    expect(KIT_TOKENS.dark["--focus-halo"]).toBe(`rgba(${channels(halo[1])},0.3)`);
+    expect(KIT_TOKENS.light["--shadow-popover"]).toBe(`0 2px 4px rgba(${channels(shadow[0])},0.08), 0 8px 24px rgba(${channels(shadow[0])},0.16)`);
+    expect(KIT_TOKENS.dark["--shadow-popover"]).toBe(`0 2px 4px rgba(${channels(shadow[1])},0.3), 0 8px 24px rgba(${channels(shadow[1])},0.42)`);
+    expect(Object.keys(KIT_TOKEN_DERIVED).sort()).toEqual(["--focus-halo", "--shadow-popover"]);
     for (const [name, value] of Object.entries(KIT_LITERAL_TOKENS)) {
       expect({ token: name, colour: /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i.test(value) }).toEqual({ token: name, colour: false });
     }
+  });
+
+  test("the alpha derivation fails loudly on anything but #rrggbb", () => {
+    expect(withAlpha("#6b3f86", 0.5)).toBe("rgba(107,63,134,0.5)");
+    for (const bad of ["#abc", "#6b3f8680", "rgba(1,2,3,1)", "6b3f86", "#6b3f8g", "", "#6B3F86 "]) {
+      expect(() => withAlpha(bad, 0.5), bad).toThrow(/#rrggbb/);
+    }
+    // A palette source the derivation reads is itself six-digit hex.
+    for (const spec of Object.values(KIT_TOKEN_DERIVED)) for (const mode of [0, 1] as const) expect(palette[spec.source][mode]).toMatch(/^#[0-9a-f]{6}$/i);
   });
 
   test("KIT_CSS declares exactly these values, light and dark", () => {
@@ -140,12 +150,14 @@ describe("variant 3 kit tokens", () => {
         ["--text-primary", "--bg-muted", "primary on muted"], ["--accent", "--bg-surface", "link text"],
         ["--accent", "--accent-bg", "accent chip"], ["--success", "--success-bg", "success chip"],
         ["--warning", "--warning-bg", "warning chip"], ["--danger", "--danger-bg", "danger chip"],
+        ["--text-secondary", "--bg-surface", "a placeholder on the field's fill"], ["--text-secondary", "--bg-muted", "a placeholder on a tint"],
+        ["--text-primary", "--accent-bg", "a selected option's label"],
         ["--text-on-accent", "--accent-solid", "primary button"], ["--text-on-accent", "--accent-solid-hover", "primary button hovered"],
       ];
       for (const [fg, bg, what] of text) expect({ mode, what, ratio: contrast(t[fg as keyof typeof t], t[bg as keyof typeof t]) >= 4.5 }).toEqual({ mode, what, ratio: true });
       const marks: Array<[string, string, string]> = [
         ["--border-strong", "--bg-surface", "a field's boundary"], ["--focus-ring", "--bg-surface", "the focus ring"],
-        ["--focus-ring", "--bg-muted", "the focus ring on a tint"],
+        ["--focus-ring", "--bg-muted", "the focus ring on a tint"], ["--focus-ring", "--accent-bg", "a selected option's border on its own fill"],
         ["--chart-stage", "--bg-surface", "a chart mark"], ["--chart-good", "--bg-surface", "a chart mark"], ["--chart-bad", "--bg-surface", "a chart mark"],
         ["--chart-amber", "--bg-surface", "a chart mark"], ["--chart-violet", "--bg-surface", "a chart mark"], ["--chart-muted", "--bg-surface", "a chart axis"],
       ];
@@ -390,7 +402,7 @@ describe("variant 3 kit shapes (Task 11)", () => {
     expect(bodyOf("jb-field input")).toMatch(/min-height: var\(--control-height\);/);
   });
 
-  test("a badge is a pill too, but a label and not a control: it keeps one line's height", () => {
+  test("a badge is a pill, and it is a label, not a target: it needs no 44px minimum and keeps one line's height", () => {
     const badge = bodyOf(".jb-badge");
     expect(badge).toMatch(/border-radius: var\(--radius-badge\);/);
     expect(badge).not.toMatch(/min-height:\s*var\(--target-size\)/);
@@ -430,4 +442,43 @@ describe("variant 3 kit shapes (Task 11)", () => {
   test("the font stack is still the system fonts (the frame's CSP has font-src 'none')", () => {
     expect(KIT_CSS).toContain('font-family: system-ui, -apple-system, "Segoe UI", sans-serif;');
   });
+
+  test("a selected segmented option and tab carry a 2px border in the interaction colour; every one reserves the same 2px", () => {
+    for (const selector of [".jb-segmented__option", ".jb-tabs__tab"]) {
+      const base = all.find(([sel]) => sel.length === 1 && sel[0] === selector)![1];
+      expect({ selector, reserved: /border: 2px solid transparent;/.test(base) }).toEqual({ selector, reserved: true });
+    }
+    expect(bodyOf('.jb-segmented__option[aria-checked="true"]')).toMatch(/border-color: var\(--focus-ring\);/);
+    expect(bodyOf('.jb-tabs__tab[aria-selected="true"]')).toMatch(/border-color: var\(--focus-ring\);/);
+    // The old bottom-only border (a curved arc under a pill) is gone.
+    expect(bodyOf(".jb-tabs__tab")).not.toMatch(/border-bottom/);
+    // The border is told from the group's fill and from the surface by 3:1 or more, in both modes.
+    for (const t of [KIT_TOKENS.light, KIT_TOKENS.dark]) {
+      for (const fill of ["--bg-muted", "--bg-surface", "--accent-bg"] as const) expect(contrast(t["--focus-ring"], t[fill]), fill).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test("under forced colours the switch keeps an edge and a thumb, and the selected tab and option are told by system colours", () => {
+    const at = KIT_CSS.indexOf("@media (forced-colors: active)");
+    expect(at).toBeGreaterThan(0);
+    const block = blockAt(KIT_CSS, KIT_CSS.indexOf("{", at));
+    const inside = rules(block);
+    const of = (sel: string) => inside.filter(([s]) => s.includes(sel)).map(([, b]) => b).join(" ");
+    expect(of(".jb-toggle__track")).toMatch(/border: 2px solid ButtonText;/);
+    expect(of(".jb-toggle__thumb")).toMatch(/background: ButtonText;/);
+    expect(of('.jb-toggle__switch[aria-checked="true"] .jb-toggle__track')).toMatch(/background: Highlight;/);
+    expect(of('.jb-toggle__switch[aria-checked="true"] .jb-toggle__thumb')).toMatch(/background: HighlightText;/);
+    for (const sel of ['.jb-segmented__option[aria-checked="true"]', '.jb-tabs__tab[aria-selected="true"]']) {
+      expect(of(sel)).toMatch(/background: Highlight;/);
+      expect(of(sel)).toMatch(/color: HighlightText;/);
+    }
+  });
+
+  test("a placeholder is the kit's secondary text colour at full opacity, so it is not the browser's grey", () => {
+    const body = bodyOf("jb-field input::placeholder");
+    expect(body).toMatch(/color: var\(--text-secondary\);/);
+    expect(body).toMatch(/opacity: 1;/);
+    expect(bodyOf("textarea::placeholder")).toMatch(/color: var\(--text-secondary\);/);
+  });
 });
+

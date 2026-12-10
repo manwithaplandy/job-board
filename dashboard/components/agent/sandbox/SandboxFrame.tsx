@@ -180,6 +180,8 @@ interface Live {
   movedAt: number;
   /** The theme last sent to the frame (in init or a theme message); null before init. */
   sentTheme: "light" | "dark" | null;
+  /** The frame element, where focus goes when the pending ask is dismissed or sent (B3). */
+  frame: HTMLIFrameElement | null;
 }
 
 type RequestEntry = { id: string; seq: number; shownAt: number; request: PendingRequest };
@@ -247,6 +249,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       appliedHeight: 0,
       movedAt: Number.NEGATIVE_INFINITY,
       sentTheme: null,
+      frame: null,
     };
     liveRef.current = live;
     const iframe = document.createElement("iframe");
@@ -440,6 +443,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     iframe.setAttribute("title", s.payload.title);
     iframe.className = "sandbox-frame";
     iframe.setAttribute("data-sandbox-frame", "");
+    live.frame = iframe;
     iframe.style.height = "0px";
     iframe.srcdoc = srcdoc;
     iframe.addEventListener("load", onLoad);
@@ -476,6 +480,17 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       // The ping that follows notices a dead port.
     }
   }, [mode]);
+
+  // Fix round 1 (B3): Dismiss and Send remove the button that held focus. When that leaves focus on the body, it goes to
+  // the view that raised the ask (its frame); focus the page placed somewhere itself (a sent message's composer) is
+  // left alone. The press only marks the wish; the move happens once the request is gone from the DOM.
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreFocus.current || entry !== null) return;
+    restoreFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) liveRef.current?.frame?.focus({ preventScroll: true });
+  }, [entry]);
 
   if (fallback) {
     return (
@@ -567,6 +582,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
                   if (!armedPress(entry, e.detail)) return;
                   const sink = viewHostRef.current?.ask ?? null;
                   if (sink === null || sink.disabledReason !== null) return;
+                  restoreFocus.current = true;
                   setRequestState(null);
                   // PR 6 review, minor 9: if the page's request is refused or fails before the
                   // server accepts it, the ask shows again here, armed afresh, so the user can
@@ -583,7 +599,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
                   });
                 }}
               />
-              <Button variant="ghost" size="sm" label={ASK_DISMISS_TEXT} aria-label={`${ASK_DISMISS_TEXT}: ${pending.text}`} onClick={() => setRequestState(null)} />
+              <Button variant="ghost" size="sm" label={ASK_DISMISS_TEXT} aria-label={`${ASK_DISMISS_TEXT}: ${pending.text}`} onClick={() => { restoreFocus.current = true; setRequestState(null); }} />
             </HStack>
             {askBlocked !== null && (
               <Text as="p" type="supporting" color="secondary" id={reasonId} className="sandbox-ask__reason">

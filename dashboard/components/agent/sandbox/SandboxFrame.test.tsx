@@ -1439,6 +1439,52 @@ describe("a view's ask", () => {
     expect(askText()).toBeNull();
   });
 
+  // Fix round 1 (B3): a keyboard user who presses Dismiss or Send loses the control that held focus; it goes to the view
+  // that raised the ask (its frame), never to the body. The press is a keyboard activation (click detail 0) on a focused
+  // button, so removing the focused node is real.
+  test("after Dismiss with the keyboard, focus is on the view's frame, not the body", async () => {
+    const { iframe } = mountAsk();
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "ask", text: "Compare the top two" });
+    const dismiss = await screen.findByRole("button", { name: "Dismiss: Compare the top two" });
+    dismiss.focus();
+    expect(document.activeElement).toBe(dismiss);
+    fireEvent.click(dismiss, { detail: 0 });
+    expect(askText()).toBeNull();
+    expect(document.activeElement).toBe(iframe);
+  });
+
+  test("after Send with the keyboard, focus is on the view's frame unless the page put it somewhere", async () => {
+    const { iframe, send } = mountAsk();
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "ask", text: "Compare the top two" });
+    const button = await screen.findByRole("button", { name: "Send: Compare the top two" });
+    await new Promise((r) => setTimeout(r, CHIP_ARM_MS + 50));
+    button.focus();
+    fireEvent.click(button, { detail: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(askText()).toBeNull();
+    expect(document.activeElement).toBe(iframe);
+  });
+
+  test("after Send, focus the page placed itself is left where it is", async () => {
+    const { iframe, send } = mountAsk();
+    const composer = document.createElement("textarea");
+    document.body.appendChild(composer);
+    send.mockImplementation(() => composer.focus());
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "ask", text: "Compare the top two" });
+    const button = await screen.findByRole("button", { name: "Send: Compare the top two" });
+    await new Promise((r) => setTimeout(r, CHIP_ARM_MS + 50));
+    button.focus();
+    fireEvent.click(button, { detail: 0 });
+    expect(document.activeElement).toBe(composer);
+    composer.remove();
+  });
+
   test("with no ask sink in the view host, Send is disabled with a reason", async () => {
     const view = render(<AskHost s={surface()} ask={null} />);
     const { port } = ready(view.container.querySelector("iframe")!);

@@ -9,7 +9,7 @@ export const CODE_FIXTURE_DOCUMENT: SurfacePayloadV3 = {
   variant: 3,
   title: "Two developer tooling matches",
   html: `<style>
-.cmp { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+.cmp { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
 .cmp h2 { margin: 0 0 var(--space-1); font-size: var(--font-size-body); overflow-wrap: anywhere; }
 .cmp p { margin: var(--space-1) 0; }
 </style>

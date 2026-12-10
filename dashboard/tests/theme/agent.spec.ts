@@ -87,8 +87,10 @@ function smallControls(page: Page) {
 /**
  * Console errors of a page, with the one a code view's frame is known to cause set apart. The frame's document carries a
  * CSP with `webrtc 'block'` (lib/agent/surfaces/v3/document.ts: frozen, the kit's security contract), which this
- * Chromium does not know and reports once per policy element it parses. It is not this app's to fix, so exactly that
- * text is let through, and only on a page that has a code view: `unknownWebrtc` is checked against the number of frames.
+ * Chromium does not know and reports as an error. What is enforced, exactly: that one message text, and nothing else,
+ * is let through; at most two matches of it per code view on the page, summed over the whole page (Playwright's
+ * ConsoleMessage names no emitting frame, only a location, so it cannot be counted per frame); and every other console
+ * error and every page error fails.
  */
 const WEBRTC_CSP_ERROR = "Unrecognized Content-Security-Policy directive 'webrtc'.";
 function watchConsole(page: Page) {
@@ -1628,3 +1630,57 @@ test.describe("Task 11: the frame follows the page's mode without a remount", ()
     expect(await frame.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--chart-stage").trim().toLowerCase())).toBe(palette.data4[1]);
   });
 });
+
+// Fix round 1 (B1, B3).
+for (const mode of ["light", "dark"] as const) {
+  test.describe(`Task 11 fix round 1 in ${mode}`, () => {
+    test.use({ colorScheme: mode });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+    });
+
+    // B1: at 320 the frame's own document did not scroll sideways only by luck of the fixture: the comparison view's
+    // grid asked for 14rem columns in a 190px column. Every gallery code view fits at 320.
+    for (const state of SANDBOX_STATES) {
+      test(`B1: ${state} at 320: the frame's document does not scroll sideways`, async ({ page }) => {
+        await page.setViewportSize({ width: 320, height: 900 });
+        await open(page, state);
+        const { frame } = await sandboxDocument(page, mode);
+        await page.waitForTimeout(600);
+        const { scrollWidth, clientWidth } = await frame.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+        expect(scrollWidth, "the frame document's scrollWidth").toBeLessThanOrEqual(clientWidth);
+      });
+    }
+
+    // B3: focus never falls to the body when the pending ask goes away.
+    test("B3: after Dismiss with the keyboard, focus is in the view's frame, not the body", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-ask-pending");
+      await sandboxDocument(page, mode);
+      const pending = page.locator("[data-sandbox-ask]");
+      await expect(pending).toBeVisible();
+      await page.waitForTimeout(900); // the ask is armed
+      const dismiss = pending.getByRole("button", { name: /^Dismiss: / });
+      await dismiss.focus();
+      await page.keyboard.press("Enter");
+      await expect(pending).toHaveCount(0);
+      expect(await focusIsReal(page), "focus is on something").toBe(true);
+      expect(await page.evaluate(() => document.activeElement?.matches("iframe[data-sandbox-frame]") ?? false), "focus is on the view's frame").toBe(true);
+    });
+
+    test("B3: after Send with the keyboard, focus is not the body", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-ask-pending");
+      await sandboxDocument(page, mode);
+      const pending = page.locator("[data-sandbox-ask]");
+      await expect(pending).toBeVisible();
+      await page.waitForTimeout(900);
+      const send = pending.getByRole("button", { name: /^Send: / });
+      await send.focus();
+      await page.keyboard.press("Enter");
+      await expect(pending).toHaveCount(0);
+      await page.waitForTimeout(400);
+      expect(await focusIsReal(page), "focus is on something").toBe(true);
+    });
+  });
+}

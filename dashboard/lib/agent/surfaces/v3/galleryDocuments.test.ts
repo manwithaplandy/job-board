@@ -52,7 +52,7 @@ describe("the kit view's document", () => {
     const style = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
     const columns = [...style.matchAll(/minmax\(([^)]*\)?[^)]*)\)/g)].map((m) => m[0]);
     expect(columns.length, "the document has an auto-fit grid").toBeGreaterThan(0);
-    for (const column of columns) expect(column, "a column's minimum is capped at the frame's width").toMatch(/^minmax\(min\(\d+(?:\.\d+)?rem, 100%\)/);
+    for (const column of columns) expect(column, "a column's minimum is zero or capped at the frame's width").toMatch(/^minmax\((?:0, 1fr\)|min\(\d+(?:\.\d+)?rem, 100%\))/);
     expect(style, "no fixed width over the frame's").not.toMatch(/(?:min-)?width:\s*\d{3,}px/);
   });
 });

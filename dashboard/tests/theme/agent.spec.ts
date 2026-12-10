@@ -103,7 +103,10 @@ function watchConsole(page: Page) {
   page.on("pageerror", (e) => seen.errors.push(`pageerror: ${e.message}`));
   return seen;
 }
-/** The webrtc message may only come from a code view's frame, at most two per frame (its two policy elements). */
+/**
+ * The webrtc message needs a code view on the page to come from: at most two per frame (its two policy elements), counted
+ * over the whole page. It is a page-wide cap, not a per-frame one: the message does not say which document logged it.
+ */
 const expectOnlyFrameCspNoise = async (page: Page, seen: { unknownWebrtc: number }) => {
   const frames = await page.locator("iframe[data-sandbox-frame]").count();
   expect(seen.unknownWebrtc, `the unknown-directive message needs a code view to come from (${frames} frames)`).toBeLessThanOrEqual(frames * 2);

@@ -1485,6 +1485,59 @@ describe("a view's ask", () => {
     composer.remove();
   });
 
+  // Review of fix round 1: the wish to restore focus belongs to one press. A Send the page refuses at once shows the ask
+  // again in the same commit (the request never goes away), so the wish must not wait for some later, unrelated removal
+  // (here the rate limit's teardown) and pull focus to a frame that is gone.
+  test("a Send refused at once leaves no focus wish behind for a later teardown", async () => {
+    const server = stubServer();
+    const { iframe, send } = mountAsk({ server });
+    send.mockImplementation((_text, _id, onRefused) => onRefused());
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "ask", text: "Ask 0" });
+    const button = await screen.findByRole("button", { name: "Send: Ask 0" });
+    await new Promise((r) => setTimeout(r, CHIP_ARM_MS + 50));
+    button.focus();
+    fireEvent.click(button, { detail: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(askText()).toBe("Ask 0"));
+    const focus = vi.spyOn(iframe, "focus");
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    for (let i = 1; i < 7; i++) port.postMessage({ type: "ask", text: `Ask ${i}` });
+    await waitFor(() => expect(server.report).toHaveBeenCalledWith(ID, "ask_rate_limit"));
+    expect(iframe.isConnected).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  // The action chip's own Dismiss and press remove the focused button the same way as the ask's.
+  test("after the action chip's Dismiss with the keyboard, focus is on the view's frame, not the body", async () => {
+    actions.describeFrameIntentAction.mockResolvedValueOnce(chipFor(SHORTLIST_A, "Shortlist Staff Engineer at Acme"));
+    const { iframe } = mountAsk();
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "action", name: "shortlist.set", args: { jobId: JOB_A, state: "shortlisted" } });
+    await screen.findByRole("button", { name: "Shortlist Staff Engineer at Acme" });
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+    fireEvent.click(dismiss, { detail: 0 });
+    expect(chips()).toHaveLength(0);
+    expect(document.activeElement).toBe(iframe);
+  });
+
+  test("after the action chip is pressed with the keyboard, focus is on the view's frame, not the body", async () => {
+    actions.describeFrameIntentAction.mockResolvedValueOnce(chipFor(SHORTLIST_A, "Shortlist Staff Engineer at Acme"));
+    const { iframe } = mountAsk();
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "action", name: "shortlist.set", args: { jobId: JOB_A, state: "shortlisted" } });
+    const chip = await screen.findByRole("button", { name: "Shortlist Staff Engineer at Acme" });
+    await new Promise((r) => setTimeout(r, CHIP_ARM_MS + 50));
+    chip.focus();
+    fireEvent.click(chip, { detail: 0 });
+    expect(chips()).toHaveLength(0);
+    expect(document.activeElement).toBe(iframe);
+  });
+
   test("with no ask sink in the view host, Send is disabled with a reason", async () => {
     const view = render(<AskHost s={surface()} ask={null} />);
     const { port } = ready(view.container.querySelector("iframe")!);

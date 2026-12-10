@@ -481,15 +481,24 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     }
   }, [mode]);
 
-  // Fix round 1 (B3): Dismiss and Send remove the button that held focus. When that leaves focus on the body, it goes to
-  // the view that raised the ask (its frame); focus the page placed somewhere itself (a sent message's composer) is
-  // left alone. The press only marks the wish; the move happens once the request is gone from the DOM.
-  const restoreFocus = useRef(false);
+  // Fix round 1 (B3): a press on a pending request's button (the ask's Send or Dismiss, the action chip or its Dismiss)
+  // removes the button that held focus. When that leaves focus on the body, it goes to the view that raised the request
+  // (its frame); focus the page placed somewhere itself (a sent message's composer) is left alone. The press only marks
+  // the wish, with the frame it is for; the move happens once the request is gone from the DOM. The wish belongs to that
+  // one press: the next change of the request uses it up whatever the change was (a Send refused at once shows the ask
+  // again in the same commit), so it never waits for a later, unrelated removal, and a frame that has been replaced or
+  // removed since is not focused.
+  const restoreFocus = useRef<HTMLIFrameElement | null>(null);
+  const wishFocusBack = () => {
+    restoreFocus.current = liveRef.current?.frame ?? null;
+  };
   useLayoutEffect(() => {
-    if (!restoreFocus.current || entry !== null) return;
-    restoreFocus.current = false;
+    const frame = restoreFocus.current;
+    restoreFocus.current = null;
+    if (frame === null || entry !== null) return;
+    if (!frame.isConnected || liveRef.current?.frame !== frame) return;
     const active = document.activeElement;
-    if (active === null || active === document.body) liveRef.current?.frame?.focus({ preventScroll: true });
+    if (active === null || active === document.body) frame.focus({ preventScroll: true });
   }, [entry]);
 
   if (fallback) {
@@ -539,6 +548,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
               onClick={(e) => {
                 // A press within CHIP_ARM_MS of the chip appearing, changing or moving is ignored.
                 if (!armedPress(entry, e.detail)) return;
+                wishFocusBack();
                 setRequestState(null);
                 onIntent(surface.id, pending.chip.intent, "frame");
               }}
@@ -550,7 +560,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
                 ))}
               </ul>
             )}
-            <Button variant="ghost" size="sm" label="Dismiss" onClick={() => setRequestState(null)} />
+            <Button variant="ghost" size="sm" label="Dismiss" onClick={() => { wishFocusBack(); setRequestState(null); }} />
           </HStack>
         </Card>
       )}
@@ -582,7 +592,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
                   if (!armedPress(entry, e.detail)) return;
                   const sink = viewHostRef.current?.ask ?? null;
                   if (sink === null || sink.disabledReason !== null) return;
-                  restoreFocus.current = true;
+                  wishFocusBack();
                   setRequestState(null);
                   // PR 6 review, minor 9: if the page's request is refused or fails before the
                   // server accepts it, the ask shows again here, armed afresh, so the user can
@@ -599,7 +609,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
                   });
                 }}
               />
-              <Button variant="ghost" size="sm" label={ASK_DISMISS_TEXT} aria-label={`${ASK_DISMISS_TEXT}: ${pending.text}`} onClick={() => { restoreFocus.current = true; setRequestState(null); }} />
+              <Button variant="ghost" size="sm" label={ASK_DISMISS_TEXT} aria-label={`${ASK_DISMISS_TEXT}: ${pending.text}`} onClick={() => { wishFocusBack(); setRequestState(null); }} />
             </HStack>
             {askBlocked !== null && (
               <Text as="p" type="supporting" color="secondary" id={reasonId} className="sandbox-ask__reason">

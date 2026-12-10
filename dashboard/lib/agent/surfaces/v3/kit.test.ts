@@ -474,6 +474,11 @@ describe("variant 3 kit shapes (Task 11)", () => {
       expect(of(sel)).toMatch(/background: Highlight;/);
       expect(of(sel)).toMatch(/color: HighlightText;/);
     }
+    // Those two opt out of forced colours, which would leave their focus outline in a palette colour on the user's
+    // canvas: under forced colours the outline is the user's text colour.
+    for (const sel of ['.jb-segmented__option[aria-checked="true"]:focus-visible', '.jb-tabs__tab[aria-selected="true"]:focus-visible']) {
+      expect(of(sel)).toMatch(/outline-color: CanvasText;/);
+    }
   });
 
   test("a placeholder is the kit's secondary text colour at full opacity, so it is not the browser's grey", () => {

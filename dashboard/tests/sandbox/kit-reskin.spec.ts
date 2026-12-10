@@ -27,11 +27,11 @@ async function openKit(page: Page, mode: "light" | "dark"): Promise<Frame> {
 
 type Box = { x: number; y: number; w: number; h: number };
 /** Each item's box relative to its group, so a scroll the click caused (Playwright scrolls the target into view) is not a move. */
-const boxes = (frame: Frame, group: string, item: string) =>
+const boxes = (frame: Frame, group: string, item: string): Promise<Box[]> =>
   frame.evaluate(({ g, i }) => {
     const base = document.querySelector(g)!.getBoundingClientRect();
     return [...document.querySelectorAll(`${g} ${i}`)].map((el) => { const r = el.getBoundingClientRect(); return { x: r.x - base.x, y: r.y - base.y, w: r.width, h: r.height }; });
-  }, { g: group, i: item }) as Promise<Box[]>;
+  }, { g: group, i: item });
 
 for (const mode of ["light", "dark"] as const) {
   const m = mode === "light" ? 0 : 1;
@@ -81,6 +81,7 @@ for (const mode of ["light", "dark"] as const) {
       expect(hex(seen!.color), "the input's placeholder colour").toBe(palette.textSecondary[m]);
       expect(seen!.opacity).toBe("1");
       expect(hex(seen!.areaColor), "a textarea's placeholder colour").toBe(palette.textSecondary[m]);
+      expect(seen!.areaOpacity).toBe("1");
       expect(contrast(hex(seen!.color), hex(seen!.fill))).toBeGreaterThanOrEqual(4.5);
     });
   });
@@ -115,6 +116,30 @@ for (const scheme of ["light", "dark"] as const) {
         const marks = await frame.evaluate((i) => [...document.querySelectorAll(i)].map((el) => ({ sel: el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-selected") === "true", fill: getComputedStyle(el).backgroundColor, ink: getComputedStyle(el).color })), item);
         const sel = marks.find((x) => x.sel)!;
         for (const other of marks.filter((x) => !x.sel)) expect({ item, differs: sel.fill !== other.fill && sel.ink !== other.ink }).toEqual({ item, differs: true });
+      }
+    });
+
+    // The selected option and tab opt out of forced colours for their fill, which would leave their focus outline in the
+    // palette's colour: with the keyboard on them, the outline is the user's text colour (CanvasText), as on every other
+    // control.
+    test("keyboard focus on the selected option and on the selected tab is drawn in the user's text colour", async ({ page, browserName }) => {
+      test.skip(browserName !== "chromium", "forced-colors emulation is Chromium's");
+      const frame = await openKit(page, scheme);
+      for (const item of ['.jb-segmented__option[aria-checked="true"]', '.jb-tabs__tab[aria-selected="true"]']) {
+        await frame.locator(item).first().focus();
+        // A key press makes the focus a keyboard one (Shift changes nothing).
+        await page.keyboard.press("Shift");
+        await frame.waitForFunction((i) => document.querySelector(i)?.matches(":focus-visible") === true, item, { timeout: 5_000 });
+        const seen = await frame.evaluate((i) => {
+          const probe = document.createElement("span");
+          probe.style.color = "CanvasText";
+          document.body.appendChild(probe);
+          const canvasText = getComputedStyle(probe).color;
+          probe.remove();
+          const style = getComputedStyle(document.querySelector(i)!);
+          return { canvasText, outline: style.outlineColor, width: style.outlineWidth, line: style.outlineStyle };
+        }, item);
+        expect({ item, outline: seen.outline, width: seen.width, line: seen.line }).toEqual({ item, outline: seen.canvasText, width: "2px", line: "solid" });
       }
     });
   });

@@ -366,13 +366,16 @@ jb-tab[hidden] { display: none; }
 }
 /* Forced colours (Windows high contrast and the like) replace every colour above with the user's: the switch's track
    and thumb would take the page colour and vanish, and a selected option or tab would differ by weight alone. System
-   colours (not palette colours: the user's own) keep an edge and a thumb, and mark the on switch and the selected one. */
+   colours (not palette colours: the user's own) keep an edge and a thumb, and mark the on switch and the selected one.
+   The selected ones opt out of the replacement, which would keep their focus outline in the palette's colour (the
+   user's canvas may match it): their outline takes the user's text colour. */
 @media (forced-colors: active) {
   .jb-toggle__track { forced-color-adjust: none; border: 2px solid ButtonText; background: Canvas; }
   .jb-toggle__thumb { forced-color-adjust: none; background: ButtonText; }
   .jb-toggle__switch[aria-checked="true"] .jb-toggle__track { background: Highlight; border-color: Highlight; }
   .jb-toggle__switch[aria-checked="true"] .jb-toggle__thumb { background: HighlightText; }
   .jb-segmented__option[aria-checked="true"], .jb-tabs__tab[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: ButtonText; }
+  .jb-segmented__option[aria-checked="true"]:focus-visible, .jb-tabs__tab[aria-selected="true"]:focus-visible { outline-color: CanvasText; }
 }
 `;
 

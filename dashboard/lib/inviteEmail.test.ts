@@ -18,6 +18,8 @@ vi.mock("@aws-sdk/client-sesv2", () => ({
 }));
 
 import { buildInviteEmail, sendInviteEmail, sesConfig } from "@/lib/inviteEmail";
+import { contrast } from "@/lib/theme/contrast";
+import { palette } from "@/themes/sunny/palette";
 
 const ENV = ["SES_REGION", "SES_FROM_ADDRESS", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY"] as const;
 
@@ -74,6 +76,50 @@ describe("buildInviteEmail", () => {
   test("null inviter falls back to neutral copy", () => {
     const m = buildInviteEmail({ code: "C", link: "L", inviterEmail: null });
     expect(m.text).toContain("You've been invited");
+  });
+});
+
+// Email clients read no CSS variables, so lib/inviteEmail.ts writes its hex out. These tests tie every literal to
+// themes/sunny/palette.ts, so a palette change fails here instead of leaving the email on the old colours.
+describe("buildInviteEmail colours", () => {
+  const { html } = buildInviteEmail({ code: "RF-AAAA-2222", link: "https://rolefit.app/signup?code=RF-AAAA-2222", inviterEmail: "andrew@example.com" });
+  // The dark block is the one @media (prefers-color-scheme: dark) rule in the head's style element.
+  const darkStart = html.indexOf("@media (prefers-color-scheme: dark)");
+  const darkEnd = html.indexOf("</style>");
+  const dark = html.slice(darkStart, darkEnd);
+  const light = html.slice(0, darkStart) + html.slice(darkEnd);
+  // (A numeric character reference such as &#9670; is not a colour.)
+  const hexes = (text: string) => [...text.matchAll(/(?<![&\w])#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0].toLowerCase());
+
+  test("the Sunny side colours are in the HTML and the old blue ones are gone", () => {
+    for (const hex of ["#fff8e8", "#f5b83d", "#2a2100"]) expect(html, hex).toContain(hex);
+    for (const hex of ["#3a6bcc", "#f4f6fa", "#12161e", "#3b6fd4", "#1a1f2a", "#5b8def", "#eef3fc"]) expect(html, hex).not.toContain(hex);
+    expect(dark.length, "a dark block was found").toBeGreaterThan(100);
+    for (const hex of ["#1f1431", "#c8a9ff"]) expect(dark, hex).toContain(hex);
+  });
+
+  test("every colour in the HTML is a palette value, written as hex (no rgb, rgba, hsl or oklch)", () => {
+    const values = new Set(Object.values(palette).flatMap((pair) => pair.map((v) => v.toLowerCase())));
+    const unknown = [...new Set(hexes(html))].filter((hex) => !values.has(hex));
+    expect(unknown, "hex values that no palette entry holds").toEqual([]);
+    expect(html).not.toMatch(/\b(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\(/i);
+  });
+
+  test("each mode takes its colours from the palette entries the app uses for the same jobs", () => {
+    const light_ = ["page", "surface", "border", "text", "textSecondary", "soft", "link", "main", "onMain", "logoDisc", "logoCentre"] as const;
+    const dark_ = ["page", "surface", "border", "text", "textSecondary", "soft", "link", "main", "onMain"] as const;
+    for (const key of light_) expect(hexes(light), `light ${key}`).toContain(palette[key][0].toLowerCase());
+    for (const key of dark_) expect(hexes(dark), `dark ${key}`).toContain(palette[key][1].toLowerCase());
+    // Marigold is a fill, never text, in light mode: no light-mode `color:` takes it.
+    expect(light).not.toMatch(new RegExp(`[^-]color:\\s*${palette.main[0]}`, "i"));
+  });
+
+  test("text keeps its contrast in both modes: 4.5:1 for text, on the surface it is drawn on", () => {
+    for (const m of [0, 1] as const) {
+      const text = (key: "text" | "textSecondary" | "link", on: "surface" | "page" | "soft") => contrast(palette[key][m], palette[on][m]);
+      for (const key of ["text", "textSecondary", "link"] as const) for (const on of ["surface", "page", "soft"] as const) expect(text(key, on), `${m ? "dark" : "light"} ${key} on ${on}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(palette.onMain[m], palette.main[m]), `${m ? "dark" : "light"} the button's label`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 

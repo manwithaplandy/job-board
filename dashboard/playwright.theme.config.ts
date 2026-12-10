@@ -36,6 +36,9 @@ export default defineConfig({
   ],
   webServer: {
     command: `npm run start -- --hostname 127.0.0.1 --port ${PORT}`,
+    // The surface replay gallery draws stored variant 1 surfaces (the ShortlistQueue block's toggles, Task 10 fix
+    // round 2, B1); it is off unless asked for.
+    env: { ...(process.env as Record<string, string>), SURFACE_REPLAY: "1" },
     url: `${baseURL}/ui-gallery/theme-proof`,
     reuseExistingServer: false,
     timeout: 120_000,

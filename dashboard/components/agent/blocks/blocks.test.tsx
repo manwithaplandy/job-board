@@ -158,8 +158,9 @@ describe("job blocks", () => {
     ]);
     fireEvent.click(selectButton("Backend Engineer"));
     expect(selectButton("Backend Engineer").getAttribute("aria-pressed")).toBe("true");
-    expect(selectButton("Backend Engineer").getAttribute("aria-label")).toBe("Selected to compare: Backend Engineer");
-    expect(selectButton("Backend Engineer").textContent).toBe("Selected to compare");
+    // The words stay (fix round 2, B1): the pressed state is aria-pressed and the check, so the width never changes.
+    expect(selectButton("Backend Engineer").getAttribute("aria-label")).toBe("Select to compare: Backend Engineer");
+    expect(selectButton("Backend Engineer").textContent).toBe("Select to compare");
   });
 
   test("a selected job that becomes unavailable no longer counts toward Compare selected", () => {
@@ -326,6 +327,21 @@ describe("pressed toggles show a check while on", () => {
     fireEvent.click(selectButton("Backend Engineer"));
     expect(mark(selectButton("Backend Engineer")), "a selected job shows its check").not.toBeNull();
     expect(mark(selectButton("Staff Platform Engineer"))).toBeNull();
+  });
+
+  // Fix round 2 (B1): the check's room is there in both states, so a press never changes a toggle's width.
+  test("an unpressed toggle holds the check's room, not shown, so pressing it changes no width", () => {
+    renderBlocks([
+      { type: "IntakeQuestions", questions: [{ id: "level", label: "Which level?", kind: "choice", options: ["Senior", "Staff"] }] },
+      { type: "ShortlistQueue", jobIds: [JOB_A, JOB_B] },
+    ]);
+    for (const button of [screen.getByRole("button", { name: "Senior" }), selectButton("Backend Engineer")]) {
+      const room = button.querySelector<HTMLElement>("[data-pressed-mark-room]");
+      expect(room, "the room is kept while off").not.toBeNull();
+      expect(room!.style.visibility).toBe("hidden");
+      expect(room!.querySelector("svg"), "the same icon, so the same size").not.toBeNull();
+      expect(room!.getAttribute("aria-hidden")).toBe("true");
+    }
   });
 });
 

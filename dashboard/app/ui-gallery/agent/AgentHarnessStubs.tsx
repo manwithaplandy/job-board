@@ -126,6 +126,34 @@ const isGalleryHref = (href: string) => href.startsWith("/ui-gallery/") && !href
 
 const GALLERY_TOAST = "Nothing was saved: this is the gallery.";
 
+// The page's own fetch, kept once while any harness provider is mounted, with the providers that are (fix round 2,
+// A7). The last mounted provider's stub answers; when the count returns to zero the kept original is put back,
+// whatever order the providers unmounted in.
+let original: typeof fetch | null = null;
+const mountedStubs: (typeof fetch)[] = [];
+
+/** The fetch that was there before the first harness provider mounted (the current one when none is mounted). */
+function fetchBeforeHarness(): typeof fetch {
+  return original ?? window.fetch;
+}
+
+/** Installs `stub` for one mounted provider; the returned cleanup removes it, restoring the original after the last. */
+function mountHarnessFetch(stub: typeof fetch): () => void {
+  if (mountedStubs.length === 0) original = window.fetch;
+  mountedStubs.push(stub);
+  window.fetch = stub;
+  return () => {
+    const i = mountedStubs.lastIndexOf(stub);
+    if (i !== -1) mountedStubs.splice(i, 1);
+    const top = mountedStubs.at(-1);
+    if (top) window.fetch = top;
+    else if (original) {
+      window.fetch = original;
+      original = null;
+    }
+  };
+}
+
 export function AgentHarnessStubs({ state, fail, children }: { state: string; fail: boolean; children: ReactNode }) {
   const router = useRouter();
   const [posted, setPosted] = useState<Posted[]>([]);
@@ -136,12 +164,8 @@ export function AgentHarnessStubs({ state, fail, children }: { state: string; fa
   // A layout effect of this provider runs before any passive effect of the page under it (the review poll starts
   // in one), and its cleanup runs when the harness unmounts, so the stub lives exactly as long as the harness.
   useLayoutEffect(() => {
-    const real = window.fetch;
-    const installed = harnessFetch(real, { fail, record: (p) => setPosted((all) => [...all, p]) }, (b) => setBlocked((all) => [...all, b]));
-    window.fetch = installed;
-    return () => {
-      if (window.fetch === installed) window.fetch = real;
-    };
+    const installed = harnessFetch(fetchBeforeHarness(), { fail, record: (p) => setPosted((all) => [...all, p]) }, (b) => setBlocked((all) => [...all, b]));
+    return mountHarnessFetch(installed);
   }, [fail]);
 
   const host = useMemo<AgentHost>(() => {

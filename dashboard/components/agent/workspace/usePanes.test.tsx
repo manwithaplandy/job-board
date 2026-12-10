@@ -3,8 +3,8 @@
 // that the phone's Back closes, and the bookkeeping that keeps a programmatic back() from being
 // read as the user's Back (Review Focus 3).
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { PANE_HOOK, PENDING_BACK_MS, usePanes, type Pane } from "./usePanes";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { PANE_HOOK, PENDING_BACK_MS, SCROLL_IDLE_MS, usePanes, type Pane } from "./usePanes";
 
 let push: ReturnType<typeof vi.spyOn>;
 let back: ReturnType<typeof vi.spyOn>;
@@ -264,4 +264,117 @@ test("a pane scroll that arrived is left alone", () => {
   act(() => void vi.advanceTimersByTime(1_000));
   expect(calls).toEqual([{ left: 390 }]);
   el.remove();
+});
+
+// Task 10 fix round 2 (A2): a pane command is corrected when its scroll has ended, and only while it is still the
+// current command: a new gesture of the user's on the track cancels it, and the observer decides.
+describe("fix round 2, A2: a new gesture cancels the pending command; the correction waits for the scroll's end", () => {
+  let report: ((entries: Partial<IntersectionObserverEntry>[]) => void) | null = null;
+  beforeEach(() => {
+    report = null;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
+          report = (entries) => cb(entries as IntersectionObserverEntry[]);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** The track with a smooth scroll that never arrives (cancelled) and an instant one that does. */
+  function mountCancelling() {
+    vi.useFakeTimers();
+    const el = track();
+    const calls: ScrollToOptions[] = [];
+    el.scrollTo = ((o: ScrollToOptions) => {
+      calls.push(o);
+      if (o.behavior === "instant") el.scrollLeft = o.left ?? 0;
+    }) as typeof el.scrollTo;
+    const scrollerRef = { current: el };
+    const hook = renderHook(() => usePanes({ enabled: true, scrollerRef }));
+    // Mounting scrolled the track to the chat at once; let that settle.
+    act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+    calls.length = 0;
+    const settledOn = (pane: "chat" | "workspace") =>
+      act(() => report?.([{ target: el.querySelector(`:scope > [data-agent="${PANE_HOOK[pane]}"]`)!, isIntersecting: true, intersectionRatio: 1 }]));
+    return { el, calls, hook, settledOn };
+  }
+
+  for (const gesture of ["touchstart", "pointerdown", "wheel"] as const) {
+    test(`Workspace pressed, then a ${gesture} drag back to the chat: the track ends on the chat and the switch agrees`, () => {
+      const { el, calls, hook, settledOn } = mountCancelling();
+      act(() => hook.result.current.setPane("workspace"));
+      expect(hook.result.current.pane).toBe("workspace");
+      // The user's finger goes down on the track before the workspace is in view, and drags back to the chat.
+      act(() => void el.dispatchEvent(new Event(gesture, { bubbles: true })));
+      settledOn("chat");
+      expect(hook.result.current.pane, "the switch follows the drag").toBe("chat");
+      act(() => void vi.advanceTimersByTime(2_000));
+      expect(calls.filter((c) => c.behavior === "instant"), "nothing moves the track back to the workspace").toEqual([]);
+      expect(hook.result.current.pane).toBe("chat");
+      el.remove();
+    });
+  }
+
+  test("a scroll key pressed on the track cancels the command too", () => {
+    const { el, calls, hook, settledOn } = mountCancelling();
+    act(() => hook.result.current.setPane("workspace"));
+    act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
+    settledOn("chat");
+    act(() => void vi.advanceTimersByTime(2_000));
+    expect(hook.result.current.pane).toBe("chat");
+    expect(calls.filter((c) => c.behavior === "instant")).toEqual([]);
+    el.remove();
+  });
+
+  test("a cancelled smooth scroll and no new gesture: put right once scrolling has gone idle, not at a fixed time", () => {
+    const { el, calls, hook } = mountCancelling();
+    act(() => hook.result.current.setPane("workspace"));
+    // A swipe's snap is still moving the track: the command waits while scroll events keep coming.
+    act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS - 10));
+    act(() => void el.dispatchEvent(new Event("scroll")));
+    act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS - 10));
+    expect(calls.filter((c) => c.behavior === "instant"), "not while the track still scrolls").toEqual([]);
+    act(() => void vi.advanceTimersByTime(10));
+    expect(calls.at(-1), "corrected once the scrolling went idle").toEqual({ left: 390, behavior: "instant" });
+    expect(hook.result.current.pane).toBe("workspace");
+    expect(el.scrollLeft).toBe(390);
+    el.remove();
+  });
+
+  // Found by the full theme run (touch, 390): Workspace then Chat by arrow keys 15ms apart. The browser scrolled at
+  // once, its scrollend settled the Chat command, and then the observer delivered the report it took while the
+  // workspace was on screen. Read as a swipe, it put the switch back on the workspace.
+  test("a report from before the last command's scroll ended does not move the switch back", () => {
+    vi.useFakeTimers();
+    const el = track();
+    el.scrollTo = ((o: ScrollToOptions) => void (el.scrollLeft = o.left ?? 0)) as typeof el.scrollTo;
+    const scrollerRef = { current: el };
+    const hook = renderHook(() => usePanes({ enabled: true, scrollerRef }));
+    act(() => void vi.advanceTimersByTime(SCROLL_IDLE_MS));
+    const workspace = el.querySelector(`:scope > [data-agent="${PANE_HOOK.workspace}"]`)!;
+    act(() => hook.result.current.setPane("workspace"));
+    act(() => void el.dispatchEvent(new Event("scrollend")));
+    act(() => hook.result.current.setPane("chat"));
+    act(() => void el.dispatchEvent(new Event("scrollend")));
+    expect(el.scrollLeft, "the track is on the chat").toBe(0);
+    // The stale report: the workspace, settled, as it was before the Chat command.
+    act(() => report?.([{ target: workspace, isIntersecting: true, intersectionRatio: 1 }]));
+    expect(hook.result.current.pane, "the switch stays on the chat, where the track is").toBe("chat");
+    el.remove();
+  });
+
+  test("scrollend settles the command at once", () => {
+    const { el, calls, hook } = mountCancelling();
+    act(() => hook.result.current.setPane("workspace"));
+    act(() => void el.dispatchEvent(new Event("scroll")));
+    act(() => void el.dispatchEvent(new Event("scrollend")));
+    expect(calls.at(-1)).toEqual({ left: 390, behavior: "instant" });
+    el.remove();
+  });
 });

@@ -81,3 +81,29 @@ test("raw script, an image with onerror and a javascript: anchor outside code ne
   expect(container.textContent).toContain("One");
   expect(container.textContent).toContain("four.");
 });
+
+// Task 10 fix round 2 (A4): a tag the author wrote encoded (&lt;div&gt;) is text they meant to show, not markup. Raw
+// markup is told apart from it in the source, where the parser still sees the "<", so only the raw one is dropped.
+test("an encoded tag in prose stays as text", () => {
+  const { container } = render(<AgentMarkdown text={"Use &lt;div&gt; here."} />);
+  expect(container.textContent).toContain("Use <div> here.");
+  expect(container.querySelector("[data-part=markdown] p div")).toBeNull();
+});
+
+test("an encoded tag beside a raw one: the encoded one stays, the raw one is dropped", () => {
+  const { container } = render(<AgentMarkdown text={"Write &lt;b&gt; for <b>bold</b> text."} />);
+  expect(container.textContent).toContain("Write <b> for bold text.");
+  expect(container.querySelector("b")).toBeNull();
+});
+
+test("an encoded tag in a heading and in a table cell stays as text", () => {
+  const { container } = render(<AgentMarkdown text={"## The &lt;nav&gt; element\n\n| Tag | Use |\n| --- | --- |\n| &lt;main&gt; | the page's content |"} />);
+  expect(container.querySelector("h2")?.textContent).toContain("The <nav> element");
+  expect(container.querySelector("td")?.textContent).toContain("<main>");
+  expect(container.querySelector("nav, main")).toBeNull();
+});
+
+test("an encoded tag inside a code span is the span's text, as written", () => {
+  const { container } = render(<AgentMarkdown text={"Type `&lt;div&gt;` to escape it."} />);
+  expect(container.querySelector("code")?.textContent).toBe("&lt;div&gt;");
+});

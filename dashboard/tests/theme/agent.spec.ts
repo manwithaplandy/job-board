@@ -1021,7 +1021,8 @@ test.describe("fix round 1: renderers (A3, A9, B8) and code (B4)", () => {
       expect(g.sw, "the block scrolls sideways inside itself").toBeGreaterThan(g.cw);
       expect(g.pageSw, "the page does not").toBeLessThanOrEqual(g.pageCw);
       await expect(scroller).toHaveAttribute("tabindex", "0");
-      await expect(scroller).toHaveAccessibleName(/\S/);
+      // Named for what it is, the language after it (fix round 2, B4).
+      await expect(scroller).toHaveAccessibleName("Code, ts");
       await scroller.focus();
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
@@ -1072,4 +1073,279 @@ test.describe("fix round 1: the phone layout keeps the old spacing (B10)", () =>
     expect(g.lastOffset, "nor below the last").toBe(0);
     expect(new Set(g.gaps), `gaps ${g.gaps.join(",")}`).toEqual(new Set([12]));
   });
+});
+
+/** Records every non-empty value the reply announcer element itself takes, from now on (fix round 2, A9). */
+async function recordAnnouncer(page: Page) {
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-agent="reply-announcer"]');
+    if (!el) throw new Error("no reply announcer");
+    const values: string[] = [];
+    (window as unknown as { __announcer: string[] }).__announcer = values;
+    let last = el.textContent ?? "";
+    new MutationObserver(() => {
+      const now = el.textContent ?? "";
+      if (now !== last && now.trim() !== "") values.push(now.trim());
+      last = now;
+    }).observe(el, { subtree: true, childList: true, characterData: true });
+  });
+}
+const announcerValues = (page: Page) => page.evaluate(() => (window as unknown as { __announcer?: string[] }).__announcer ?? []);
+
+test.describe("fix round 2: the reply announcer (A1, A9)", () => {
+  test("A9: a streamed reply is announced once, whole: the announcer's every value is that one reply", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-conversation");
+    await recordAnnouncer(page);
+    await composer(page).fill("Which roles fit?");
+    await page.keyboard.press("Enter");
+    await expect(page.locator('[data-agent="transcript"]').getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(800);
+    expect(await announcerValues(page)).toEqual([HARNESS_REPLY]);
+  });
+
+  test("A1: a blocking refusal after a reply announces nothing: the previous reply is not read out again", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-conversation");
+    // The route refuses the send for the budget (a 429), as production can; only this page's fetch is changed.
+    await page.evaluate(() => {
+      const before = window.fetch;
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input instanceof Request ? input.url : input).endsWith("/api/agent")
+          ? Promise.resolve(Response.json({ error: "agent_budget_exhausted", reason: "daily_ceiling" }, { status: 429 }))
+          : before(input, init);
+    });
+    await recordAnnouncer(page);
+    await composer(page).fill("One more question");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Today's agent budget is used up")).toBeVisible();
+    await page.waitForTimeout(800);
+    expect(await announcerValues(page), "nothing: the notice announces itself").toEqual([]);
+  });
+});
+
+test.describe("fix round 2: panes (A2, A8, B2)", () => {
+  // Headless Chrome lets no synthetic drag interrupt the switch's smooth scroll (the finger's moves are applied once
+  // it has ended), so this cannot recreate the race the unit tests drive (usePanes.test.tsx, fix round 2, A2); it
+  // checks the real sequence end to end: a finger down at once, then a drag back, ends on the chat with the switch
+  // agreeing, and nothing moves the track back to the workspace afterwards.
+  test("A2: Workspace tapped, then at once a touch drag back to the chat: the track ends on the chat, the switch agrees @size", async ({ page }) => {
+    test.skip(!isTouch(), "a real touch drag: the phone project");
+    await open(page, "agent-page-workspace-tabs");
+    const sw = page.locator('[data-agent="pane-switch"]');
+    const toWs = sw.getByRole("radio", { name: /^Workspace/ });
+    const toChat = sw.getByRole("radio", { name: /^Chat/ });
+    await expect(sw).toBeVisible();
+    const track = (await page.locator('[data-agent="panes"]').boundingBox())!;
+    const y = Math.round(track.y + Math.min(200, track.height / 2));
+    const x0 = Math.round(track.x + track.width * 0.3);
+    const cdp = await page.context().newCDPSession(page);
+    await toWs.tap();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y }] });
+    for (let i = 1; i <= 12; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + Math.round((track.width * 0.65 * i) / 12), y }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+    // Well past any fixed settle time: nothing moves the track back to the workspace.
+    await page.waitForTimeout(1_800);
+    const g = await paneGeometry(page);
+    expect(g.chat.inView, `the chat is in view: ${JSON.stringify(g)}`).toBe(true);
+    await expect(toChat, "the switch agrees").toBeChecked();
+    expect(g.chatInert).toBe(false);
+  });
+
+  test("A2: Workspace tapped with no gesture after it: the track ends on the workspace @size", async ({ page }) => {
+    if (!isTouch()) await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "agent-page-workspace-tabs");
+    const toWs = page.locator('[data-agent="pane-switch"]').getByRole("radio", { name: /^Workspace/ });
+    await press(page, toWs);
+    await expect.poll(async () => (await paneGeometry(page)).ws.inView).toBe(true);
+    await page.waitForTimeout(1_200);
+    expect((await paneGeometry(page)).ws.inView).toBe(true);
+    await expect(toWs).toBeChecked();
+  });
+
+  for (const how of ["a swipe", "the browser's Back"] as const) {
+    test(`A8/B2: focus inside the workspace when ${how} makes it inert: focus goes to the switch, not the page @size`, async ({ page }) => {
+      if (!isTouch()) await page.setViewportSize({ width: 390, height: 844 });
+      await open(page, "agent-page-workspace-tabs");
+      const sw = page.locator('[data-agent="pane-switch"]');
+      await press(page, sw.getByRole("radio", { name: /^Workspace/ }));
+      await expect.poll(async () => (await paneGeometry(page)).ws.inView).toBe(true);
+      await page.waitForTimeout(400);
+      const inWs = page.locator('[data-agent="panes"] > [data-agent="workspace"] [role="tab"]').first();
+      await inWs.focus();
+      await expect(inWs).toBeFocused();
+      if (how === "a swipe") await swipe(page, "chat");
+      else await page.goBack();
+      await expect(sw.getByRole("radio", { name: /^Chat/ })).toBeChecked();
+      await expect.poll(async () => (await paneGeometry(page)).wsInert).toBe(true);
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => document.activeElement === document.body), "focus did not fall to the page").toBe(false);
+      await expect(sw.getByRole("radio", { name: /^Chat/ }), "on the switch's selected segment").toBeFocused();
+    });
+  }
+
+  test("A8: focus inside the chat when a swipe makes it inert: focus goes to the switch @size", async ({ page }) => {
+    if (!isTouch()) await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "agent-page-workspace-tabs");
+    const sw = page.locator('[data-agent="pane-switch"]');
+    const inChat = page.locator('[data-agent="panes"] > [data-agent="chat"] button').first();
+    await inChat.focus();
+    await expect(inChat).toBeFocused();
+    await swipe(page, "workspace");
+    await expect(sw.getByRole("radio", { name: /^Workspace/ })).toBeChecked();
+    await expect.poll(async () => (await paneGeometry(page)).chatInert).toBe(true);
+    await page.waitForTimeout(300);
+    await expect(sw.getByRole("radio", { name: /^Workspace/ })).toBeFocused();
+  });
+});
+
+test.describe("fix round 2: the chat (A3, A5, B3)", () => {
+  test("A3: a failed approval request in the gallery shows what production shows: the general failure alert once, one request, focus kept", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-approval", "&fail=1");
+    const card = page.getByRole("group", { name: APPROVAL_TITLE });
+    await expect(card).toBeVisible();
+    const start = card.getByRole("button", { name: "Start preparing" });
+    await start.click();
+    await start.click({ timeout: 500 }).catch(() => {});
+    const error = page.locator('[data-agent="turn-error"]');
+    await expect(error).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(await sends(page), "one request").toHaveLength(1);
+    expect(JSON.stringify((await sends(page))[0].body)).toContain('"kind":"approval"');
+    await expect(page.locator('[data-agent="turn-error"]')).toHaveCount(1);
+    await expect(page.getByText("Your answer could not be sent")).toHaveCount(0);
+    await expect(card, "the answered card went with the request").toHaveCount(0);
+    expect(await focusIsReal(page), "focus did not fall to the page").toBe(true);
+  });
+
+  test("A5: scrolled up to read, a growing composer leaves the reading position where it is", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-long");
+    const transcript = page.locator('[data-agent="transcript"]');
+    const pos = () => transcript.evaluate((el) => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight, h: el.clientHeight }));
+    const before = await pos();
+    expect(before.max, "the transcript scrolls").toBeGreaterThan(400);
+    await transcript.evaluate((el) => void (el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 3)));
+    await page.waitForTimeout(200);
+    const reading = await pos();
+    await composer(page).fill("one\ntwo\nthree\nfour\nfive\nsix");
+    await page.waitForTimeout(300);
+    const after = await pos();
+    expect(after.h, "the composer grew and took room from the transcript").toBeLessThan(reading.h);
+    expect(Math.abs(after.top - reading.top), `the reading position: ${reading.top} then ${after.top}`).toBeLessThanOrEqual(1);
+  });
+
+  test("B3: sending from the empty page lands on a gallery conversation showing the sent text and its reply", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-empty");
+    await composer(page).fill("Find me remote roles");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/\/ui-gallery\/agent\?.*t=harness-new-/, { timeout: 10_000 });
+    expect(page.url(), "a plain query string, no escaped ampersand").not.toContain("&amp;");
+    const transcript = page.locator('[data-agent="transcript"]');
+    await expect(transcript.getByText("Find me remote roles")).toBeVisible({ timeout: 10_000 });
+    await expect(transcript.getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("B3: New conversation lands on a gallery conversation that shows itself, and a send there shows its text and reply", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-conversation");
+    await page.getByRole("button", { name: "New conversation" }).click();
+    await page.waitForURL(/\/ui-gallery\/agent\?.*t=harness-new-/, { timeout: 10_000 });
+    expect(page.url()).not.toContain("&amp;");
+    await composer(page).fill("Which roles fit?");
+    await page.keyboard.press("Enter");
+    const transcript = page.locator('[data-agent="transcript"]');
+    await expect(transcript.getByText("Which roles fit?")).toBeVisible({ timeout: 10_000 });
+    await expect(transcript.getByText("Acme fits you best.")).toBeVisible({ timeout: 10_000 });
+  });
+});
+
+/**
+ * The boxes of a toggle and of its siblings (its row of controls), by position, against the row's own box (so a page
+ * that scrolls to show the pressed control, or content that changes elsewhere, is not counted), to a tenth of a pixel.
+ */
+const toggleBoxes = (toggle: Locator) =>
+  toggle.evaluate((t) => {
+    const row = t.parentElement!;
+    const o = row.getBoundingClientRect();
+    return [`row ${o.width.toFixed(1)}x${o.height.toFixed(1)}`, ...[...row.children].map((el, i) => {
+      const r = el.getBoundingClientRect();
+      return `${i}${el === t ? " (the toggle)" : ""} ${(r.left - o.left).toFixed(1)},${(r.top - o.top).toFixed(1)} ${r.width.toFixed(1)}x${r.height.toFixed(1)}`;
+    })];
+  });
+
+test.describe("fix round 2: pressed toggles keep their size (B1)", () => {
+  const RENDERERS = [
+    { name: "TradeoffMatrix", state: "agent-page-tradeoff-matrix", scope: '[data-agent="workspace"]', pane: "workspace" },
+    { name: "Funnel", state: "agent-page-funnel-diagnostic", scope: '[data-agent="workspace"]', pane: "workspace" },
+    { name: "IntakeQuestions", state: "agent-page-chat-cards", scope: '[data-agent="transcript"]', pane: "chat" },
+  ] as const;
+  for (const width of [1440, 390] as const) {
+    for (const r of RENDERERS) {
+      test(`B1: ${r.name} at ${width}: pressing each toggle moves neither it nor its neighbours`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await open(page, r.state);
+        if (width === 390 && r.pane === "workspace") {
+          await page.locator('[data-agent="pane-switch"]').getByRole("radio", { name: /^Workspace/ }).click();
+          await expect.poll(async () => (await paneGeometry(page)).ws.inView).toBe(true);
+        }
+        const scope = page.locator(r.scope).first();
+        const toggles = scope.locator("button[aria-pressed]");
+        await expect(toggles.first()).toBeVisible();
+        const count = await toggles.count();
+        expect(count).toBeGreaterThan(0);
+        for (let i = 0; i < count; i++) {
+          const t = toggles.nth(i);
+          if (!(await t.isVisible()) || (await t.getAttribute("aria-disabled")) === "true") continue;
+          await t.scrollIntoViewIfNeeded();
+          await page.mouse.move(0, 0);
+          const before = await toggleBoxes(t);
+          const was = await t.getAttribute("aria-pressed");
+          await t.click();
+          await expect(t).not.toHaveAttribute("aria-pressed", was ?? "");
+          await page.mouse.move(0, 0);
+          await page.waitForTimeout(150);
+          expect(await toggleBoxes(t), `toggle ${i} pressed`).toEqual(before);
+          await t.click();
+          await page.mouse.move(0, 0);
+          await page.waitForTimeout(150);
+          expect(await toggleBoxes(t), `toggle ${i} released`).toEqual(before);
+        }
+      });
+    }
+
+    test(`B1: ShortlistQueue at ${width}: Select to compare moves neither it nor its neighbours`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      // The stored variant 1 surface that holds a ShortlistQueue (surface replay is on for this server).
+      await page.goto("/ui-gallery/surface-replay");
+      await expect(page.locator('[data-surface-replay-enabled="yes"]')).toBeAttached();
+      const names = await page.locator("main li code").allTextContents();
+      let found = false;
+      for (const name of names.filter((n) => n.startsWith("v1/"))) {
+        await page.goto(`/ui-gallery/surface-replay?surface=${encodeURIComponent(name.trim())}`);
+        if ((await page.getByRole("button", { name: /^Select to compare/ }).count()) > 0) {
+          found = true;
+          break;
+        }
+      }
+      expect(found, "a stored surface with a ShortlistQueue").toBe(true);
+      // Held by position: its name changes once it is pressed.
+      const index = await page.locator("main button[aria-pressed]").evaluateAll((bs) => bs.findIndex((b) => /^Select to compare/.test(b.getAttribute("aria-label") ?? "")));
+      const toggle = page.locator("main button[aria-pressed]").nth(index);
+      await toggle.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      const before = await toggleBoxes(toggle);
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(150);
+      expect(await toggleBoxes(toggle), "pressed").toEqual(before);
+    });
+  }
 });

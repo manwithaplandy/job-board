@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// Task 10 fix round 1, A6: an approval's answer goes once, and a failed answer says so beside the card.
-// The SDK's addToolApprovalResponse is replaced (the rest of useChat is real) so a test can hold it
-// open or make it fail.
+// An approval's answer goes once, and a failed answer request shows the page's general failure alert (Task 10 fix
+// round 1, A6; rewritten in fix round 2, A3, on the real sequence). useChat is the SDK's own: its
+// addToolApprovalResponse only marks the waiting part answered, the request goes out after it in sendMessage, and a
+// refused or failed request arrives in onError. Only fetch is stubbed.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { UIMessage } from "ai";
@@ -19,80 +20,103 @@ const actions = vi.hoisted(() => ({
 vi.mock("@/app/actions/agent", () => actions);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("./ReviewProgress", () => ({ ReviewProgress: () => null }));
-const sdk = vi.hoisted(() => ({ answer: vi.fn<(a: { id: string; approved: boolean }) => Promise<void>>() }));
-vi.mock("@ai-sdk/react", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@ai-sdk/react")>();
-  return {
-    ...real,
-    useChat: (options: Parameters<typeof real.useChat>[0]) => ({ ...real.useChat(options), addToolApprovalResponse: sdk.answer }),
-  };
-});
 
-import { AgentChat, APPROVAL_FAILED } from "./AgentChat";
+import { AgentChat } from "./AgentChat";
 import type { ConfirmDescriptor } from "@/lib/agent/actions/intents";
 
 const THREAD = "22222222-2222-4222-8222-222222222222";
 type Part = UIMessage["parts"][number];
-const descriptor: ConfirmDescriptor = { title: "Prepare this application?", lines: ["Engineer at Acme"], proposed: [], confirmLabel: "Prepare", danger: false };
-const messages: UIMessage[] = [
+const descriptorFor = (id: string): ConfirmDescriptor => ({
+  title: id === "ap-1" ? "Prepare this application?" : "Prepare the second application?",
+  lines: ["Engineer at Acme"],
+  proposed: [],
+  confirmLabel: "Prepare",
+  danger: false,
+});
+const approvalPart = (call: string, id: string) =>
+  ({ type: "tool-start_application_prep", toolCallId: call, state: "approval-requested", input: { jobId: "j" }, approval: { id } }) as Part;
+const conversation = (...parts: Part[]): UIMessage[] => [
   { id: "u1", role: "user", parts: [{ type: "text", text: "Prepare it" }], metadata: { status: "complete" } },
-  {
-    id: "a1",
-    role: "assistant",
-    parts: [{ type: "tool-start_application_prep", toolCallId: "c-1", state: "approval-requested", input: { jobId: "j" }, approval: { id: "ap-1" } } as Part],
-    metadata: { status: "complete" },
-  },
+  { id: "a1", role: "assistant", parts, metadata: { status: "complete" } },
 ];
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+const agentCalls = () => fetchMock.mock.calls.filter(([input]) => String(input) === "/api/agent");
+const bodyOf = (i: number) => JSON.parse(String(agentCalls()[i][1]?.body)) as Record<string, unknown>;
 
 beforeEach(() => {
-  fetchMock.mockReset().mockImplementation(async () => new Response(null, { status: 500 }));
+  fetchMock.mockReset().mockImplementation(async () => Response.json({ error: "internal" }, { status: 500 }));
   vi.stubGlobal("fetch", fetchMock);
-  actions.describeApprovalAction.mockReset().mockResolvedValue({ status: "ready", descriptor });
+  actions.describeApprovalAction.mockReset().mockImplementation(async (_thread: string, id: string) => ({ status: "ready", descriptor: descriptorFor(id) }));
   actions.loadWorkspaceAction.mockReset().mockResolvedValue({ workspace: null, memo: null });
-  sdk.answer.mockReset();
+  actions.renameThreadAction.mockReset().mockResolvedValue({ ok: true });
 });
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-const card = () => screen.findByRole("group", { name: "Prepare this application?" });
+const card = (title = "Prepare this application?") => screen.findByRole("group", { name: title });
 const isOff = (el: HTMLElement) => el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled;
 
 for (const [first, second] of [["Prepare", "Prepare"], ["Prepare", "Cancel"], ["Cancel", "Cancel"], ["Cancel", "Prepare"]] as const) {
   test(`${first} then ${second} before the answer settles sends one decision`, async () => {
-    let settle: () => void = () => {};
-    sdk.answer.mockImplementation(() => new Promise<void>((done) => (settle = done)));
-    render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} approvalsEnabled />);
+    // The request is held open, so the second press lands while the first is in flight.
+    fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+    render(<AgentChat threadId={THREAD} initialMessages={conversation(approvalPart("c-1", "ap-1"))} notice={null} approvalsEnabled />);
     const group = await card();
     fireEvent.click(within(group, first));
     fireEvent.click(within(group, second));
-    await act(async () => {});
-    expect(sdk.answer, "one decision while the first is in flight").toHaveBeenCalledTimes(1);
-    expect(sdk.answer.mock.calls[0][0]).toMatchObject({ id: "ap-1", approved: first === "Prepare" });
-    await act(async () => settle());
-    expect(sdk.answer).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(agentCalls()).toHaveLength(1));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    expect(agentCalls(), "one decision while the first is in flight").toHaveLength(1);
+    expect(bodyOf(0)).toMatchObject({ kind: "approval", approvalId: "ap-1", approved: first === "Prepare" });
   });
 }
 
-test("a failed answer shows one alert beside the card, and its buttons work again", async () => {
-  sdk.answer.mockRejectedValueOnce(new Error("offline")).mockImplementation(() => new Promise<void>(() => {}));
-  render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} approvalsEnabled />);
+test("a failed answer request: one request for a double press, the general failure alert once, focus kept off the page", async () => {
+  render(<AgentChat threadId={THREAD} initialMessages={conversation(approvalPart("c-1", "ap-1"))} notice={null} approvalsEnabled />);
   const group = await card();
-  fireEvent.click(within(group, "Prepare"));
+  const prepare = within(group, "Prepare");
+  prepare.focus();
+  fireEvent.click(prepare);
+  fireEvent.click(prepare);
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain(APPROVAL_FAILED);
-  expect(screen.getAllByRole("alert").filter((a) => a.textContent?.includes(APPROVAL_FAILED)), "one alert").toHaveLength(1);
-  // Beside the card: the card's next sibling (or inside its wrapper).
-  expect(group.parentElement!.contains(alert), "the alert sits with the card").toBe(true);
-  await waitFor(() => expect(isOff(within(group, "Prepare")), "Prepare works again").toBe(false));
-  expect(isOff(within(group, "Cancel"))).toBe(false);
-  // A second try goes through the guard again.
-  fireEvent.click(within(group, "Cancel"));
-  await act(async () => {});
-  expect(sdk.answer).toHaveBeenCalledTimes(2);
-  expect(sdk.answer.mock.calls[1][0]).toMatchObject({ id: "ap-1", approved: false });
+  expect(agentCalls(), "one request").toHaveLength(1);
+  expect(bodyOf(0)).toMatchObject({ kind: "approval", approvalId: "ap-1", approved: true });
+  await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+  expect(screen.getAllByRole("alert"), "the general failure alert, once").toEqual([alert]);
+  expect(alert.closest('[data-agent="notices"]'), "the page's general alert, under the transcript").not.toBeNull();
+  expect(document.body.textContent).not.toContain("Your answer could not be sent");
+  // The answered card went with the request (the SDK marked its part answered); focus did not fall to the page.
+  expect(screen.queryByRole("group", { name: "Prepare this application?" })).toBeNull();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
+});
+
+test("the guard holds per approval: after the first's request fails, the next waiting approval is answered once", async () => {
+  render(<AgentChat threadId={THREAD} initialMessages={conversation(approvalPart("c-1", "ap-1"), approvalPart("c-2", "ap-2"))} notice={null} approvalsEnabled />);
+  fireEvent.click(within(await card(), "Prepare"));
+  await screen.findByRole("alert");
+  // The second approval waits in the same reply: its card comes up, ready, and one press sends one answer.
+  const second = await card("Prepare the second application?");
+  await waitFor(() => expect(isOff(within(second, "Cancel")), "the second card is not held by the first's guard").toBe(false));
+  fireEvent.click(within(second, "Cancel"));
+  fireEvent.click(within(second, "Cancel"));
+  await waitFor(() => expect(agentCalls()).toHaveLength(2));
+  await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+  expect(agentCalls()).toHaveLength(2);
+  expect(bodyOf(1)).toMatchObject({ kind: "approval", approvalId: "ap-2", approved: false });
+});
+
+test("a refused answer request (409) also shows the general alert once and nothing beside a card", async () => {
+  fetchMock.mockImplementation(async () => Response.json({ error: "turn_in_progress" }, { status: 409 }));
+  render(<AgentChat threadId={THREAD} initialMessages={conversation(approvalPart("c-1", "ap-1"))} notice={null} approvalsEnabled />);
+  fireEvent.click(within(await card(), "Prepare"));
+  const alert = await screen.findByRole("alert");
+  await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+  expect(screen.getAllByRole("alert")).toEqual([alert]);
+  expect(agentCalls()).toHaveLength(1);
+  expect(document.activeElement).not.toBe(document.body);
 });
 
 function within(group: HTMLElement, name: string): HTMLElement {

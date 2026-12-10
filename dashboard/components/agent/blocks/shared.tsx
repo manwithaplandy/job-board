@@ -29,13 +29,21 @@ import "./blocks-layout.css";
  * A toggle's pressed sign that is not colour alone (the branch's ruling, as the companies page's Include and
  * Exclude): a check before the label while the toggle is on. The theme gives a pressed secondary or ghost Button
  * its soft fill and selected-colour boundary; this adds the shape. Pass it as the Button's `icon`.
+ *
+ * The check's room is kept while the toggle is off (the same icon, not shown), so a press never changes the
+ * toggle's width and its neighbours never move under the pointer (fix round 2, B1; as the funnel's fixed-width
+ * toggles never did). Only the shown check carries `data-pressed-mark`.
  */
 export function pressedMark(on: boolean): ReactNode {
   return on ? (
     <span className="agent-pressed-mark" data-pressed-mark="" aria-hidden="true">
       <Icon icon={Check} size="sm" />
     </span>
-  ) : undefined;
+  ) : (
+    <span className="agent-pressed-mark" data-pressed-mark-room="" aria-hidden="true" style={{ visibility: "hidden" }}>
+      <Icon icon={Check} size="sm" />
+    </span>
+  );
 }
 
 export function own<T>(record: Record<string, T>, key: string): T | null {

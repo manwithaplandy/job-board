@@ -511,7 +511,10 @@ body {
 /* Tooltips in dark mode (Task 10 fix round 1, B5). The inverted fill is the dark muted surface there, so a toast's
    contents stay on the dark side and read in the dark palette. A tooltip takes no side of its own and kept the
    light-on-dark-page ink (1.23:1 on that fill): it takes the dark text colour instead. Light mode is unchanged. */
-:root[data-theme="dark"] .astryx-tooltip { color: var(--color-text-primary); }
+/* And an edge (Task 10 fix round 2, B5): that fill is 1.2 to 1.4:1 against the dark page and surface beside it, so the
+   tooltip takes a 1px ring in the control border (--color-border-control, the field border: 3.7:1 on the dark page,
+   3.3:1 on the dark surface). A ring, not a border, so the tooltip's size does not change. Light mode is unchanged. */
+:root[data-theme="dark"] .astryx-tooltip { color: var(--color-text-primary); box-shadow: 0 0 0 1px var(--color-border-control); }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .astryx-tooltip { color: var(--color-text-primary); }
+  :root:not([data-theme]) .astryx-tooltip { color: var(--color-text-primary); box-shadow: 0 0 0 1px var(--color-border-control); }
 }

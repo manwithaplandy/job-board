@@ -148,7 +148,6 @@ const INTENT_DROPPED = "That action isn't available any more.";
 const INTENT_FAILED = "That action could not run. Try again.";
 const APPROVAL_INVALID = "This request can't be confirmed. Ask again.";
 /** An approval's answer did not go through; the card stays with its buttons usable. */
-export const APPROVAL_FAILED = "Your answer could not be sent. Try again.";
 
 // The route's own refusals, each answered before anything is stored (app/api/agent/route.ts).
 // Any other status (a 5xx) may come after the server stored the user message, so the
@@ -497,6 +496,9 @@ function useFocusRescue(gone: boolean, target: () => HTMLElement | null) {
   });
 }
 
+/** How near the transcript's bottom still counts as at the bottom (a fractional scroll position, a rounding). */
+const BOTTOM_SLACK_PX = 4;
+
 // The provisional reply that holds the working row before the first part arrives.
 const PROVISIONAL_ID = "provisional";
 
@@ -589,18 +591,50 @@ export function AgentChat({
   const viewRefused = useRef(new Map<string, () => void>());
   // One transport per mounted chat (the page keys AgentChat by thread id).
   const [{ transport, book }] = useState(() => chatTransport(threadId));
+  // The reply announcer's text (fix round 2, A1): set from a reply's own completion (onFinish below), cleared when the
+  // next turn starts. The replies already announced, so none is read twice.
+  const [announced, setAnnounced] = useState("");
+  const announcedReplies = useRef(new Set<string>());
+  // The approvals being answered (respondToApproval, below), and the one whose request is the running turn.
+  const answering = useRef(new Set<string>());
+  const [answeringIds, setAnsweringIds] = useState<ReadonlySet<string>>(() => new Set());
+  const approvalTurn = useRef<string | null>(null);
+  const releaseApproval = (approvalId: string) => {
+    if (!answering.current.delete(approvalId)) return;
+    setAnsweringIds(new Set(answering.current));
+  };
+  /** The running turn was an approval's answer: it ended (finished or failed), so its guard is released. */
+  const endApprovalTurn = () => {
+    const id = approvalTurn.current;
+    approvalTurn.current = null;
+    if (id !== null) releaseApproval(id);
+  };
 
   const { messages, sendMessage, regenerate, setMessages, status, addToolApprovalResponse } = useChat<UIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
     generateId,
-    onFinish: () => {
+    onFinish: ({ message, isAbort, isDisconnect, isError, finishReason }) => {
       setTurnsEnded((n) => n + 1);
       viewRefused.current.clear();
+      endApprovalTurn();
+      // The reply announcer reads this reply, once, only when its own stream completed (fix round 2, A1). The SDK
+      // calls onFinish after a failure too: a failed, aborted or interrupted turn announces nothing here (its alert
+      // or notice announces itself), so a refusal never reads out the reply before it.
+      if (isAbort || isDisconnect || isError || finishReason === "interrupted" || message.role !== "assistant") return;
+      const text = textOf(message).trim();
+      // Keyed by the reply and its text: an approval's continuation fills the waiting reply under the same id, and
+      // is a new answer; the same reply with the same text is never read twice.
+      const key = `${message.id}\u0000${text}`;
+      if (text === "" || announcedReplies.current.has(key)) return;
+      announcedReplies.current.add(key);
+      setAnnounced(text);
     },
     onError: (error) => {
       setTurnsEnded((n) => n + 1);
+      // An approval's request failed: its guard is released (the SDK calls onFinish after this too).
+      endApprovalTurn();
       // A refusal or a network failure stored nothing; a 5xx or an error mid-stream may
       // come after the server saved the message, so it stays.
       const { rejected, sent } = book.take();
@@ -932,28 +966,28 @@ export function AgentChat({
     };
   }, [approvalsEnabled, waitingId, approvalCards, threadId, host]);
 
-  // One answer per approval, whichever button and however often it is pressed: a synchronous
-  // guard keyed by the approval's id, released only when the answer fails (fix round 1, A6).
-  const answering = useRef<string | null>(null);
-  const [answeringId, setAnsweringId] = useState<string | null>(null);
-  const [approvalFailed, setApprovalFailed] = useState(false);
+  // One answer per approval, whichever button and however often it is pressed: a synchronous guard
+  // per approval id (fix round 1, A6), so a second waiting approval is neither held by nor released
+  // with the first. The SDK's addToolApprovalResponse only marks the waiting part answered; the
+  // request goes out in sendMessage, and its end (onFinish) or failure (onError) releases the guard
+  // (fix round 2, A3). A failed request shows the page's general failure alert, as it always has: the
+  // decision is not resent.
   const respondToApproval = async (approvalId: string, approved: boolean) => {
-    if (answering.current === approvalId) return;
-    answering.current = approvalId;
-    setAnsweringId(approvalId);
-    setApprovalFailed(false);
+    if (answering.current.has(approvalId)) return;
+    answering.current.add(approvalId);
+    setAnsweringIds(new Set(answering.current));
     setProblem(null);
     try {
       await addToolApprovalResponse({ id: approvalId, approved });
     } catch {
-      answering.current = null;
-      setAnsweringId(null);
-      setApprovalFailed(true);
+      // Marking the part locally does not fail in practice; if it ever did, nothing was sent.
+      releaseApproval(approvalId);
       return;
     }
     startTurn();
     const waitingReply = messages.at(-1);
     if (waitingReply?.role === "assistant") clearFailed([waitingReply.id]);
+    approvalTurn.current = approvalId;
     void sendMessage(undefined, { body: { approval: { approvalId, approved } } });
   };
 
@@ -1122,35 +1156,46 @@ export function AgentChat({
 
   // A notice under the transcript (a failed send's alert) or a taller composer takes room from the
   // transcript: keep what was at its bottom in view, so the failed message is never cut off under
-  // the alert (fix round 1, B2).
+  // the alert (fix round 1, B2). Only when the reader was at the bottom: someone scrolled up to read
+  // an older message keeps their place (fix round 2, A5).
   const hasTranscript = messageCount > 0;
   useEffect(() => {
     const el = transcriptRef.current;
     if (!el || !hasTranscript || typeof ResizeObserver === "undefined") return;
+    const atBottomNow = () => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK_PX;
     let height = el.clientHeight;
+    let atBottom = atBottomNow();
+    const onScroll = () => {
+      atBottom = atBottomNow();
+    };
     const observer = new ResizeObserver(() => {
       const next = el.clientHeight;
-      if (next < height) el.scrollTop += height - next;
+      if (next < height && atBottom) el.scrollTop += height - next;
       height = next;
+      atBottom = atBottomNow();
     });
+    el.addEventListener("scroll", onScroll, { passive: true });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
   }, [hasTranscript]);
 
   // The transcript is not a live region (fix round 1, B3). Astryx draws it as a polite log, which a
   // screen reader that ignores aria-busy reads token by token, and which reads the person's own
-  // message back to them. Instead a finished reply is announced once, politely, when its stream
-  // ends (the announcer below the transcript); a failed one has its alert, announced once.
+  // message back to them. Instead a finished reply is announced once, politely, when its own stream
+  // completes (onFinish, above; the announcer below the transcript); a failed one has its alert, announced once.
   useLayoutEffect(() => {
     transcriptRef.current?.setAttribute("aria-live", "off");
   });
-  // State adjusted during render: set when a stream starts (cleared) and when it ends (the reply).
-  const [announce, setAnnounce] = useState({ busy, text: "" });
-  if (announce.busy !== busy) {
-    const reply = messages.at(-1);
-    setAnnounce({ busy, text: !busy && reply?.role === "assistant" && problem === null ? textOf(reply).trim() : "" });
+  // Cleared when a turn starts, so the next reply is a change the status reads even when its text is the same.
+  // State adjusted during render; the reply itself is set from onFinish.
+  const [announcerBusy, setAnnouncerBusy] = useState(busy);
+  if (announcerBusy !== busy) {
+    setAnnouncerBusy(busy);
+    if (busy && announced !== "") setAnnounced("");
   }
-  const announced = announce.text;
 
   // The status line's outcome once a turn has ended. It shows only on the workspace pane below
   // 1100px, so a finished turn is a reply whatever it changed: the workspace is already in view.
@@ -1201,6 +1246,19 @@ export function AgentChat({
   const panesRef = useRef<HTMLDivElement>(null);
   const panesEnabled = !split && paneShown;
   const { pane, setPane } = usePanes({ enabled: panesEnabled, scrollerRef: panesRef, initial: fixture?.pane });
+  // Focus inside the pane that just became inert (a switch, a swipe, the browser's Back) would fall to the page:
+  // it goes to the switch's selected segment instead (fix round 2, A8). A layout effect, so the browser has not
+  // yet moved focus off the inert pane: only focus that was inside it moves; focus anywhere else stays.
+  const shownPane = useRef(pane);
+  useLayoutEffect(() => {
+    const left = shownPane.current;
+    shownPane.current = pane;
+    if (!panesEnabled || left === pane) return;
+    const gone = panesRef.current?.querySelector(`:scope > [data-agent="${PANE_HOOK[left]}"]`);
+    const active = document.activeElement;
+    if (!gone || !active || !gone.contains(active)) return;
+    rootRef.current?.querySelector<HTMLElement>('[data-agent="pane-switch"] [role="radio"][aria-checked="true"]')?.focus();
+  }, [pane, panesEnabled]);
   // A hidden workspace has no pane to show: back to the chat (and over the pane's history entry).
   useEffect(() => {
     if (!paneShown && pane === "workspace") setPane("chat");
@@ -1306,16 +1364,12 @@ export function AgentChat({
   );
 
   const confirmCard = shownConfirm && (
-    <>
-      <ConfirmCard
-        descriptor={shownConfirm.descriptor}
-        onApprove={() => void approve(shownConfirm)}
-        onDeny={() => deny(shownConfirm)}
-        busy={confirmBusy || (shownConfirm.source === "approval" && answeringId === shownConfirm.approvalId)}
-      />
-      {/* A failed answer: one alert beside the card, whose buttons work again. */}
-      {shownConfirm.source === "approval" && approvalFailed && <InlineAlert>{APPROVAL_FAILED}</InlineAlert>}
-    </>
+    <ConfirmCard
+      descriptor={shownConfirm.descriptor}
+      onApprove={() => void approve(shownConfirm)}
+      onDeny={() => deny(shownConfirm)}
+      busy={confirmBusy || (shownConfirm.source === "approval" && answeringIds.has(shownConfirm.approvalId))}
+    />
   );
 
   return (

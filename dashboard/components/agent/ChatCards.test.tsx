@@ -32,6 +32,10 @@ import { AGENT_TEXT_MAX } from "@/lib/agent/request";
 import { INTAKE_ANSWER_MAX } from "./blocks/IntakeQuestionsBlock";
 import { MemoProposalCard } from "./MemoProposalCard";
 
+// A finished reply is also read out by the polite live region (fix round 2, A1); a lookup for the
+// reply in the transcript leaves that region out.
+const TRANSCRIPT_ONLY = { ignore: 'script, style, [data-agent="reply-announcer"]' };
+
 // Astryx controls say disabled through aria-disabled; native ones through the property.
 const isDisabled = (el: Element) => (el as HTMLButtonElement).disabled === true || el.getAttribute("aria-disabled") === "true";
 
@@ -272,7 +276,7 @@ describe("ask_user in the chat", () => {
         { questionId: "q2", value: "Remote" },
       ]),
     );
-    await screen.findByText("Thanks.");
+    await screen.findByText("Thanks.", TRANSCRIPT_ONLY);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -336,14 +340,14 @@ describe("ask_user answers the route refuses", () => {
         { questionId: "q2", value: "Remote" },
       ]),
     );
-    await screen.findByText("Thanks.");
+    await screen.findByText("Thanks.", TRANSCRIPT_ONLY);
   });
 
   test("a sent answer stays answered once the reply arrives", async () => {
     render(<AgentChat threadId={THREAD} initialMessages={[user("u1", "Find roles"), askMessage()]} notice={null} />);
     answerBoth();
     fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
-    await screen.findByText("Thanks.");
+    await screen.findByText("Thanks.", TRANSCRIPT_ONLY);
     expect(isDisabled(screen.getByRole("button", { name: "Answers sent" }))).toBe(true);
   });
 });

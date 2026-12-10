@@ -37,5 +37,12 @@ test("a fenced block is drawn by CodeBlock unwrapped, with its exact code and la
   // Inside the agent's own wrapper (its block spacing), with CodeBlock's named scroll viewport.
   const wrapper = container.querySelector(".agent-markdown__code");
   expect(wrapper).not.toBeNull();
-  expect(wrapper?.querySelector('[role="group"][aria-label="ts"]')).not.toBeNull();
+  expect(wrapper?.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Code, ts");
+});
+
+// Task 10 fix round 2 (B4): the scroller is named for what it is, the language after it ("Code" alone without one).
+test("the code scroller is named Code, with the language after it", () => {
+  const { container } = render(<AgentMarkdown text={"```ts\nconst a = 1;\n```\n\n```\nplain text\n```\n\n```diff\n- a\n+ b\n```"} />);
+  const names = [...container.querySelectorAll('.agent-markdown__code [role="group"]')].map((g) => g.getAttribute("aria-label"));
+  expect(names).toEqual(["Code, ts", "Code", "Code, diff"]);
 });

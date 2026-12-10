@@ -1591,3 +1591,143 @@ describe("fix round 1, A7: an alert or a card ARRIVING never moves focus", () =>
     expect(document.activeElement, "the arriving card took no focus").toBe(document.body);
   });
 });
+
+describe("fix round 2, A8: focus inside a pane that becomes inert goes to the pane switch", () => {
+  // jsdom has no IntersectionObserver: this one hands the test the hook's callback, so a swipe that settles on a pane
+  // can be reported as the browser would.
+  let report: ((entries: Partial<IntersectionObserverEntry>[]) => void) | null = null;
+  beforeEach(() => {
+    report = null;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
+          report = (entries) => cb(entries as IntersectionObserverEntry[]);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    window.history.replaceState(null, "");
+  });
+  const swipeTo = (container: HTMLElement, pane: "chat" | "workspace") =>
+    act(() => report?.([{ target: container.querySelector(`[data-agent="panes"] > [data-agent="${pane}"]`)!, isIntersecting: true, intersectionRatio: 1 }]));
+  const selectedSegment = () => screen.getByRole("radio", { checked: true });
+  const open = () => {
+    const out = render(
+      <AgentChat threadId={THREAD} initialMessages={[ask("u1", "Show me"), reply("a1", [presentPart(V1)])]} notice={null} workspace={wsOf([chainOf(hostSurface(V1, "View A"))])} fixture={{ splitViewport: false }} />,
+    );
+    // The track opened on the chat: the observer's first report is the chat in view, as in the browser.
+    swipeTo(out.container, "chat");
+    return out;
+  };
+
+  // A pane command (the switch) is followed by its scroll settling before the user swipes again.
+  const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 1_100))));
+
+  test("a swipe to the workspace while focus is in the chat: focus on the switch's Workspace", () => {
+    const { container } = open();
+    // A control in the chat pane (the composer sits in the dock below both panes, never inert).
+    const inChat = container.querySelector<HTMLElement>('[data-agent="panes"] > [data-agent="chat"] button')!;
+    inChat.focus();
+    expect(document.activeElement).toBe(inChat);
+    swipeTo(container, "workspace");
+    expect(container.querySelector('[data-agent="chat"]')?.hasAttribute("inert"), "the chat went inert").toBe(true);
+    expect(document.activeElement, "not on the page").not.toBe(document.body);
+    expect(document.activeElement).toBe(selectedSegment());
+    expect(screen.getByRole("radio", { name: /^Workspace/ })).toBe(selectedSegment());
+  });
+
+  test("Back (a popstate) to the chat while focus is in the workspace: focus on the switch's Chat", () => {
+    const { container } = open();
+    fireEvent.click(screen.getByRole("radio", { name: /^Workspace/ }));
+    const inWorkspace = aside(container)!.querySelector<HTMLElement>('[role="tab"], button')!;
+    inWorkspace.focus();
+    expect(aside(container)!.contains(document.activeElement)).toBe(true);
+    act(() => void window.dispatchEvent(new PopStateEvent("popstate", { state: null })));
+    expect(aside(container)!.hasAttribute("inert"), "the workspace went inert").toBe(true);
+    expect(document.activeElement).toBe(selectedSegment());
+    expect(screen.getByRole("radio", { name: /^Chat/ })).toBe(selectedSegment());
+  });
+
+  test("a swipe back to the chat while focus is in the workspace: focus on the switch's Chat", async () => {
+    const { container } = open();
+    fireEvent.click(screen.getByRole("radio", { name: /^Workspace/ }));
+    await settled();
+    aside(container)!.querySelector<HTMLElement>('[role="tab"], button')!.focus();
+    swipeTo(container, "chat");
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: /^Chat/ }));
+  });
+
+  test("focus elsewhere (on the switch itself) is left where it is", async () => {
+    const { container } = open();
+    const ws = screen.getByRole("radio", { name: /^Workspace/ });
+    ws.focus();
+    fireEvent.click(ws);
+    expect(document.activeElement).toBe(ws);
+    await settled();
+    swipeTo(container, "chat");
+    // The switch moved its own selection; focus stays on the control the user is on.
+    expect(document.activeElement).toBe(ws);
+  });
+});
+
+describe("fix round 2, A5: a shrinking transcript keeps its bottom only when the reader was at the bottom", () => {
+  // jsdom lays nothing out: the transcript's heights are set by hand and the ResizeObserver is driven by the test.
+  let resized: (() => void) | null = null;
+  beforeEach(() => {
+    resized = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  function layOut(container: HTMLElement) {
+    const el = container.querySelector<HTMLElement>('[data-agent="transcript"]')!;
+    const box = { client: 600, scroll: 2000, top: 0 };
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => box.client });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => box.scroll });
+    Object.defineProperty(el, "scrollTop", {
+      configurable: true,
+      get: () => box.top,
+      set: (v: number) => void (box.top = Math.max(0, Math.min(v, box.scroll - box.client))),
+    });
+    // A ResizeObserver reports the box once when it starts observing.
+    act(() => resized?.());
+    return { el, box };
+  }
+  const textOnly = [ask("u1", "Which roles fit?"), reply("a1", [text("Here are two roles.")])];
+
+  test("scrolled up to read: the transcript shrinking (the composer grows, an alert arrives) leaves the reading position", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} />);
+    const { el, box } = layOut(container);
+    // The reader scrolls up to an older message.
+    box.top = 500;
+    fireEvent.scroll(el);
+    // A taller composer, then an alert, take room from the transcript.
+    box.client = 540;
+    act(() => resized?.());
+    expect(box.top, "the reading position is unchanged when the composer grows").toBe(500);
+    box.client = 460;
+    act(() => resized?.());
+    expect(box.top, "and when the alert arrives").toBe(500);
+  });
+
+  test("at the bottom: the transcript shrinking keeps its last line in view", () => {
+    const { container } = render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} />);
+    const { el, box } = layOut(container);
+    box.top = box.scroll - box.client;
+    fireEvent.scroll(el);
+    box.client = 520;
+    act(() => resized?.());
+    expect(box.top, "still at the bottom").toBe(box.scroll - box.client);
+  });
+});

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Review Focus 2 (plan Task 10, S1): variant 1 surfaces stored before the Astryx change must still render. Every variant 1
-// surface of the hand-written golden recordings (lib/agent/evals/recordings/v1/*.handwritten.json: the stored rows the
-// eval harness replays; there are no v1-* files under fixtures/surfaces) is drawn through BlockList as the host draws it:
+// surface stored on disk (every recording under lib/agent/evals/recordings/v1: the stored rows the eval harness replays;
+// and any fixtures/surfaces/v1-*.json, of which there are none today) is drawn through BlockList as the host draws it:
 // its payload and gathered data total-parsed from the row. Each must parse (a payload that does not is replaced by the
 // generic fallback surface, which is the renderer's "can't show this" path), render without throwing, and show its
 // title as the list's heading. The recordings are frozen fixtures: this test only reads them.
@@ -20,11 +20,26 @@ import { UNAVAILABLE_TEXT } from "./types";
 
 afterEach(cleanup);
 
-const STORED = buildReplayList({ matrix: null, matrixSource: null, injection: null }).filter((e) => e.source === "v1" && e.handwritten && e.variant === 1);
+type Listed = ReturnType<typeof buildReplayList>[number];
+/**
+ * A stored variant 1 surface, chosen from the files on disk as the variant 2 test chooses its own (fix round 2, A6):
+ * every variant 1 surface of a recording under recordings/v1, and any fixtures/surfaces/v1-*.json. A new stored
+ * file is rendered here without editing this test.
+ */
+const isStoredV1 = (e: Pick<Listed, "name" | "source" | "variant">) => e.variant === 1 && (e.source === "v1" || /^fixture\/v1-[^/]+\.json$/.test(e.name));
+const STORED = buildReplayList({ matrix: null, matrixSource: null, injection: null }).filter(isStoredV1);
 
 describe("stored variant 1 surfaces render through the migrated blocks", () => {
-  test("the golden recordings hold variant 1 surfaces to render (so this cannot pass by rendering nothing)", () => {
-    expect(STORED.length).toBe(7);
+  test("the files on disk hold variant 1 surfaces to render (so this cannot pass by rendering nothing)", () => {
+    expect(STORED.length).toBeGreaterThan(0);
+  });
+
+  test("a variant 1 fixture added under fixtures/surfaces, or a recording that is not hand-written, is picked up", () => {
+    expect(isStoredV1({ name: "fixture/v1-new.json", source: "fixture", variant: 1 })).toBe(true);
+    expect(isStoredV1({ name: "v1/f_new.recorded.json#0", source: "v1", variant: 1 })).toBe(true);
+    // Not variant 1, or not a stored file of this kind.
+    expect(isStoredV1({ name: "fixture/v2-compare.json", source: "fixture", variant: 2 })).toBe(false);
+    expect(isStoredV1({ name: "matrix/run/x.json#0", source: "matrix", variant: 1 })).toBe(false);
   });
 
   test.each(STORED.map((e) => [e.name, e] as const))("%s", (_name, entry) => {

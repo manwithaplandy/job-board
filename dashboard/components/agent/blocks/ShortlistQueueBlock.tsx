@@ -39,7 +39,9 @@ export function ShortlistQueueBlock({ block, gathered, onIntent }: { block: Shor
             );
           }
           const on = selected.includes(jobId);
-          const compareText = on ? "Selected to compare" : "Select to compare";
+          // One label in both states (fix round 2, B1): a toggle's words do not change when it is pressed (aria-pressed
+          // and the check say so), so the button keeps its width and nothing beside it moves.
+          const compareText = "Select to compare";
           return (
             <li key={jobId}>
               <VStack gap={2}>

@@ -54,6 +54,10 @@ import { SURFACE_FAILED_TEXT } from "./SurfaceHost";
 import { compareMessage } from "@/lib/agent/actions/compareText";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 
+// A finished reply is also read out by the polite live region (fix round 2, A1); a lookup for the
+// reply in the transcript leaves that region out.
+const TRANSCRIPT_ONLY = { ignore: 'script, style, [data-agent="reply-announcer"]' };
+
 const THREAD = "22222222-2222-4222-8222-222222222222";
 const S1 = "aaaaaaaa-0000-4000-8000-000000000001";
 const S2 = "aaaaaaaa-0000-4000-8000-000000000002";
@@ -312,7 +316,7 @@ describe("a prep started through the approval tool (PR I3b review I3)", () => {
     agentReply = () => stream(textReply("It is running."));
     fireEvent.change(composer(), { target: { value: "Thanks" } });
     fireEvent.click(sendButton());
-    await screen.findByText("It is running.");
+    await screen.findByText("It is running.", TRANSCRIPT_ONLY);
     expect(tracker.value?.refresh).toHaveBeenCalledTimes(1);
   });
 
@@ -408,7 +412,7 @@ describe("undo and uploads", () => {
     fireEvent.click(sendButton());
     await waitFor(() => expect(agentCalls()).toHaveLength(1));
     expect(agentBody(0)).toMatchObject({ kind: "message", text: "Here is my résumé", documentIds: [DOC] });
-    await screen.findByText("Done.");
+    await screen.findByText("Done.", TRANSCRIPT_ONLY);
     fireEvent.change(composer(), { target: { value: "Thanks" } });
     fireEvent.click(sendButton());
     await waitFor(() => expect(agentCalls()).toHaveLength(2));
@@ -484,7 +488,7 @@ describe("empty state, compare and the test-data badge", () => {
     await waitFor(() => expect(agentCalls()).toHaveLength(1));
     expect(agentBody(0)).toMatchObject({ threadId: THREAD, kind: "message", text: compareMessage(JOB_A, JOB_B) });
     expect(router.replace).toHaveBeenCalledWith(`/agent?t=${THREAD}`);
-    await screen.findByText("Done.");
+    await screen.findByText("Done.", TRANSCRIPT_ONLY);
     expect(agentCalls()).toHaveLength(1);
   });
 

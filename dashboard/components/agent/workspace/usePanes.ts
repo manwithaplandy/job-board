@@ -36,8 +36,14 @@ export const PANE_WORKSPACE = "Workspace";
 /** How long the page's own back() may take to arrive as a popstate before the page stops waiting for it. */
 export const PENDING_BACK_MS = 500;
 
-/** How long a programmatic scroll may take to settle before a swipe is read again. */
-const SCROLL_SETTLE_MS = 1_000;
+/**
+ * A programmatic scroll counts as ended once no scroll event has come for this long (where the browser has no
+ * `scrollend`, and for a scroll that was cancelled before it moved at all).
+ */
+export const SCROLL_IDLE_MS = 150;
+
+/** Keys that scroll the track: pressed on it, they are the user's gesture, as a drag or a wheel is. */
+const SCROLL_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 /** A pane counts as settled on screen once this much of it is in the track's box. */
 const SETTLED_RATIO = 0.9;
@@ -78,14 +84,22 @@ export function usePanes({
     latest.current = { pane, enabled };
   });
 
-  // The pane a programmatic scroll is heading for: until it is reached (or SCROLL_SETTLE_MS
-  // passes), the observer's reports of the other pane are the scroll passing through, not a swipe.
-  const heading = useRef<Pane | null>(null);
-  const headingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The pane command in flight: the pane a programmatic scroll is heading for. Until its scroll has ended, the
+  // observer's reports of the other pane are the scroll passing through, not a swipe. A new gesture of the user's on
+  // the track (a touch, a pointer press, a wheel, a scroll key) cancels it, and from then on the observer decides
+  // (fix round 2, A2). When its scroll ends (`scrollend`, or SCROLL_IDLE_MS with no scroll event) and it is still
+  // the current command, it is put right if the scroll did not arrive.
+  const heading = useRef<{ pane: Pane; settle(): void } | null>(null);
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearHeading = useCallback(() => {
     heading.current = null;
-    if (headingTimer.current !== null) clearTimeout(headingTimer.current);
-    headingTimer.current = null;
+    if (idleTimer.current !== null) clearTimeout(idleTimer.current);
+    idleTimer.current = null;
+  }, []);
+  /** The command's scroll is still moving: wait for it to go idle again. */
+  const waitForIdle = useCallback(() => {
+    if (idleTimer.current !== null) clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(() => heading.current?.settle(), SCROLL_IDLE_MS);
   }, []);
 
   const scrollTo = useCallback(
@@ -94,25 +108,61 @@ export function usePanes({
       const target = track?.querySelector<HTMLElement>(PANE_SELECTOR[p]);
       if (!track || !target) return;
       clearHeading();
-      heading.current = p;
       const offset = () => target.getBoundingClientRect().left - track.getBoundingClientRect().left;
-      headingTimer.current = setTimeout(() => {
-        clearHeading();
-        // A smooth scroll can be cancelled (a swipe's snap still settling when the switch is pressed):
-        // the state then names a pane that is not on screen. Put it there, at once.
-        if (latest.current.enabled && latest.current.pane === p && target.isConnected && Math.abs(offset()) > 1) {
-          const left = track.scrollLeft + offset();
-          if (typeof track.scrollTo === "function") track.scrollTo({ left, behavior: "instant" });
-          else track.scrollLeft = left;
-        }
-      }, SCROLL_SETTLE_MS);
+      const command = {
+        pane: p,
+        settle: () => {
+          if (heading.current !== command) return;
+          clearHeading();
+          // A smooth scroll can be cancelled (a swipe's snap still settling when the switch is pressed): the state
+          // then names a pane that is not on screen. Put it there, at once.
+          if (latest.current.enabled && latest.current.pane === p && target.isConnected && Math.abs(offset()) > 1) {
+            const left = track.scrollLeft + offset();
+            if (typeof track.scrollTo === "function") track.scrollTo({ left, behavior: "instant" });
+            else track.scrollLeft = left;
+          }
+        },
+      };
+      heading.current = command;
+      waitForIdle();
       const left = track.scrollLeft + offset();
       // No behavior: the track's CSS scroll-behavior applies (smooth, or auto with reduced motion).
       if (typeof track.scrollTo === "function") track.scrollTo(behavior ? { left, behavior } : { left });
       else track.scrollLeft = left;
     },
-    [scrollerRef, clearHeading],
+    [scrollerRef, clearHeading, waitForIdle],
   );
+
+  // The track's events while a command is in flight: its scroll moving (wait on), ending (settle it), or a new
+  // gesture of the user's (cancel it: the observer decides where the track comes to rest).
+  useEffect(() => {
+    const track = scrollerRef.current;
+    if (!enabled || !track) return;
+    const onScroll = () => {
+      if (heading.current) waitForIdle();
+    };
+    const onScrollEnd = () => heading.current?.settle();
+    const onGesture = () => {
+      if (heading.current) clearHeading();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(e.key)) onGesture();
+    };
+    track.addEventListener("scroll", onScroll, { passive: true });
+    track.addEventListener("scrollend", onScrollEnd);
+    track.addEventListener("pointerdown", onGesture, { passive: true });
+    track.addEventListener("touchstart", onGesture, { passive: true });
+    track.addEventListener("wheel", onGesture, { passive: true });
+    track.addEventListener("keydown", onKey);
+    return () => {
+      track.removeEventListener("scroll", onScroll);
+      track.removeEventListener("scrollend", onScrollEnd);
+      track.removeEventListener("pointerdown", onGesture);
+      track.removeEventListener("touchstart", onGesture);
+      track.removeEventListener("wheel", onGesture);
+      track.removeEventListener("keydown", onKey);
+    };
+  }, [enabled, scrollerRef, waitForIdle, clearHeading]);
 
   // Set while the page's own back() has not yet arrived as a popstate, for PENDING_BACK_MS at most.
   const pendingBack = useRef(false);
@@ -194,13 +244,25 @@ export function usePanes({
       const el = track.querySelector(PANE_SELECTOR[p]);
       if (el) paneOf.set(el, p);
     }
+    // An entry is a snapshot from the frame it was taken in, and is delivered later. A command's scroll can start and
+    // end in between (an instant scroll, then its `scrollend`, clears the guard below): a report of the pane it left
+    // would then read as a swipe back. So the pane is measured again now. A track with no box (not laid out) has
+    // nothing to measure, and the entry is taken as it is.
+    const settledNow = (el: Element) => {
+      const t = track.getBoundingClientRect();
+      if (t.width === 0) return true;
+      const r = el.getBoundingClientRect();
+      const seen = Math.min(r.right, t.right) - Math.max(r.left, t.left);
+      return r.width > 0 && seen / r.width >= SETTLED_RATIO;
+    };
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           const p = paneOf.get(entry.target);
           if (!p || !latest.current.enabled || !entry.isIntersecting || entry.intersectionRatio < SETTLED_RATIO) continue;
+          if (!settledNow(entry.target)) continue;
           if (heading.current !== null) {
-            if (p === heading.current) clearHeading();
+            if (p === heading.current.pane) clearHeading();
             continue;
           }
           go(p, false);

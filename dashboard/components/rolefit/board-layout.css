@@ -56,7 +56,7 @@
 }
 
 /* The list: 400px wide, its own scroll container (the virtualizer's scroll element). */
-/* ui-contract-allow-overflow: the list is full width at 760px and below (section 9) */
+/* ui-contract-allow-overflow: the list is full width at 760px and below (section 8) */
 .board-list-pane {
   flex: 0 0 400px;
   width: 400px;
@@ -89,15 +89,7 @@
   width: 460px;
   max-width: 100%;
 }
-.board-header__operator { white-space: nowrap; }
-.board-header__health {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 auto;
-  border-radius: var(--radius-full);
-}
 @media (max-width: 1280px) {
-  .board-header__operator,
   .board-header__reviewed { display: none; }
 }
 
@@ -176,7 +168,7 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
-/* The chips, then (on a signed-in card in the triage view) the Reject slot at the row's end. */
+/* The chips row. */
 .job-card__footer {
   display: flex;
   align-items: center;
@@ -190,99 +182,8 @@
   flex-wrap: wrap;
   gap: var(--spacing-1);
 }
-/* The Reject pill (#14): a 44px secondary button at the end of the chips row, revealed by
-   hovering the card or focusing inside it. Its slot is always there, so revealing it never
-   covers card text, the badge or a chip. Hidden, it takes no pointer events, so an
-   invisible control can't catch taps on touch screens (which never hover; the detail pane's
-   Reject is the touch path); it stays in the tab order, and focusing it reveals it. */
-.job-card__reject {
-  flex: none;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s ease;
-}
-.job-card:hover .job-card__reject,
-.job-card:focus-within .job-card__reject {
-  opacity: 1;
-  pointer-events: auto;
-}
 
-/* Live board population (spec 2026-07-16): a match streamed in mid-review pops in and its
-   surface glows before decaying to the card's own background. Both collapse under the
-   global prefers-reduced-motion rule in app/globals.css. */
-@keyframes board-card-pop-in {
-  from { opacity: 0; transform: translateY(6px); }
-}
-@keyframes board-card-arrival-glow {
-  from { background: var(--color-accent-muted); }
-}
-.job-card[data-arrival] { animation: board-card-pop-in 0.35s ease-out, board-card-arrival-glow 2.5s ease-out; }
-
-/* 6. The upsell notice floats bottom-centre over the board. */
-.board-floating {
-  position: fixed;
-  bottom: var(--spacing-6);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.board-upsell {
-  max-width: min(640px, calc(100vw - 2 * var(--spacing-4)));
-  padding: var(--spacing-2) var(--spacing-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-container);
-  background: var(--color-background-surface);
-  box-shadow: var(--shadow-high);
-}
-.board-upsell__message { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-
-/* 7. The board's dialogs: the résumé dialog's upload area (a native file input, visually
-      hidden, whose label is the area) and the invite dialog's lists. */
-.profile-upload__input {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-/* The input draws no ring of its own (the browser's default shows in its computed style even
-   when clipped); its area, below, draws the theme's. */
-.profile-upload__input:focus,
-.profile-upload__input:focus-visible {
-  outline: none;
-}
-.profile-upload__area {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-2);
-  height: 184px;
-  border: 1.5px dashed var(--color-border-emphasized);
-  border-radius: var(--radius-container);
-  background: var(--color-background-muted);
-  cursor: pointer;
-}
-.profile-upload__input:focus-visible + .profile-upload__area {
-  outline: var(--focus-outline-width) solid var(--focus-outline-color);
-  outline-offset: var(--focus-outline-offset);
-}
-.profile-upload__icon {
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-full);
-  background: var(--color-accent-muted);
-  color: var(--color-text-accent);
-}
-.profile-upload__name { color: var(--color-text-success); }
-.profile-dialog__advanced { margin-inline-end: auto; }
-.profile-dialog__error { color: var(--color-text-error); }
+/* 6. The invite dialog's lists. */
 .invite-dialog__warn { color: var(--color-text-error); }
 .invite-dialog__results { display: grid; gap: var(--spacing-1); }
 .invite-dialog__minted {
@@ -292,7 +193,7 @@
   background: var(--color-accent-muted);
 }
 
-/* 8. The gallery's board stories (VisualBoardState): a framed board, split in two. */
+/* 7. The gallery's board stories (VisualBoardState): a framed board, split in two. */
 .board-visual {
   min-height: 520px;
   overflow: hidden;
@@ -307,7 +208,7 @@
   background: var(--color-background-muted);
 }
 
-/* 9. Phones (760px and below): the document scrolls, the panes stack full width, the filters
+/* 8. Phones (760px and below): the document scrolls, the panes stack full width, the filters
       collapse behind the summary, and the search takes its own row under the header. */
 @media (max-width: 760px) {
   .board-frame { height: auto; overflow: visible; }
@@ -354,6 +255,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .job-card__reject,
   .board-filters__toggle svg { transition-duration: 0.01ms; }
 }

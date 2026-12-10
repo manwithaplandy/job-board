@@ -23,6 +23,11 @@ const LABELS: Record<string, ToolLabels> = {
     doing: "Updating the workspace",
     failed: "Could not update the workspace",
   },
+  generate_documents: {
+    done: "Started generating your documents",
+    doing: "Starting to generate your documents",
+    failed: "Could not generate your documents",
+  },
   get_job: { done: "Read a job posting", doing: "Reading a job posting", failed: "Could not read a job posting" },
   get_memo: {
     done: "Read what you're looking for",
@@ -128,6 +133,15 @@ export function toolActivityLabel(name: string): string {
 /** A short present-tense phrase for a running tool call (the working steps row). */
 export function toolProgressLabel(name: string): string {
   return known(name)?.doing ?? "Working";
+}
+
+/**
+ * A short sentence for a tool call left without a result in a turn that is over (the turn was cut
+ * off or stopped while the call was being written or run), so it reads as neither done nor failed.
+ */
+export function toolUnfinishedLabel(name: string): string {
+  const doing = known(name)?.doing;
+  return doing ? `Did not finish: ${doing.charAt(0).toLowerCase()}${doing.slice(1)}` : "A step did not finish";
 }
 
 /** A short sentence for a tool call that ended in an error. */

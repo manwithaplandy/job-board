@@ -1,6 +1,6 @@
 import type { CompanyBrowseRow } from "@/lib/types";
 import type { ActivityItem } from "@/lib/workspaces/activity";
-import type { GeneratedDocuments } from "@/lib/workspaces/generatedDocuments";
+import type { GeneratedDocument, GeneratedDocuments } from "@/lib/workspaces/generatedDocuments";
 import type { ResumeVersion } from "@/lib/workspaces/resumeVersions";
 import { emptyMemoDoc } from "@/lib/workspaces/memoSchema";
 import type {
@@ -121,6 +121,17 @@ const generated: GeneratedDocuments[] = [
   { job: job(51, { title: LONG_TITLE, company: LONG_COMPANY }), status: "prepared", resume: true, cover: true, outdated: false, preparedAt: "2026-11-23T00:00:00.000Z" },
   { job: job(52), status: "applied", resume: true, cover: false, outdated: true, preparedAt: "2026-11-21T00:00:00.000Z" },
 ];
+// What View opens for either generated row: the tailored résumé and the letter's text.
+const generatedDocument: GeneratedDocument = {
+  resume: {
+    name: "Ada Lovelace", contact: "ada@example.com", headline: "Platform engineer",
+    summary: "Engineer who ships reliable platform software and leads small teams.",
+    skills: ["TypeScript", "Postgres", "Kubernetes"],
+    experience: [{ role: "Staff Engineer", company: "Analytical Engines", dates: "2022–Present", bullets: ["Led a platform team of six.", `Cut deploy time for ${LONG_COMPANY}.`] }],
+    education: ["B.S. Mathematics"], certifications: [],
+  },
+  coverText: "Dear Hiring Manager,\n\nI would like to bring my platform experience to your team.\n\nSincerely,\nAda Lovelace",
+};
 
 const activity: ActivityItem[] = [
   { id: 9, label: "Moved a job on your shortlist", subject: "Engineer 5 at Acme Systems", unattended: true, undone: false, createdAt: "2026-11-25T10:00:00.000Z" },
@@ -132,6 +143,8 @@ export const SAMPLE = {
   // The agent's skip (job 5) and its later move (job 6) each have an Undo.
   shortlistMarkers: { "gh:acme:5": 5, "gh:acme:6": 6 } as Record<string, number>,
   stages: { "gh:acme:3": "preparing" } as Record<string, Stage>,
+  // Job 3 already has a tailored résumé, so its row offers Regenerate résumé (which asks first).
+  rowDocuments: { "gh:acme:3": { resume: true, cover: false } } as Record<string, { resume: boolean; cover: boolean }>,
   refreshed,
   browse,
   applications,
@@ -142,6 +155,7 @@ export const SAMPLE = {
   resume: { text: "Experienced engineer.\nLed a platform team of six." as string | null, updatedAt: "2026-11-24T00:00:00.000Z" as string | null },
   resumeVersions,
   generated,
+  generatedDocument,
   activity,
 };
 
@@ -149,6 +163,7 @@ export const EMPTY_STATE_ROWS: typeof SAMPLE = {
   shortlist: [],
   shortlistMarkers: {},
   stages: {},
+  rowDocuments: {},
   refreshed,
   browse: [],
   applications: [],
@@ -159,6 +174,7 @@ export const EMPTY_STATE_ROWS: typeof SAMPLE = {
   resume: { text: null, updatedAt: null },
   resumeVersions: [],
   generated: [],
+  generatedDocument,
   activity: [],
 };
 

@@ -36,6 +36,7 @@ vi.mock("@/lib/agent/steps", async (importOriginal) => {
 import {
   AgentChat,
   GENERIC_PROBLEM,
+  OUTPUT_LIMIT_PROBLEM,
   PROVIDER_DOWN_PROBLEM,
   RATE_LIMITED_PROBLEM,
   UNAVAILABLE_PROBLEM,
@@ -366,6 +367,9 @@ test("the stream's error text maps to a fixed sentence; provider text is never s
   expect(problemFromStreamError("model_error:400")).toBe(GENERIC_PROBLEM);
   expect(problemFromStreamError("model_error")).toBe(GENERIC_PROBLEM);
   expect(problemFromStreamError("Insufficient credits on key sk-or-v1-x")).toBe(GENERIC_PROBLEM);
+  // A reply cut off at the output limit says so (lib/agent/config.ts OUTPUT_LIMIT_CODE).
+  expect(problemFromStreamError("output_limit")).toBe(OUTPUT_LIMIT_PROBLEM);
+  expect(OUTPUT_LIMIT_PROBLEM).toBe("The reply got too long and was cut off before it finished. Retry, or ask for less at once.");
 });
 
 test("a stored failed turn (a reload after the failure) shows no empty bubble, one interrupted line and Retry", async () => {
@@ -380,6 +384,69 @@ test("a stored failed turn (a reload after the failure) shows no empty bubble, o
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   expect(bodyOf(0)).toEqual({ threadId: THREAD, kind: "retry", id: "u1" });
+});
+
+// Found in production (2026-12-07): a code view too long for one step was cut off inside its
+// edit_workspace call. The page showed "Worked through 8 steps" with "Updated the workspace", no
+// reply, no error and an unchanged workspace. This is the stream the route now sends for it
+// (lib/agent/loop.ts withOutputLimitError): the unfinished call, the fixed code, then the finish.
+function cutOffTurn(): Response {
+  return createUIMessageStreamResponse({
+    stream: new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: "start", messageId: "msg-cut" });
+        controller.enqueue({ type: "start-step" });
+        controller.enqueue({ type: "tool-input-start", toolCallId: "call-cut", toolName: "edit_workspace" });
+        controller.enqueue({ type: "tool-input-delta", toolCallId: "call-cut", inputTextDelta: '{"ops":[{"op":"add_tab","tabId":"t","label":"Tailoring","elements":[{"type":"CodeView","id":"v","title":"T","html":"<p>long' });
+        controller.enqueue({ type: "error", errorText: "output_limit" });
+        controller.enqueue({ type: "finish", finishReason: "length" });
+        controller.close();
+      },
+    }),
+  });
+}
+
+test("a turn cut off at the output limit inside a tool call says so, offers Retry, and never reads as an updated workspace", async () => {
+  fetchMock.mockImplementationOnce(async () => cutOffTurn());
+  const { container } = render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
+  fireEvent.change(composer(), { target: { value: "How should I tailor my resume?" } });
+  fireEvent.click(sendButton());
+  await screen.findByText(OUTPUT_LIMIT_PROBLEM);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  // The steps row is a stopped turn's, and the call that never ran is listed as unfinished.
+  const row = container.querySelector("[data-steps]");
+  expect(row?.getAttribute("data-steps")).toBe("stopped");
+  expect(row?.textContent).toContain("Stopped after 1 step");
+  expect(row?.textContent).toContain("Did not finish: updating the workspace");
+  expect(row?.textContent).not.toContain("Updated the workspace");
+  expect(row?.textContent).not.toContain("Worked through");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(bodyOf(1)).toMatchObject({ threadId: THREAD, kind: "retry" });
+});
+
+test("a stored turn that was cut off inside a tool call (a reload) reads as interrupted, with the call unfinished", () => {
+  const messages: UIMessage[] = [
+    { id: "u1", role: "user", parts: [{ type: "text", text: "How should I tailor my resume?" }], metadata: { status: "complete" } },
+    {
+      id: "a1",
+      role: "assistant",
+      parts: [
+        { type: "step-start" },
+        { type: "tool-get_resume", toolCallId: "r1", state: "output-available", input: {}, output: { status: "ok" } },
+        { type: "step-start" },
+        { type: "tool-edit_workspace", toolCallId: "e1", state: "input-streaming", input: { ops: [{ op: "add_tab" }] } },
+      ] as UIMessage["parts"],
+      metadata: { status: "failed" },
+    },
+  ];
+  const { container } = render(<AgentChat threadId={THREAD} initialMessages={messages} notice={null} />);
+  expect(screen.getByText("This reply was interrupted")).toBeTruthy();
+  const row = container.querySelector("[data-steps]");
+  expect(row?.textContent).toContain("Stopped after 2 steps");
+  expect(row?.textContent).toContain("Read your résumé");
+  expect(row?.textContent).toContain("Did not finish: updating the workspace");
+  expect(row?.textContent).not.toContain("Updated the workspace");
 });
 
 test("a refused Retry keeps the question on screen and offers Retry again", async () => {
@@ -629,7 +696,9 @@ test("a turn that fails after a tool call reads Stopped after 1 step, with no sp
   await screen.findByText(PROVIDER_DOWN_PROBLEM);
   await waitFor(() => expect(stepsToggle().textContent).toContain("Stopped after 1 step"));
   fireEvent.click(stepsToggle());
-  expect(container.querySelector('[data-steps-part="panel"]')?.textContent).toContain("Searched your reviewed jobs");
+  // The search never got its result, so it is not listed as a finished search.
+  expect(container.querySelector('[data-steps-part="panel"]')?.textContent).toContain("Did not finish: searching your reviewed jobs");
+  expect(container.querySelector('[data-steps-part="panel"]')?.textContent).not.toContain("Searched your reviewed jobs");
   expect(container.querySelector('[data-steps-part="spinner"]')).toBeNull();
 });
 

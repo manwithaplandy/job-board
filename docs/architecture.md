@@ -94,7 +94,7 @@ hydration, recover requests stuck `running` over 30 min, claim the oldest `pendi
 active request per user), run `run._review_user`.
 
 `review_requests` rows are inserted only by `resume_matching()` / `enqueueReviewRequest`
-from the dashboard (onboarding, Review now, Resume matching). There is no periodic
+from the dashboard (onboarding, and the agent's `request_review` tool). There is no periodic
 enqueue in the repo. `python -m reviewer` (`review_all` over every profile, then exit)
 exists but nothing runs it: Railway has no service for it (verified 2026-11-19, §9),
 although `dashboard/lib/schedules.ts` tells users reviews run every 2 h. **So in
@@ -199,7 +199,8 @@ replaced the legacy poll is off. Operate it with the runbooks:
 ## 6. Dashboard
 
 - Next.js 16 on Vercel. `proxy.ts` (middleware) refreshes the Supabase session on every
-  non-static route and rewrites logged-out `/` to the ISR `/board`.
+  non-static route and rewrites logged-out `/` to the public board at `/board`. Signed in,
+  `/` is the agent page (`app/page.tsx`); `/agent` redirects there (`next.config.mjs`).
 - **Data access:** postgres.js with direct SQL (`lib/db.ts`), not supabase-js. The pool
   connects as the owning role through the Supabase transaction pooler (`prepare:false`,
   `max:3`). Per-request helpers (`withUserSql`, `withAnonSql`, mutation variants) open a
@@ -210,9 +211,13 @@ replaced the legacy poll is off. Operate it with the runbooks:
 - supabase-js / `@supabase/ssr` are used for auth only; the service-role key is used for
   `auth.admin` account deletion.
 - **jsonb reads** go through hand-rolled total parsers (no zod); see `dashboard/CLAUDE.md`.
-- **Generation** (`app/api/resume`, `app/api/cover-letter`, `app/api/application/prepare`):
-  reserve allowance under an advisory lock, return 202, run in `after()` with
-  `maxDuration = 300`; client polls `GET /api/generations`. OpenRouter calls: 120 s
+- **Generation** (`lib/applicationPrep.ts`): three modes of one function. A full prep
+  (Greenhouse only: résumé, cover letter when the posting asks, prefilled answers) and a
+  refine are started by the agent's confirm card and approval tools. Documents mode writes
+  one résumé or cover letter for a posting on any ATS, from `POST /api/documents/generate`
+  (the shortlist row's buttons) and the agent's `generate_documents` tool. All three
+  reserve allowance under an advisory
+  lock, answer at once, run in `after()`; the client polls `GET /api/generations`. OpenRouter calls: 120 s
   timeout, 2 attempts, 12,000 max tokens. PDF extraction is local (`unpdf`).
 - **Billing:** `POST /api/stripe/checkout` (409 if a live subscription exists),
   `POST /api/stripe/portal`, `/api/stripe/webhook` (signature-verified; the only writer of
@@ -553,7 +558,7 @@ Estimated cost (the dry runs, list price; uncached, and with the prompt cache at
 | Golden, 12 cases | Haiku 5.5 | 102 | 1.53M / 0.06M | $0.18 | $0.09 |
 | Golden, 12 cases | Sonnet 5.5 (`--allow-non-haiku`) | 102 | 1.53M / 0.06M | $3.67 | $1.80 |
 
-- Sizing: since PR 7 a variant 3 step or re-render may emit 8,000 output tokens
+- Sizing: since PR 7 a variant 3 re-render, or an eval run's step with code views on, may emit 8,000 output tokens
   (`outputTokensFor(3)`, `AGENT_LIMITS.maxOutputTokensV3`), so the matrix is $2.47
   uncached and its dollar defaults are $3 (plan D11; the ceiling stays $3). The pass is
   the matrix ($2.47), the injection set ($0.82, up to $0.96 if two variant 3 calls in each
@@ -599,6 +604,18 @@ logged. The run's `agent_runs.error` holds `model_error:<status>` (for example
 `model_error:402`), or `model_error` when there was no status. The browser shows one
 inline error with Retry: 401, 402 and 403 read as "unavailable", 429 as "too many
 requests", 5xx as "service trouble", anything else as the generic message.
+
+A step of a user's turn may emit 50,000 output tokens (`AGENT_LIMITS.turnMaxOutputTokens`),
+enough for the largest code view document (60,000 bytes) in one `edit_workspace` call. The
+live eval harness keeps the earlier limits (`evalStepOutputTokens`: 8,000 with code views,
+else 4,000), which the eval pass budgets are sized against. A step the provider cuts off at
+its limit (finish reason `length`) ends the turn: a call cut off part way is never made, and
+the SDK starts no further step. Such a turn is closed `failed` with `agent_runs.error =
+output_limit`, its message is stored `failed`, the log has `agent: the turn's last step was
+cut off at the output limit`, and the browser shows "The reply got too long and was cut off
+before it finished" with Retry. The steps row lists a call left without a result as "Did
+not finish: …", never under its finished label. On a later turn the model reads the cut-off
+call as a fixed line (`CUT_OFF_TOOL_CALL_TEXT`), so it knows the attempt was made.
 
 Retry sends `{ kind: "retry", id }`, not the text again. The server answers the stored
 question `id` only when it is the thread's last question and is followed by at most one

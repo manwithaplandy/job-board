@@ -1,4 +1,5 @@
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import Link from "next/link";
 
 export type CanonicalButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "destructive" | "text-link";
 /** `danger` is retained as a compatibility alias for the canonical destructive action. */
@@ -62,9 +63,15 @@ export interface ButtonLinkProps extends AnchorHTMLAttributes<HTMLAnchorElement>
   href: string;
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** Use client-side Next.js soft navigation (without prefetch) instead of a full document reload. */
+  soft?: boolean;
   children: ReactNode;
 }
 
-export function ButtonLink({ variant = "primary", size = "md", className, children, ...props }: ButtonLinkProps) {
-  return <a className={buttonClasses(variant, size, className)} {...props}>{children}</a>;
+export function ButtonLink({ variant = "primary", size = "md", soft = false, className, children, href, ...props }: ButtonLinkProps) {
+  const classes = buttonClasses(variant, size, className);
+  if (soft) {
+    return <Link href={href} prefetch={false} className={classes} {...props}>{children}</Link>;
+  }
+  return <a href={href} className={classes} {...props}>{children}</a>;
 }

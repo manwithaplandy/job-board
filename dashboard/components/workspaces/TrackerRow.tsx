@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, useTransition, type ComponentProps } from "react";
-import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
 import { DateInput } from "@astryxdesign/core/DateInput";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -60,7 +59,6 @@ export function TrackerRow({
   actionId: number | null;
   onActed?: () => void;
 }) {
-  const router = useRouter();
   const actions = useWorkspaceActions();
   const setStageFn = actions.setStage ?? setStageAction;
   const addNoteFn = actions.addNote ?? addNoteAction;
@@ -84,9 +82,9 @@ export function TrackerRow({
     setFailed(null);
     startTransition(async () => {
       try {
+        // Tracker actions already revalidatePath("/applications"); no redundant router.refresh().
         await work();
         after?.();
-        router.refresh();
       } catch {
         setFailed({ from, text: failure });
         onFail?.();

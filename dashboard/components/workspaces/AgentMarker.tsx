@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
 import { undoAgentAction } from "@/app/actions/agent";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
@@ -22,7 +21,6 @@ export const UNDO_REFUSALS = {
  * went through, before the page refreshes (the board uses it to keep focus on the row).
  */
 export function AgentMarker({ actionId, onUndone }: { actionId: number; onUndone?: () => void }) {
-  const router = useRouter();
   const undoAgent = useWorkspaceActions().undoAgent ?? undoAgentAction;
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; refused: boolean } | null>(null);
@@ -33,9 +31,9 @@ export function AgentMarker({ actionId, onUndone }: { actionId: number; onUndone
     startTransition(async () => {
       try {
         const result = await undoAgent(actionId);
+        // undoAgentAction already revalidates every affected workspace path.
         if (result.ok) {
           onUndone?.();
-          router.refresh();
         } else setMessage({ text: UNDO_REFUSALS[result.reason], refused: true });
       } catch {
         setMessage({ text: "Undo failed. Try again.", refused: false });

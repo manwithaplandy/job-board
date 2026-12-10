@@ -37,19 +37,12 @@ describe("board workspace design contract", () => {
     expect(source).not.toContain("cardShadow");
   });
 
-  // The detail side's layout lives in job-detail.css (Astryx tokens, the old 760px and 520px
-  // breakpoints); tests/theme/board.spec.ts checks it in a browser at 1440 and 390.
-  test("detail and generation surfaces use the overflow-safe detail layout", () => {
+  // The detail side's layout lives in job-detail.css (Astryx tokens, the old 760px
+  // breakpoint); tests/theme/board.spec.ts checks it in a browser at 1440 and 390.
+  test("detail and review surfaces use the overflow-safe detail layout", () => {
     expect(read("./JobDetail.tsx")).toContain('className="job-detail"');
     expect(read("./JobDetail.tsx")).toContain("job-detail__header");
-    expect(read("./JobDetail.tsx")).toContain("job-detail__actions");
-    expect(read("./ApplicationPanel.tsx")).toContain("generation-panel");
-    expect(read("./ResumePanel.tsx")).toContain("generation-panel");
-    expect(read("./ReviewPanel.tsx")).toContain("generation-panel");
-    expect(read("./ResumePanel.tsx")).toContain('className="generation-actions"');
-    expect(read("./ResumeScorePanel.tsx")).toContain('className="resume-score-row"');
-    expect(read("./ResumeScorePanel.tsx")).toContain('className="generation-actions"');
-    expect(read("./CoverLetterEditor.tsx").match(/className="generation-actions"/g)).toHaveLength(1);
+    expect(read("./ReviewPanel.tsx")).toContain('className="review-panel"');
   });
 
   test("board CSS defines narrow full-width modes with no minimum-content overflow", () => {
@@ -61,25 +54,10 @@ describe("board workspace design contract", () => {
     expect(layout).toMatch(/\.board-frame\s*\{[^}]*height:\s*100vh[^}]*overflow:\s*hidden/s);
     expect(layout).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.board-frame\s*\{[^}]*height:\s*auto/s);
     expect(layout).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.board-workspace\s*\{[^}]*display:\s*block/s);
-    expect(layout).toMatch(/@media\s*\(max-width:\s*1280px\)[\s\S]*\.board-header__operator/s);
+    expect(layout).toMatch(/@media\s*\(max-width:\s*1280px\)[\s\S]*\.board-header__reviewed/s);
     expect(css).toMatch(/\.job-detail\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+    expect(css).toMatch(/\.review-panel\s*\{[^}]*min-width:\s*0[^}]*max-width:\s*100%/s);
     expect(css).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.job-detail__header\s*\{[^}]*flex-wrap:\s*wrap/s);
-    expect(css).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.job-detail__actions\s*\{[^}]*justify-content:\s*flex-start/s);
-    expect(css).toMatch(/\.resume-score-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*150px\)\s*repeat\(5,\s*44px\)/s);
-    expect(css).toMatch(/@media\s*\(max-width:\s*520px\)[\s\S]*\.resume-score-row\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(44px,\s*1fr\)\)/s);
-  });
-
-  test("stacks production generation rows and artifact actions at phone widths", () => {
-    const css = read("./job-detail.css");
-    const resume = read("./ResumePanel.tsx");
-    const application = read("./ApplicationPanel.tsx");
-
-    expect(read("./GenerationInstructions.tsx")).toContain("<Collapsible");
-    expect(resume).toContain('className="generation-row"');
-    expect(application).toContain('className="generation-row"');
-    expect(application.match(/className="generation-actions"/g)?.length).toBeGreaterThanOrEqual(1);
-    expect(css).toMatch(/@media\s*\(max-width:\s*520px\)[\s\S]*\.generation-row,\s*\.generation-actions\s*\{[^}]*flex-direction:\s*column[^}]*align-items:\s*stretch/s);
-    expect(css).toMatch(/@media\s*\(max-width:\s*520px\)[\s\S]*\.generation-actions\s*>\s*\.astryx-button[^}]*width:\s*100%/s);
   });
 
   test("on a phone the filters collapse behind the summary, two triggers a row", () => {

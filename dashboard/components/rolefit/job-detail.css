@@ -1,9 +1,8 @@
-/* The board's detail side (JobDetail and its review, application, résumé, cover-letter and
-   résumé-score panels): the layout Astryx's layout components cannot express (Astryx plan,
-   Task 7; listed under "Surviving CSS" in docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md).
-   Astryx tokens only. The breakpoints are the old board.css ones (760px: the board's single
-   pane; 520px: the generation rows and actions stack), in CSS so the server's first paint is
-   right at every width. */
+/* The board's detail side (JobDetail and its review panel): the layout Astryx's layout
+   components cannot express (Astryx plan, Task 7; listed under "Surviving CSS" in
+   docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. The
+   breakpoint is the old board.css one (760px: the board's single pane), in CSS so the server's
+   first paint is right at every width. */
 
 /* 1. The pane's column: centred, at most 880px, and nothing in it wider than the pane. */
 .job-detail {
@@ -59,9 +58,9 @@
   color: var(--color-text-secondary);
 }
 
-/* Keyboard focus on anything in the pane that is not a control: a scroll region the browser
-   makes focusable (the cover letter's box) or a row given focus while it is busy. The theme's
-   ring, not the browser's (1px auto blue). One rule for every such region in the pane. */
+/* Keyboard focus on anything in the pane that is not a control (a scroll region the browser
+   makes focusable). The theme's ring, not the browser's (1px auto blue). One rule for every
+   such region in the pane. */
 .job-detail :where(div, p, span, section, article, pre):focus-visible {
   outline: var(--focus-outline-width) solid var(--focus-outline-color);
   outline-offset: var(--focus-outline-offset);
@@ -72,7 +71,7 @@
   padding-block-start: var(--spacing-5);
   border-block-start: 1px solid var(--color-border);
 }
-/* Text kept as written: the job description, saved snapshots, generated answers and letters. */
+/* Text kept as written: the job description. */
 .job-detail__prose { white-space: pre-wrap; }
 
 /* A requirement's mark: met (check, success) or not (warning), on its tint. */
@@ -100,107 +99,17 @@
 /* Red flags and skill gaps share a row and wrap below 2 × 230px. */
 .job-detail__flags > * { flex: 1 1 230px; min-width: 0; }
 
-/* 2. The generation panels: rows on a tint (muted while idle or busy, success when done,
-      error when failed), the generated artifact on the surface, actions that wrap. */
-.generation-panel { overflow: hidden; min-width: 0; max-width: 100%; }
-.generation-row { min-width: 0; padding: 17px 19px; }
-.generation-row[data-tone="muted"] { background: var(--color-background-muted); }
-.generation-row[data-tone="success"] { background: var(--color-success-muted); }
-.generation-row[data-tone="error"] { background: var(--color-error-muted); }
-.generation-row > * { min-width: 0; max-width: 100%; }
-.generation-row__copy { flex: 1; min-width: 0; }
-.generation-row__copy--wide { flex: 1 1 200px; }
-/* A generated artifact's row: the old spacing between its parts (12px to the artifact, 13px to
-   the actions, then the instructions' and the subsections' own margins). */
-.generation-done > .generation-artifact { margin-block-start: 12px; }
-.generation-done > .generation-actions { margin-block-start: 13px; }
-/* A badge or note pushed to the end of its row (Edited, Outdated). */
-.generation-row__end { margin-inline-start: auto; }
-.generation-artifact {
-  padding: 15px 16px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-container);
-  background: var(--color-background-surface);
-}
-.generation-artifact--scroll { max-height: 260px; overflow-y: auto; }
-.generation-artifact__summary {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.generation-actions { min-width: 0; }
-.generation-actions > * { min-width: 0; }
-/* The application questions: the disclosure's header row fills the trigger, so the summary sits
-   at its end; each question on the muted fill. */
-.generation-questions__trigger { flex: 1; width: 100%; }
-.generation-question {
-  padding: 11px 13px;
-  border-radius: var(--radius-element);
-  background: var(--color-background-muted);
-}
-/* A dashed rule above the cover-letter editor and the résumé score. */
-.generation-subsection {
-  margin-block-start: 13px;
-  padding-block-start: 13px;
-  border-block-start: 1px dashed var(--color-border);
-}
-/* The edited letter on its surface, for the editor's own field. */
-.generation-panel textarea { max-width: 100%; }
+/* 2. The review panel: nothing in it wider than the pane; the category note sits at the end of
+      its header row. */
+.review-panel { overflow: hidden; min-width: 0; max-width: 100%; }
+.review-panel__end { margin-inline-start: auto; }
 
-/* The generation instructions disclosure under a panel's copy; its applied note sits at the
-   row's end. */
-.generation-instructions { margin-block-start: 10px; }
-.generation-instructions__note { margin-inline-start: auto; }
-
-/* The résumé score's two 1–5 scales: a label and five 44px buttons; the chosen one has the
-   selection ring (the interaction colour) on the soft highlight. */
-.resume-score-row {
-  display: grid;
-  grid-template-columns: minmax(0, 150px) repeat(5, 44px);
-  align-items: center;
-  gap: var(--spacing-2);
-  min-width: 0;
-}
-.resume-score-row__label { min-width: 0; overflow-wrap: anywhere; }
-.resume-score-row [aria-pressed="true"] {
-  background: var(--color-accent-muted);
-  box-shadow: inset 0 0 0 2px var(--color-interaction);
-}
-
-/* 3. The single pane (760px and below): the column fills the pane, the header wraps (the
-      ring drops under the title) and the action row starts at the left. */
+/* 3. The single pane (760px and below): the column fills the pane and the header wraps (the
+      ring drops under the title). */
 @media (max-width: 760px) {
   .job-detail { width: 100%; padding: var(--spacing-5) var(--spacing-4) 48px; }
   .job-detail__header { flex-wrap: wrap; }
-  .job-detail__actions { justify-content: flex-start; }
 }
-
-/* 4. Phones (520px and below): each generation row and its actions stack, full width. */
-@media (max-width: 520px) {
-  .resume-score-row { grid-template-columns: repeat(5, minmax(44px, 1fr)); }
-  .resume-score-row__label { grid-column: 1 / -1; }
-  .generation-row,
-  .generation-actions {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .generation-row > .astryx-button,
-  .generation-actions > .astryx-button,
-  .generation-header > .astryx-button {
-    width: 100%;
-    flex: none;
-  }
-  /* The Application header stacks too: its copy, its status badges (their own width) and its
-     Prefill and Apply actions full width. */
-  .generation-header { flex-direction: column; align-items: stretch; }
-  .generation-header > :not(.astryx-button):not(.generation-row__copy) { align-self: flex-start; }
-  .generation-header > .generation-row__copy { flex: none; }
-}
-
-/* 5. The review-now card (ReviewNowPanel), in the board's gutter above the list. */
-.review-now { margin: 12px 16px 0; }
-.review-now__row { padding: 14px 18px; }
 
 /* A button label sized to its longest words (detailControls.tsx: StableLabel). */
 .stable-label { display: inline-grid; }

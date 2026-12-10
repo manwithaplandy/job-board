@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   startApplicationPrep: vi.fn(),
+  startDocumentGeneration: vi.fn(),
   setResumeFromDocument: vi.fn(),
   withUserSql: vi.fn(),
   isAccountDeleted: vi.fn(async () => false),
@@ -15,7 +16,7 @@ const m = vi.hoisted(() => ({
   readJobFactsByIds: vi.fn(),
 }));
 vi.mock("@/lib/workspaces/liveFacts", () => ({ readJobFactsByIds: m.readJobFactsByIds }));
-vi.mock("@/lib/applicationPrep", () => ({ startApplicationPrep: m.startApplicationPrep }));
+vi.mock("@/lib/applicationPrep", () => ({ startApplicationPrep: m.startApplicationPrep, startDocumentGeneration: m.startDocumentGeneration }));
 vi.mock("@/lib/workspaces/resumeVersions", () => {
   class ResumeInputError extends Error {}
   return { ResumeInputError, setResumeFromDocument: m.setResumeFromDocument };
@@ -42,7 +43,7 @@ import {
   storedJsonObject,
 } from "@/lib/agent/tools/approval";
 import { ProfileDetailsInputSchema } from "@/lib/agent/actions/profileDetails";
-import { refineDocumentsTool } from "@/lib/agent/tools/approval";
+import { generateDocumentsTool, refineDocumentsTool } from "@/lib/agent/tools/approval";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DOC = "55555555-5555-4555-8555-555555555555";
@@ -81,10 +82,10 @@ afterEach(() => {
   warn.mockRestore();
 });
 
-const NAMES = ["propose_profile_details", "refine_documents", "set_resume", "start_application_prep"];
+const NAMES = ["generate_documents", "propose_profile_details", "refine_documents", "set_resume", "start_application_prep"];
 
 describe("which approval tools exist", () => {
-  test("with the secret, an attended ctx has the four approval tools, each mapped to user-approval", () => {
+  test("with the secret, an attended ctx has the five approval tools, each mapped to user-approval", () => {
     expect(Object.keys(approvalTools(ctx())).sort()).toEqual(NAMES);
     expect(TOOL_APPROVAL).toEqual(Object.fromEntries(NAMES.map((n) => [n, "user-approval"])));
     expect(Object.keys(buildTools(ctx()))).toEqual(expect.arrayContaining(NAMES));
@@ -134,6 +135,7 @@ const usage = {
 
 const INPUTS: Record<string, unknown> = {
   start_application_prep: { jobId: JOB },
+  generate_documents: { jobId: JOB, target: "both" },
   set_resume: { documentId: DOC },
   refine_documents: { jobId: JOB, target: "both", instructions: "Lead with the platform work." },
   propose_profile_details: { fields: { phone: "+1 555 0100" } },
@@ -175,6 +177,7 @@ test.each(NAMES)("each approval tool stops at approval-requested and execute has
   expect(part.state).toBe("approval-requested");
   expect(part.approval?.signature).toEqual(expect.any(String));
   expect(m.startApplicationPrep).not.toHaveBeenCalled();
+  expect(m.startDocumentGeneration).not.toHaveBeenCalled();
   expect(m.setResumeFromDocument).not.toHaveBeenCalled();
   expect(m.withUserSql).not.toHaveBeenCalled();
 });
@@ -275,6 +278,7 @@ describe("the prep tools and the live posting gate", () => {
   const tools = [
     ["start_application_prep", (jobId: string) => startApplicationPrepTool(ctx(), { jobId })],
     ["refine_documents", (jobId: string) => refineDocumentsTool(ctx(), { jobId, target: "both", instructions: "Shorter." })],
+    ["generate_documents", (jobId: string) => generateDocumentsTool(ctx(), { jobId, target: "both" })],
   ] as const;
   for (const [name, call] of tools) {
     test(`${name} refuses a company-excluded or unreviewed (gone) job and a closed job; nothing is reserved or started`, async () => {
@@ -284,6 +288,7 @@ describe("the prep tools and the live posting gate", () => {
       m.closed.add(JOB);
       expect(await call(JOB)).toEqual({ status: "refused", reason: "posting_closed" });
       expect(m.startApplicationPrep).not.toHaveBeenCalled();
+      expect(m.startDocumentGeneration).not.toHaveBeenCalled();
       expect(m.readJobFactsByIds).toHaveBeenCalledWith(USER, [JOB]);
     });
   }
@@ -293,5 +298,68 @@ describe("the prep tools and the live posting gate", () => {
     expect(await startApplicationPrepTool(ctx(), { jobId: JOB })).toEqual({ status: "started", generationId: "g1" });
     expect(await refineDocumentsTool(ctx(), { jobId: JOB, target: "cover", instructions: "Warmer." })).toEqual({ status: "started", generationId: "g1" });
     expect(m.startApplicationPrep).toHaveBeenCalledTimes(2);
+  });
+});
+
+// generate_documents: a résumé, a cover letter or both for a job on any ATS, each its own
+// generation (lib/applicationPrep.test.ts covers the library; this is what the model reads back).
+describe("generate_documents", () => {
+  const LEVER = "lever:acme:7";
+  const EXHAUSTED = {
+    status: "allowance_exhausted" as const,
+    kind: "cover" as const,
+    gate: { ok: false, status: 429, code: "allowance_exhausted", plan: "standard", error: "Monthly cover letter allowance used (5/5 on Standard)." },
+  };
+
+  test("its input is a job and a target, and nothing else: no instructions, no user id", async () => {
+    const schema = asSchema(approvalTools(ctx()).generate_documents!.inputSchema);
+    for (const target of ["resume", "cover", "both"]) expect((await schema.validate?.({ jobId: LEVER, target }))?.success).toBe(true);
+    for (const bad of [
+      { jobId: LEVER },
+      { jobId: LEVER, target: "prefill" },
+      { jobId: "not a job", target: "resume" },
+      { jobId: LEVER, target: "resume", instructions: "Lead with platform work." },
+      { jobId: LEVER, target: "resume", userId: USER },
+    ]) {
+      expect((await schema.validate?.(bad))?.success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  test("both documents: the library is asked once as the session user, and the model reads each document's status", async () => {
+    m.startDocumentGeneration.mockResolvedValue({
+      resume: { status: "started", generationId: "g-r", generation: { company: "Acme" } },
+      cover: { status: "started", generationId: "g-c", generation: { company: "Acme" } },
+    });
+    expect(await generateDocumentsTool(ctx(), { jobId: LEVER, target: "both" })).toEqual({
+      status: "started",
+      resume: { status: "started", generationId: "g-r" },
+      cover: { status: "started", generationId: "g-c" },
+    });
+    expect(m.startDocumentGeneration).toHaveBeenCalledWith(USER, "me@example.test", LEVER, "both");
+    // The other prep path is not touched: no Greenhouse check stands in the way.
+    expect(m.startApplicationPrep).not.toHaveBeenCalled();
+  });
+
+  test("one started and one out of allowance is still 'started' overall, with the reason beside the one that was not", async () => {
+    m.startDocumentGeneration.mockResolvedValue({ resume: { status: "started", generationId: "g-r", generation: {} }, cover: EXHAUSTED });
+    expect(await generateDocumentsTool(ctx(), { jobId: LEVER, target: "both" })).toEqual({
+      status: "started",
+      resume: { status: "started", generationId: "g-r" },
+      cover: { status: "allowance_exhausted", kind: "cover" },
+    });
+  });
+
+  test("nothing started: the overall status is the reason, and the gate's wording never reaches the model", async () => {
+    m.startDocumentGeneration.mockResolvedValue({ cover: EXHAUSTED });
+    const out = await generateDocumentsTool(ctx(), { jobId: LEVER, target: "cover" });
+    expect(out).toEqual({ status: "allowance_exhausted", cover: { status: "allowance_exhausted", kind: "cover" } });
+    expect(JSON.stringify(out)).not.toMatch(/5\/5|Standard|plan/);
+    const noPlan = { status: "no_plan" as const, gate: { ok: false, status: 402, code: "subscription_required", error: "Subscribe." } };
+    m.startDocumentGeneration.mockResolvedValue({ resume: noPlan, cover: noPlan });
+    expect(await generateDocumentsTool(ctx(), { jobId: LEVER, target: "both" })).toEqual({
+      status: "no_plan",
+      resume: { status: "no_plan" },
+      cover: { status: "no_plan" },
+    });
   });
 });

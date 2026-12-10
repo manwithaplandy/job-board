@@ -1,10 +1,23 @@
 "use client";
+import type { ComponentProps } from "react";
 import NextLink from "next/link";
 import { Toaster } from "sonner";
 import { LayerProvider } from "@astryxdesign/core/Layer";
 import { LinkProvider } from "@astryxdesign/core/Link";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import type { ThemeChoice } from "@/lib/theme";
+
+/**
+ * Next's Link for every Astryx link (Link, Button with href, Tab, SideNavItem, ...): a
+ * client-side navigation that never prefetches. A prefetch of one of this app's pages is a
+ * function invocation, and a header of six destinations made six of them on every page
+ * view; main turned prefetch off on each nav link and thread link by hand (#89), and this
+ * is the one place those links pass through now. Astryx hands its link component only the
+ * href, ref, class, style, handlers and children, so the switch cannot be set per link.
+ */
+export function AppLink(props: ComponentProps<typeof NextLink>) {
+  return <NextLink {...props} prefetch={false} />;
+}
 
 /**
  * The Astryx root: the appearance choice and the Sunny side theme in the mode the server
@@ -21,12 +34,11 @@ import type { ThemeChoice } from "@/lib/theme";
 export function Providers({ initialChoice, children }: { initialChoice: ThemeChoice; children: React.ReactNode }) {
   return (
     <ThemeProvider initialChoice={initialChoice}>
-      <LinkProvider component={NextLink}>
+      <LinkProvider component={AppLink}>
         <LayerProvider>
           {children}
-          {/* Bottom-right, clear of the board's own bottom-center toast/upsell stack.
-              Styled as the board's dark action pill (see RolefitBoard's Undo toast);
-              the description tint lives in globals.css ([data-sonner-toast]). */}
+          {/* Bottom-right, styled as a dark action pill; the description tint lives in
+              globals.css ([data-sonner-toast]). */}
           <Toaster
             position="bottom-right"
             gap={8}

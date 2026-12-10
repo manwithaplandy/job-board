@@ -33,7 +33,9 @@ vi.mock("next/headers", () => ({
   headers: async () => ({ get: (name: string) => (name === "host" ? "localhost" : null) }),
 }));
 // The actions end in redirect(): record the call rather than unwinding the form submission.
-vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+// The sign-in, sign-up and reset pages are static: their query-string parts read it on the client.
+let query = new URLSearchParams();
+vi.mock("next/navigation", () => ({ redirect: vi.fn(), useSearchParams: () => query }));
 vi.mock("@/app/actions/signup", () => ({ signUp: state.signUp }));
 
 const { default: LoginPage } = await import("@/app/login/page");
@@ -53,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  query = new URLSearchParams();
 });
 
 const keysOf = (form: HTMLFormElement) => [...new FormData(form).keys()].sort();
@@ -70,7 +73,7 @@ async function submit(form: HTMLFormElement) {
 
 describe("sign in form", () => {
   it("posts exactly email and password, with the password manager's hooks", async () => {
-    render(await LoginPage({ searchParams: Promise.resolve({}) }));
+    render(LoginPage());
     const email = fill(/^Email/, "me@example.com");
     const password = fill(/^Password/, "correct horse");
     expect(email.type).toBe("email");
@@ -92,7 +95,8 @@ describe("sign in form", () => {
 
 describe("sign up form", () => {
   it("posts exactly email, password and invite_code; the invite code is required and pre-filled from ?code=", async () => {
-    render(await SignupPage({ searchParams: Promise.resolve({ code: "RF-AAAA-2222" }) }));
+    query = new URLSearchParams({ code: "RF-AAAA-2222" });
+    render(SignupPage());
     const email = fill(/^Email/, "new@example.com");
     const password = fill(/^Password/, "longenough1");
     const code = screen.getByLabelText(/^Invite code/) as HTMLInputElement;
@@ -118,7 +122,7 @@ describe("sign up form", () => {
 
 describe("reset password form", () => {
   it("posts exactly email", async () => {
-    render(await ResetPasswordPage({ searchParams: Promise.resolve({}) }));
+    render(ResetPasswordPage());
     const email = fill(/^Email/, "me@example.com");
     expect(email.type).toBe("email");
     expect(email.getAttribute("autocomplete")).toBe("email");

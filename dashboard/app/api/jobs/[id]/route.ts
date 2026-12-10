@@ -1,3 +1,4 @@
+import { cachedWithFallback } from "@/lib/cachedWithFallback";
 import { withUserMutation } from "@/lib/db";
 import { parseJobLifecycle, requestJobPayload, consumeJobVersion, type DemandResult } from "@/lib/jobLifecycle";
 import { getJobReviewDetail, getJobQuestion } from "@/lib/queries";
@@ -5,6 +6,16 @@ import { getUserId } from "@/lib/auth";
 import { JOB_ID_RE } from "@/lib/jobIdValidator";
 
 export const dynamic = "force-dynamic";
+
+const PUBLIC_JOB_DETAIL_CACHE_TTL_SECONDS = 300;
+
+function readPublicJobDetail(id: string) {
+  return cachedWithFallback(
+    () => getJobReviewDetail(id, null),
+    ["public-job-detail", id],
+    { revalidate: PUBLIC_JOB_DETAIL_CACHE_TTL_SECONDS, tags: ["public-job-detail"] },
+  )();
+}
 
 const EMPTY = {
   reasoning: null, about: null, red_flags: null, benefits: null, requirements: null,
@@ -32,7 +43,7 @@ export async function GET(
   // is keyed on job_id alone (shared_read RLS), so it resolves even for a job the viewer
   // rejected — the eager path included rejected ids for the same reason.
   const [detail, questions] = await Promise.all([
-    getJobReviewDetail(id, viewerId),
+    viewerId ? getJobReviewDetail(id, viewerId) : readPublicJobDetail(id),
     viewerId ? getJobQuestion(viewerId, id) : Promise.resolve(null),
   ]);
   // The body is viewer-scoped (their own review). It MUST NOT be cached in a shared

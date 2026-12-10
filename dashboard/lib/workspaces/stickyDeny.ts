@@ -1,10 +1,8 @@
-// The sticky deny on job_reviews (extracted from app/actions/jobs.ts in plan Task 1.3,
-// behaviour unchanged): a manual reject flips the caller's review row to verdict 'deny'
-// with human_override = TRUE, so the AI reviewer never overwrites it, and an undeny
-// restores a prior verdict on a row this feature rejected. Both take the caller's
-// transaction: rejectJob/unrejectJob run them in their own, and the shortlist runs
-// them inside its withUserMutation write so the shortlist row and the deny commit
-// together.
+// The sticky deny on job_reviews (plan Task 1.3): a manual reject flips the caller's
+// review row to verdict 'deny' with human_override = TRUE, so the AI reviewer never
+// overwrites it, and an undeny restores a prior verdict on a row this feature rejected.
+// Both take the caller's transaction: the shortlist runs them inside its
+// withUserMutation write so the shortlist row and the deny commit together.
 import type { TransactionSql } from "postgres";
 import type { readPrivateSnapshot } from "@/lib/jobLifecycle";
 

@@ -3,7 +3,7 @@
 // the words the row shows. No React here, so the grouping is unit-tested on its own.
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
-import { toolActivityLabel, toolFailureLabel, toolProgressLabel } from "@/lib/agent/toolLabel";
+import { toolActivityLabel, toolFailureLabel, toolProgressLabel, toolUnfinishedLabel } from "@/lib/agent/toolLabel";
 import { POSTING_CLOSED, POSTING_GONE } from "@/components/agent/native/liveStates";
 
 export type StepLine = { key: string; label: string; count: number; running: boolean };
@@ -82,8 +82,13 @@ function lowerFirst(s: string): string {
   return s.charAt(0).toLowerCase() + s.slice(1);
 }
 
-/** The message's steps, grouped by tool (present and edit_workspace by their outcome) in first-occurrence order. */
-export function summarizeSteps(parts: UIMessage["parts"]): StepSummary {
+/**
+ * The message's steps, grouped by tool (present and edit_workspace by their outcome) in first-occurrence order.
+ * `over`: the turn has ended (done or stopped, not working and not still pending on the server), so a
+ * call left without a result never got one: it is listed with the steps that did not work, in its
+ * own words (toolUnfinishedLabel), and never under its tool's finished label.
+ */
+export function summarizeSteps(parts: UIMessage["parts"], opts: { over?: boolean } = {}): StepSummary {
   const groups: StepLine[] = [];
   const failures: string[] = [];
   const declined: string[] = [];
@@ -92,6 +97,10 @@ export function summarizeSteps(parts: UIMessage["parts"]): StepSummary {
     const name = getToolName(part);
     if (part.state === "output-error") {
       failures.push(toolFailureLabel(name));
+      continue;
+    }
+    if (opts.over === true && isRunning(part)) {
+      failures.push(toolUnfinishedLabel(name));
       continue;
     }
     const refusal = postingRefusalLine(part);

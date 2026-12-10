@@ -70,8 +70,8 @@ export async function generateResume(args: {
   // Tracing inits lazily (not on cold boot) — start it before the first span.
   await ensureTracingStarted();
   // Parent `resume` observation: clean input/output the managed judge targets, and
-  // the trace whose id links human scores to judge scores. Defined ONCE here so both
-  // the /api/resume and /api/application/prepare routes share the identical span shape.
+  // the trace whose id links human scores to judge scores. Defined ONCE here so every
+  // caller (lib/applicationPrep.ts, the calibration scripts) shares the identical span shape.
   // `generated_at` is stamped at trace level via propagateAttributes (this SDK has no
   // updateActiveTrace) so the golden-dataset join can order by generation time.
   return startActiveObservation(

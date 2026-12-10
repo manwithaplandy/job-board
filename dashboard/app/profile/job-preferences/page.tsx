@@ -1,28 +1,32 @@
 import type { Metadata } from "next";
 import { VStack } from "@astryxdesign/core/VStack";
-import { unstable_cache } from "next/cache";
 import { redirect } from "next/navigation";
 import { CompanyFiltersForm } from "@/components/profile/CompanyFiltersForm";
 import { JobPreferencesForm } from "@/components/profile/JobPreferencesForm";
 import { ProfilePage } from "@/components/profile/ProfilePage";
 import { BackLink, PageHeader } from "@/components/ui/Navigation";
 import { requireUserId } from "@/lib/auth";
+import { cachedWithFallback } from "@/lib/cachedWithFallback";
 import { getDistinctLocations, getProfile } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Job Preferences · Rolefit" };
 
-const cachedDistinctLocations = unstable_cache(
-  (userId: string) => getDistinctLocations(userId),
-  ["profile-distinct-locations"],
-  { revalidate: 600 },
-);
+// Open-job locations are global catalog data (not per-user), so share one 10-minute cache
+// entry across all viewers instead of keying by userId.
+function readDistinctLocations(userId: string) {
+  return cachedWithFallback(
+    () => getDistinctLocations(userId),
+    ["catalog-distinct-locations"],
+    { revalidate: 600, tags: ["catalog-distinct-locations"] },
+  )();
+}
 
 export default async function JobPreferencesPage() {
   const userId = await requireUserId();
   const [profile, locations] = await Promise.all([
     getProfile(userId),
-    cachedDistinctLocations(userId),
+    readDistinctLocations(userId),
   ]);
   if (!profile) redirect("/onboarding");
 

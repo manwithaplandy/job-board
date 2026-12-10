@@ -5,6 +5,7 @@ import { requireUserId } from "@/lib/auth";
 import { safeErrorMessage } from "@/lib/safeError";
 import { assertNotDeleted } from "@/lib/tombstone";
 import { deleteDocument } from "@/lib/workspaces/documents";
+import { readGeneratedDocument, type GeneratedDocument } from "@/lib/workspaces/generatedDocuments";
 import { ResumeInputError, restoreResumeVersion, setResumeFromDocument } from "@/lib/workspaces/resumeVersions";
 
 // The documents page's actions (plan Task 1.11). The user always comes from the session
@@ -50,4 +51,25 @@ export async function useAsResumeAction(documentId: string): Promise<DocumentAct
 export async function restoreResumeVersionAction(version: number): Promise<DocumentActionResult> {
   const userId = await session();
   return attempt("documents.restore-resume", () => restoreResumeVersion(userId, version), RESUME_PATHS);
+}
+
+export type GeneratedDocumentResult = { ok: true; document: GeneratedDocument } | { ok: false; message: string };
+
+const DOCUMENT_UNAVAILABLE = "That document could not be opened. Try again.";
+
+/**
+ * One job's generated résumé and cover letter, for the page's View, Download and Copy.
+ * A read: it revalidates nothing. The list carries only whether each document exists, so
+ * the documents themselves are fetched when the user opens one.
+ */
+export async function readGeneratedDocumentAction(jobId: string): Promise<GeneratedDocumentResult> {
+  const userId = await session();
+  if (typeof jobId !== "string" || jobId === "" || jobId.length > 400) return { ok: false, message: DOCUMENT_UNAVAILABLE };
+  try {
+    const document = await readGeneratedDocument(userId, jobId);
+    if (!document) return { ok: false, message: "That document is no longer available." };
+    return { ok: true, document };
+  } catch (error) {
+    return { ok: false, message: safeErrorMessage("documents.read-generated", error, DOCUMENT_UNAVAILABLE) };
+  }
 }

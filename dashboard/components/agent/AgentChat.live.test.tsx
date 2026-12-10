@@ -358,8 +358,9 @@ describe("reload moments", () => {
     await settle();
     expect(loads()).toBe(1);
     undo.onAction();
-    await waitFor(() => expect(router.refresh).toHaveBeenCalled());
+    // undoAgentAction already revalidates "/", so onUndone reloads the workspace pane without a duplicate router.refresh().
     await waitFor(() => expect(loads()).toBe(2));
+    expect(router.refresh).not.toHaveBeenCalled();
   });
 });
 

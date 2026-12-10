@@ -59,7 +59,6 @@ const profile = {
   company_instructions: "Prefer developer tools",
   company_profile_version: null,
   model_company: "sentinel/company",
-  board_filters: null,
   company_exclusions: EMPTY_EXCLUSIONS,
   full_name: "Ada Lovelace",
   email: "ada@example.com",

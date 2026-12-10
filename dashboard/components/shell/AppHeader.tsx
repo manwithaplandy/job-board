@@ -13,9 +13,8 @@ export type AppRoute =
   | "looking-for"
   | "documents"
   | "analytics"
-  // Board and Companies stay as routes until the phase 3 cutover but are not in the
-  // primary nav: the brand links to the board, and "What I'm looking for" links to
-  // Companies (where include/exclude moves at cutover, spec 8.3).
+  // Not in the primary nav: "board" is the public board a signed-out visitor sees at the
+  // home page, and "What I'm looking for" links to Companies.
   | "board"
   | "companies"
   | "profile"
@@ -31,7 +30,7 @@ export interface NavItem {
 // The primary destinations (plan Task 1.23), shared by the desktop nav and the mobile
 // menu so the two cannot drift.
 const NAV: readonly NavItem[] = [
-  { key: "agent", href: "/agent", label: "Agent" },
+  { key: "agent", href: "/", label: "Agent" },
   { key: "shortlist", href: "/shortlist", label: "Shortlist" },
   { key: "applications", href: "/applications", label: "Applications" },
   { key: "looking-for", href: "/looking-for", label: "Looking for" },
@@ -51,12 +50,12 @@ export interface AppHeaderProps {
   showNavigation?: boolean;
 }
 
-/** The brand: the marigold disc with its dark centre, and the wordmark. Links to the board. */
+/** The brand: the marigold disc with its dark centre, and the wordmark. Links home. */
 function Brand({ isCurrent }: { isCurrent: boolean }) {
   return (
     <Link
       href="/"
-      label="Rolefit board"
+      label="Rolefit home"
       aria-current={isCurrent ? "page" : undefined}
       color="primary"
       type="large"

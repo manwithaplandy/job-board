@@ -1,7 +1,8 @@
 # job-board: product
 
 Status: living spec of the product **as it works on `main`** (checked against code at
-`a478659`, 2026-11-19). Architecture, deploy and data flow are in
+`a478659`, 2026-11-19; §4 and the lines that depend on it were rewritten on 2026-12-06,
+when the agent page replaced the signed-in board). Architecture, deploy and data flow are in
 [`architecture.md`](architecture.md). The June 2026 PRD is archived at
 [`archive/job-tracker-prd.md`](archive/job-tracker-prd.md) and no longer describes the product.
 
@@ -97,31 +98,52 @@ Users still choose models in **Profile > Advanced AI**:
 The "decide models by plan, remove user model choice" change was never merged to `main`
 (inferred from code: the Advanced AI form and its save action are still present).
 
-## 4. The board
+## 4. Home: the agent page and the public board
 
-Signed-in users see jobs the reviewer **approved** for them, plus their own overlays.
+**Signed in, `/` is the agent page** (it lived at `/agent` until 2026-12-06; that path
+redirects and keeps its query). The user talks to the agent, which reads and changes their
+hunt data through typed tools and shows its work in a workspace pane beside the chat.
+Five workspace pages hold the same data and work with the agent off: Shortlist,
+Applications, Looking for, Documents and Analytics.
 
-- **Views:** All (hides rejected and applied), Applied, Rejected, History (approved,
-  corrected or has an application package). There is no "saved" status.
+What the old signed-in board did, and where it is now:
+
+- **Reviewed jobs:** the agent's answers and the shortlist (`/shortlist`, with a "Browse
+  all" list of every reviewed, open job).
+- **Manual reject:** skipping a job on the shortlist writes the same sticky deny that the
+  AI won't overwrite.
+- **Mark applied / unapplied:** the stage on `/applications`.
+- **Start a review / resume matching:** the agent's `request_review` tool. There is no
+  button for it.
+- **Tailored résumé and cover letter:** "Generate résumé" and "Generate cover letter" on
+  each open, un-skipped shortlist row (any ATS), or the agent's `generate_documents` tool
+  (a confirm card). Both read "Regenerate" once the job has that document, and the
+  shortlist asks before replacing it. What was generated is on `/documents`, where each
+  one can be viewed, downloaded as a PDF or copied.
+- **Prefill:** application prep started from the agent (a confirm card), Greenhouse only.
+- **Gone with the board:** the user-facing review correction form, the 1-5 résumé rating,
+  and the live "new matches" stream.
+
+**Signed out, `/` is the public board** (the same page as `/board`): open jobs whose title
+contains "engineer", with no scores and nothing that needs an account.
+
 - **Filters** (client-side): search, role category, location, ATS, industry, company size,
   HQ country, work arrangement, minimum fit, pay range (with "include undisclosed"), and
-  sort by match, pay, newest or A-Z. Filters persist to the profile (or a cookie when
-  logged out).
+  sort by match, pay, newest or A-Z. They persist in a 180-day cookie.
 - **Pages** of 500 rows; jobs past their discovery window are hidden unless "Include older
   live jobs" is checked (window defined in DB lifecycle functions).
-- **Manual reject:** sticky deny that the AI won't overwrite; undo from a toast or the
-  Rejected view.
-- **Mark applied / unapplied.**
-- **Review my board now:** enqueues a review request (one active per user). 402 without a
-  plan, 409 when today's budget is spent. The panel polls and streams in new matches.
+- A signed-in visitor to `/board` is redirected to `/`.
+
+Also signed in:
+
 - **Companies page:** browse classified companies (industry, size, country, red flags,
   tech tags), include/exclude per company.
 - **Analytics page:** pipeline run series plus the viewer's own review stats. Open to any
   signed-in user.
 
 ### When reviews happen
-- In the repo, review requests are created only by onboarding and by the user (Review now
-  / Resume matching). The always-on reviewer worker drains that queue.
+- In the repo, review requests are created only by onboarding and by the user (through
+  the agent's `request_review` tool). The always-on reviewer worker drains that queue.
 - `lib/schedules.ts` tells users reviews run every 2 hours, but no periodic review exists
   in the repo or in Railway (checked 2026-11-19). New jobs are scored for a user only
   after they (or onboarding) queue a request. See architecture.md §3 and §9.
@@ -130,10 +152,11 @@ Signed-in users see jobs the reviewer **approved** for them, plus their own over
 Free, comped and admin-overridden accounts stop being reviewed after 7 days without a
 deliberate action (profile/preference edits, corrections, company overrides, reject,
 applied changes). Page views and background work don't count. Paid subscriptions are
-exempt. The board shows "Matching paused" with a Resume button.
+exempt.
 
-Known gap (inferred): the pause banner and Resume button live inside the Review-now
-panel, which only renders when the user has unreviewed jobs.
+Known gap: nothing tells a paused user that matching is paused. The "Matching paused"
+banner and its Resume button were part of the signed-in board; matching now resumes only
+when the agent's `request_review` tool runs with scope "full".
 
 ## 5. Reviews and scoring
 
@@ -147,10 +170,9 @@ Two stages per job (details in architecture.md §3):
 A job is only re-reviewed if the profile version changed, the review errored, or the fit
 score is missing. Users must have at least one preferred location or they are skipped.
 
-**Corrections:** users can correct any reviewed field and the scores; corrections are an
-overlay on their own board and never mutate the AI review. Admin corrections also feed a
-shared Langfuse golden dataset for evals. Whether user corrections influence future AI
-reviews: not found in code.
+**Corrections:** stored corrections (`review_corrections`) are an overlay on the user's
+own reviews and never mutate the AI review; readers still apply them. The form that wrote
+them went with the signed-in board, so nothing in the dashboard creates one today.
 
 ## 6. Résumé and cover-letter tailoring
 
@@ -161,13 +183,18 @@ reviews: not found in code.
   deterministically; the LLM writes only the headline focus, summary, skills and bullets.
   Regenerate available; flagged "Outdated" when the profile changes.
 - **Cover letter:** greeting, 3-4 paragraphs, closing, signature. Editable.
-- **Output:** download as PDF (client-side) or copy text; stored as an application package.
+- **Where it starts:** a shortlist row's Generate buttons (`POST /api/documents/generate`,
+  one document per request) or the agent's `generate_documents` tool (résumé, cover
+  letter or both). Any ATS; the job must be reviewed, visible and open. The request
+  answers at once and the document is written in the background, with a toast when it
+  is ready.
+- **Output:** download as PDF (client-side) or copy text, from `/documents` or the agent's
+  document view; stored as an application package.
 - **Prefill (Greenhouse only):** generates a résumé, then answers the posting's
   application questions from it; EEO answers come straight from the profile, not the LLM.
   Ignores per-job instructions. Other ATSs get an "Apply on {ATS}" link only.
 - **Allowance:** monthly résumé/cover counts are reserved before the call. Refunded if the
   call fails before inference; not refunded if the provider already billed it.
-- Users can rate a generated résumé 1-5 on grounding and relevance.
 
 ## 7. Profile
 
@@ -214,9 +241,8 @@ apply; unverified).
   per tier (planned; §3 describes what the code does today).
 - **Open signup:** open signup with comped invites is the intended behavior; the code is
   still invite-only (§2).
-- **Agent-first interface:** a chat-like interface with generative UI is planned to replace
-  the dashboard. Catalog embedding and a per-user relevance classifier are deferred until
-  after that overhaul.
+- **Catalog embedding and a per-user relevance classifier** were deferred until after the
+  agent-first overhaul (the agent page became the signed-in home on 2026-12-06, §4).
 
 ## 11. Known gaps and inconsistencies
 

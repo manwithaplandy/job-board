@@ -58,7 +58,8 @@ test("the activity panel lists agent and unattended actions newest first and Und
   fireEvent.click(within(rows[0]).getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(actions.undoAgentAction).toHaveBeenCalledWith(9));
   await waitFor(() => expect(within(rows[0]).getByText("Undone")).toBeTruthy());
-  expect(router.refresh).toHaveBeenCalled();
+  // undoAgentAction already calls revalidatePath on all affected workspaces.
+  expect(router.refresh).not.toHaveBeenCalled();
   // The Undo button became the chip: focus goes to it rather than to <body>.
   await waitFor(() => expect(rows[0].contains(document.activeElement)).toBe(true));
 });

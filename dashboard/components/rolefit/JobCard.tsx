@@ -1,7 +1,6 @@
 "use client";
 import React from "react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
 import { SelectableCard } from "@astryxdesign/core/SelectableCard";
 import { Text } from "@astryxdesign/core/Text";
@@ -24,12 +23,6 @@ export interface JobCardProps {
   job: JobRow;
   selected: boolean;
   onSelect: (id: string) => void;
-  // Hover/focus-revealed "Reject" pill on the card (#14, redesigned 2026-07-17: labeled
-  // pill at the end of the chips row - see board-layout.css). Absent -> not rendered.
-  onReject?: (id: string) => void;
-  // Live population: TRUE for ~2.6s after this row streamed in mid-review — plays the
-  // pop-in + arrival-glow entrance (board-layout.css, [data-arrival]).
-  isNew?: boolean;
   nowIso?: string;
 }
 
@@ -40,7 +33,7 @@ export interface JobCardProps {
  * takes the theme's selection ring (plum in light, lilac in dark). The checkbox's name is the
  * title, company line and fit ("92% fit", or "Not yet reviewed").
  */
-export const JobCard = React.memo(function JobCard({ job, selected, onSelect, onReject, isNew, nowIso }: JobCardProps) {
+export const JobCard = React.memo(function JobCard({ job, selected, onSelect, nowIso }: JobCardProps) {
   // A null fit_score means "not yet reviewed" — same gate JobDetail uses (`hasReview`).
   // fitColor(0) bottoms out at the red end of its red→green scale, so an unscored card
   // would read as a misleading RED. Instead it takes the muted card and a neutral badge, as
@@ -73,7 +66,6 @@ export const JobCard = React.memo(function JobCard({ job, selected, onSelect, on
       className="job-card"
       data-job-card=""
       data-job-id={job.id}
-      data-arrival={isNew ? "" : undefined}
     >
       <HStack gap={3} vAlign="start">
         <span className="job-card__logo" aria-hidden="true" style={{ background: logoColor(job.company_name) }}>
@@ -95,19 +87,6 @@ export const JobCard = React.memo(function JobCard({ job, selected, onSelect, on
             <div className="job-card__chips">
               {chips.map((chip) => <Badge key={chip} label={chip} />)}
             </div>
-            {onReject && (
-              <Button
-                label="Reject"
-                aria-label={`Reject ${job.title}`}
-                variant="secondary"
-                size="sm"
-                className="job-card__reject"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onReject(job.id);
-                }}
-              />
-            )}
           </div>
         </VStack>
       </HStack>

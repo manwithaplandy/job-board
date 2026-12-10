@@ -58,8 +58,7 @@ export default async function AdminTenantsPage() {
   // existence is not advertised.
   if (!isAdmin(claims)) notFound();
 
-  const tenants = await getTenantMetrics();
-  const settings = await loadAppSettings();
+  const [tenants, settings] = await Promise.all([getTenantMetrics(), loadAppSettings()]);
 
   // The app shell supplies the page's one main landmark; the compact density of the table is set once for the page.
   return (

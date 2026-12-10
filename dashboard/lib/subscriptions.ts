@@ -7,12 +7,13 @@
 // touches plan/status/last_event_at, so the webhook stays authoritative. Both write the
 // caller's OWN user_id (no cross-tenant surface). getSubscription READS stay on RLS.
 // ─────────────────────────────────────────────────────────────────────────────
+import { cache } from "react";
 import { serviceSql, withUserSql } from "@/lib/db";
 import type { Sql, TransactionSql } from "postgres";
 import { resolvePlan, type Plan } from "@/lib/entitlements";
 import { isInvitedUser } from "@/lib/invites";
 import { loadAppSettings } from "@/lib/appSettings";
-import { getOwnPlanOverride } from "@/lib/planOverrides";
+import { getOwnPlanOverrideWith, type PlanOverrideRow } from "@/lib/planOverrides";
 
 // The local mirror of Stripe truth (subsystem C). The Stripe webhook is the SOLE
 // writer of subscription STATE (service role); everything else reads the viewer's own
@@ -28,15 +29,26 @@ export interface SubscriptionRow {
   cancel_at_period_end: boolean;
 }
 
+const readOwnSubscriptionAndOverride = cache(
+  async (userId: string): Promise<{ sub: SubscriptionRow | null; override: PlanOverrideRow | null }> =>
+    withUserSql(userId, async (tx) => {
+      // Both tables are owner_read RLS — reading them in one transaction saves a full
+      // BEGIN / set_config / COMMIT round-trip and connection checkout per request.
+      const subRows = await tx`
+        SELECT user_id, stripe_customer_id, stripe_subscription_id, plan, status,
+               current_period_end, cancel_at_period_end
+        FROM subscriptions WHERE user_id = ${userId}::uuid
+      `;
+      const override = await getOwnPlanOverrideWith(tx, userId);
+      return {
+        sub: (subRows[0] as unknown as SubscriptionRow) ?? null,
+        override,
+      };
+    }),
+);
+
 export async function getSubscription(userId: string): Promise<SubscriptionRow | null> {
-  return withUserSql(userId, async (tx) => {
-    const rows = await tx`
-      SELECT user_id, stripe_customer_id, stripe_subscription_id, plan, status,
-             current_period_end, cancel_at_period_end
-      FROM subscriptions WHERE user_id = ${userId}::uuid
-    `;
-    return (rows[0] as unknown as SubscriptionRow) ?? null;
-  });
+  return (await readOwnSubscriptionAndOverride(userId)).sub;
 }
 
 /**
@@ -46,14 +58,17 @@ export async function getSubscription(userId: string): Promise<SubscriptionRow |
  * (T6): a paying subscriber gets their plan, a comped Phase-0 invitee gets Standard,
  * everyone else gets null.
  */
-export async function getViewerPlan(userId: string, email: string | null): Promise<Plan | null> {
-  const [sub, invited, settings, override] = await Promise.all([
-    getSubscription(userId),
+const readViewerPlan = cache(async (userId: string, email: string | null): Promise<Plan | null> => {
+  const [{ sub, override }, invited, settings] = await Promise.all([
+    readOwnSubscriptionAndOverride(userId),
     email ? isInvitedUser(email) : Promise.resolve(false),
     loadAppSettings(),
-    getOwnPlanOverride(userId),
   ]);
   return resolvePlan(sub, invited, new Date(), settings.inviteCompPlan, override);
+});
+
+export async function getViewerPlan(userId: string, email: string | null): Promise<Plan | null> {
+  return readViewerPlan(userId, email);
 }
 
 /**

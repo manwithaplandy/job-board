@@ -24,13 +24,15 @@ export type HarnessPage = "shortlist" | "applications" | "documents" | "looking-
 // data under RLS, so nothing can render them without a database; this renders the same components with
 // the same layout. Each stub records its name and arguments into [data-testid=posted], then changes the
 // harness's own copy of the data the way the real action and the refresh after it would. `fail` makes
-// every stub throw after recording; `empty` renders the empty states.
+// every stub throw after recording (a document's generation answers with the route's refusal instead);
+// `empty` renders the empty states.
 export function WorkspacesHarness({ page, fail = false, empty = false, slow = false }: { page: HarnessPage; fail?: boolean; empty?: boolean; slow?: boolean }) {
   const initial = empty ? EMPTY_STATE_ROWS : SAMPLE;
   const [posted, setPosted] = useState<Array<{ name: string; args: unknown[] }>>([]);
   const [shortlist, setShortlist] = useState(initial.shortlist);
   const [markers, setMarkers] = useState(initial.shortlistMarkers);
   const [stages, setStages] = useState<Record<string, Stage>>(initial.stages);
+  const [rowDocuments, setRowDocuments] = useState(initial.rowDocuments);
   const [applications, setApplications] = useState(initial.applications);
   const [appMarkers, setAppMarkers] = useState(initial.applicationMarkers);
   const [memo, setMemo] = useState<MemoEditorRead>(initial.memo);
@@ -126,6 +128,21 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
       }),
     replaceResume: (documentId) =>
       stub("replaceResume", [documentId], { ok: true as const }, () => setResume((r) => ({ ...r, text: `Text read from ${documents.find((d) => d.id === documentId)?.filename ?? "a file"}.` }))),
+    readGeneratedDocument: (jobId) =>
+      stub("readGeneratedDocument", [jobId], { ok: true as const, document: initial.generatedDocument }, () => {}),
+    // POST /api/documents/generate, as the route answers it: a refusal with its sentence, "the posting's details
+    // are still being fetched" (job 4), or 202 for a started generation. The harness has no background job, so the
+    // row gets its document at once, as the refresh after the generation settles would show it.
+    generateDocument: async (jobId, document) => {
+      setPosted((all) => [...all, { name: "generateDocument", args: [jobId, document] }]);
+      if (slow) await new Promise((done) => setTimeout(done, 700));
+      if (fail) return Response.json({ error: "You’ve used this month’s generations. They reset next month." }, { status: 429 });
+      if (jobId === "gh:acme:4") {
+        return Response.json({ payload: { status: "pending" }, message: "Job details are being prepared. Try again shortly." }, { status: 202 });
+      }
+      setRowDocuments((all) => ({ ...all, [jobId]: { ...(all[jobId] ?? { resume: false, cover: false }), [document]: true } }));
+      return Response.json({}, { status: 202 });
+    },
     undoAgent: (actionId) =>
       stub("undoAgent", [actionId], { ok: true as const }, () => {
         // The agent's skip goes back to Suggested; the agent's stage move goes back a stage.
@@ -150,7 +167,7 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
       case "shortlist":
         return (
           <WorkspaceScreen page="shortlist" activity={activity}>
-            <ShortlistBoard rows={shortlist} markers={markers} stages={stages} browse={initial.browse} filters={{ verdict: null, minFit: null, remote: false }} browseError={false} />
+            <ShortlistBoard rows={shortlist} markers={markers} stages={stages} documents={rowDocuments} browse={initial.browse} filters={{ verdict: null, minFit: null, remote: false }} browseError={false} />
           </WorkspaceScreen>
         );
       case "applications":

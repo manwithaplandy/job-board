@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { undoAgentAction } from "@/app/actions/agent";
-import type { deleteDocumentAction, restoreResumeVersionAction, useAsResumeAction } from "@/app/actions/documents";
+import type { deleteDocumentAction, readGeneratedDocumentAction, restoreResumeVersionAction, useAsResumeAction } from "@/app/actions/documents";
 import type { resolveProposalAction, restoreMemoAction, saveMemoAction } from "@/app/actions/memo";
 import type { refreshSuggestedAction, setShortlistStateAction } from "@/app/actions/shortlist";
 import type { addNoteAction, setNextStepAction, setStageAction } from "@/app/actions/tracker";
@@ -28,6 +28,10 @@ export interface WorkspaceActions {
   /** "Use as résumé": replaces the résumé with an upload's text. */
   replaceResume: typeof useAsResumeAction;
   undoAgent: typeof undoAgentAction;
+  /** A shortlist row's Generate résumé / Generate cover letter: the POST to /api/documents/generate, answered as that route answers. */
+  generateDocument: (jobId: string, document: "resume" | "cover") => Promise<Response>;
+  /** "View résumé" / "View cover letter" on the documents page: one job's generated documents. */
+  readGeneratedDocument: typeof readGeneratedDocumentAction;
 }
 
 export const WorkspaceActionsContext = createContext<Partial<WorkspaceActions>>({});

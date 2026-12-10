@@ -38,6 +38,30 @@ describe("summarizeSteps", () => {
     expect(summarizeSteps([tool("edit_workspace", "output-error")]).failures).toEqual(["Could not update the workspace"]);
   });
 
+  // Found in production (2026-12-07): a turn cut off inside its edit_workspace call read "Worked
+  // through 8 steps" with "Updated the workspace" under it, though the call never ran.
+  test("in a turn that is over, a call left without a result is a step that did not finish, not a finished one", () => {
+    const edit = (outcome: string) => tool("edit_workspace", "output-available", { outcome });
+    const parts = [done("get_job"), edit("valid"), tool("edit_workspace", "input-streaming"), tool("get_job", "input-available")];
+    const s = summarizeSteps(parts, { over: true });
+    expect(s.groups.map((g) => [g.label, g.count, g.running])).toEqual([
+      ["Read a job posting", 1, false],
+      ["Updated the workspace", 1, false],
+    ]);
+    expect(s.failures).toEqual(["Did not finish: updating the workspace", "Did not finish: reading a job posting"]);
+    expect(s.total).toBe(4);
+    expect(s.failed).toBe(2);
+    expect(stepsHeadline(s, "done")).toBe("Worked through 4 steps, 2 did not work");
+    // While the turn runs (or may still be running on the server) the same call is a running step.
+    expect(summarizeSteps(parts).failures).toEqual([]);
+    expect(summarizeSteps(parts).groups.map((g) => [g.label, g.count, g.running])).toEqual([
+      ["Read a job posting", 2, true],
+      ["Updated the workspace", 2, true],
+    ]);
+    // An unknown tool still gets words.
+    expect(summarizeSteps([tool("made_up", "input-streaming")], { over: true }).failures).toEqual(["A step did not finish"]);
+  });
+
   test("read_workspace reads as reading the workspace", () => {
     expect(summarizeSteps([done("read_workspace")]).groups.map((g) => g.label)).toEqual(["Read the workspace"]);
   });

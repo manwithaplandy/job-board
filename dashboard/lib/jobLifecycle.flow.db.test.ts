@@ -167,9 +167,9 @@ test("instruction-only and application marker rows acquire their genuine first i
   await sql`INSERT INTO companies(id,name,ats,token) VALUES(2,'First','greenhouse','first')`;
   await sql`INSERT INTO jobs(id,company_id,external_id,title,url,description) VALUES(${jobId},2,'1','First role','https://example.test/first','Cached legacy JD')`;
   await sql`UPDATE lifecycle_control SET hydration_enabled=false,activation_generation=activation_generation+1`;
-  const {upsertInstructionDraft,upsertApplicationPackage,getApplicationPackage}=await import("./queries");
-  await upsertInstructionDraft(owner,jobId,"resume","Saved résumé instruction");
-  await upsertInstructionDraft(owner,jobId,"cover","Keep cover draft");
+  const {upsertInstructionDrafts,upsertApplicationPackage,toApplicationPackage}=await import("./queries");
+  await upsertInstructionDrafts(owner,jobId,{resume:"Saved résumé instruction"});
+  await upsertInstructionDrafts(owner,jobId,{cover:"Keep cover draft"});
   await sql`UPDATE application_packages SET status='applied',applied_at=clock_timestamp() WHERE user_id=${owner} AND job_id=${jobId}`;
   const draft=(await sql`SELECT * FROM application_packages WHERE user_id=${owner} AND job_id=${jobId}`)[0];
   expect(draft.resume_json).toBeNull();
@@ -198,7 +198,8 @@ with psycopg.connect(os.environ["TEST_DATABASE_URL"], row_factory=dict_row) as c
   expect(saved).toMatchObject({job_version_id:ready.versionId,description_snapshot:"First artifact JD",status:"applied",resume_instructions:"Saved résumé instruction",cover_letter_instructions_draft:"Keep cover draft"});
   expect(saved.applied_at).toEqual(draft.applied_at);
   expect(saved.resume_json).toEqual(resume);
-  const displayed=await getApplicationPackage(owner,jobId);
+  // The stored row, read back through the package parser every reader shares.
+  const displayed=toApplicationPackage(Object.fromEntries(Object.entries(saved)));
   expect(displayed?.descriptionSnapshot).toBe("First artifact JD");
   expect(displayed?.questionsSnapshot).toEqual({questions:[]});
   expect(saved.snapshot_captured_at).toBeInstanceOf(Date);
@@ -246,7 +247,10 @@ from job_discovery.lifecycle.demand import apply_consumptions
 with psycopg.connect(os.environ['TEST_DATABASE_URL'],row_factory=dict_row) as c: apply_consumptions(c)
 `],{cwd:resolve(process.cwd(),".."),env:process.env,timeout:20000});
   expect((await sql`SELECT description_last_used_at FROM jobs WHERE id=${jobId}`)[0].description_last_used_at).toEqual(consumed);
-  const {markApplicationApplied,unmarkApplicationApplied}=await import("@/app/actions/applications");
+  // The applied marker as the tracker writes it, with no tracker row to move.
+  const {markAppliedCore,unmarkAppliedCore}=await import("@/lib/workspaces/appliedCore");
+  const markApplicationApplied=(id:string)=>markAppliedCore(session.user!,id,async()=>{});
+  const unmarkApplicationApplied=(id:string)=>unmarkAppliedCore(session.user!,id,async()=>{});
   await markApplicationApplied(jobId);
   const saved=(await sql`SELECT * FROM application_packages WHERE user_id=${owner} AND job_id=${jobId}`)[0];
   expect(saved).toMatchObject({status:"applied",description_snapshot:"Delivered JD",questions_snapshot:null,job_version_id:ready.versionId});
@@ -265,7 +269,10 @@ test.each([true,false])("applied status preserves existing known=%s résumé wit
   await sql`INSERT INTO application_packages(user_id,job_id,job_version_id,description_snapshot,resume_json)
     VALUES(${owner},${actualJob},${known?version:null},${known?"Saved JD":null},'{"retained":"resume"}')`;
   const before=(await sql`SELECT * FROM application_packages WHERE user_id=${owner} AND job_id=${actualJob}`)[0];
-  const {markApplicationApplied,unmarkApplicationApplied}=await import("@/app/actions/applications");
+  // The applied marker as the tracker writes it, with no tracker row to move.
+  const {markAppliedCore,unmarkAppliedCore}=await import("@/lib/workspaces/appliedCore");
+  const markApplicationApplied=(id:string)=>markAppliedCore(session.user!,id,async()=>{});
+  const unmarkApplicationApplied=(id:string)=>unmarkAppliedCore(session.user!,id,async()=>{});
   await sql.begin(async tx=>{
     await tx`ALTER TABLE lifecycle_control DISABLE TRIGGER lifecycle_control_history`;
     await tx`UPDATE lifecycle_control SET safety_stage='enforced',activation_generation=activation_generation+1`;

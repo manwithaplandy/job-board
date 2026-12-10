@@ -11,12 +11,20 @@ const actions = vi.hoisted(() => ({
   deleteDocumentAction: vi.fn(),
   useAsResumeAction: vi.fn(),
   restoreResumeVersionAction: vi.fn(),
+  readGeneratedDocumentAction: vi.fn(),
+  downloadResumePdf: vi.fn(),
+  downloadCoverLetterPdf: vi.fn(),
   refresh: vi.fn(),
 }));
 vi.mock("@/app/actions/documents", () => ({
   deleteDocumentAction: actions.deleteDocumentAction,
   useAsResumeAction: actions.useAsResumeAction,
   restoreResumeVersionAction: actions.restoreResumeVersionAction,
+  readGeneratedDocumentAction: actions.readGeneratedDocumentAction,
+}));
+vi.mock("@/lib/rolefit/documentDownload", () => ({
+  downloadResumePdf: actions.downloadResumePdf,
+  downloadCoverLetterPdf: actions.downloadCoverLetterPdf,
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: actions.refresh }) }));
 
@@ -44,6 +52,17 @@ function generated(jobId: string, over: Partial<GeneratedDocuments> = {}): Gener
   };
 }
 
+const RESUME = {
+  name: "Ada Lovelace",
+  contact: "ada@example.com",
+  headline: "Staff engineer",
+  summary: "Builds engines.",
+  skills: ["Analysis"],
+  experience: [{ role: "Engineer", company: "Analytical Engines", dates: "1840-1843", bullets: ["Wrote the first program."] }],
+  education: [],
+  certifications: [],
+};
+
 const props = () => ({
   resume: { text: "Current résumé text", updatedAt: "2026-11-24T00:00:00.000Z" },
   versions,
@@ -61,6 +80,9 @@ beforeEach(() => {
   for (const fn of [actions.deleteDocumentAction, actions.useAsResumeAction, actions.restoreResumeVersionAction]) {
     fn.mockReset().mockResolvedValue({ ok: true });
   }
+  actions.readGeneratedDocumentAction.mockReset().mockResolvedValue({ ok: true, document: { resume: RESUME, coverText: "Dear Hiring Manager,\n\nHello.\n" } });
+  actions.downloadResumePdf.mockReset().mockResolvedValue(undefined);
+  actions.downloadCoverLetterPdf.mockReset().mockResolvedValue(undefined);
   actions.refresh.mockReset();
   vi.unstubAllGlobals();
 });
@@ -91,7 +113,8 @@ test("Use as résumé asks for confirmation before calling the action", async ()
   fireEvent.click(within(ok).getByRole("button", { name: "Use as résumé" }));
   fireEvent.click(within(ok).getByRole("button", { name: "Replace résumé" }));
   await waitFor(() => expect(actions.useAsResumeAction).toHaveBeenCalledWith(DOC_OK));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  // useAsResumeAction already revalidates /documents; no redundant client router.refresh().
+  expect(actions.refresh).not.toHaveBeenCalled();
 });
 
 test("a refused replacement shows its message", async () => {
@@ -143,6 +166,56 @@ test("generated documents link to their job and show Outdated when the profile c
   expect(rows[1].textContent).not.toContain("Cover letter");
   expect(rows[0].textContent).not.toContain("Outdated");
   expect(rows[0].textContent).toContain("Cover letter");
+});
+
+test("View résumé reads the job's documents once, shows the text, and downloads and copies it", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  render(<DocumentsPage {...props()} />);
+  const row = within(screen.getByRole("list", { name: "Generated documents" })).getAllByRole("listitem")[0];
+  expect(actions.readGeneratedDocumentAction).not.toHaveBeenCalled();
+  fireEvent.click(within(row).getByRole("button", { name: "View résumé" }));
+  await waitFor(() => expect(row.textContent).toContain("Wrote the first program."));
+  expect(actions.readGeneratedDocumentAction).toHaveBeenCalledWith("a");
+  expect(within(row).getByRole("button", { name: "Hide résumé" }).getAttribute("aria-expanded")).toBe("true");
+
+  fireEvent.click(within(row).getByRole("button", { name: "Download PDF" }));
+  await waitFor(() => expect(actions.downloadResumePdf).toHaveBeenCalledTimes(1));
+  expect(actions.downloadResumePdf.mock.calls[0][0]).toMatchObject({ company: "Acme", title: "Title a" });
+  expect(actions.downloadResumePdf.mock.calls[0][1]).toEqual(RESUME);
+  fireEvent.click(within(row).getByRole("button", { name: "Copy" }));
+  await waitFor(() => expect(within(row).getByRole("button", { name: "Copied" })).toBeTruthy());
+  expect(writeText.mock.calls[0][0]).toContain("Ada Lovelace");
+
+  // The cover letter comes from the same read.
+  fireEvent.click(within(row).getByRole("button", { name: "View cover letter" }));
+  await waitFor(() => expect(row.textContent).toContain("Dear Hiring Manager,"));
+  expect(row.textContent).not.toContain("Wrote the first program.");
+  expect(actions.readGeneratedDocumentAction).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(row).getByRole("button", { name: "Download PDF" }));
+  await waitFor(() => expect(actions.downloadCoverLetterPdf).toHaveBeenCalledTimes(1));
+  expect(actions.downloadCoverLetterPdf.mock.calls[0][1]).toBe("Dear Hiring Manager,\n\nHello.\n");
+  fireEvent.click(within(row).getByRole("button", { name: "Hide cover letter" }));
+  expect(row.textContent).not.toContain("Dear Hiring Manager,");
+});
+
+test("a job with only a résumé offers no cover letter, and a failed read says so without controls", async () => {
+  actions.readGeneratedDocumentAction.mockResolvedValue({ ok: false, message: "That document is no longer available." });
+  render(<DocumentsPage {...props()} />);
+  const row = within(screen.getByRole("list", { name: "Generated documents" })).getAllByRole("listitem")[1];
+  expect(within(row).queryByRole("button", { name: "View cover letter" })).toBeNull();
+  fireEvent.click(within(row).getByRole("button", { name: "View résumé" }));
+  await waitFor(() => expect(row.textContent).toContain("That document is no longer available."));
+  expect(within(row).queryByRole("button", { name: "Download PDF" })).toBeNull();
+});
+
+test("a document that does not parse reads as unreadable, with no download", async () => {
+  actions.readGeneratedDocumentAction.mockResolvedValue({ ok: true, document: { resume: null, coverText: null } });
+  render(<DocumentsPage {...props()} />);
+  const row = within(screen.getByRole("list", { name: "Generated documents" })).getAllByRole("listitem")[0];
+  fireEvent.click(within(row).getByRole("button", { name: "View résumé" }));
+  await waitFor(() => expect(row.textContent).toContain("This résumé could not be read."));
+  expect(within(row).queryByRole("button", { name: "Download PDF" })).toBeNull();
 });
 
 test("uploading posts the chosen file to the upload route and refreshes", async () => {

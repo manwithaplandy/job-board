@@ -219,8 +219,6 @@ export function AgentHarnessStubs({
       threadHref: (id, compare) => harnessThreadHref(state, id, compare),
       push: go("push"),
       replace: go("replace"),
-      // A GET of this same gallery page.
-      refresh: () => (log("refresh"), router.refresh()),
       // The sandbox frame's describe and report: no chip from database values, no stored fallback.
       frameServer: {
         describe: async (threadId, surfaceId, name) => (log("frame.describe", threadId, surfaceId, name), null),

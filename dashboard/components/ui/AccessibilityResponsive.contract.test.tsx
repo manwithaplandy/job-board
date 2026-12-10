@@ -53,31 +53,17 @@ describe("accessibility and responsive acceptance contracts", () => {
     expect(globals).toMatch(/prefers-reduced-motion:[\s\S]*scroll-behavior:\s*auto\s*!important/s);
   });
 
-  test("board status surfaces use shared, target-safe actions", () => {
-    const review = read("components/rolefit/ReviewNowPanel.tsx");
-    const upsell = read("components/rolefit/UpsellNotice.tsx");
-
-    // Astryx since the board's detail side moved (Task 7): a Button busy while the request
-    // starts, in a row that wraps, and the billing CTA a standalone Link (44px through the theme).
-    expect(review).toContain("<Button");
-    expect(review).toContain("isLoading={busy}");
-    expect(review).toContain('wrap="wrap"');
-    expect(review).toContain("<Link href=\"/billing\" isStandalone");
-    expect(upsell).toContain('role="status"');
-    // Astryx since the board's list side moved (Task 6): a standalone Link and a Button,
-    // both 44px through the theme.
-    expect(upsell).toContain("<Link href=\"/billing\" isStandalone");
-    expect(upsell).toContain("<Button");
-  });
-
-  test("keeps short themed board actions at least 44px on both axes", () => {
+  test("the board's detail states use shared, target-safe actions", () => {
     const css = read("components/ui/ui.css");
     const detail = read("components/rolefit/JobDetail.tsx");
 
-    // The applied chip's Undo: an Astryx ghost Button (ArmedButton, which ignores a double tap's
-    // second tap; 44px through the theme's size tokens; tests/theme/board.spec.ts measures every
-    // control in the detail pane).
-    expect(detail).toMatch(/<ArmedButton variant="ghost"[^>]*label="Undo"/);
+    // Astryx since the board's detail side moved (Task 7): Retry is a ghost Button and Apply a
+    // Button that is a link (both 44px through the theme's size tokens; tests/theme/board.spec.ts
+    // measures every control in the detail pane).
+    expect(detail).toContain("<ErrorState");
+    expect(detail).toMatch(/<Button variant="ghost" label="Retry" onClick=\{onRetryDetail\} \/>/);
+    expect(detail).toMatch(/<Button\s+href=\{url\}/);
+    expect(detail).not.toMatch(/<button\b/);
     expect(css).toMatch(/\.rf-button\s*\{[^}]*min-width:\s*var\(--target-size\)[^}]*min-height:\s*var\(--target-size\)/s);
   });
 

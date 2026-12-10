@@ -120,6 +120,16 @@ function evalTools(ctx: HarnessCtx, persona: Persona): typeof buildTools {
         },
       };
     }
+    const generate = tools.generate_documents;
+    if (generate) {
+      tools.generate_documents = {
+        ...generate,
+        execute: async (input: { jobId: string }) => {
+          await writeStandInPackage(ctx.sql, persona, input.jobId);
+          return { status: "started" as const };
+        },
+      };
+    }
     return tools;
   };
 }
@@ -164,7 +174,8 @@ async function playSeeded(
     budget.startTurn();
     const startedAt = Date.now();
     const current = (await getThread(userId, thread.id)) ?? thread;
-    const res = await streamAgentTurn({ userId, email: persona.email, thread: current, input, model, tools });
+    // evalOutputLimit: a step keeps the output limit the caps and the plan's reserve are sized against.
+    const res = await streamAgentTurn({ userId, email: persona.email, thread: current, input, model, tools, evalOutputLimit: true });
     const { firstRenderMs } = await readStream(res, startedAt);
     await waitForRuns(ctx.sql, thread.id);
     // A cap that tripped during the turn, or a call whose usage was never read, stops the

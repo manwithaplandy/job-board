@@ -14,15 +14,9 @@ export interface JobListProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onClearFilters: () => void;
-  view?: "all" | "applied" | "rejected" | "history";
-  onBackToAll?: () => void;
-  // Whether the board's "all" pool has any jobs before search/facet filtering. Lets the
-  // empty state distinguish a pipeline with zero roles from a filter that matched none.
+  // Whether the board has any roles before search/facet filtering. Lets the empty state
+  // distinguish a board with no open roles from a filter that matched none.
   hasUnfilteredJobs: boolean;
-  // The active view's pool size BEFORE search/facet filtering (the board's totalInView).
-  // For the "all" view this is the untriaged count: 0 with jobs present means every role
-  // has been rejected/applied ("all caught up"), which is distinct from filters narrowing.
-  viewPoolCount: number;
   // The board's scroll container. When provided the list virtualizes against it; when
   // absent (narrow single-pane layout uses natural page scroll) it renders in full.
   scrollParentRef?: RefObject<HTMLDivElement | null>;
@@ -30,11 +24,6 @@ export interface JobListProps {
   // nav's scroll-into-view (#3) and the deep-linked ?job= seed (#5). No-op in the
   // non-virtualized narrow list (page scroll is handled separately).
   scrollToId?: string | null;
-  // Card Reject pill on each card (#14). Threaded to every JobCard; absent → no pill.
-  onReject?: (id: string) => void;
-  // Live population: ids that streamed in within the last ~2.6s — each matching card
-  // renders with the arrival entrance (JobCard isNew).
-  freshIds?: Set<string>;
 }
 
 // Windowed list: only the cards near the viewport are mounted, so filtering a ~100k-row
@@ -47,8 +36,6 @@ function VirtualJobList({
   onSelect,
   scrollParentRef,
   scrollToId,
-  onReject,
-  freshIds,
 }: {
   nowIso?: string;
   jobs: JobRow[];
@@ -56,8 +43,6 @@ function VirtualJobList({
   onSelect: (id: string) => void;
   scrollParentRef: RefObject<HTMLDivElement | null>;
   scrollToId?: string | null;
-  onReject?: (id: string) => void;
-  freshIds?: Set<string>;
 }) {
   // The scroll element is an ancestor (the board's list pane), whose ref attaches after
   // this child's layout effect — so getScrollElement() is null on the first commit. Force
@@ -69,8 +54,7 @@ function VirtualJobList({
   // The rows not yet rendered are sized by an estimate, so a wrong one makes the list's
   // scroll height (and the scrollbar's thumb) change as rows are measured. The estimate is
   // taken from the rows themselves: the mean height of the rows measured so far, which follows
-  // the card kind on screen (a signed-in card has a Reject row; a card whose chips wrap is
-  // taller) and the theme's type and spacing.
+  // the cards on screen (a card whose chips wrap is taller) and the theme's type and spacing.
   //
   // Every row's measured height is also kept here, by job id (`sizes`), and the estimate for a
   // row already measured is its own height. Updating the mean needs `virtualizer.measure()`,
@@ -111,8 +95,7 @@ function VirtualJobList({
 
   // Keyboard nav / deep-link seed sets scrollToId; bring that card into view. Only scroll
   // when the TARGET actually changes (or first appears): any OTHER list-identity change —
-  // rejecting a non-selected card via its card Reject pill, a search keystroke, a facet toggle —
-  // would otherwise re-run scrollToIndex on the unchanged selection and yank the pane back
+  // a search keystroke, a facet toggle — would otherwise re-run scrollToIndex on the unchanged selection and yank the pane back
   // to the card the user deliberately scrolled away from. `lastScrolledRef` gates that; the
   // `jobs` dep then only serves the deep-link case where the id wasn't in the list yet
   // (scroll once its row appears).
@@ -150,7 +133,7 @@ function VirtualJobList({
               transform: `translateY(${vi.start}px)`,
             }}
           >
-            <JobCard nowIso={nowIso} job={job} selected={job.id === selectedId} onSelect={onSelect} onReject={onReject} isNew={freshIds?.has(job.id) ?? false} />
+            <JobCard nowIso={nowIso} job={job} selected={job.id === selectedId} onSelect={onSelect} />
           </div>
         );
       })}
@@ -163,52 +146,15 @@ export function JobList({
   selectedId,
   onSelect,
   onClearFilters,
-  view = "all",
-  onBackToAll,
   hasUnfilteredJobs,
-  viewPoolCount,
   scrollParentRef,
   scrollToId,
-  onReject,
-  freshIds,
 }: JobListProps) {
   if (jobs.length === 0) {
-    if (view !== "all") {
-      // The bucket is non-empty (viewPoolCount > 0) but an active search/facet filter
-      // matched none — show the same "No roles match your filters" + Clear-filters state as
-      // the all-view. Telling a user with e.g. 5 applied roles that they've applied to none,
-      // with only a "Back to all roles" escape, hides that their filter is the cause.
-      if (viewPoolCount > 0) {
-        return (
-          <EmptyState className="job-list__empty" title="No roles match your filters" description="Try removing one or more filters."
-            action={<Button variant="ghost" label="Clear filters" onClick={onClearFilters} />} />
-        );
-      }
-      // Empty bucket (viewPoolCount === 0): it isn't "filtered out", it's genuinely empty.
-      // Say so, and offer a route back to the full board instead of a no-op "Clear filters".
-      const msg =
-        view === "history"
-          ? "You have no saved review or application history yet."
-          : view === "applied"
-          ? "You haven't marked any roles as applied yet."
-          : "You haven't rejected any roles yet.";
-      return (
-        <EmptyState className="job-list__empty" title={msg}
-          action={onBackToAll && <Button variant="ghost" label="Back to all roles" onClick={onBackToAll} />} />
-      );
-    }
     if (!hasUnfilteredJobs) {
       return (
-        <EmptyState className="job-list__empty" title="Your board is being built"
-          description="Scored roles land here as they’re reviewed. The card above shows progress or lets you start a review."
-          action={<Button href="/analytics" variant="ghost" label="Check pipeline health" />} />
-      );
-    }
-    // Jobs exist but every one has been rejected/applied — the "all" pool is empty for a
-    // reason filters can't fix, so offer no (no-op) Clear-filters CTA.
-    if (viewPoolCount === 0) {
-      return (
-        <EmptyState className="job-list__empty" title="All caught up" description="You’ve triaged every role." />
+        <EmptyState className="job-list__empty" title="No open roles right now"
+          description="New roles appear here as they are discovered." />
       );
     }
     return (
@@ -226,8 +172,6 @@ export function JobList({
         onSelect={onSelect}
         scrollParentRef={scrollParentRef}
         scrollToId={scrollToId}
-        onReject={onReject}
-        freshIds={freshIds}
       />
     );
   }
@@ -241,8 +185,6 @@ export function JobList({
             job={job}
             selected={job.id === selectedId}
             onSelect={onSelect}
-            onReject={onReject}
-            isNew={freshIds?.has(job.id) ?? false}
           />
         </div>
       ))}

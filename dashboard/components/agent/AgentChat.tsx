@@ -14,7 +14,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { ChatMessage, ChatMessageBubble, ChatMessageList } from "@astryxdesign/core/Chat";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
-import { AGENT_LIMITS } from "@/lib/agent/config";
+import { AGENT_LIMITS, OUTPUT_LIMIT_CODE } from "@/lib/agent/config";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { compareMessage } from "@/lib/agent/actions/compareText";
 import type { PendingApproval } from "@/lib/agent/actions/approvalCard";
@@ -169,13 +169,16 @@ export const GENERIC_PROBLEM = "The assistant could not answer just now. Try aga
 export const UNAVAILABLE_PROBLEM = "The assistant is unavailable right now. Try again later.";
 export const RATE_LIMITED_PROBLEM = "Too many requests right now. Try again in a minute.";
 export const PROVIDER_DOWN_PROBLEM = "The assistant's service is having trouble. Try again in a moment.";
+export const OUTPUT_LIMIT_PROBLEM = "The reply got too long and was cut off before it finished. Retry, or ask for less at once.";
 
 /**
  * The sentence for a turn that failed mid-stream. The route sends only a fixed reason
- * code as the stream's error text (lib/agent/modelError.ts: model_error:<status>), never
- * the provider's own words; anything else reads as the generic line.
+ * code as the stream's error text (lib/agent/modelError.ts: model_error:<status>; lib/agent/config.ts:
+ * OUTPUT_LIMIT_CODE for a reply cut off at its output limit), never the provider's own words;
+ * anything else reads as the generic line.
  */
 export function problemFromStreamError(errorText: string): string {
+  if (errorText.trim() === OUTPUT_LIMIT_CODE) return OUTPUT_LIMIT_PROBLEM;
   const m = /^model_error:(\d{3})$/.exec(errorText.trim());
   if (!m) return GENERIC_PROBLEM;
   const status = Number(m[1]);
@@ -297,7 +300,7 @@ function toolPartsOf(m: UIMessage): ToolPart[] {
 const presentOutputSchema = z.object({ surfaceId: z.uuid().optional(), outcome: z.string().optional() });
 const writeOutputSchema = z.object({ status: z.literal("done"), actionId: z.number().int().positive() });
 // The approval tools that start a generation, and the outputs that mean one is running.
-const PREP_TOOLS: ReadonlySet<string> = new Set(["start_application_prep", "refine_documents"]);
+const PREP_TOOLS: ReadonlySet<string> = new Set(["start_application_prep", "refine_documents", "generate_documents"]);
 const prepOutputSchema = z.object({ status: z.enum(["started", "already_running"]), generation: z.unknown().optional() });
 // propose_memo_change's result: the proposal's id, which is all the card reads (the diff it draws
 // comes from the workspace's memo rows, not from the tool's output).
@@ -397,7 +400,9 @@ function MessageView({
   // Memoised on the parts: the page re-renders every message on each clock tick (1 s while
   // a turn runs), and a stored message's parts never change.
   const hasSteps = steps !== null;
-  const summary = useMemo(() => (hasSteps ? summarizeSteps(message.parts) : null), [hasSteps, message.parts]);
+  // A turn that is over (done or stopped) never gives a call its missing result (lib/agent/steps.ts).
+  const over = steps !== null && (steps.state === "done" || steps.state === "stopped");
+  const summary = useMemo(() => (hasSteps ? summarizeSteps(message.parts, { over }) : null), [hasSteps, message.parts, over]);
   // Parts render in stored order. A tool call is a step, shown only in the steps row,
   // except present and edit_workspace (a receipt stands where it was made), ask_user (its questions are a card)
   // and propose_memo_change (its proposal is a card).
@@ -974,11 +979,11 @@ export function AgentChat({
 
   // A write tool's result with an actionId raises an Undo toast, once, for results that
   // arrive while the page is open (not for the stored history).
-  // An undo that succeeded changes rows the workspace reads: the page and the workspace reload.
+  // An undo that succeeded already revalidates "/" in undoAgentAction; reload the
+  // workspace pane so client-held workspace state reflects the reverted rows.
   const onUndone = useCallback(() => {
-    host.refresh();
     void refreshWorkspace();
-  }, [host, refreshWorkspace]);
+  }, [refreshWorkspace]);
   // A toast's View opens the page that shows the change (the shortlist, applications, ...).
   const viewAt = useCallback((href: string | null): ToastView | null => (href === null ? null : { href, go: (h) => host.push(h) }), [host]);
   const toasted = useRef<Set<string> | null>(null);
@@ -999,10 +1004,10 @@ export function AgentChat({
     }
   }, [messages, onUndone, viewAt, appToast, host.undo]);
 
-  // A prep the agent started through its approval tool (start_application_prep or
-  // refine_documents, after the user approved the card) tells the generation tracker,
-  // once per call and not for the stored history, so the checklist and the completion
-  // toast follow it (PR I3b review I3). The tool's output carries only the generation
+  // A prep the agent started through its approval tool (start_application_prep,
+  // refine_documents or generate_documents, after the user approved the card) tells the
+  // generation tracker, once per call and not for the stored history, so the checklist
+  // and the completion toast follow it (PR I3b review I3). The tool's output carries only the generation
   // id, so the tracker refreshes; a parseable generation view is handed over directly.
   const prepSeen = useRef<Set<string> | null>(null);
   if (prepSeen.current === null) {

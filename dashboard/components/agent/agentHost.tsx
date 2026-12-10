@@ -17,7 +17,7 @@ import type { SandboxFrameServer } from "./sandbox/SandboxFrame";
 
 /**
  * Everything the agent page asks of the server (its server actions) and every navigation it makes
- * on its own (opening a conversation, an intent's link, a toast's View, a refresh). The real page
+ * on its own (opening a conversation, an intent's link, a toast's View). The real page
  * uses the real ones (the default, with no provider). The gallery harness (app/ui-gallery/agent)
  * provides gallery-local ones through AgentHostProvider, so no gallery state can call a server
  * action or navigate out of /ui-gallery. The chat's, the upload's and the review poll's route
@@ -37,14 +37,13 @@ export type AgentHost = {
   threadHref(id: string, compare?: readonly [string, string]): string;
   push(href: string): void;
   replace(href: string): void;
-  refresh(): void;
   /** The frame host's two server calls (describe a chip, report a failure); absent, the frame uses the server actions. */
   frameServer?: SandboxFrameServer;
 };
 
 /** The real page's conversation URL. */
 export function agentThreadHref(id: string, compare?: readonly [string, string]): string {
-  const base = `/agent?t=${encodeURIComponent(id)}`;
+  const base = `/?t=${encodeURIComponent(id)}`;
   return compare ? `${base}&compare=${compare.map((j) => encodeURIComponent(j)).join(",")}` : base;
 }
 
@@ -79,7 +78,6 @@ export function useAgentHost(): AgentHost {
         threadHref: agentThreadHref,
         push: (href) => router.push(href),
         replace: (href) => router.replace(href),
-        refresh: () => router.refresh(),
       },
     [provided, router],
   );

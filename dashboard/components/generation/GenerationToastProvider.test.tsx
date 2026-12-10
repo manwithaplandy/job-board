@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { GenerationToastProvider, useGenerationTracker } from "./GenerationToastProvider";
-import { OPEN_JOB_EVENT, type GenerationJobView } from "@/lib/generationJobCodec";
+import type { GenerationJobView } from "@/lib/generationJobCodec";
 import { NOTIFIED_STORAGE_KEY } from "@/lib/generationNotifications";
 
 // The provider's contract: poll /api/generations while pending, toast each settle
-// exactly once (localStorage de-dupe), deep-link View to the job, expose pending +
+// exactly once (localStorage de-dupe), link View to the documents page, expose pending +
 // a settled feed, and go inert for anonymous viewers (redirected poll).
 
 const mocks = vi.hoisted(() => ({
@@ -22,8 +22,10 @@ vi.mock("@/components/ui/useAppToast", () => ({ useAppToast: () => toastStub }))
 // Stable router object — the real useRouter is referentially stable across
 // renders, and the provider's callback chain relies on that.
 const routerStub = { push: mocks.routerPush };
+let currentPathname = "/";
 vi.mock("next/navigation", () => ({
   useRouter: () => routerStub,
+  usePathname: () => currentPathname,
 }));
 
 const pendingJob = (over: Partial<GenerationJobView> = {}): GenerationJobView => ({
@@ -78,6 +80,7 @@ beforeEach(() => {
   vi.clearAllMocks(); // the hoisted toast/router fns persist across tests
   vi.useFakeTimers();
   localStorage.clear();
+  currentPathname = "/";
   nextGenerations = [];
   nextRedirected = false;
   global.fetch = vi.fn(async () => ({
@@ -140,7 +143,8 @@ describe("GenerationToastProvider", () => {
     expect(mocks.toastError).toHaveBeenCalledTimes(1);
     // The title, then the failure note.
     expect(mocks.toastError.mock.calls[0][0]).toBe("Résumé generation failed · Acme. Résumé generation timed out — please try again.");
-    expect(mocks.toastError.mock.calls[0][1].label).toBe("View");
+    // A failure has nothing to view (main, #88): the toast carries no action.
+    expect(mocks.toastError.mock.calls[0][1]).toBeUndefined();
     expect(mocks.toastInfo).not.toHaveBeenCalled();
     // No pending→settled transition was observed, so the board feed stays empty
     // (its server-loaded state is already final).
@@ -157,27 +161,22 @@ describe("GenerationToastProvider", () => {
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  test("View action: an unclaimed event deep-links via router.push; a claiming listener wins", async () => {
+  test("View action: a ready generation links to the documents page", async () => {
     nextGenerations = [pendingJob({ status: "ready" })];
     renderProvider();
     await flush(0);
     const action = mocks.toastInfo.mock.calls[0][1] as { label: string; onAction: () => void };
     expect(action.label).toBe("View");
-
-    // No mounted board → falls back to the ?job= deep link.
     act(() => action.onAction());
-    expect(mocks.routerPush).toHaveBeenCalledWith("/?job=ashby%3Aacme%3A1");
+    expect(mocks.routerPush).toHaveBeenCalledWith("/documents");
+  });
 
-    // A mounted board claims the event via preventDefault → no navigation.
-    mocks.routerPush.mockClear();
-    const claim = (e: Event) => e.preventDefault();
-    window.addEventListener(OPEN_JOB_EVENT, claim);
-    try {
-      act(() => action.onAction());
-      expect(mocks.routerPush).not.toHaveBeenCalled();
-    } finally {
-      window.removeEventListener(OPEN_JOB_EVENT, claim);
-    }
+  test("a failed generation's toast has no View: nothing was stored to show", async () => {
+    nextGenerations = [pendingJob({ status: "failed", error: "Generation failed — try again." })];
+    renderProvider();
+    await flush(0);
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError.mock.calls[0][1]).toBeUndefined();
   });
 
   test("notifyStarted shows pending immediately and kicks a poll", async () => {
@@ -217,5 +216,32 @@ describe("GenerationToastProvider", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/generations", expect.objectContaining({ redirect: "manual" }));
     await flush(20_000);
     expect(fetchMock.mock.calls.length).toBe(1);
+  });
+
+  test("public-only routes and the anonymous public board shell skip the mount poll", async () => {
+    currentPathname = "/login";
+    renderProvider();
+    await flush(0);
+    expect((global.fetch as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
+
+    cleanup();
+    currentPathname = "/";
+    render(
+      <GenerationToastProvider>
+        <div data-board-shell="" />
+      </GenerationToastProvider>,
+    );
+    await flush(0);
+    expect((global.fetch as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
+  });
+
+  test("visibilitychange does not poll when nothing is pending", async () => {
+    renderProvider();
+    await flush(0); // initial mount poll (empty)
+    const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(calls).toBe(1);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush(0);
+    expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls);
   });
 });

@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Button } from "@astryxdesign/core/Button";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -44,7 +43,6 @@ function sameDoc(a: MemoDoc, b: MemoDoc): boolean {
  * editor to approve with edits, and Restore saves an old version as a new one.
  */
 export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions: MemoVersion[] }) {
-  const router = useRouter();
   const actions = useWorkspaceActions();
   const saveMemo = actions.saveMemo ?? saveMemoAction;
   const resolveProposal = actions.resolveProposal ?? resolveProposalAction;
@@ -91,7 +89,6 @@ export function MemoEditor({ memo, versions }: { memo: MemoEditorRead; versions:
         }
         after?.();
         setMessage({ tone: "success", text: done(out.version), from });
-        router.refresh();
       } catch {
         setMessage({ tone: "danger", text: "That change could not be saved. Try again.", from });
       } finally {

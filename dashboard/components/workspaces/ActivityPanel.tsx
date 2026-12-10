@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
@@ -21,7 +20,6 @@ function when(iso: string): string {
 }
 
 function ActivityRow({ item }: { item: ActivityItem }) {
-  const router = useRouter();
   const undoAgent = useWorkspaceActions().undoAgent ?? undoAgentAction;
   const [pending, startTransition] = useTransition();
   const [undone, setUndone] = useState(item.undone);
@@ -39,9 +37,9 @@ function ActivityRow({ item }: { item: ActivityItem }) {
       try {
         const result = await undoAgent(item.id);
         if (result.ok) {
+          // undoAgentAction already revalidates every affected workspace path.
           arm();
           setUndone(true);
-          router.refresh();
         } else setMessage({ text: UNDO_REFUSALS[result.reason], refused: true });
       } catch {
         setMessage({ text: "Undo failed. Try again.", refused: false });

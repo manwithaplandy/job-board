@@ -3,13 +3,9 @@
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useAppToast } from "@/components/ui/useAppToast";
-import {
-  OPEN_JOB_EVENT,
-  parseGenerationJobList,
-  type GenerationJobView,
-} from "@/lib/generationJobCodec";
+import { parseGenerationJobList, type GenerationJobView } from "@/lib/generationJobCodec";
 import {
   readNotifiedIds, recordNotified, settledUnnotified, toastCopyFor,
 } from "@/lib/generationNotifications";
@@ -17,15 +13,18 @@ import {
 // Global async-generation tracker (mounted once in the root layout). Polls
 // GET /api/generations while any generation is pending and:
 //   - fires ONE completion toast per settled generation ("Résumé ready · Acme"
-//     with a View deep-link), de-duped across reloads/tabs via localStorage;
-//   - exposes the pending set so the board's per-job "generating…" indicator is
-//     server-backed (correct across navigation, reload, and tab-close — the old
-//     per-component boolean died on unmount);
-//   - exposes a settled feed the board consumes to reload the persisted package.
+//     with a View link to the documents page), de-duped across reloads/tabs via
+//     localStorage;
+//   - exposes the pending set so the agent page's per-job "generating…" state is
+//     server-backed (correct across navigation, reload, and tab-close);
+//   - exposes a settled feed the agent page consumes to reload what it shows.
 //
 // Anonymous visitors: /api/generations is not in PUBLIC_PREFIXES, so the auth
 // proxy 307s the poll to /login — not followed (opaque redirect) or 401, and polling
 // disables until a notifyStarted() (which only ever follows an authed 202).
+
+/** Where a settled generation's documents are listed. */
+const GENERATED_DOCUMENTS_PATH = "/documents";
 
 const POLL_INTERVAL_MS = 4_000;
 // An optimistic notifyStarted() row survives merges for this long even if a poll
@@ -73,8 +72,17 @@ function sameJobs(
   });
 }
 
+function isPublicOnlyPathname(pathname: string | null): boolean {
+  if (!pathname) return false;
+  if (pathname === "/login" || pathname === "/signup" || pathname === "/reset-password" || pathname === "/privacy" || pathname === "/terms" || pathname === "/board") {
+    return true;
+  }
+  return pathname.startsWith("/ui-gallery/") || pathname === "/ui-gallery";
+}
+
 export function GenerationToastProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [jobs, setJobs] = useState<Record<string, GenerationJobView>>({});
   const [settledFeed, setSettledFeed] = useState<GenerationSettledFeed | null>(null);
   // Mirror of `jobs` for the poll path (transition diffing without effect churn).
@@ -84,24 +92,17 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
   const pollInFlightRef = useRef(false);
   const seqRef = useRef(0);
 
-  // Toast "View" → select the job in place when a board is mounted (it claims the
-  // event via preventDefault), else deep-link to the board's ?job= seed.
-  const openJob = useCallback((jobId: string) => {
-    const ev = new CustomEvent(OPEN_JOB_EVENT, { detail: { jobId }, cancelable: true });
-    const unclaimed = window.dispatchEvent(ev);
-    if (unclaimed) router.push(`/?job=${encodeURIComponent(jobId)}`);
-  }, [router]);
-
   // Astryx toasts are info or error, with one line of text: a success and a partial
   // (warning) ready are info, a failure is error, and the note follows the title.
   const toast = useAppToast();
   const fireToast = useCallback((job: GenerationJobView) => {
     const copy = toastCopyFor(job);
     const body = copy.description ? `${copy.title}. ${copy.description}` : copy.title;
-    const view = { label: "View", onAction: () => openJob(job.jobId) };
-    if (copy.tone === "error") toast.error(body, view);
-    else toast.info(body, view);
-  }, [openJob, toast]);
+    // "View" goes to the documents page, which lists what was generated for each job.
+    // A failed generation stored nothing to view.
+    if (copy.tone === "error") toast.error(body);
+    else toast.info(body, { label: "View", onAction: () => router.push(GENERATED_DOCUMENTS_PATH) });
+  }, [router, toast]);
 
   const applyServer = useCallback((list: GenerationJobView[]) => {
     const prev = jobsRef.current;
@@ -178,8 +179,18 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
     void poll();
   }, [poll]);
 
-  // Mount: one poll to resume tracking after a reload/tab-close mid-generation.
-  useEffect(() => { void poll(); }, [poll]);
+  // Mount / route arrival: one poll on authenticated surfaces to resume tracking after a
+  // reload/tab-close mid-generation. Skip known public-only routes and the anonymous public
+  // board shell (which renders at "/" via proxy rewrite) so unauthenticated traffic never
+  // triggers a wasted /api/generations invocation.
+  const polledPathRef = useRef(false);
+  useEffect(() => {
+    if (isPublicOnlyPathname(pathname)) return;
+    if (pathname === "/" && document.querySelector("[data-board-shell]") !== null) return;
+    if (polledPathRef.current) return;
+    polledPathRef.current = true;
+    void poll();
+  }, [pathname, poll]);
 
   // Poll every 4s while anything is pending; go quiet when nothing is (the tick
   // that reports zero pending also carries the settles, so nothing is missed).
@@ -193,14 +204,16 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
     return () => clearInterval(t);
   }, [hasPending, poll]);
 
-  // Returning to a backgrounded tab: catch up immediately instead of on the tick.
+  // Returning to a backgrounded tab while a generation is pending: catch up immediately
+  // instead of waiting for the next 4s tick. When idle, tab switches fire no request.
   useEffect(() => {
+    if (!hasPending) return;
     const onVisible = () => {
       if (document.visibilityState === "visible") void poll();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [poll]);
+  }, [hasPending, poll]);
 
   const pending = useMemo(
     () => Object.values(jobs).filter((j) => j.status === "pending"),

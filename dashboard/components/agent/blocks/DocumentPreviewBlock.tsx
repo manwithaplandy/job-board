@@ -11,8 +11,7 @@ import { badgeVariant } from "../tones";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { safeHttpUrl } from "@/lib/rolefit/applyUrl";
-import { downloadPdf } from "@/lib/rolefit/downloadPdf";
-import { renderResumePdf } from "@/lib/rolefit/resumePdf";
+import { downloadCoverLetterPdf, downloadResumePdf } from "@/lib/rolefit/documentDownload";
 import { composeResumeText } from "@/lib/rolefit/resumeText";
 import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { packageFields } from "./packageFields";
@@ -37,36 +36,10 @@ export function applyLabel(ats: string | null): string {
   return name ? `Apply on ${name}` : "Apply on the company site";
 }
 
-const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]/g, " ");
-
 const COPY_LABELS = ["Copy", "Copied"] as const;
 
 /** How long the Copy button reads "Copied" before it resets. */
 export const COPIED_RESET_MS = 2_000;
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- jsPDF is lazy-loaded untyped (lib/rolefit/downloadPdf.ts)
-function renderLetterPdf(doc: any, text: string) {
-  const width: number = doc.internal.pageSize.getWidth();
-  const margin = 56;
-  let y = 72;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(11);
-  doc.setTextColor(31, 36, 48);
-  for (const line of text.split("\n")) {
-    if (line.trim() === "") {
-      y += 10;
-      continue;
-    }
-    for (const wrapped of doc.splitTextToSize(line, width - 2 * margin) as string[]) {
-      if (y > 720) {
-        doc.addPage();
-        y = 72;
-      }
-      doc.text(wrapped, margin, y);
-      y += 16;
-    }
-  }
-}
 
 /** Stored document text: line breaks kept, long words wrapped. */
 function DocText({ children }: { children: string }) {
@@ -140,12 +113,8 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
 
   const download = async () => {
     if (text === null) return;
-    if (block.doc === "resume" && fields.resume) {
-      const resume = fields.resume;
-      await downloadPdf(fileSafe(`Resume - ${job.company} - ${job.title}.pdf`), (doc) => renderResumePdf(doc, resume), text);
-    } else {
-      await downloadPdf(fileSafe(`Cover Letter - ${job.company} - ${job.title}.pdf`), (doc) => renderLetterPdf(doc, text), text);
-    }
+    if (block.doc === "resume" && fields.resume) await downloadResumePdf(job, fields.resume);
+    else await downloadCoverLetterPdf(job, text);
   };
   const copyText = async () => {
     if (text === null) return;

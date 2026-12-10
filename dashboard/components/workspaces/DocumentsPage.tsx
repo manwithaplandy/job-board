@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
@@ -13,18 +13,21 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import {
   deleteDocumentAction,
+  readGeneratedDocumentAction,
   restoreResumeVersionAction,
   useAsResumeAction as replaceResumeWithDocument,
   type DocumentActionResult,
 } from "@/app/actions/documents";
-import { Announce, ArmedButton, DetailDisclosure } from "@/components/rolefit/detailControls";
+import { Announce, ArmedButton, DetailDisclosure, StableLabel } from "@/components/rolefit/detailControls";
 import { Alert } from "@/components/ui/SystemStates";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { EmptyLine, MetaLine, RowActions, RowCard, SectionTitle } from "@/components/workspaces/WorkspaceParts";
 import { useRestoreFocus } from "@/components/workspaces/useRestoreFocus";
-import type { GeneratedDocuments } from "@/lib/workspaces/generatedDocuments";
+import { downloadCoverLetterPdf, downloadResumePdf } from "@/lib/rolefit/documentDownload";
+import { composeResumeText } from "@/lib/rolefit/resumeText";
+import type { GeneratedDocument, GeneratedDocuments } from "@/lib/workspaces/generatedDocuments";
 import type { ResumeVersion } from "@/lib/workspaces/resumeVersions";
 import type { DocumentMeta } from "@/lib/workspaces/types";
 import { UPLOAD_ACCEPT, UPLOAD_FAILED, uploadErrorMessage } from "@/lib/uploadMessages";
@@ -49,6 +52,147 @@ function sizeLabel(bytes: number): string {
 
 const day = (iso: string) => iso.slice(0, 10);
 
+const DOCUMENT_LABEL = { resume: "résumé", cover: "cover letter" } as const;
+type DocumentKind = keyof typeof DOCUMENT_LABEL;
+const COPY_LABELS = ["Copy", "Copied"] as const;
+
+/** How long the Copy button reads "Copied" before it resets. */
+const COPIED_RESET_MS = 2_000;
+
+/**
+ * One job's generated documents. The list carries only whether each exists, so the
+ * documents are read when the user first opens one, then shown as text with Download PDF
+ * and Copy. The parent keys this row by job and prepared time, so a regenerated document
+ * is read again rather than served from this row's state.
+ */
+function GeneratedRow({ g }: { g: GeneratedDocuments }) {
+  const readGeneratedDocument = useWorkspaceActions().readGeneratedDocument ?? readGeneratedDocumentAction;
+  const [open, setOpen] = useState<DocumentKind | null>(null);
+  const [loaded, setLoaded] = useState<GeneratedDocument | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (copy !== "copied") return;
+    const t = setTimeout(() => setCopy("idle"), COPIED_RESET_MS);
+    return () => clearTimeout(t);
+  }, [copy]);
+
+  const toggle = async (kind: DocumentKind) => {
+    setCopy("idle");
+    if (open === kind) {
+      setOpen(null);
+      return;
+    }
+    setOpen(kind);
+    if (loaded || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const out = await readGeneratedDocument(g.job.jobId);
+      if (out.ok) setLoaded(out.document);
+      else setError(out.message);
+    } catch {
+      setError("That document could not be opened. Try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const text = !loaded || !open ? null : open === "resume" ? (loaded.resume ? composeResumeText(loaded.resume) : null) : loaded.coverText;
+  const download = async () => {
+    if (!loaded || text === null) return;
+    if (open === "resume" && loaded.resume) await downloadResumePdf(g.job, loaded.resume);
+    else await downloadCoverLetterPdf(g.job, text);
+  };
+  const copyText = async () => {
+    if (text === null) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopy("copied");
+    } catch {
+      setCopy("failed");
+    }
+  };
+  const kinds: DocumentKind[] = [...(g.resume ? (["resume"] as const) : []), ...(g.cover ? (["cover"] as const) : [])];
+  const panelId = `ws-generated-${g.job.jobId}`;
+  const copyLabel = copy === "copied" ? "Copied" : "Copy";
+
+  return (
+    <div role="listitem">
+      <Card padding={4}>
+        <VStack gap={3}>
+          <HStack gap={3} align="start">
+            <StackItem size="fill">
+              <VStack gap={1} className="workspace-plain-text">
+                <JobLink url={g.job.url}>{g.job.title}</JobLink>
+                <MetaLine>
+                  {g.job.company} · Prepared <time dateTime={g.preparedAt}>{day(g.preparedAt)}</time>
+                  {g.status === "applied" ? " · Applied" : ""}
+                </MetaLine>
+              </VStack>
+            </StackItem>
+            <HStack gap={2} wrap="wrap" justify="end">
+              {g.resume && <Badge variant="success" label="Résumé" className="workspace-chip" />}
+              {g.cover && <Badge variant="success" label="Cover letter" className="workspace-chip" />}
+              {g.outdated && <Badge variant="warning" label="Outdated" className="workspace-chip" />}
+            </HStack>
+          </HStack>
+          <RowActions>
+            {kinds.map((kind) => {
+              const labels = [`View ${DOCUMENT_LABEL[kind]}`, `Hide ${DOCUMENT_LABEL[kind]}`] as const;
+              const label = labels[open === kind ? 1 : 0];
+              return (
+                <Button
+                  key={kind}
+                  variant="secondary"
+                  label={label}
+                  aria-expanded={open === kind}
+                  aria-controls={open === kind ? panelId : undefined}
+                  onClick={() => void toggle(kind)}
+                >
+                  <StableLabel shown={label} all={labels} />
+                </Button>
+              );
+            })}
+          </RowActions>
+          {/* Outside the buttons and always mounted, so each change is announced once: the read starting, then a copy. */}
+          <Announce>{open && loading ? `Opening the ${DOCUMENT_LABEL[open]}` : copy === "copied" ? "Copied to the clipboard." : ""}</Announce>
+          {open && (
+            <div id={panelId}>
+              {loading ? (
+                <MetaLine>Opening the {DOCUMENT_LABEL[open]}…</MetaLine>
+              ) : error ? (
+                <InlineAlert>{error}</InlineAlert>
+              ) : text === null ? (
+                <InlineAlert>This {DOCUMENT_LABEL[open]} could not be read. Generate it again from your shortlist.</InlineAlert>
+              ) : (
+                <VStack gap={3}>
+                  <div
+                    className="workspace-scroll-text workspace-plain-text"
+                    role="region"
+                    aria-label={`${g.job.title}: ${DOCUMENT_LABEL[open]} text`}
+                    tabIndex={0}
+                  >
+                    <Text as="p">{text}</Text>
+                  </div>
+                  <RowActions>
+                    <Button variant="secondary" label="Download PDF" onClick={() => void download()} />
+                    <Button variant="secondary" label={copyLabel} onClick={() => void copyText()}>
+                      <StableLabel shown={copyLabel} all={COPY_LABELS} />
+                    </Button>
+                  </RowActions>
+                  {copy === "failed" && <InlineAlert>Copying didn&apos;t work here. Select the text instead.</InlineAlert>}
+                </VStack>
+              )}
+            </div>
+          )}
+        </VStack>
+      </Card>
+    </div>
+  );
+}
+
 type Confirming = { kind: "use" | "delete"; id: string } | { kind: "restore"; version: number } | null;
 
 const openerKey = (c: NonNullable<Confirming>) => (c.kind === "restore" ? `restore:${c.version}` : `${c.kind}:${c.id}`);
@@ -67,8 +211,8 @@ function Confirm({ children, text }: { children: React.ReactNode; text: string }
 /**
  * The documents library (plan Task 1.11): the résumé source of truth with its earlier
  * versions (Restore), the user's uploads with their text-extraction state (Use as
- * résumé, Delete), and the generated résumés and cover letters per job. Every write
- * that replaces the résumé or deletes a file asks in the page first.
+ * résumé, Delete), and the generated résumés and cover letters per job (View, Download
+ * PDF, Copy). Every write that replaces the résumé or deletes a file asks in the page first.
  */
 export function DocumentsPage({
   resume,
@@ -123,8 +267,9 @@ export function DocumentsPage({
           setMessage({ tone: "danger", text: out.message, from: openerKey(from) });
           return;
         }
+        // Document server actions already revalidatePath("/documents"); only upload()
+        // (which calls the API route directly) needs an explicit router.refresh().
         setMessage({ tone: "success", text: done, from: openerKey(from) });
-        router.refresh();
       } catch {
         setConfirming(null);
         setMessage({ tone: "danger", text: "That change could not be saved. Try again.", from: openerKey(from) });
@@ -313,31 +458,12 @@ export function DocumentsPage({
       <VStack as="section" gap={3} aria-labelledby="ws-docs-generated">
         <SectionTitle id="ws-docs-generated" count={generated.length}>Generated for jobs</SectionTitle>
         {generated.length === 0 ? (
-          <EmptyLine>No tailored résumés or cover letters yet. Prepare an application from the board.</EmptyLine>
+          <EmptyLine>No tailored résumés or cover letters yet. Generate one from a job on your shortlist, or ask the agent.</EmptyLine>
         ) : (
           // Not a ul: the theme reads a link inside an li as running text (20px). A role keeps the list.
           <VStack role="list" gap={3} aria-label="Generated documents">
             {generated.map((g) => (
-              <div role="listitem" key={g.job.jobId}>
-                <Card padding={4}>
-                  <HStack gap={3} align="start">
-                    <StackItem size="fill">
-                      <VStack gap={1} className="workspace-plain-text">
-                        <JobLink url={g.job.url}>{g.job.title}</JobLink>
-                        <MetaLine>
-                          {g.job.company} · Prepared <time dateTime={g.preparedAt}>{day(g.preparedAt)}</time>
-                          {g.status === "applied" ? " · Applied" : ""}
-                        </MetaLine>
-                      </VStack>
-                    </StackItem>
-                    <HStack gap={2} wrap="wrap" justify="end">
-                      {g.resume && <Badge variant="success" label="Résumé" className="workspace-chip" />}
-                      {g.cover && <Badge variant="success" label="Cover letter" className="workspace-chip" />}
-                      {g.outdated && <Badge variant="warning" label="Outdated" className="workspace-chip" />}
-                    </HStack>
-                  </HStack>
-                </Card>
-              </div>
+              <GeneratedRow key={`${g.job.jobId}:${g.preparedAt}`} g={g} />
             ))}
           </VStack>
         )}

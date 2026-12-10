@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { HStack } from "@astryxdesign/core/HStack";
 import { StackItem } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { ArmedButton, useFocusReplacement } from "@/components/rolefit/detailControls";
+import { Announce, ArmedButton, useFocusReplacement } from "@/components/rolefit/detailControls";
+import { Alert } from "@/components/ui/SystemStates";
 import { AgentMarker } from "@/components/workspaces/AgentMarker";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
@@ -18,6 +20,16 @@ import type { ShortlistRow, ShortlistState, Stage } from "@/lib/workspaces/types
 const TRIAGE: Array<{ state: Exclude<ShortlistState, "suggested" | "skipped">; label: string }> = [
   { state: "shortlisted", label: "Shortlist" },
   { state: "later", label: "Later" },
+];
+
+/** A document the card can generate for its job. */
+export type RowDocument = "resume" | "cover";
+/** Per document: whether the job has one, or whether one is being written now. */
+export type RowDocuments = Record<RowDocument, boolean>;
+
+const DOCUMENTS: Array<{ document: RowDocument; label: string }> = [
+  { document: "resume", label: "résumé" },
+  { document: "cover", label: "cover letter" },
 ];
 
 export function fitLabel(fit: number | null): string | null {
@@ -31,8 +43,10 @@ export function ageLabel(days: number): string {
 
 /**
  * One shortlist row: the posting link (from the database, never model text), the brief
- * why and risk, the skip reason, the agent marker, a compare checkbox, and one-tap
- * triage. Every text field renders as plain text. `onActed` runs as an action on this row
+ * why and risk, the skip reason, the agent marker, a compare checkbox, one-tap triage,
+ * and Generate résumé / Generate cover letter for an open posting the user has not
+ * skipped. Generating again replaces the job's document, so that asks in the row first.
+ * Every text field renders as plain text. `onActed` runs as an action on this row
  * starts, so the board can keep focus on the row when the refresh moves it.
  */
 export function ShortlistRowCard({
@@ -43,8 +57,12 @@ export function ShortlistRowCard({
   onSet,
   stage = null,
   onStartPreparing,
+  documents,
+  generating,
+  onGenerate,
   onActed,
   failure = null,
+  notice = null,
   pending,
 }: {
   row: ShortlistRow;
@@ -56,16 +74,31 @@ export function ShortlistRowCard({
   stage?: Stage | null;
   /** Adds the job to the tracker at preparing (offered on Shortlisted and Later rows). */
   onStartPreparing?: () => void;
+  /** Which tailored documents the job already has (the buttons then read Regenerate). */
+  documents?: RowDocuments;
+  /** Which documents are being written now (their buttons show as busy). */
+  generating?: RowDocuments;
+  /** Starts one document's generation; without it the card offers none. */
+  onGenerate?: (document: RowDocument) => void;
   /** Called as an action on this row starts (Undo, Skip, a triage press). */
   onActed?: () => void;
   /** The message of this row's failed action, shown after its actions. */
   failure?: string | null;
+  /** A note about this row's last request that is not a failure (the posting's details are still being fetched). */
+  notice?: string | null;
   pending: boolean;
 }) {
   const canTrack = row.state === "shortlisted" || row.state === "later";
+  // Offered for an open posting the user has not skipped.
+  const generate = onGenerate !== undefined && row.state !== "skipped" && !row.job.closed ? onGenerate : null;
   const [picking, setPicking] = useState(false);
+  // The document whose replacement is being confirmed, and the one last asked about (its button takes focus back).
+  const [replacing, setReplacing] = useState<RowDocument | null>(null);
+  const [asked, setAsked] = useState<RowDocument | null>(null);
   // The Skip button and its picker replace each other; so do the picker and the actions row.
   const { arm: armSkip, takeFocus: skipTakesFocus } = useFocusReplacement();
+  // A Regenerate button and its confirmation replace each other: focus goes to Cancel, then back to the button.
+  const { arm: armDocuments, takeFocus: documentsTakeFocus } = useFocusReplacement();
   const titleId = `ws-row-${row.jobId.replace(/[^\w-]/g, "-")}`;
   const fit = fitLabel(row.fitScore);
   const reason = row.state === "skipped" ? skipReasonLabel(row.reasonCode) : null;
@@ -73,6 +106,7 @@ export function ShortlistRowCard({
     onActed?.();
     run();
   };
+  const busy = DOCUMENTS.filter((d) => generating?.[d.document] === true).map((d) => `the ${d.label}`);
   return (
     <RowCard titleId={titleId} rowId={row.jobId} failure={failure}>
       <HStack gap={3} align="start">
@@ -165,6 +199,64 @@ export function ShortlistRowCard({
           )}
         </RowActions>
       )}
+      {generate && !picking && replacing !== null && (
+        <VStack gap={2} className="workspace-confirm">
+          <Text as="p">
+            {`Replace the ${DOCUMENTS.find((d) => d.document === replacing)?.label} you have for this job? It uses one generation from your monthly allowance.`}
+          </Text>
+          <RowActions>
+            <ArmedButton
+              variant="secondary"
+              label="Regenerate"
+              onClick={() => {
+                armDocuments();
+                setReplacing(null);
+                generate(replacing);
+              }}
+            />
+            <Button
+              ref={documentsTakeFocus}
+              variant="ghost"
+              label="Cancel"
+              onClick={() => {
+                armDocuments();
+                setReplacing(null);
+              }}
+            />
+          </RowActions>
+        </VStack>
+      )}
+      {generate && !picking && replacing === null && (
+        <div role="group" aria-label={`Documents for ${row.job.title}`}>
+          <RowActions>
+            {DOCUMENTS.map(({ document, label }) => {
+              const exists = documents?.[document] === true;
+              return (
+                <ArmedButton
+                  key={document}
+                  ref={document === asked ? documentsTakeFocus : undefined}
+                  variant="secondary"
+                  label={`${exists ? "Regenerate" : "Generate"} ${label}`}
+                  isLoading={generating?.[document] === true}
+                  onClick={() => {
+                    if (!exists) {
+                      generate(document);
+                      return;
+                    }
+                    armDocuments();
+                    setAsked(document);
+                    setReplacing(document);
+                  }}
+                />
+              );
+            })}
+            {(documents?.resume || documents?.cover) && <Button variant="ghost" href="/documents" label="View documents" />}
+          </RowActions>
+        </div>
+      )}
+      {/* Outside the buttons: Astryx's own "Loading" sits inside the busy one and does not say what is being written. */}
+      {generate && <Announce>{busy.length > 0 ? `Generating ${busy.join(" and ")}` : ""}</Announce>}
+      {notice && <Alert tone="info">{notice}</Alert>}
     </RowCard>
   );
 }

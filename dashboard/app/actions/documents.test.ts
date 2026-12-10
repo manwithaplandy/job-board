@@ -13,19 +13,26 @@ const m = vi.hoisted(() => {
     deleteDocument: vi.fn(),
     setResumeFromDocument: vi.fn(),
     restoreResumeVersion: vi.fn(),
+    readGeneratedDocument: vi.fn(),
   };
 });
 vi.mock("@/lib/auth", () => ({ requireUserId: m.requireUserId }));
 vi.mock("@/lib/tombstone", () => ({ assertNotDeleted: m.assertNotDeleted }));
 vi.mock("next/cache", () => ({ revalidatePath: m.revalidatePath }));
 vi.mock("@/lib/workspaces/documents", () => ({ deleteDocument: m.deleteDocument }));
+vi.mock("@/lib/workspaces/generatedDocuments", () => ({ readGeneratedDocument: m.readGeneratedDocument }));
 vi.mock("@/lib/workspaces/resumeVersions", () => ({
   ResumeInputError: m.ResumeInputError,
   setResumeFromDocument: m.setResumeFromDocument,
   restoreResumeVersion: m.restoreResumeVersion,
 }));
 
-import { deleteDocumentAction, restoreResumeVersionAction, useAsResumeAction as replaceResume } from "@/app/actions/documents";
+import {
+  deleteDocumentAction,
+  readGeneratedDocumentAction,
+  restoreResumeVersionAction,
+  useAsResumeAction as replaceResume,
+} from "@/app/actions/documents";
 
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DOC = "44444444-4444-4444-8444-444444444444";
@@ -69,4 +76,31 @@ test("an erased account writes nothing", async () => {
   expect(m.setResumeFromDocument).not.toHaveBeenCalled();
   expect(m.restoreResumeVersion).not.toHaveBeenCalled();
   expect(m.deleteDocument).not.toHaveBeenCalled();
+});
+
+test("reading a generated document is the session user's read and revalidates nothing", async () => {
+  const document = { resume: null, coverText: "Dear Hiring Manager,\n\nHello.\n" };
+  m.readGeneratedDocument.mockResolvedValue(document);
+  expect(await readGeneratedDocumentAction("lever:acme:1")).toEqual({ ok: true, document });
+  expect(m.readGeneratedDocument).toHaveBeenCalledWith(USER, "lever:acme:1");
+  expect(m.revalidatePath).not.toHaveBeenCalled();
+});
+
+test("a generated document that is gone, unreadable or badly addressed comes back as a message", async () => {
+  m.readGeneratedDocument.mockResolvedValueOnce(null);
+  expect(await readGeneratedDocumentAction("lever:acme:1")).toEqual({ ok: false, message: "That document is no longer available." });
+  m.readGeneratedDocument.mockRejectedValueOnce(new Error("connection to 10.0.0.5 refused"));
+  const failed = await readGeneratedDocumentAction("lever:acme:1");
+  expect(failed.ok).toBe(false);
+  if (!failed.ok) expect(failed.message).not.toContain("10.0.0.5");
+  m.readGeneratedDocument.mockClear();
+  expect((await readGeneratedDocumentAction("")).ok).toBe(false);
+  expect((await readGeneratedDocumentAction(42 as unknown as string)).ok).toBe(false);
+  expect(m.readGeneratedDocument).not.toHaveBeenCalled();
+});
+
+test("an erased account reads no generated document", async () => {
+  m.assertNotDeleted.mockRejectedValue(new Error("deleted"));
+  await expect(readGeneratedDocumentAction("lever:acme:1")).rejects.toThrow();
+  expect(m.readGeneratedDocument).not.toHaveBeenCalled();
 });

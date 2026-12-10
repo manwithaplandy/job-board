@@ -32,18 +32,16 @@ import type { BlockRows } from "@/components/agent/blocks/types";
 // The pages that show agent writes, refreshed after a successful undo. undoAction does
 // not say which kind it undid, so this covers every registered undoer:
 //   shortlist.set        /shortlist
-//   application.*        /applications, /shortlist (tracked stage), / and /board (package status)
+//   application.*        /applications, /shortlist (tracked stage)
 //   profile.set_resume   /documents, /profile, /profile/resume, /looking-for
 //   analytics.set_tiles  /analytics
-//   document.update_draft  /documents, /applications, / (the cover letter overlay)
-// and /agent for all of them.
+//   document.update_draft  /documents, /applications
+// and / (the agent page) for all of them.
 const UNDO_PATHS = [
   "/shortlist",
   "/applications",
   "/documents",
-  "/agent",
   "/",
-  "/board",
   "/profile",
   "/profile/resume",
   "/looking-for",
@@ -65,8 +63,8 @@ export async function newThread(): Promise<{ id: string }> {
   const userId = await requireUserId();
   await assertNotDeleted(userId);
   // Spec 09: all new conversations start in unified Adaptive Hybrid mode (variant 1 + present_visual).
+  // No revalidatePath("/") here: the caller immediately navigates to `/?t=<id>`, which renders fresh.
   const thread = await createThread(userId, 1);
-  revalidatePath("/agent");
   return { id: thread.id };
 }
 
@@ -105,7 +103,7 @@ export async function setThreadVariantAction(threadId: string, variant: number):
   // last chose (Andrew 2026-11-27: "The state I've selected should persist across
   // conversations"). Existing threads keep their own recorded variant.
   await setDefaultVariant(userId, variant);
-  revalidatePath("/agent");
+  revalidatePath("/");
   return { ok: true };
 }
 
@@ -116,7 +114,7 @@ export async function setDefaultVariantAction(variant: number): Promise<VariantC
   const allowed = await variantAllowed(userId, variant);
   if (!allowed.ok || !isVariant(variant)) return allowed;
   await setDefaultVariant(userId, variant);
-  revalidatePath("/agent");
+  revalidatePath("/");
   return { ok: true };
 }
 
@@ -130,7 +128,7 @@ export async function renameThreadAction(id: string, title: string): Promise<{ o
   } catch {
     return { ok: false };
   }
-  revalidatePath("/agent");
+  revalidatePath("/");
   return { ok: true };
 }
 

@@ -843,31 +843,44 @@ export function AgentChat({
   // On mount, once: the first message handed over by the empty page (StartConversation),
   // or ?compare=a,b as one structured message, after which the query is cleared so a
   // reload does not send it again.
+  //
+  // The send waits one microtask and is cancelled by the effect's cleanup. In development React
+  // StrictMode mounts, runs this effect, runs its cleanup and runs it again, and useChat stops its
+  // chat in that cleanup: a send made inside the first run was aborted, and the one-shot guard
+  // below kept the second run from sending again, so the first message was lost (Task 10 fix round
+  // 3, B5). Deferred, the first run's send is cancelled before it starts and the second run's goes
+  // through; with a single mount (production) it runs right after the effect, once, as before.
   const compared = useRef(false);
   useEffect(() => {
-    if (compared.current) return;
-    compared.current = true;
-    const first = takeFirstMessage(threadId);
-    if (first && notice === null && !compare) {
-      // The composer is empty and nothing is attached on mount, so this is send() without
-      // its state resets.
-      named.current = true;
-      const firstTitle = titleFromFirstMessage(first.text);
-      void host.renameThread(threadId, firstTitle).then(() => setShownTitle(firstTitle), () => {});
-      void sendMessage({ text: first.text }, first.documentIds.length > 0 ? { body: { documentIds: first.documentIds } } : undefined);
-      return;
-    }
-    if (!compare) return;
-    if (notice === null) {
-      // The composer is empty and nothing is attached on mount, so this is send() without
-      // its state resets.
-      const text = compareMessage(compare[0], compare[1]);
-      named.current = true;
-      const compareTitle = titleFromFirstMessage(text);
-      void host.renameThread(threadId, compareTitle).then(() => setShownTitle(compareTitle), () => {});
-      void sendMessage({ text });
-    }
-    host.replace(host.threadHref(threadId));
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || compared.current) return;
+      compared.current = true;
+      const first = takeFirstMessage(threadId);
+      if (first && notice === null && !compare) {
+        // The composer is empty and nothing is attached on mount, so this is send() without
+        // its state resets.
+        named.current = true;
+        const firstTitle = titleFromFirstMessage(first.text);
+        void host.renameThread(threadId, firstTitle).then(() => setShownTitle(firstTitle), () => {});
+        void sendMessage({ text: first.text }, first.documentIds.length > 0 ? { body: { documentIds: first.documentIds } } : undefined);
+        return;
+      }
+      if (!compare) return;
+      if (notice === null) {
+        // The composer is empty and nothing is attached on mount, so this is send() without
+        // its state resets.
+        const text = compareMessage(compare[0], compare[1]);
+        named.current = true;
+        const compareTitle = titleFromFirstMessage(text);
+        void host.renameThread(threadId, compareTitle).then(() => setShownTitle(compareTitle), () => {});
+        void sendMessage({ text });
+      }
+      host.replace(host.threadHref(threadId));
+    });
+    return () => {
+      cancelled = true;
+    };
     // Runs once per mounted chat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

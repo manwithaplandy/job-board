@@ -94,7 +94,10 @@ async function layout(target: Page | Frame) {
     const undersized = [...document.querySelectorAll(selector)]
       .filter(visible)
       .filter((el) => {
-        const target = el.matches("input[type=checkbox],input[type=radio]") && el.parentElement?.tagName === "LABEL" ? el.parentElement : el;
+        // A checkbox or radio inside its label is the label's box; an Astryx field's native input sits inside the field's
+        // own 44px box, which is the target (a click on any part of it focuses the field: the theme contract spec).
+        const field = el.closest(".astryx-text-input, .astryx-number-input, .astryx-text-area, .astryx-selector");
+        const target = el.matches("input[type=checkbox],input[type=radio]") && el.parentElement?.tagName === "LABEL" ? el.parentElement : field && el.matches("input, textarea") ? field : el;
         const rect = target.getBoundingClientRect();
         return rect.width < 44 || rect.height < 44;
       })

@@ -102,6 +102,7 @@ for (const scheme of ["light", "dark"] as const) {
       expect(off.thumbFill, "the thumb is drawn").not.toBe("rgba(0, 0, 0, 0)");
       expect(off.thumbFill, "the thumb is not the track's fill").not.toBe(off.trackFill);
       await frame.locator(".jb-toggle__switch").click();
+      await page.waitForTimeout(400); // the track's colour transition has settled
       const on = await toggle();
       expect(on.on).toBe("true");
       expect(on.trackFill, "on and off differ").not.toBe(off.trackFill);

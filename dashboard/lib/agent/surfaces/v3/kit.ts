@@ -337,7 +337,7 @@ jb-select > option, jb-segmented > option { display: none; }
   cursor: pointer;
   user-select: none;
 }
-.jb-segmented__option[aria-checked="true"] { background: var(--accent-bg); color: var(--text-primary); font-weight: 700; border-color: var(--focus-ring); }
+.jb-segmented__option[aria-checked="true"] { background: var(--accent-bg); color: var(--text-primary); border-color: var(--focus-ring); }
 jb-tab { display: block; padding-top: var(--space-3); }
 jb-tab[hidden] { display: none; }
 .jb-tabs__list { display: flex; flex-wrap: wrap; gap: var(--space-1); border-bottom: 1px solid var(--border); }
@@ -355,7 +355,7 @@ jb-tab[hidden] { display: none; }
   cursor: pointer;
   user-select: none;
 }
-.jb-tabs__tab[aria-selected="true"] { background: var(--accent-bg); color: var(--text-primary); font-weight: 700; border-color: var(--focus-ring); }
+.jb-tabs__tab[aria-selected="true"] { background: var(--accent-bg); color: var(--text-primary); border-color: var(--focus-ring); }
 .jb-select__button:focus-visible, .jb-slider__input:focus-visible, .jb-toggle__switch:focus-visible, .jb-segmented__option:focus-visible,
 .jb-tabs__tab:focus-visible, jb-tab:focus-visible {
   outline: 2px solid var(--focus-ring);

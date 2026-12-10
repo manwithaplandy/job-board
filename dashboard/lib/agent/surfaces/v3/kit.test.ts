@@ -450,6 +450,8 @@ describe("variant 3 kit shapes (Task 11)", () => {
     }
     expect(bodyOf('.jb-segmented__option[aria-checked="true"]')).toMatch(/border-color: var\(--focus-ring\);/);
     expect(bodyOf('.jb-tabs__tab[aria-selected="true"]')).toMatch(/border-color: var\(--focus-ring\);/);
+    // The selection moves nothing: a weight change would change a label's width, so the mark is the border alone.
+    for (const selector of ['.jb-segmented__option[aria-checked="true"]', '.jb-tabs__tab[aria-selected="true"]']) expect(bodyOf(selector)).not.toMatch(/font-weight/);
     // The old bottom-only border (a curved arc under a pill) is gone.
     expect(bodyOf(".jb-tabs__tab")).not.toMatch(/border-bottom/);
     // The border is told from the group's fill and from the surface by 3:1 or more, in both modes.

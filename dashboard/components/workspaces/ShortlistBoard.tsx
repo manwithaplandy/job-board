@@ -90,7 +90,8 @@ export function ShortlistBoard({
   const generateDocument = actions.generateDocument ?? postGenerate;
   const [pending, startTransition] = useTransition();
   const [checked, setChecked] = useState<string[]>([]);
-  // A failure belongs to the row (or the Refresh button) whose action failed, and shows beside it.
+  // A failure belongs to the row (or the Refresh button) whose action failed, and shows beside it:
+  // keyed by the job for a row's own actions, `documents:<job>` for its Generate and Regenerate.
   const [failed, setFailed] = useState<{ key: string; text: string } | null>(null);
   // "The posting's details are still being fetched": said in the row that asked, like a failure.
   const [notice, setNotice] = useState<{ key: string; text: string } | null>(null);
@@ -162,7 +163,7 @@ export function ShortlistBoard({
       const res = await generateDocument(jobId, document);
       const body: unknown = await res.json().catch(() => null);
       if (res.status !== 202) {
-        setFailed({ key: jobId, text: errorOf(body) ?? GENERATE_FAILED });
+        setFailed({ key: `documents:${jobId}`, text: errorOf(body) ?? GENERATE_FAILED });
         return;
       }
       // A 202 is either "the posting's details are still being fetched" (nothing started,
@@ -176,7 +177,7 @@ export function ShortlistBoard({
       if (generation) tracker?.notifyStarted(generation);
       else tracker?.refresh();
     } catch {
-      setFailed({ key: jobId, text: GENERATE_FAILED });
+      setFailed({ key: `documents:${jobId}`, text: GENERATE_FAILED });
     } finally {
       setStarting((current) => current.filter((k) => k !== key));
     }
@@ -209,6 +210,7 @@ export function ShortlistBoard({
           onGenerate={(document) => void generate(row.jobId, document)}
           onActed={() => remember(row.jobId)}
           failure={failed?.key === row.jobId ? failed.text : null}
+          documentsFailure={failed?.key === `documents:${row.jobId}` ? failed.text : null}
           notice={notice?.key === row.jobId ? notice.text : null}
           pending={pending}
         />

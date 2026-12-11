@@ -566,6 +566,43 @@ test("a job that has a document offers Regenerate, which asks before replacing i
   expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ jobId: "lever:acme:1", document: "resume" });
 });
 
+test("a double press on the confirmation's Regenerate does not follow View documents, which comes back under the pointer", async () => {
+  const fetchMock = stubFetch(202, { generation: generation("lever:acme:1", "resume") });
+  render(
+    <ShortlistBoard
+      rows={[row("lever:acme:1", { state: "shortlisted" })]}
+      markers={{}}
+      documents={{ "lever:acme:1": { resume: true, cover: false } }}
+      browse={[]}
+      filters={NO_FILTERS}
+      browseError={false}
+    />,
+  );
+  const card = screen.getByRole("article", { name: "Title lever:acme:1" });
+  fireEvent.click(within(card).getByRole("button", { name: "Regenerate résumé" }));
+  // Both presses read the same instant: the second is a double tap's second tap, landing on the link.
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  fireEvent.click(within(card).getByRole("button", { name: "Regenerate" }));
+  const link = within(card).getByRole("link", { name: "View documents" });
+  const second = new MouseEvent("click", { bubbles: true, cancelable: true });
+  link.dispatchEvent(second);
+  expect(second.defaultPrevented, "the second press does not navigate").toBe(true);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  // Past the guard window the link is followed as usual.
+  vi.spyOn(performance, "now").mockReturnValue((now += 1e6));
+  const later = new MouseEvent("click", { bubbles: true, cancelable: true });
+  // jsdom does not navigate; the page's own listener stands in for the browser and records what it would follow.
+  let followed: boolean | null = null;
+  const listen = (e: Event) => {
+    followed = !e.defaultPrevented;
+    e.preventDefault();
+  };
+  document.addEventListener("click", listen);
+  link.dispatchEvent(later);
+  document.removeEventListener("click", listen);
+  expect(followed).toBe(true);
+});
+
 test("a refused generation shows the route's own message; a body with none shows the fixed one", async () => {
   stubFetch(429, { error: "You have used this month’s résumé generations.", code: "allowance_exhausted" });
   renderBoard([row("lever:acme:1")]);
@@ -582,6 +619,25 @@ test("a refused generation shows the route's own message; a body with none shows
   renderBoard([row("lever:acme:1")]);
   fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
   expect((await shownAlert()).textContent).toContain("That document couldn’t be started. Try again.");
+});
+
+test("a failure sits after the actions it belongs to: a triage failure before the documents group, a generation failure after it", async () => {
+  const before = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  actions.setShortlistStateAction.mockRejectedValue(new Error("nope"));
+  renderBoard([row("lever:acme:1")]);
+  const card = screen.getByRole("article", { name: "Title lever:acme:1" });
+  const group = within(card).getByRole("group", { name: "Documents for Title lever:acme:1" });
+  fireEvent.click(within(card).getByRole("button", { name: "Shortlist" }));
+  const triage = await within(card).findByText("That change could not be saved. Try again.");
+  expect(before(within(card).getByRole("button", { name: "Shortlist" }), triage), "after the triage buttons").toBe(true);
+  expect(before(triage, group), "before the documents group").toBe(true);
+  // A generation's refusal takes the triage failure's place, after the documents group.
+  stubFetch(429, { error: "You have used this month’s résumé generations.", code: "allowance_exhausted" });
+  fireEvent.click(within(group).getByRole("button", { name: "Generate résumé" }));
+  const refusal = await within(card).findByText("You have used this month’s résumé generations.");
+  expect(before(group, refusal), "after the documents group").toBe(true);
+  expect(within(card).queryByText("That change could not be saved. Try again.")).toBeNull();
+  expect(shownAlerts()).toHaveLength(1);
 });
 
 test("a posting whose details are still being fetched says so and starts nothing", async () => {

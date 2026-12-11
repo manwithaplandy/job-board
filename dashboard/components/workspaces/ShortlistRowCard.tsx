@@ -11,6 +11,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { Announce, ArmedButton, useFocusReplacement } from "@/components/rolefit/detailControls";
 import { Alert } from "@/components/ui/SystemStates";
 import { AgentMarker } from "@/components/workspaces/AgentMarker";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
 import { FactList, MetaLine, RowActions, RowCard } from "@/components/workspaces/WorkspaceParts";
@@ -62,6 +63,7 @@ export function ShortlistRowCard({
   onGenerate,
   onActed,
   failure = null,
+  documentsFailure = null,
   notice = null,
   pending,
 }: {
@@ -82,8 +84,10 @@ export function ShortlistRowCard({
   onGenerate?: (document: RowDocument) => void;
   /** Called as an action on this row starts (Undo, Skip, a triage press). */
   onActed?: () => void;
-  /** The message of this row's failed action, shown after its actions. */
+  /** The message of this row's failed action (triage, Skip, Start preparing), shown after those actions. */
   failure?: string | null;
+  /** The message of a generation that could not start, shown after the document buttons. */
+  documentsFailure?: string | null;
   /** A note about this row's last request that is not a failure (the posting's details are still being fetched). */
   notice?: string | null;
   pending: boolean;
@@ -108,7 +112,7 @@ export function ShortlistRowCard({
   };
   const busy = DOCUMENTS.filter((d) => generating?.[d.document] === true).map((d) => `the ${d.label}`);
   return (
-    <RowCard titleId={titleId} rowId={row.jobId} failure={failure}>
+    <RowCard titleId={titleId} rowId={row.jobId} failure={documentsFailure}>
       <HStack gap={3} align="start">
         <div className="workspace-check">
           <CheckboxInput
@@ -199,6 +203,8 @@ export function ShortlistRowCard({
           )}
         </RowActions>
       )}
+      {/* Beside the actions that failed, not after the document buttons below them. */}
+      {failure && <InlineAlert>{failure}</InlineAlert>}
       {generate && !picking && replacing !== null && (
         <VStack gap={2} className="workspace-confirm">
           <Text as="p">
@@ -250,7 +256,8 @@ export function ShortlistRowCard({
                 />
               );
             })}
-            {(documents?.resume || documents?.cover) && <Button variant="ghost" href="/documents" label="View documents" />}
+            {/* Armed too: when the confirmation closes, this link can come back under a double tap's second tap. */}
+            {(documents?.resume || documents?.cover) && <ArmedButton variant="ghost" href="/documents" label="View documents" />}
           </RowActions>
         </div>
       )}

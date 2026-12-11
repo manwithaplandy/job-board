@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Text } from "@astryxdesign/core/Text";
 import { Button } from "@astryxdesign/core/Button";
@@ -37,17 +37,17 @@ export const DOUBLE_PRESS_MS = 400;
 let lastPressAt = Number.NEGATIVE_INFINITY;
 
 /**
- * An action Button for the detail pane's action row (Reject, Mark as applied, Un-reject, the
- * applied chip's Undo). A press there replaces the control under the pointer (Mark as applied →
- * the chip's Undo; Reject → the next role's Reject), so the second tap of a double tap or the
- * second click of a double click would reverse the action or repeat it on the next role. Such a
- * press is ignored: one that the browser counts as part of a multi-click (`event.detail > 1`), or
- * one that comes within DOUBLE_PRESS_MS of the previous press on any of these buttons (taps the
- * browser does not count together). That window holds for every activation, keyboard ones
- * (`event.detail === 0`) included: a held Enter repeats, and the press replaces the control under
- * focus (Mark as applied → Undo), so exempting keys would apply and undo on key repeat. The cost:
- * a deliberate second action within DOUBLE_PRESS_MS of the last, by pointer or by key, needs a
- * second press once the window has passed. A press after the window acts as usual.
+ * An action Button for a row of actions whose press replaces or moves the control under the
+ * pointer (a shortlist row's Shortlist → the next row's; a confirmation's Regenerate → the
+ * document buttons and the View documents link). The second tap of a double tap or the second
+ * click of a double click would then act on whatever arrived there, so such a press is ignored:
+ * one that the browser counts as part of a multi-click (`event.detail > 1`), or one that comes
+ * within DOUBLE_PRESS_MS of the previous press on any of these buttons (taps the browser does not
+ * count together). That window holds for every activation, keyboard ones (`event.detail === 0`)
+ * included: a held Enter repeats, and the press replaces the control under focus, so exempting
+ * keys would act again on key repeat. The cost: a deliberate second action within
+ * DOUBLE_PRESS_MS of the last, by pointer or by key, needs a second press once the window has
+ * passed. A press after the window acts as usual. With `href` it is a link under the same guard.
  */
 export function ArmedButton({ onClick, ...props }: ComponentProps<typeof Button>) {
   return (
@@ -70,8 +70,8 @@ export function ArmedButton({ onClick, ...props }: ComponentProps<typeof Button>
 }
 
 /**
- * A closed-by-default disclosure in the detail pane (the saved descriptions, the current
- * application questions): an Astryx Collapsible whose whole 44px header row is the trigger, with
+ * A closed-by-default disclosure (the agent's activity, a memo version's text, a résumé's
+ * text): an Astryx Collapsible whose whole 44px header row is the trigger, with
  * its chevron; closed, the content is not rendered at all, so nothing in it can take focus.
  */
 export function DetailDisclosure({ title, children }: { title: string; children: React.ReactNode }) {
@@ -87,16 +87,16 @@ export function DetailDisclosure({ title, children }: { title: string; children:
  * Focus for a control that replaces the one just pressed. `arm()` before the action (or, after an
  * awaited save, right before the state change that closes the form); give each control that can
  * replace it `ref={takeFocus}`: the first to mount in that commit takes focus, so it never falls
- * to <body> when the pressed control unmounts (Cancel during a generation → Generate, Regenerate
- * or Retry).
+ * to <body> when the pressed control unmounts (a confirmation's Cancel → the Regenerate button
+ * that opened it).
  */
 export function useFocusReplacement() {
   const pending = useRef(false);
   // Armed for the one commit the press causes, and no longer. `arm()` also schedules a render of
   // this component, batched with the action's own state change, so that commit always comes;
   // the replacement mounts in it (its ref runs before this component's layout effect), and the
-  // layout effect then disarms. So if no replacement mounts (a plan gate left the panel as it
-  // was, a Cancel that changed nothing), a later, unrelated mount does not take focus.
+  // layout effect then disarms. So if no replacement mounts (a press that changed nothing), a
+  // later, unrelated mount does not take focus.
   const [, setArmed] = useState(0);
   const arm = useCallback(() => {
     pending.current = true;
@@ -114,20 +114,3 @@ export function useFocusReplacement() {
   return { arm, takeFocus };
 }
 
-/**
- * When a generation row stops being busy (done or failed) while focus was in it, the row's
- * controls unmount and focus would fall to <body>: put it on the panel's first live control
- * instead (Download PDF when done, Retry when failed).
- */
-export function useRefocusWhenSettled(container: RefObject<HTMLElement | null>, busy: boolean) {
-  const wasBusy = useRef(busy);
-  useLayoutEffect(() => {
-    if (wasBusy.current && !busy) {
-      const active = document.activeElement;
-      if (!active || active === document.body) {
-        container.current?.querySelector<HTMLElement>('button:not([aria-disabled="true"]), a[href]')?.focus();
-      }
-    }
-    wasBusy.current = busy;
-  }, [busy, container]);
-}

@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import { Outfit } from "next/font/google";
-import { parseThemeChoice, THEME_COLOR, THEME_COOKIE } from "@/lib/theme";
+import { THEME_COLOR, THEME_INIT_SCRIPT } from "@/lib/theme";
 import { GenerationToastProvider } from "@/components/generation/GenerationToastProvider";
 import { Providers } from "./providers";
 import "./globals.css";
@@ -17,30 +16,32 @@ export const metadata: Metadata = {
   description: "Open roles across tracked companies",
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  // The appearance choice is a cookie, read here so the server paints the right mode:
-  // "light" or "dark" forces it, anything else is "system" and leaves <html> without
-  // data-theme so the theme's light-dark() values follow the OS. The attributes below are
-  // the ones Astryx's root Theme writes on <html>, rendered on the server so first paint
-  // and hydration already agree with it. The browser's theme-color follows the same rule:
-  // one tag for a forced mode, a tag per OS scheme for System. Choosing in the appearance
-  // toggle writes the cookie and refreshes this layout (components/theme/ThemeProvider).
-  const choice = parseThemeChoice((await cookies()).get(THEME_COOKIE)?.value);
-  const forced = choice === "system" ? undefined : choice;
+// This layout reads nothing from the request (no cookies(), no headers()): a read here makes
+// every route under it dynamic, and main's #89 made /login, /signup, /reset-password and the
+// gallery's state pages static so that viewing them invokes no function
+// (app/staticLayout.test.ts is the tripwire; the build's route table is the proof).
+//
+// So the HTML is the same for every reader and is rendered for "system": <html> has no
+// data-theme and the theme's light-dark() values follow the OS. A reader who chose Light or
+// Dark has that in the `rolefit-theme` cookie; THEME_INIT_SCRIPT, inline in <head>, reads it
+// with document.cookie before anything is painted and writes on <html> what Astryx's root
+// Theme writes for a forced mode (data-theme, data-astryx-scheme), plus the browser's
+// theme-color (one tag for a forced mode, a tag per OS scheme for System). Those attributes
+// differ from the server's markup by design, hence suppressHydrationWarning on <html> alone.
+// components/theme/ThemeProvider takes the choice over at hydration, before paint. With
+// scripts off the page follows the OS, and <noscript> carries the two theme-color tags.
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={outfit.variable} data-theme={forced} data-astryx-theme="sunny" data-astryx-scheme={forced}>
+    <html lang="en" className={outfit.variable} data-astryx-theme="sunny" suppressHydrationWarning>
       <head>
-        {forced ? (
-          <meta name="theme-color" content={THEME_COLOR[forced]} />
-        ) : (
-          <>
-            <meta name="theme-color" media="(prefers-color-scheme: light)" content={THEME_COLOR.light} />
-            <meta name="theme-color" media="(prefers-color-scheme: dark)" content={THEME_COLOR.dark} />
-          </>
-        )}
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <noscript>
+          <meta name="theme-color" media="(prefers-color-scheme: light)" content={THEME_COLOR.light} />
+          <meta name="theme-color" media="(prefers-color-scheme: dark)" content={THEME_COLOR.dark} />
+        </noscript>
       </head>
       <body>
-        <Providers initialChoice={choice}>
+        <Providers>
           {/* Global so background-generation completion toasts survive navigating
               away from the board (the poller here, and the toast viewport in
               Providers, live above every page). */}

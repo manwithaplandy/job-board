@@ -48,46 +48,69 @@ Installed, pinned exactly: `@astryxdesign/core@0.7.20`, `@astryxdesign/theme-neu
 
 ## Toggle
 
-Mechanism, proven: the root layout reads the `rolefit-theme` cookie with `cookies()` and
-`parseThemeChoice`. It renders `<html data-astryx-theme="sunny">`, plus `data-theme` and
-`data-astryx-scheme` set to `light` or `dark` when the cookie says so, and passes the choice
-to `Providers` as `initialChoice`, which gives it to the root `Theme` as `mode`. With no
-cookie (or any other value) the mode is `system`: `<html>` has no `data-theme`, Astryx's
-reset gives it `color-scheme: light dark`, and the theme's `light-dark()` values follow the
-OS in CSS alone.
+Mechanism, proven (changed in Task M's fix round 1; Task 2 read the cookie on the server):
+no server code reads the `rolefit-theme` cookie. The root layout calls neither `cookies()`
+nor `headers()`, so the routes main's #89 made static (`/login`, `/signup`,
+`/reset-password`, `/privacy`, `/terms`, `/ui-gallery`, every `/ui-gallery/states/[state]`)
+are prerendered on this branch too, and viewing one invokes no function
+(`app/staticLayout.test.ts` is the tripwire; the build's route table is the proof). The HTML
+is therefore the same for every reader and is rendered for System:
+`<html data-astryx-theme="sunny">` with no `data-theme`, Astryx's reset gives it
+`color-scheme: light dark`, and the theme's `light-dark()` values follow the OS in CSS alone.
+
+A reader who chose Light or Dark has that in the cookie. `THEME_INIT_SCRIPT`
+(`lib/theme.ts`), inline in `<head>` and without a nonce (a nonce needs the request), reads
+`document.cookie` by `parseThemeChoice`'s rule before anything is painted and writes on
+`<html>` what Astryx's root `Theme` writes for a forced mode (`data-theme` and
+`data-astryx-scheme`), plus the browser's `theme-color` tags. `<html>` carries
+`suppressHydrationWarning` for those two attributes, which differ from the server's markup
+by design; nothing below it does. `lib/theme.script.test.ts` holds the script to
+`themeChoiceFromCookie` and `writeThemeColor` for every cookie string, and checks that it
+never throws (an unreadable cookie is System) and is self-contained.
 
 The facts the design only read from the source are true: the root `Theme` writes
 `data-theme="light|dark"` (and `data-astryx-theme`, `data-astryx-scheme`) on `<html>` for a
-forced mode and removes `data-theme` in `mode="system"`. Because the server renders the same
-attributes, the client's writes never change a value.
+forced mode and removes `data-theme` in `mode="system"`. That removal is why the provider
+matters at hydration: the first client render has to be System, as the static HTML is (the
+`Theme`'s wrapper markup depends on the mode), so the root `Theme`'s layout effect takes the
+script's `data-theme` off again. `ThemeProvider` reads the cookie back in a layout effect;
+React flushes that update inside the same commit, the `Theme` writes the mode back, and no
+frame is painted in between. A passive effect is not enough: it painted a frame of the OS's
+mode on `/login`.
 
-Checked, all six cases (cookie light / dark / absent × OS light / dark):
+Checked, cookie light / dark / system / garbage / absent × OS light / dark, on the proof
+page, `/login` and the gallery board (thirty cases, spec "the rolefit-theme cookie picks the
+mode before the first paint, and no frame is ever in the other mode"):
 
-- The server HTML alone, with JavaScript off, paints the same mode the hydrated page shows
-  (primary button marigold or lilac as expected; `data-theme` as expected). Automated in
-  the spec ("the rolefit-theme cookie picks the mode on the server").
+- Before any page script runs the test installs a `MutationObserver` on `<html>`'s mode
+  attributes and reads the page's background on every animation frame. From the first
+  frame, through hydration and for a second after, no frame has the other mode's page
+  colour and `<html>` is never seen without the reader's mode. The same spec fails against
+  a provider that corrects in a passive effect.
 - No console error or warning, in the production build (spec) and under `next dev` (by
-  hand, same six cases): no hydration warning. `<html>` no longer needs
-  `suppressHydrationWarning`, and it was removed.
-- By hand, sampling the page on every task tick from document start: `data-theme`,
-  `data-astryx-scheme` and the primary button's colour never take a wrong-mode value
-  before or after hydration. Nothing flashes.
-
-Cost, accepted by the spec: every page is now dynamic (the root layout reads a cookie).
+  hand, the same thirty cases): no hydration warning.
+- The server sends the same HTML whatever the cookie says (spec).
+- With scripts off nothing can read the cookie, so the page follows the OS whatever the
+  cookie says (spec); `<noscript>` carries the two `theme-color` tags. That is the price of
+  static HTML; Task 2's "server HTML alone paints the cookie's mode" no longer holds.
 
 ### The toggle (Task 2)
 
 `ThemeProvider` (`components/theme/ThemeProvider.tsx`, mounted by `app/providers.tsx`) holds
-the choice, starting from the layout's `initialChoice`, and renders the root Astryx `Theme`
-with `mode={choice}`. `useThemeChoice()` returns `{ choice, setChoice }`; the resolved light
-or dark is Astryx's `useTheme().mode`. `setChoice` writes
-`rolefit-theme=<choice>; Max-Age=31536000; Path=/; SameSite=Lax`, moves the `Theme` at once
-(its effect writes `data-theme` on `<html>`, or removes it for System), and calls
-`router.refresh()` so the layout re-renders for the new cookie: that is what keeps
-`<meta name="theme-color">` in step (one tag, `THEME_COLOR[mode]`, for a forced mode; two
-`media="(prefers-color-scheme: …)"` tags for System). The toggle is Astryx
-`SegmentedControl` (a `radiogroup` named Theme with three radios). localStorage is no longer
-read or written; `THEME_STORAGE_KEY`, `THEME_INIT_SCRIPT` and `resolveTheme` are gone.
+the choice (System for the first render, then the cookie's, before paint: see above) and
+renders the root Astryx `Theme` with `mode={choice}`. `useThemeChoice()` returns
+`{ choice, setChoice }`; the resolved light or dark is Astryx's `useTheme().mode`.
+`setChoice` writes `rolefit-theme=<choice>; Max-Age=31536000; Path=/; SameSite=Lax` (the
+name and the values Task 2 chose, so nobody's saved choice is lost), moves the `Theme` at
+once (its effect writes `data-theme` on `<html>`, or removes it for System), and rewrites
+`<meta name="theme-color">` itself with `writeThemeColor` (one tag, `THEME_COLOR[mode]`, for
+a forced mode; two `media="(prefers-color-scheme: …)"` tags for System). It no longer calls
+`router.refresh()`: no layout reads the cookie, so there is nothing for the server to
+re-render, and a change of mode sends no request (spec). React renders no `theme-color` tag
+outside `<noscript>`: the tags are the script's and `writeThemeColor`'s own, so React never
+adopts or duplicates them. The toggle is Astryx `SegmentedControl` (a `radiogroup` named
+Theme with three radios). localStorage is not read or written; `THEME_STORAGE_KEY` and
+`resolveTheme` are gone, and `THEME_INIT_SCRIPT` is back in its cookie form.
 Anything that sets the mode for a test sets the cookie (`context.addCookies`) before the
 first request; the visual, sandbox and render-smoke specs and `scripts/agent-screens.ts` do.
 
@@ -102,8 +125,8 @@ flipping under System (`SandboxFrame.test.tsx`).
 page prints `useTheme().mode` as "Resolved mode: …").
 
 Tested end to end (spec, "the appearance toggle"): Dark then System on the proof page moves
-`data-theme`, the page and the primary fill, writes the cookie, swaps theme-color, and
-survives a reload.
+`data-theme`, the page and the primary fill, writes the cookie, swaps theme-color, sends no
+request, and survives a reload.
 
 **Legacy bridge, until Task 13.** The old `--bg-*` tokens followed `data-theme` only, so with
 System on a dark OS the old screens showed light text on their light page (1.10:1 on
@@ -117,13 +140,12 @@ dark OS: at least 4.5:1 in all ten.
 (spec asserts `palette.page` per mode). Body text colour is still the old token, for the
 unmigrated screens.
 
-**Hydration (checked for Task 2).** No hydration warning or console error on the proof page
-or `/login`, in any cookie and OS combination, in the production build (spec) and under
-`next dev` (by hand: proof page and `/login`, cookie light / dark / absent × OS light / dark,
-all clean). The production check alone could not prove it: production React does not report
-attribute mismatches. The `--x-transform` mismatch seen once on the checkbox did not
-reproduce; it needs a screenshot taken before hydration, so it looks like a Playwright
-artefact.
+**Hydration.** No hydration warning or console error on the proof page, `/login` or the
+gallery board, in any cookie and OS combination, in the production build (spec) and under
+`next dev` (by hand, the same thirty cases, all clean). The production check alone could not
+prove it: production React does not report attribute mismatches. The `--x-transform`
+mismatch seen once on the checkbox did not reproduce; it needs a screenshot taken before
+hydration, so it looks like a Playwright artefact.
 
 ## Override keys
 

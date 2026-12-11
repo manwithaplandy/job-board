@@ -105,7 +105,9 @@ function mockOsScheme(dark: boolean) {
 const schemeMetas: HTMLMetaElement[] = [];
 
 /** Under the app's ThemeProvider (and so the Astryx Theme), with a button that picks Dark. */
-function mountThemed(initialChoice: ThemeChoice, s: SandboxSurface = surface()) {
+function mountThemed(saved: ThemeChoice, s: SandboxSurface = surface()) {
+  // The reader's saved choice is the cookie; the provider reads it as it mounts.
+  document.cookie = saved === "system" ? "rolefit-theme=; Max-Age=0; Path=/" : `rolefit-theme=${saved}; Path=/`;
   const onIntent = vi.fn<(surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void>();
   const onFallback = vi.fn();
   function ChooseDark() {
@@ -113,7 +115,7 @@ function mountThemed(initialChoice: ThemeChoice, s: SandboxSurface = surface()) 
     return <button onClick={() => setChoice("dark")}>choose dark</button>;
   }
   const view = render(
-    <ThemeProvider initialChoice={initialChoice}>
+    <ThemeProvider>
       <ChooseDark />
       <SandboxFrame surface={s} onIntent={onIntent} onFallback={onFallback} />
     </ThemeProvider>,

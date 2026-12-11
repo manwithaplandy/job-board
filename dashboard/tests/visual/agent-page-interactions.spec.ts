@@ -96,7 +96,7 @@ for (const viewport of VIEWPORTS) {
 
     test.beforeEach(async ({ page }) => {
       test.skip(AUTHENTICATED_ONLY, "Explicit authenticated-only screenshot subset.");
-      // The appearance choice is the rolefit-theme cookie, read by the root layout.
+      // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
       await page.context().addCookies([{ name: "rolefit-theme", value: "light", url: test.info().project.use.baseURL! }]);
     });
 

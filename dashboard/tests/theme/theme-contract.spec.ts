@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { palette } from "../../themes/sunny/palette";
 import { contrast } from "../../lib/theme/contrast";
 import { offPaletteColours, unreadableText } from "./paletteSweep";
@@ -792,29 +792,135 @@ test.describe("System on a dark OS", () => {
   });
 });
 
-// The appearance choice is the rolefit-theme cookie, read by the root layout on the server
-// (spec section 6). The server's HTML alone (no JavaScript) must paint the same mode the
-// hydrated page shows, so there is nothing to flash, and hydration must log nothing.
-test.describe("the rolefit-theme cookie picks the mode on the server", () => {
-  for (const cookie of ["light", "dark", undefined] as const) {
-    for (const os of ["light", "dark"] as const) {
-      const expected = cookie ?? os;
-      test(`cookie ${cookie ?? "absent"}, OS ${os}: ${expected} at first paint and after hydration`, async ({ browser, baseURL }) => {
-        for (const javaScriptEnabled of [false, true]) {
-          const context = await browser.newContext({ colorScheme: os, javaScriptEnabled });
+// The appearance choice is the rolefit-theme cookie. No server code reads it: the pages are
+// static (#89), so the HTML is the same for every reader and is rendered for System. An
+// inline script in <head> (THEME_INIT_SCRIPT) puts a saved Light or Dark on <html> before
+// anything is painted, and the provider keeps it there through hydration (it hydrates as
+// System, which makes Astryx's root Theme take `data-theme` off <html>, and corrects itself
+// in a layout effect inside the same commit).
+//
+// So nothing may flash, and that is watched rather than inferred. Before any page script
+// runs, the test installs a MutationObserver on <html>'s mode attributes and a sampler that
+// reads the page's background on every animation frame. Each observation, from the first
+// frame through hydration and for a second after, must be the mode the cookie and the OS
+// call for: never the other mode's page colour, never <html> without the reader's mode.
+type ModeSample = { at: number; theme: string | null; scheme: string | null; page: string | null };
+type ModeWatch = { attrs: ModeSample[]; frames: ModeSample[] };
+
+function installModeWatch() {
+  const watch: ModeWatch = { attrs: [], frames: [] };
+  (window as unknown as { __modeWatch: ModeWatch }).__modeWatch = watch;
+  const read = (): ModeSample | null => {
+    const html = document.documentElement;
+    if (!html) return null;
+    return {
+      at: Math.round(performance.now()),
+      theme: html.getAttribute("data-theme"),
+      scheme: html.getAttribute("data-astryx-scheme"),
+      page: document.body ? getComputedStyle(document.body).backgroundColor : null,
+    };
+  };
+  // <html> may not exist yet, so the document is observed and the records filtered.
+  new MutationObserver((records) => {
+    if (!records.some((record) => record.target === document.documentElement)) return;
+    const sample = read();
+    if (sample) watch.attrs.push(sample);
+  }).observe(document, { attributes: true, subtree: true, attributeFilter: ["data-theme", "data-astryx-scheme"] });
+  const frame = () => {
+    const sample = read();
+    if (sample) watch.frames.push(sample);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+/** True once React has hydrated the app's root (it has attached itself to the Theme's wrapper). */
+const hydrated = () => {
+  const wrapper = document.querySelector("body > div[data-astryx-theme]");
+  return Boolean(wrapper && Object.keys(wrapper).some((key) => key.startsWith("__reactFiber$")));
+};
+
+const UNSTYLED = "rgba(0, 0, 0, 0)";
+
+test.describe("the rolefit-theme cookie picks the mode before the first paint, and no frame is ever in the other mode", () => {
+  // A static page, a static page still on the old tokens, and the heaviest dynamic one.
+  for (const route of [PROOF, "/login", "/ui-gallery/board"]) {
+    for (const cookie of ["light", "dark", "system", "garbage", undefined] as const) {
+      for (const os of ["light", "dark"] as const) {
+        const forced = cookie === "light" || cookie === "dark" ? cookie : null;
+        const expected = forced ?? os;
+        test(`${route}, cookie ${cookie ?? "absent"}, OS ${os}: ${expected} in every frame, through hydration and for a second after`, async ({ browser, baseURL }) => {
+          const context = await browser.newContext({ colorScheme: os });
           if (cookie) await context.addCookies([{ name: "rolefit-theme", value: cookie, url: baseURL! }]);
           const page = await context.newPage();
           const errors = watchConsole(page);
-          await page.goto(PROOF, { waitUntil: javaScriptEnabled ? "networkidle" : "load" });
-          const where = javaScriptEnabled ? "hydrated" : "server HTML";
-          expect(await page.locator("html").getAttribute("data-theme"), where).toBe(cookie ?? null);
-          expect(await css(page, '[data-proof="button-primary"]', "background-color"), where).toBe(rgb(palette.main[expected === "light" ? 0 : 1]));
-          expect(errors, where).toEqual([]);
+          await page.addInitScript(installModeWatch);
+          await page.goto(route, { waitUntil: "load" });
+          await page.waitForFunction(hydrated);
+          await page.waitForTimeout(1100);
+          const watch = await page.evaluate(() => (window as unknown as { __modeWatch: ModeWatch }).__modeWatch);
+
+          const right = rgb(palette.page[expected === "light" ? 0 : 1]);
+          const painted = watch.frames.filter((frame) => frame.page !== null && frame.page !== UNSTYLED);
+          // The sampler really ran through the load: frames before and after hydration.
+          expect(painted.length, "frames sampled").toBeGreaterThan(30);
+          expect(painted.filter((frame) => frame.page !== right), `frames whose page is not ${right}`).toEqual([]);
+          // Once the page is styled, <html> names the reader's mode in every frame...
+          expect(painted.filter((frame) => frame.theme !== forced), "frames where <html> is not in the mode").toEqual([]);
+          // ...and whenever its attributes changed, they were right when the change's work returned.
+          expect(watch.attrs.filter((state) => state.theme !== forced), "attribute states that are not the mode").toEqual([]);
+          expect(watch.attrs.filter((state) => state.scheme !== null && state.scheme !== expected), "attribute states that name the other scheme").toEqual([]);
+          if (forced) expect(watch.attrs.length, "the head script and the provider wrote the mode").toBeGreaterThan(0);
+
+          // Hydrated, the page is where the frames were: the mode, the main fill, the browser's colour.
+          expect(await page.locator("html").getAttribute("data-theme")).toBe(forced);
+          expect(await css(page, "body", "background-color")).toBe(right);
+          if (route === PROOF) {
+            expect(await css(page, '[data-proof="button-primary"]', "background-color")).toBe(rgb(palette.main[expected === "light" ? 0 : 1]));
+            await expect(page.locator('[data-proof="resolved-mode"]')).toHaveText(`Resolved mode: ${expected}`);
+          }
+          const themeColors = await page.locator('head > meta[name="theme-color"]').evaluateAll((metas) => metas.map((m) => `${m.getAttribute("media") ?? "all"} ${m.getAttribute("content")}`));
+          expect(themeColors).toEqual(forced
+            ? [`all ${palette.page[forced === "light" ? 0 : 1]}`]
+            : [`(prefers-color-scheme: light) ${palette.page[0]}`, `(prefers-color-scheme: dark) ${palette.page[1]}`]);
+          expect(errors).toEqual([]);
           await context.close();
-        }
+        });
+      }
+    }
+  }
+
+  // With scripts off there is no script to read the cookie and no server reads it, so the
+  // page follows the OS whatever the cookie says: the price of static HTML, and readable in
+  // both. <noscript> carries the two theme-color tags.
+  for (const cookie of ["light", "dark", undefined] as const) {
+    for (const os of ["light", "dark"] as const) {
+      test(`scripts off, cookie ${cookie ?? "absent"}, OS ${os}: the static HTML follows the OS`, async ({ browser, baseURL }) => {
+        const context = await browser.newContext({ colorScheme: os, javaScriptEnabled: false });
+        if (cookie) await context.addCookies([{ name: "rolefit-theme", value: cookie, url: baseURL! }]);
+        const page = await context.newPage();
+        await page.goto(PROOF, { waitUntil: "load" });
+        expect(await page.locator("html").getAttribute("data-theme")).toBeNull();
+        expect(await css(page, "body", "background-color")).toBe(rgb(palette.page[os === "light" ? 0 : 1]));
+        expect(await css(page, '[data-proof="button-primary"]', "background-color")).toBe(rgb(palette.main[os === "light" ? 0 : 1]));
+        const themeColors = await page.locator('meta[name="theme-color"]').evaluateAll((metas) => metas.map((m) => `${m.getAttribute("media") ?? "all"} ${m.getAttribute("content")}`));
+        expect(themeColors).toEqual([`(prefers-color-scheme: light) ${palette.page[0]}`, `(prefers-color-scheme: dark) ${palette.page[1]}`]);
+        await context.close();
       });
     }
   }
+
+  test("the same HTML is served whatever the cookie says: the server does not read it", async ({ request }) => {
+    const strip = (html: string) => html.replace(/\s+/g, " ");
+    for (const route of [PROOF, "/login"]) {
+      const plain = await (await request.get(route)).text();
+      for (const cookie of ["light", "dark", "system"]) {
+        const withCookie = await (await request.get(route, { headers: { cookie: `rolefit-theme=${cookie}` } })).text();
+        expect(strip(withCookie), `${route} with cookie ${cookie}`).toBe(strip(plain));
+      }
+      expect(plain).not.toMatch(/<html[^>]*data-theme=/);
+    }
+  });
 });
 
 // In light mode marigold is a fill only: never text, an icon or an outline (spec section 2).
@@ -932,8 +1038,6 @@ test.describe("unmigrated screens stay readable in every mode", () => {
   }
 });
 
-// The appearance toggle, end to end: the choice is written to the cookie, the page moves at
-// once, the server's re-render brings theme-color in step, and a reload keeps the choice.
 // The legal pages read at the reading width (--content-reading, 720px): one card of that
 // width, its text a card-padding narrower, and a line of prose no longer than the old pages'.
 test.describe("the reading pages keep the reading width", () => {
@@ -956,6 +1060,10 @@ test.describe("the reading pages keep the reading width", () => {
   }
 });
 
+// The appearance toggle, end to end: the choice is written to the cookie, the page and the
+// browser's theme-color move at once, in the browser alone (no request leaves the page: no
+// layout reads the cookie, so there is nothing for the server to re-render), and a reload
+// keeps the choice.
 test.describe("the appearance toggle", () => {
   test.use({ colorScheme: "light" });
 
@@ -966,6 +1074,9 @@ test.describe("the appearance toggle", () => {
     await page.goto(PROOF, { waitUntil: "networkidle" });
     const toggle = page.locator('[data-proof="appearance"]');
     expect(await themeColors(page)).toEqual([`(prefers-color-scheme: light) ${palette.page[0]}`, `(prefers-color-scheme: dark) ${palette.page[1]}`]);
+    const requests: string[] = [];
+    const record = (request: Request) => requests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    page.on("request", record);
 
     await toggle.getByRole("radio", { name: "Dark" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -974,15 +1085,25 @@ test.describe("the appearance toggle", () => {
     await expect.poll(() => css(page, '[data-proof="button-primary"]', "background-color")).toBe(rgb(palette.main[1]));
     expect((await context.cookies()).find((c) => c.name === "rolefit-theme")?.value).toBe("dark");
     await expect.poll(() => themeColors(page)).toEqual([`all ${palette.page[1]}`]);
+    await expect(page.locator('[data-proof="resolved-mode"]')).toHaveText("Resolved mode: dark");
+    // Nothing asked the server: the mode changed in the browser alone. (A refresh of the
+    // route would show here as a GET; the wait gives one time to leave.)
+    await page.waitForLoadState("networkidle");
+    expect(requests).toEqual([]);
+    page.off("request", record);
 
     await page.reload({ waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await expect(toggle.getByRole("radio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
 
+    page.on("request", record);
     await toggle.getByRole("radio", { name: "System" }).click();
     await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
     await expect.poll(() => css(page, "body", "background-color")).toBe(rgb(palette.page[0]));
     await expect.poll(() => themeColors(page)).toEqual([`(prefers-color-scheme: light) ${palette.page[0]}`, `(prefers-color-scheme: dark) ${palette.page[1]}`]);
+    expect((await context.cookies()).find((c) => c.name === "rolefit-theme")?.value).toBe("system");
+    await page.waitForLoadState("networkidle");
+    expect(requests).toEqual([]);
     expect(errors).toEqual([]);
   });
 });

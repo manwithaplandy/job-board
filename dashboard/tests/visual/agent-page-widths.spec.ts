@@ -324,7 +324,7 @@ for (const width of WIDTHS) {
         test(`${state} w${width} ${theme}`, async ({ page }) => {
           test.skip(AUTHENTICATED_ONLY, "Explicit authenticated-only screenshot subset.");
           expect(route, `${state} is in the visual inventory`).toBeDefined();
-          // The appearance choice is the rolefit-theme cookie, read by the root layout.
+          // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
           await page.context().addCookies([{ name: "rolefit-theme", value: theme, url: test.info().project.use.baseURL! }]);
           await page.goto(route!.path, { waitUntil: "networkidle" });
           await expect(page.locator("body")).toBeVisible();

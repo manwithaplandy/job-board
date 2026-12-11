@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ThemeProvider } from "./ThemeProvider";
 import { AppearanceToggle } from "./AppearanceToggle";
 import type { ThemeChoice } from "@/lib/theme";
 
-const refresh = vi.fn();
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
 function mockMatchMedia(prefersDark: boolean) {
   window.matchMedia = ((q: string) => ({
@@ -15,8 +13,11 @@ function mockMatchMedia(prefersDark: boolean) {
     removeListener() {}, onchange: null, dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-const renderToggle = (initialChoice: ThemeChoice = "system") =>
-  render(<ThemeProvider initialChoice={initialChoice}><AppearanceToggle /></ThemeProvider>);
+// The reader's saved choice is the cookie; the provider reads it as it mounts.
+const renderToggle = (saved: ThemeChoice = "system") => {
+  if (saved !== "system") document.cookie = `rolefit-theme=${saved}; Path=/`;
+  return render(<ThemeProvider><AppearanceToggle /></ThemeProvider>);
+};
 const radio = (name: RegExp) => screen.getByRole("radio", { name });
 
 beforeEach(() => {

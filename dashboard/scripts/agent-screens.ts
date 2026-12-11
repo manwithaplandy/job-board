@@ -152,7 +152,7 @@ async function main(): Promise<void> {
       for (const theme of THEMES) {
         for (const width of widths) {
           const context = await browser.newContext({ viewport: { width, height: HEIGHT }, colorScheme: theme });
-          // The appearance choice is the rolefit-theme cookie, read by the root layout.
+          // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
           await context.addCookies([{ name: "rolefit-theme", value: theme, url: base }]);
           const page = await context.newPage();
           await page.route("**/api/agent", (route) =>

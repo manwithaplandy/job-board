@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const renderGallery = () => render(<ThemeProvider initialChoice="system"><PrimitiveGallery /></ThemeProvider>);
+const renderGallery = () => render(<ThemeProvider><PrimitiveGallery /></ThemeProvider>);
 
 test("renders every Phase 1 primitive in an independently reviewable gallery", () => {
   renderGallery();

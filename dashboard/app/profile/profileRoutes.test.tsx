@@ -100,7 +100,7 @@ const modelSentinels = [
 ];
 
 async function renderRoute(route: Route) {
-  render(<ThemeProvider initialChoice="system">{await route.renderPage()}</ThemeProvider>);
+  render(<ThemeProvider>{await route.renderPage()}</ThemeProvider>);
   return document.body;
 }
 

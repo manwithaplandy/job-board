@@ -854,7 +854,7 @@ test.describe(`frame-src-none lane (${SANDBOX_LANES["frame-src-none"]})`, () => 
   }) => {
     const run = await startCase(page, request, browserName, "benign", "frame-src-none");
     requireControls(run, laneControls("frame-src-none", "benign"));
-    // The appearance choice is the rolefit-theme cookie, read by the root layout.
+    // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
     await page.context().addCookies([{ name: "rolefit-theme", value: "dark", url: test.info().project.use.baseURL! }]);
     await openHarness(run, "frame-src-none", "benign");
     run.note(`Parent CSP on the harness page: ${run.record.parentCsp}`);

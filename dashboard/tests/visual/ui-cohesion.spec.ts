@@ -73,7 +73,7 @@ for (const viewport of VIEWPORTS) {
             test.skip(route.access === "authenticated" && PUBLIC_ONLY, "Explicit public-only screenshot subset.");
             test.skip(route.access === "public" && AUTHENTICATED_ONLY, "Explicit authenticated-only screenshot subset.");
             test.skip(Boolean(route.harness), `Test driver, not a product surface: covered by ${route.harness}.`);
-            // The appearance choice is the rolefit-theme cookie, read by the root layout.
+            // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
             await page.context().addCookies([{ name: "rolefit-theme", value: theme, url: test.info().project.use.baseURL! }]);
             const response = await page.goto(route.path, { waitUntil: "networkidle" });
             await expect(page.locator("body")).toBeVisible();

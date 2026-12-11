@@ -81,7 +81,7 @@ describe("profile design-system convergence", () => {
     render(
       <>
         <SettingsSectionCard title="Résumé" status="Ready" summary="Current" explanation="Used for matching." href="/profile/resume" actionLabel="Review résumé" />
-        <ThemeProvider initialChoice="system"><AppearanceToggle /></ThemeProvider>
+        <ThemeProvider><AppearanceToggle /></ThemeProvider>
         <DangerZone />
       </>,
     );

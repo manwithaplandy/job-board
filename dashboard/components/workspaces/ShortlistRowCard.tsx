@@ -8,7 +8,7 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { StackItem } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { Announce, ArmedButton, useFocusReplacement } from "@/components/rolefit/detailControls";
+import { Announce, ArmedButton, StableLabel, useFocusReplacement } from "@/components/rolefit/detailControls";
 import { Alert } from "@/components/ui/SystemStates";
 import { AgentMarker } from "@/components/workspaces/AgentMarker";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
@@ -237,14 +237,26 @@ export function ShortlistRowCard({
           <RowActions>
             {DOCUMENTS.map(({ document, label }) => {
               const exists = documents?.[document] === true;
+              const busy = generating?.[document] === true;
+              // Everything the button ever says, in one box as wide as the longest (StableLabel): the button beside
+              // it does not move when "Generate" becomes "Regenerate", and a busy button keeps words on the page
+              // (Astryx's own loading state would leave a spinner alone). Busy, it is named for what it is doing,
+              // stays focusable and withholds the press (Task M fix round 1, D9).
+              const words = [`Generate ${label}`, `Regenerate ${label}`, `Generating ${label}…`] as const;
+              const shown = busy ? words[2] : words[exists ? 1 : 0];
               return (
                 <ArmedButton
                   key={document}
                   ref={document === asked ? documentsTakeFocus : undefined}
                   variant="secondary"
-                  label={`${exists ? "Regenerate" : "Generate"} ${label}`}
-                  isLoading={generating?.[document] === true}
-                  onClick={() => {
+                  label={shown}
+                  aria-busy={busy || undefined}
+                  aria-disabled={busy || undefined}
+                  onClick={(event) => {
+                    if (busy) {
+                      event.preventDefault();
+                      return;
+                    }
                     if (!exists) {
                       generate(document);
                       return;
@@ -253,7 +265,9 @@ export function ShortlistRowCard({
                     setAsked(document);
                     setReplacing(document);
                   }}
-                />
+                >
+                  <StableLabel shown={shown} all={words} />
+                </ArmedButton>
               );
             })}
             {/* Armed too: when the confirmation closes, this link can come back under a double tap's second tap. */}

@@ -176,7 +176,7 @@ export function EntryShell({
   wide?: boolean;
 }) {
   return (
-    <VStack as="main" data-testid="entry-shell" minHeight="100vh" hAlign="center" vAlign="center" paddingBlock={8} paddingInline={4}>
+    <VStack as="main" data-testid="entry-shell" data-entry-shell="" minHeight="100vh" hAlign="center" vAlign="center" paddingBlock={8} paddingInline={4}>
       <Card width={wide ? "var(--content-form)" : 420} maxWidth="100%" padding={6}>
         <VStack gap={6}>
           <ShellHeading title={title} description={description} size="2xl" />

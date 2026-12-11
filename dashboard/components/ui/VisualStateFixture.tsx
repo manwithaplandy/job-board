@@ -54,7 +54,7 @@ const COPY: Record<string, { eyebrow: string; title: string; description: string
   "board-filter-empty": { eyebrow: "Board · filtered", title: "No jobs match these filters", description: "Clear one or more filters to return to your reviewed queue." },
   "board-loading": { eyebrow: "Board · loading", title: "Loading reviewed jobs", description: "The workspace preserves its structure while results arrive." },
   "board-error-retry": { eyebrow: "Board · error", title: "The board could not load", description: "A specific recovery action remains available." },
-  "long-content": { eyebrow: "Board · long content", title: "Long titles and labels", description: "A job card and job detail whose title, company and primary action are long: they wrap or truncate, never overflow or clip." },
+  "long-content": { eyebrow: "Board · long content", title: "Long titles and labels", description: "A job card and the public detail pane for a job whose title and company are long: they wrap or truncate, never overflow or clip." },
   "companies-empty": { eyebrow: "Companies · empty", title: "No companies found", description: "Try a broader name or switch the review bucket." },
   "analytics-data-viz": { eyebrow: "Analytics · data", title: "Review throughput", description: "Seven-day reviewed and approved job volume." },
   "billing-current": { eyebrow: "Billing · current", title: "Standard plan", description: "Your current plan and next billing action." },

@@ -991,6 +991,79 @@ test.describe("the admin pages' column and forms", () => {
     });
   }
 
+  // Fix round 1, D5: the analytics stat tiles start the page's section gap under the intro line (they started right
+  // under it): the same gap as between the tiles' block and the section nav after it.
+  for (const width of [1440, 390]) {
+    test(`at ${width}: the analytics stat tiles are a section gap under the intro, the gap that follows them`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "analytics");
+      const g = await page.locator(".analytics-column:has(> .analytics-overview)").evaluate((column) => {
+        const header = column.querySelector("header")!.getBoundingClientRect();
+        const overview = column.querySelector(".analytics-overview")!;
+        const tile = overview.querySelector(".astryx-card")!.getBoundingClientRect();
+        const nav = column.querySelector(".analytics-nav")!.getBoundingClientRect();
+        return { above: Math.round(tile.top - header.bottom), below: Math.round(nav.top - overview.getBoundingClientRect().bottom) };
+      });
+      expect(g.above, "from the intro line to the tiles").toBeGreaterThanOrEqual(24);
+      expect(Math.abs(g.above - g.below), `the gap above the tiles (${g.above}) is the gap below their block (${g.below})`).toBeLessThanOrEqual(1);
+    });
+  }
+
+  // Fix round 1, D5. At 1440 the expiry's "Select a date" lost its last letter (the date field keeps room at both
+  // sides for its buttons; the column was 200px), "Use a custom code" sat 12px in from the fields' edge with a gap of
+  // its own, and the Code views help stood between its label and control, so that label was on no line the other
+  // two shared. Every placeholder is whole, and the controls of each form are on one grid.
+  for (const mode of ["light", "dark"] as const) {
+    test(`at 1440, ${mode}: the invite forms' placeholders are whole and their controls share one grid`, async ({ page, context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+      await page.emulateMedia({ colorScheme: mode });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "invites");
+      await expect(page.getByRole("combobox", { name: "Expires" })).toHaveAttribute("placeholder", "Select a date");
+      const cut = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        return [...document.querySelectorAll<HTMLInputElement>("input[placeholder]")]
+          .filter((input) => input.value === "" && input.placeholder !== "" && input.getClientRects().length > 0)
+          .map((input) => {
+            const cs = getComputedStyle(input);
+            ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+            const room = input.clientWidth - Number.parseFloat(cs.paddingLeft) - Number.parseFloat(cs.paddingRight);
+            return { placeholder: input.placeholder, needs: Math.ceil(ctx.measureText(input.placeholder).width), room: Math.floor(room) };
+          })
+          .filter((p) => p.needs > p.room);
+      });
+      expect(cut, "placeholders wider than the room their field gives them").toEqual([]);
+      // The generator: "Use a custom code" starts at the grid's edge, under the Note field; the field that takes its
+      // place is the Note field's width.
+      const grid = await box(page.locator(".admin-fields--generator"));
+      const note = await box(page.getByRole("textbox", { name: "Note" }).locator("xpath=ancestor::div[contains(@class,'astryx-field')][1]"));
+      const custom = page.getByRole("button", { name: "Use a custom code" });
+      const customBox = await box(custom);
+      expect(Math.abs(customBox.x - grid.x), "Use a custom code starts at the fields' edge").toBeLessThanOrEqual(1);
+      expect(Math.abs(customBox.x - note.x), "and under the Note field").toBeLessThanOrEqual(1);
+      expect(customBox.y, "below the fields").toBeGreaterThanOrEqual(note.y + note.height);
+      await custom.click();
+      const field = await box(page.getByRole("textbox", { name: "Custom code" }).locator("xpath=ancestor::div[contains(@class,'astryx-field')][1]"));
+      expect(Math.abs(field.x - note.x), "the Custom code field starts where Note does").toBeLessThanOrEqual(1);
+      expect(Math.abs(field.width - note.width), "and is as wide").toBeLessThanOrEqual(1);
+      // The agent's three switches: their labels share a line, their controls the next, and the Code views help is
+      // under its control.
+      const names = [["Agent", true], ["Background runs", false], ["Code views", false]] as const;
+      const controls = names.map(([name, exact]) => page.getByRole("combobox", { name, exact }));
+      await controls[0].scrollIntoViewIfNeeded();
+      const labelTops = await Promise.all(controls.map((c) => c.evaluate((el) => Math.round(document.querySelector(`label[for="${el.id}"]`)!.getBoundingClientRect().top))));
+      expect(Math.max(...labelTops) - Math.min(...labelTops), `the three labels share a line (${labelTops})`).toBeLessThanOrEqual(1);
+      const controlBoxes = await Promise.all(controls.map((c) => box(c)));
+      expect(Math.max(...controlBoxes.map((b) => b.y)) - Math.min(...controlBoxes.map((b) => b.y)), "the three controls share a line").toBeLessThanOrEqual(1);
+      const help = await box(page.getByText("Lets the assistant build custom interactive views", { exact: false }));
+      expect(help.y, "the help is under its control").toBeGreaterThanOrEqual(controlBoxes[2].y + controlBoxes[2].height);
+      expect(Math.abs(help.x - controlBoxes[2].x), "and starts at its control's column").toBeLessThanOrEqual(14);
+      const described = await controls[2].evaluate((el) => (el.getAttribute("aria-describedby") ?? "").split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" "));
+      expect(described, "the help is still the control's description").toContain("Lets the assistant build custom interactive views");
+    });
+  }
+
   test("the launcher's Launch button does not move when the Company cap's error opens, at 1440 and 390", async ({ page }) => {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });

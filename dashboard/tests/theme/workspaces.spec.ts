@@ -936,13 +936,16 @@ const GENERATION_REFUSED = "You’ve used this month’s generations. They reset
 const DETAILS_PENDING = "Job details are being prepared. Try again shortly.";
 const REPLACE_RESUME = "Replace the résumé you have for this job? It uses one generation from your monthly allowance.";
 const documentsOf = (row: Locator, title: string) => row.getByRole("group", { name: `Documents for ${title}` });
+// A document button holds every label it ever shows, the others hidden, so its box never changes (StableLabel): what
+// a reader sees is the text that is drawn, which is what innerText reads.
+const WORDS_SHOWN = { useInnerText: true } as const;
 
 test.describe("a shortlist row's documents", () => {
   test("Generate résumé sends the job and document once; the row then offers Regenerate and View documents, with focus kept", async ({ page }) => {
     await open(page, "shortlist");
     const row = page.getByRole("article", { name: "Engineer 2" });
     const group = documentsOf(row, "Engineer 2");
-    await expect(group.getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"]);
+    await expect(group.getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"], WORDS_SHOWN);
     await expect(group.getByRole("link", { name: "View documents" })).toHaveCount(0);
     await group.getByRole("button", { name: "Generate résumé" }).focus();
     await page.keyboard.press("Enter");
@@ -957,7 +960,7 @@ test.describe("a shortlist row's documents", () => {
     await open(page, "shortlist");
     const row = page.getByRole("article", { name: "Engineer 3" });
     const group = documentsOf(row, "Engineer 3");
-    await expect(group.getByRole("button")).toHaveText(["Regenerate résumé", "Generate cover letter"]);
+    await expect(group.getByRole("button")).toHaveText(["Regenerate résumé", "Generate cover letter"], WORDS_SHOWN);
     await expect(group.getByRole("link", { name: "View documents" })).toHaveAttribute("href", "/documents");
     await group.getByRole("button", { name: "Regenerate résumé" }).focus();
     await page.keyboard.press("Enter");
@@ -1001,6 +1004,55 @@ test.describe("a shortlist row's documents", () => {
     await expect(row.getByText(REPLACE_RESUME)).toHaveCount(0);
   });
 
+  // Task M fix round 1, D9: the busy button showed a spinner alone, and "Generate" becoming "Regenerate" moved the
+  // button beside it about 13px. It keeps words on the page, and no box in the row moves from idle to busy to done.
+  for (const width of [1440, 390]) {
+    test(`at ${width}: a busy document button keeps words on the page, and no button in its row moves from idle through busy to done`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "shortlist", "&slow=1");
+      const row = page.getByRole("article", { name: "Engineer 2" });
+      const group = documentsOf(row, "Engineer 2");
+      const [resume, cover] = [group.getByRole("button").first(), group.getByRole("button").nth(1)];
+      // Each button's box on the page (not in the viewport: a press scrolls its button into view).
+      const boxes = () =>
+        group.getByRole("button").evaluateAll((buttons) =>
+          buttons.slice(0, 2).map((button) => {
+            const b = button.getBoundingClientRect();
+            return [b.x + window.scrollX, b.y + window.scrollY, b.width, b.height].map((n) => Math.round(n * 2) / 2);
+          }),
+        );
+      // The words that are drawn: in the button's box, visible, opaque, and what is on top at their own middle.
+      const drawn = (button: Locator) =>
+        button.evaluate((el) => {
+          const words = [...el.querySelectorAll<HTMLElement>("*")].filter((n) => n.children.length === 0 && n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && (n.innerText ?? "").trim() !== "");
+          return words.map((n) => {
+            const box = n.getBoundingClientRect();
+            const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            let opacity = 1;
+            for (let at: Element | null = n; at; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
+            return { text: n.innerText.trim(), onTop: top === n || n.contains(top), opacity, inside: box.x >= el.getBoundingClientRect().x - 0.5 && box.right <= el.getBoundingClientRect().right + 0.5 };
+          });
+        });
+      await expect(group.getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"], WORDS_SHOWN);
+      const idle = await boxes();
+      await resume.click();
+      await expect(resume).toHaveAttribute("aria-busy", "true");
+      await expect(resume).toHaveText("Generating résumé…", WORDS_SHOWN);
+      expect(await drawn(resume), "the busy button's words are drawn, whole and on top").toEqual([{ text: "Generating résumé…", onTop: true, opacity: 1, inside: true }]);
+      await expect(resume).toHaveAccessibleName("Generating résumé…");
+      await expect(cover, "the button beside it is not busy").toHaveText("Generate cover letter", WORDS_SHOWN);
+      await expect(cover).not.toHaveAttribute("aria-busy", "true");
+      expect(await boxes(), "busy: both buttons where they were").toEqual(idle);
+      await expect(group.getByRole("button")).toHaveText(["Regenerate résumé", "Generate cover letter"], WORDS_SHOWN);
+      await expect(resume).not.toHaveAttribute("aria-busy", "true");
+      expect(await drawn(resume)).toEqual([{ text: "Regenerate résumé", onTop: true, opacity: 1, inside: true }]);
+      expect(await boxes(), "done: both buttons where they were").toEqual(idle);
+      // The row's own height did not change under the buttons either, at this width, until View documents joined them.
+      await expect(group.getByRole("link", { name: "View documents" })).toBeVisible();
+      expect((await boxes())[0], "the pressed button, with View documents in the row").toEqual(idle[0]);
+    });
+  }
+
   test("a refused generation shows the route's own words in an error alert in its row, and the row still offers Generate", async ({ page }) => {
     await open(page, "shortlist", "&fail=1");
     const row = page.getByRole("article", { name: "Engineer 2" });
@@ -1008,7 +1060,7 @@ test.describe("a shortlist row's documents", () => {
     await failures(page, GENERATION_REFUSED);
     await expect(row.locator('.astryx-banner[data-status="error"]').filter({ hasText: GENERATION_REFUSED })).toHaveCount(1);
     await expect(page.locator('.astryx-banner[data-status="error"]')).toHaveCount(1);
-    await expect(documentsOf(row, "Engineer 2").getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"]);
+    await expect(documentsOf(row, "Engineer 2").getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"], WORDS_SHOWN);
     expect(await named(page, "generateDocument")).toEqual([{ name: "generateDocument", args: ["gh:acme:2", "cover"] }]);
     await focusIsReal(page);
   });
@@ -1022,7 +1074,7 @@ test.describe("a shortlist row's documents", () => {
     await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveCount(0);
     await expect(page.locator('.astryx-banner[data-status="error"]')).toHaveCount(0);
     // Nothing started: the row still offers Generate, and a later press clears the note.
-    await expect(documentsOf(row, "Engineer 4").getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"]);
+    await expect(documentsOf(row, "Engineer 4").getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"], WORDS_SHOWN);
     await focusIsReal(page);
   });
 

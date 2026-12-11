@@ -41,6 +41,17 @@ describe("AgentSettings: the code view switch", () => {
     expect(screen.queryByText("Variant 3")).toBeNull();
   });
 
+  // Task M fix round 1, D5: the help line is under the control, not between its label and the control, so the three
+  // switches' labels share a line and their controls the next (it stays the control's description).
+  test("the help line comes after the Code views control, and no switch is pushed to the bottom of its cell", () => {
+    const { container } = render(<AgentSettings initial={initial} action={action.saveAgentSettingsAction} />);
+    const select = screen.getByRole("combobox", { name: CODE_VIEWS_LABEL });
+    const help = screen.getByText(CODE_VIEWS_HELP);
+    expect(select.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING, "the help follows the control").toBeTruthy();
+    expect(select.getAttribute("aria-describedby")?.split(/\s+/)).toContain(help.id);
+    expect(container.querySelectorAll(".admin-fields--agent > .admin-fields__end")).toHaveLength(0);
+  });
+
   test("turning it off saves agentVariant3Enabled false", async () => {
     render(<AgentSettings initial={initial} action={action.saveAgentSettingsAction} />);
     fireEvent.click(screen.getByRole("combobox", { name: CODE_VIEWS_LABEL }));

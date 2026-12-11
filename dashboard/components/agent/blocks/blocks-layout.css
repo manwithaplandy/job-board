@@ -44,7 +44,9 @@
 .agent-block-stats dd { margin: 0; }
 .agent-block-figure { font-size: var(--text-heading-2-size); font-weight: 700; line-height: 1.1; color: var(--color-text-primary); }
 
-/* A generated document's page: the muted surface, scrolling inside itself past 28rem. */
+/* A generated document's page: the muted surface, scrolling inside itself past 28rem; a named region that takes
+   Tab, with the theme's focus ring. */
+.agent-block-page:focus-visible { outline: var(--focus-outline-width) solid var(--focus-outline-color); outline-offset: var(--focus-outline-offset); }
 .agent-block-page { display: grid; gap: var(--spacing-2); max-height: 28rem; overflow: auto; min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-element); padding: var(--spacing-4); background: var(--color-background-muted); }
 
 /* A status note in the warning tone (prep status could not be read; a generation's own error). */

@@ -15,6 +15,26 @@
 .job-detail > * { min-width: 0; }
 .job-detail__title { flex: 1; min-width: 0; }
 
+/* The header: the company disc, the title with its facts, and the fit ring, in a row while the three fit. Where the
+   pane's column is too narrow for that (under 30rem: the disc and the ring take 174px of it, and the title was left
+   114px at a 320px window, breaking inside words), the disc and the ring share the first row, one at each end, and
+   the title and company take a full row of their own under them (Task M fix round 1, D6). The pane's column is the
+   query's container, so the header follows the room it has, on the board, in the detail harness and in a gallery
+   frame alike, and not the window. */
+.job-detail { container: job-detail / inline-size; }
+@container job-detail (max-width: 30rem) {
+  .job-detail__header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "logo ring" "title title";
+    align-items: center;
+    row-gap: var(--spacing-3);
+  }
+  .job-detail__logo { grid-area: logo; }
+  .job-detail__ring { grid-area: ring; justify-self: end; }
+  .job-detail__title { grid-area: title; }
+}
+
 /* The company disc: the company's logo colour (inline, from its name) with the logo ink. */
 .job-detail__logo {
   flex: 0 0 54px;

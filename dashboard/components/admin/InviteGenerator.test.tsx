@@ -111,6 +111,19 @@ describe("InviteGenerator", () => {
     expect(action.createInviteAction).toHaveBeenCalledTimes(1);
   });
 
+  // Task M fix round 1, D5: "Use a custom code", and the field that takes its place, are a cell of the generator's
+  // own grid, in its first column, so they line up with the fields above them.
+  test("Use a custom code and the Custom code field are a cell of the fields' grid", () => {
+    render();
+    const button = screen.getByRole("button", { name: "Use a custom code" });
+    const cell = button.closest(".admin-fields__under");
+    expect(cell, "the button's cell").not.toBeNull();
+    expect(cell!.parentElement!.className).toContain("admin-fields--generator");
+    expect(button.getAttribute("data-variant"), "an outlined button: its box is on the grid's edge, as a field's is").toBe("secondary");
+    fireEvent.click(button);
+    expect(screen.getByRole("textbox", { name: "Custom code" }).closest(".admin-fields__under")).toBe(cell);
+  });
+
   test("opening the custom code field moves focus into it", () => {
     render();
     fireEvent.click(screen.getByRole("button", { name: "Use a custom code" }));

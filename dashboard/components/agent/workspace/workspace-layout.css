@@ -30,6 +30,25 @@
 .agent-ws-title { flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The tab list scrolls sideways inside the header when the tabs do not fit (TabList overflow="scroll"). */
 .agent-ws-tabs { flex: 1 1 16rem; min-width: 0; }
+/* The strip's scroll arrows are as wide as a control in this theme (44px, a touch target). Astryx fades the strip's
+   edge over 32px, sized for its own narrower arrow, so a tab's label ran on under the arrow and was cut by its edge
+   (Task M fix round 1, D5). Here the strip draws nothing under an arrow and fades in over the 24px after it, and a
+   tab brought into view is kept that far from the edge (Astryx reads the strip's scroll-padding for that). An arrow
+   is on the page only while that edge has more tabs; it is told apart by its chevron. */
+.agent-ws-tabs {
+  --agent-ws-arrow: var(--size-element-md);
+  --agent-ws-clear: calc(var(--agent-ws-arrow) + var(--spacing-6));
+}
+.agent-ws-tabs > [role="tablist"] { scroll-padding-inline: var(--agent-ws-clear); }
+.agent-ws-tabs:has(> button .lucide-chevron-left) > [role="tablist"] {
+  mask-image: linear-gradient(to right, transparent var(--agent-ws-arrow), black var(--agent-ws-clear));
+}
+.agent-ws-tabs:has(> button .lucide-chevron-right) > [role="tablist"] {
+  mask-image: linear-gradient(to left, transparent var(--agent-ws-arrow), black var(--agent-ws-clear));
+}
+.agent-ws-tabs:has(> button .lucide-chevron-left):has(> button .lucide-chevron-right) > [role="tablist"] {
+  mask-image: linear-gradient(to right, transparent var(--agent-ws-arrow), black var(--agent-ws-clear), black calc(100% - var(--agent-ws-clear)), transparent calc(100% - var(--agent-ws-arrow)));
+}
 /* An unselected tab answers the pointer: Astryx's tab draws no hover of its own (carried from Task 8: the
    workspace tabs showed no hover change). The selected tab keeps its indicator. */
 .agent-ws-tabs [role="tab"][aria-selected="false"]:hover { color: var(--color-text-primary); background-color: var(--color-overlay-hover); }

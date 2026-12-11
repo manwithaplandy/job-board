@@ -40,12 +40,14 @@ export const palette = {
   statusStale: ["#9aa3b0", "#808b9d"],
   statusRunningBg: ["#eaf1fc", "rgba(91,147,245,.16)"], statusRunningText: ["#2f5cc0", "#8fb2f5"],
   statusFailedBg: ["#fdecf1", "rgba(224,96,126,.16)"], statusFailedText: ["#b23a5b", "#ec89a4"],
-  // Company badge tiles: opaque, white initials, the same in both modes.
-  logo1: ["#3f6695", "#3f6695"], logo2: ["#4f8a7e", "#4f8a7e"], logo3: ["#8a6da3", "#8a6da3"],
-  logo4: ["#a9663f", "#a9663f"], logo5: ["#4a7a52", "#4a7a52"], logo6: ["#b08a3e", "#b08a3e"],
-  logo7: ["#6f88a8", "#6f88a8"], logo8: ["#9a5b6e", "#9a5b6e"], logo9: ["#586b8c", "#586b8c"],
-  logo10: ["#5f8f6a", "#5f8f6a"], logo11: ["#9c6a4a", "#9c6a4a"], logo12: ["#5e7e9e", "#5e7e9e"],
-  logo13: ["#8a7d52", "#8a7d52"], logo14: ["#7a6aa0", "#7a6aa0"], logo15: ["#4f8a86", "#4f8a86"],
+  // Company badge tiles: opaque, white initials, the same in both modes. Each is dark enough for the initials as
+  // small text (4.5:1 with logoInk; lib/theme/contrast.test.ts holds every one to it). Ten of the sixteen were
+  // darkened for that, hue kept (Task M fix round 1, D4).
+  logo1: ["#3f6695", "#3f6695"], logo2: ["#487e73", "#487e73"], logo3: ["#8669a0", "#8669a0"],
+  logo4: ["#a6643e", "#a6643e"], logo5: ["#4a7a52", "#4a7a52"], logo6: ["#8f7032", "#8f7032"],
+  logo7: ["#5c7799", "#5c7799"], logo8: ["#9a5b6e", "#9a5b6e"], logo9: ["#586b8c", "#586b8c"],
+  logo10: ["#547e5e", "#547e5e"], logo11: ["#9b6a4a", "#9b6a4a"], logo12: ["#597896", "#597896"],
+  logo13: ["#80744c", "#80744c"], logo14: ["#7a6aa0", "#7a6aa0"], logo15: ["#487e7b", "#487e7b"],
   logo16: ["#a05f5f", "#a05f5f"],
   // The initials on a company badge tile (the old --text-on-accent, white in both modes).
   logoInk: ["#ffffff", "#ffffff"],

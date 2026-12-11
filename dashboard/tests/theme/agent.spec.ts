@@ -18,6 +18,8 @@ const sends = async (page: Page) => (await posted(page)).filter((p) => p.url ===
 const isTouch = () => test.info().project.name === "touch";
 const open = (page: Page, state: string, extra = "") => page.goto(URL(state, extra), { waitUntil: "networkidle" });
 const composer = (page: Page) => page.getByRole("textbox", { name: "Message" });
+/** The fixture's first conversation: the one title too long for the list's column. */
+const LONG_THREAD_TITLE = "What are some jobs that would be interesting as a slight career pivot for me, given my platform background?";
 /** Where focus is now: never the body or nothing. */
 const focusIsReal = (page: Page) => page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body);
 const focusedName = (page: Page) =>
@@ -189,8 +191,11 @@ for (const mode of ["light", "dark"] as const) {
       await sweeps("steps panel open");
       await page.getByRole("button", { name: /^Agent activity/ }).click();
       await sweeps("activity open");
-      await page.getByRole("link", { name: "Compare Acme and Globex" }).hover();
+      // A title that is cut is drawn in full in a tooltip; one that fits has none (Task M fix round 1, D9), so the
+      // sweep reads the tooltip of the first row, whose title is the long one.
+      await page.locator(".agent-threads__item").first().hover();
       await expect(page.getByRole("tooltip")).toBeVisible();
+      await expect(page.getByRole("tooltip")).toHaveText(LONG_THREAD_TITLE);
       await sweeps("thread tooltip");
       await page.mouse.move(0, 0);
       await page.getByRole("button", { name: "Collapse sidebar" }).click();
@@ -471,9 +476,12 @@ test.describe("keyboard", () => {
   test("Escape closes a thread link's tooltip and keeps focus; in the composer it keeps the text and the focus", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, "agent-page-conversation");
-    const link = page.getByRole("link", { name: "Compare Acme and Globex" });
+    // The first row's title is cut, so focus draws it in full (a title that fits has no tooltip: fix round 1, D9).
+    const link = page.locator(".agent-threads__item").first();
+    await expect(link).toHaveAccessibleName(LONG_THREAD_TITLE);
     await link.focus();
     await expect(page.getByRole("tooltip")).toBeVisible();
+    await expect(page.getByRole("tooltip")).toHaveText(LONG_THREAD_TITLE);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("tooltip")).toHaveCount(0);
     await expect(link).toBeFocused();
@@ -1236,6 +1244,284 @@ test.describe("fix round 1: the phone layout keeps the old spacing (B10)", () =>
     expect(g.lastOffset, "nor below the last").toBe(0);
     expect(new Set(g.gaps), `gaps ${g.gaps.join(",")}`).toEqual(new Set([12]));
   });
+});
+
+// Fix round 1, D5: the workspace tab strip's scroll arrows are 44px wide here, and Astryx's edge fade is 32px, so a
+// label ran on under an arrow and was cut by the arrow's edge. The strip draws nothing under an arrow and fades in
+// after it. Read from the pixels: with a label lying across the arrow's inner edge, the column just inside the strip
+// is all but the background, and the label is at full strength once the fade has run.
+/** The largest difference of any pixel in `clip` from `rgb`, in any channel (0 to 255). */
+async function farthestFrom(page: Page, clip: { x: number; y: number; width: number; height: number }, rgb: number[]): Promise<number> {
+  const png = (await page.screenshot({ clip })).toString("base64");
+  const bench = await page.context().newPage();
+  try {
+    return await bench.evaluate(async ({ png, rgb }) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: "image/png" }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      const data = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      let far = 0;
+      for (let i = 0; i < data.length; i += 4) far = Math.max(far, Math.abs(data[i] - rgb[0]), Math.abs(data[i + 1] - rgb[1]), Math.abs(data[i + 2] - rgb[2]));
+      return far;
+    }, { png, rgb });
+  } finally {
+    await bench.close();
+  }
+}
+
+// Task M fix round 1, D9: every conversation in the sidebar had a tooltip that drew its title again over the row
+// above, on hover and at once on keyboard focus, cut or not; Tab down the list and several were on the page together
+// (the "ghost labels" of the live check's screenshot of ?cutoff=1, dark, 1440). A title that fits is drawn once;
+// one that is cut is shown in full, beside the list when the pointer rests on it.
+type DrawnTip = { text: string; box: [number, number, number, number] };
+
+/** Records, each frame from the first, every tooltip that is drawn: its text and box. */
+async function recordTooltips(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const frames: unknown[] = [];
+    (window as unknown as { __tipFrames: unknown[] }).__tipFrames = frames;
+    const sample = () => {
+      const drawn = [...document.querySelectorAll<HTMLElement>('[role="tooltip"]')]
+        .filter((tip) => {
+          const style = getComputedStyle(tip);
+          const box = tip.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0 && (!tip.hasAttribute("popover") || tip.matches(":popover-open"));
+        })
+        .map((tip) => {
+          const box = tip.getBoundingClientRect();
+          return { text: (tip.textContent ?? "").trim(), box: [box.left, box.top, box.right, box.bottom] };
+        });
+      if (drawn.length > 0) frames.push(drawn);
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+}
+const tooltipFrames = (page: Page) => page.evaluate(() => (window as unknown as { __tipFrames: DrawnTip[][] }).__tipFrames.splice(0));
+
+for (const mode of ["light", "dark"] as const) {
+  test.describe(`a conversation's title is drawn again only where it is cut (${mode})`, () => {
+    test.use({ colorScheme: mode });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+    });
+
+    test("at 1440: nothing on load; Tab down the list and the pointer on a title that fits draw no tooltip; a cut title is shown in full beside the list", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await recordTooltips(page);
+      await open(page, "agent-page-conversation", "&cutoff=1");
+      const rows = page.locator(".agent-threads__item");
+      await expect(rows).toHaveCount(5);
+      const titles = await rows.evaluateAll((els) =>
+        els.map((el) => {
+          const title = el.querySelector<HTMLElement>(".agent-threads__title")!;
+          const box = title.getBoundingClientRect();
+          return { name: el.getAttribute("aria-label") ?? "", cut: title.scrollWidth > title.clientWidth, label: [box.left, box.top, box.right, box.bottom] as [number, number, number, number] };
+        }),
+      );
+      // The fixture: the first title is too long for the column, the other four fit.
+      expect(titles.map((t) => t.cut)).toEqual([true, false, false, false, false]);
+      const overLabel = (tip: DrawnTip) => titles.some(({ label }) => tip.box[0] < label[2] - 0.5 && tip.box[2] > label[0] + 0.5 && tip.box[1] < label[3] - 0.5 && tip.box[3] > label[1] + 0.5);
+      await page.waitForTimeout(500);
+      expect(await tooltipFrames(page), "tooltips drawn while the page loaded").toEqual([]);
+
+      // Keyboard focus on the cut title: its full text is shown (the reader who cannot hover is not left with "…").
+      await page.getByRole("button", { name: "New conversation" }).focus();
+      await page.keyboard.press("Tab");
+      await expect(rows.nth(0)).toBeFocused();
+      await expect(page.getByRole("tooltip")).toHaveText(titles[0].name);
+      await expect.poll(() => page.getByRole("tooltip").evaluate((tip) => Number(getComputedStyle(tip).opacity)), { message: "the tooltip has faded in" }).toBe(1);
+      // Then down through the other four rows and back up as fast as keys go, and whatever opened is left to close.
+      for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+      await expect(rows.nth(4)).toBeFocused();
+      for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+Tab");
+      await expect(rows.nth(1)).toBeFocused();
+      await page.waitForTimeout(700);
+      const tabbed = await tooltipFrames(page);
+      expect([...new Set(tabbed.flat().map((tip) => tip.text))], "every text a tooltip drew: the cut title and no title that fits").toEqual([titles[0].name]);
+      expect(Math.max(0, ...tabbed.map((frame) => frame.length)), "tooltips on the page in one frame").toBeLessThanOrEqual(1);
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+      // The pointer, resting on each title that fits.
+      for (let i = 1; i < 5; i++) {
+        await rows.nth(i).hover();
+        await page.waitForTimeout(450);
+      }
+      expect(await tooltipFrames(page), "tooltips drawn for titles that fit").toEqual([]);
+
+      // The pointer on the cut title: its full text, beside the list, over no row's label.
+      await rows.nth(0).hover();
+      const tip = page.getByRole("tooltip");
+      await expect(tip).toHaveText(titles[0].name);
+      await expect(tip).toBeVisible();
+      await page.waitForTimeout(300);
+      const hovered = await tooltipFrames(page);
+      expect(hovered.length).toBeGreaterThan(0);
+      expect(hovered.flat().filter(overLabel).slice(0, 2), "frames with the tooltip over a row's label").toEqual([]);
+      expect(Math.max(...hovered.map((frame) => frame.length))).toBe(1);
+      const row = (await rows.nth(0).boundingBox())!;
+      const box = (await tip.boundingBox())!;
+      expect(box.x, "beside the list: it starts past the title").toBeGreaterThanOrEqual(titles[0].label[2] - 0.5);
+      expect(box.y + box.height / 2, "level with its row").toBeGreaterThan(row.y);
+      expect(box.y + box.height / 2).toBeLessThan(row.y + row.height);
+      expect(await offPaletteColours(page, mode === "light" ? 0 : 1), "palette, with the tooltip open").toEqual([]);
+      await page.mouse.move(800, 500);
+      await expect(tip).toHaveCount(0);
+    });
+  });
+}
+
+for (const mode of ["light", "dark"] as const) {
+  test.describe(`the workspace tab strip's scroll arrows sit over no label (${mode})`, () => {
+    test.use({ colorScheme: mode });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+    });
+
+    for (const width of [768, 390]) {
+      test(`at ${width}: under each arrow the strip is clear, and a label fades in after it`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await open(page, "agent-page-workspace-long-tabs");
+        const list = page.locator(".agent-ws-tabs");
+        const strip = list.locator('[role="tablist"]');
+        await expect(strip).toBeVisible();
+        const arrowAt = (chevron: "left" | "right") => list.locator(`> button:has(.lucide-chevron-${chevron})`);
+        // The middle of the strip: tabs run off both ends, so both arrows are on the page.
+        await strip.evaluate((el) => el.scrollTo({ left: (el.scrollWidth - el.clientWidth) / 2, behavior: "instant" }));
+        await expect(arrowAt("left")).toBeVisible();
+        await expect(arrowAt("right")).toBeVisible();
+        const geometry = await list.evaluate((el) => {
+          const strip = el.querySelector<HTMLElement>('[role="tablist"]')!;
+          const box = (b: Element) => { const r = b.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
+          const cs = getComputedStyle(strip);
+          return {
+            start: box(el.querySelector(":scope > button:has(.lucide-chevron-left)")!),
+            end: box(el.querySelector(":scope > button:has(.lucide-chevron-right)")!),
+            strip: box(strip),
+            scrollPadding: [Number.parseFloat(cs.scrollPaddingLeft), Number.parseFloat(cs.scrollPaddingRight)],
+            fill: (getComputedStyle(el.querySelector(":scope > button")!).backgroundColor.match(/\d+/g) ?? []).slice(0, 3).map(Number),
+          };
+        });
+        expect(geometry.fill, "the arrow's fill, read as rgb").toHaveLength(3);
+        expect(geometry.start.width, "the arrow is a 44px target").toBeGreaterThanOrEqual(44);
+        expect(Math.min(...geometry.scrollPadding), "a tab brought into view stays clear of the arrow").toBeGreaterThanOrEqual(geometry.start.width);
+        for (const edge of ["start", "end"] as const) {
+          const arrow = geometry[edge];
+          const inner = edge === "start" ? arrow.x + arrow.width : arrow.x;
+          // Lay a tab's label across the arrow's inner edge: the label is the tab's middle.
+          await strip.evaluate((el, inner) => {
+            const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
+            const tab = tabs[Math.floor(tabs.length / 2)];
+            const r = tab.getBoundingClientRect();
+            el.scrollBy({ left: r.left + r.width / 2 - inner, behavior: "instant" });
+          }, inner);
+          await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          const crossing = await strip.evaluate((el, inner) => [...el.querySelectorAll<HTMLElement>('[role="tab"]')].some((tab) => { const r = tab.getBoundingClientRect(); return r.left + 40 < inner && r.right - 40 > inner; }), inner);
+          expect(crossing, `a tab lies across the ${edge} arrow's inner edge`).toBe(true);
+          const row = { y: Math.round(arrow.y) + 8, height: Math.round(arrow.height) - 16 };
+          // The 3px of strip next to the arrow, and 3px further in, past the fade (24px).
+          const beside = edge === "start" ? inner : inner - 3;
+          const past = edge === "start" ? inner + 30 : inner - 33;
+          const besideFar = await farthestFrom(page, { x: Math.round(beside), width: 3, ...row }, geometry.fill);
+          // A 40-character label has ink in any 60px of its length; one 3px column may fall between two letters.
+          const pastFar = await farthestFrom(page, { x: Math.round(edge === "start" ? past : past - 57), width: 60, ...row }, geometry.fill);
+          expect(pastFar, `past the fade at the ${edge}, the label is drawn`).toBeGreaterThan(90);
+          expect(besideFar, `next to the ${edge} arrow, the strip is all but clear`).toBeLessThan(pastFar / 3);
+        }
+      });
+    }
+  });
+}
+
+// Fix round 1, D8: a region that scrolls can be reached and scrolled from the keyboard (axe's
+// `scrollable-region-focusable`). A wide table in a reply scrolls inside Astryx Table's wrapper, a group named "Table"
+// (a rule of ours had made the table itself the scroller, which nothing could focus); a generated document's page in
+// the prep blocks is a named region. Each takes Tab, shows the theme's ring and scrolls with the arrow keys.
+test.describe("a scroll region takes Tab, is named, shows the theme's ring and scrolls from the keyboard", () => {
+  const themeRing = (l: Locator) => l.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { style: s.outlineStyle, width: Number.parseFloat(s.outlineWidth), colour: s.outlineColor };
+  });
+  const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+
+  for (const width of [390, 320]) {
+    test(`at ${width}: the wide table in a reply`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "agent-page-long");
+      const table = page.locator('[data-agent="transcript"] table').first();
+      await expect(table).toBeAttached();
+      const scroller = page.locator('[data-agent="transcript"] .astryx-table-scroll-wrapper').first();
+      await expect(scroller).toHaveAttribute("tabindex", "0");
+      await expect(scroller).toHaveAttribute("role", "group");
+      await expect(scroller).toHaveAccessibleName("Table");
+      const g = await scroller.evaluate((el) => {
+        const table = el.querySelector("table")!;
+        return {
+          sw: el.scrollWidth, cw: el.clientWidth, overflowX: getComputedStyle(el).overflowX,
+          tableOverflowX: getComputedStyle(table).overflowX, tableDisplay: getComputedStyle(table).display,
+          pageSw: document.documentElement.scrollWidth, pageCw: document.documentElement.clientWidth,
+        };
+      });
+      expect(g.sw, "the wrapper scrolls sideways").toBeGreaterThan(g.cw);
+      expect(g.overflowX, "the wrapper is the scroller").toMatch(/auto|scroll/);
+      expect(g.tableOverflowX, "the table itself is not a scroller").toBe("visible");
+      expect(g.tableDisplay).toBe("table");
+      expect(g.pageSw, "the page does not scroll sideways").toBeLessThanOrEqual(g.pageCw);
+      // No scroller on the page is out of the keyboard's reach: every element that scrolls is focusable or holds
+      // something that is (what axe's rule asks).
+      const unreachable = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("body *")]
+          .filter((el) => {
+            const s = getComputedStyle(el);
+            const scrolls = (/(auto|scroll)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1) || (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1);
+            return scrolls && el.getClientRects().length > 0 && el.tabIndex < 0 && !el.querySelector('a[href], button:not(:disabled), input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])');
+          })
+          .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`),
+      );
+      expect(unreachable, "scrollers the keyboard cannot reach").toEqual([]);
+      await scroller.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(scroller).toBeFocused();
+      const ring = await themeRing(scroller);
+      expect(ring.style, "a focus ring").not.toBe("none");
+      expect(ring.width).toBeGreaterThanOrEqual(2);
+      expect(ring.colour, "the theme's focus colour").toBe(rgb(palette.focus[0]));
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => scroller.evaluate((el) => el.scrollLeft), { message: "ArrowRight scrolls the table" }).toBeGreaterThan(0);
+    });
+  }
+
+  for (const mode of ["light", "dark"] as const) {
+    test(`at 390, ${mode}: a generated document's page in the prep blocks`, async ({ page, context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+      await page.emulateMedia({ colorScheme: mode });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/ui-gallery/states/agent-blocks-prep", { waitUntil: "networkidle" });
+      const regions = page.locator(".agent-block-page");
+      expect(await regions.count()).toBeGreaterThan(0);
+      for (let i = 0; i < (await regions.count()); i++) {
+        const region = regions.nth(i);
+        await expect(region).toHaveAttribute("role", "region");
+        await expect(region).toHaveAttribute("tabindex", "0");
+        await expect(region).toHaveAccessibleName(/^(Tailored résumé|Cover letter) text$/);
+      }
+      const scrolling = await regions.evaluateAll((els) => els.findIndex((el) => el.scrollHeight > el.clientHeight + 1));
+      expect(scrolling, "one of the pages is taller than its box").toBeGreaterThanOrEqual(0);
+      const region = regions.nth(scrolling);
+      await region.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(region).toBeFocused();
+      const ring = await themeRing(region);
+      expect(ring.style, "a focus ring").not.toBe("none");
+      expect(ring.width).toBeGreaterThanOrEqual(2);
+      expect(ring.colour, "the theme's focus colour").toBe(rgb(palette.focus[mode === "light" ? 0 : 1]));
+      await page.keyboard.press("ArrowDown");
+      await expect.poll(() => region.evaluate((el) => el.scrollTop), { message: "ArrowDown scrolls the page of the document" }).toBeGreaterThan(0);
+    });
+  }
 });
 
 /** Records every non-empty value the reply announcer element itself takes, from now on (fix round 2, A9). */

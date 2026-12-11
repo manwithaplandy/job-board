@@ -28,6 +28,7 @@ vi.mock("@/app/actions/agent", () => ({ undoAgentAction: actions.undoAgentAction
 vi.mock("@/app/actions/tracker", () => ({ setStageAction: actions.setStageAction }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: actions.refresh }) }));
 
+import { labelsNotInName } from "@/lib/testing/labelInName";
 import { ShortlistBoard } from "./ShortlistBoard";
 
 function row(jobId: string, over: Partial<ShortlistRow> = {}): ShortlistRow {
@@ -718,6 +719,26 @@ test("a pending generation busies its own button; a full application prep busies
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+// Task M fix round 1, D9: a busy document button keeps words on the page (it showed a spinner alone), and its box
+// is sized for everything it ever says, so the button beside it does not move when "Generate" becomes "Regenerate".
+test("a busy document button reads Generating …, visibly, in a box sized for all of its labels", () => {
+  trackerState.current = tracker({ pending: [generation("lever:acme:1", "cover")] });
+  renderBoard([row("lever:acme:1")]);
+  const [resume, cover] = within(screen.getByRole("group", { name: "Documents for Title lever:acme:1" })).getAllByRole("button");
+  const shown = (button: HTMLElement) => button.querySelector(".stable-label > :not(.stable-label__ghost)");
+  const ghosts = (button: HTMLElement) => [...button.querySelectorAll(".stable-label__ghost")].map((g) => g.textContent).sort();
+  expect(cover.getAttribute("aria-busy")).toBe("true");
+  expect(cover.getAttribute("aria-label") ?? cover.textContent).toContain("Generating cover letter…");
+  expect(shown(cover)?.textContent).toBe("Generating cover letter…");
+  // Nothing hides the words: Astryx's own loading state puts a button's content under aria-hidden and out of view.
+  expect(shown(cover)?.closest('[aria-hidden="true"]'), "the words are not hidden").toBeNull();
+  expect(ghosts(cover)).toEqual(["Generate cover letter", "Regenerate cover letter"]);
+  expect(resume.getAttribute("aria-busy")).not.toBe("true");
+  expect(shown(resume)?.textContent).toBe("Generate résumé");
+  expect(ghosts(resume)).toEqual(["Generating résumé…", "Regenerate résumé"]);
+  expect(labelsNotInName(document.body)).toEqual([]);
+});
+
 test("a generation that settles while the board is open reloads the rows", () => {
   trackerState.current = tracker();
   const view = renderBoard([row("lever:acme:1")]);
@@ -751,4 +772,15 @@ test("app/shortlist/page.tsx passes each job's existing documents to the board",
   const source = readFileSync("app/shortlist/page.tsx", "utf8");
   expect(source).toContain("listGeneratedDocuments(userId)");
   expect(source).toContain("documents={documents}");
+});
+
+// Task M fix round 1, D5 and D8: the Skipped heading's button is named "Skipped 1", and that is what its text reads
+// (it read "Skipped1": two words in two elements, drawn apart by a gap, with no space written between them).
+test("every control on the board holds the text written inside it in its name, the Skipped heading among them", () => {
+  renderBoard([row("gh:acme:4", { state: "skipped", setBy: "user", reasonCode: "pay" }), row("gh:acme:1")]);
+  const skipped = screen.getByRole("button", { name: "Skipped 1" });
+  expect(skipped.textContent?.replace(/\s+/g, " ").trim()).toBe("Skipped 1");
+  expect(labelsNotInName(document.body)).toEqual([]);
+  fireEvent.click(skipped);
+  expect(labelsNotInName(document.body)).toEqual([]);
 });

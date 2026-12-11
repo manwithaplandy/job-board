@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, test } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { LONG_CONTENT, VisualBoardState } from "./VisualBoardState";
 
 afterEach(cleanup);
@@ -24,11 +24,22 @@ describe("production-backed visual board stories", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
-  test("the long-content story renders its long title, company and action", () => {
-    render(<VisualBoardState state="long-content" />);
+  // Task M fix round 1, D7: the state shows what the public board's detail pane shows for the job, the secondary
+  // Apply link among it, and not the retired signed-in "Generate a tailored résumé and cover letter" bar.
+  test("the long-content story renders its long title and company, and the detail pane's own Apply link", () => {
+    const { container } = render(<VisualBoardState state="long-content" />);
 
     expect(screen.getByRole("heading", { name: LONG_CONTENT.title })).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: new RegExp(LONG_CONTENT.company) })).toBeTruthy();
-    expect(screen.getByRole("button", { name: LONG_CONTENT.action })).toBeTruthy();
+    const pane = container.querySelector<HTMLElement>(".board-detail-pane")!;
+    const apply = within(pane).getByRole("link", { name: "Apply" });
+    expect(apply.getAttribute("href")).toMatch(/^https:\/\//);
+    expect(apply.getAttribute("data-variant")).toBe("secondary");
+    expect(apply.closest(".job-detail"), "Apply is the detail's own, not the state's").not.toBeNull();
+    // The pane holds the detail and nothing else: no action of the state's own.
+    expect([...pane.children].map((child) => child.className)).toEqual(["job-detail"].map((c) => expect.stringContaining(c)));
+    expect(screen.queryByRole("button", { name: /Generate a tailored/ })).toBeNull();
+    expect(container.querySelector('[data-variant="primary"]'), "no main fill in the state").toBeNull();
+    expect(Object.keys(LONG_CONTENT).sort()).toEqual(["company", "title"]);
   });
 });

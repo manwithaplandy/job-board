@@ -1,12 +1,13 @@
 /* The assistant's markdown (AgentMarkdown), Astryx tokens only.
-   - A long word or URL in prose wraps; a wide table scrolls inside itself.
+   - A long word or URL in prose wraps. A wide table scrolls inside Astryx Table's own wrapper, a group named
+     "Table" that takes Tab while it overflows and draws the theme's ring; no rule here makes the table itself the
+     scroller (one did, and the wrapper then never saw the overflow, so the keyboard could not reach the scroll).
    - A fenced code block scrolls sideways inside its own box and never wraps (Task 10 fix round 1, a ruling). It is
      drawn by Astryx CodeBlock, unwrapped, whose viewport is the scroller (a named group that takes Tab while it
      overflows, with the theme's ring); the wrapper keeps Markdown's spacing around a code block and bounds it.
    - Its syntax colours come from the theme's text and fill tokens: the Sunny theme sets no --color-syntax-* tokens,
      and Astryx's own were off the palette (a near-black block in dark mode). */
 .agent-markdown { min-width: 0; overflow-wrap: anywhere; }
-.agent-markdown table { display: block; max-width: 100%; overflow-x: auto; }
 
 .agent-markdown__code { min-width: 0; max-width: 100%; margin-block: var(--spacing-4); overflow-wrap: normal; }
 .agent-markdown__code:first-child { margin-block-start: 0; }

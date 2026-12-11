@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Outfit } from "next/font/google";
 import { THEME_COLOR, THEME_INIT_SCRIPT } from "@/lib/theme";
+import { ENTRY_QUERY_INIT_SCRIPT } from "@/lib/entryQuery";
 import { GenerationToastProvider } from "@/components/generation/GenerationToastProvider";
 import { Providers } from "./providers";
 import "./globals.css";
@@ -35,6 +36,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={outfit.variable} data-astryx-theme="sunny" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        {/* An entry page whose query changes it is not painted until it is drawn for that query (lib/entryQuery.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: ENTRY_QUERY_INIT_SCRIPT }} />
         <noscript>
           <meta name="theme-color" media="(prefers-color-scheme: light)" content={THEME_COLOR.light} />
           <meta name="theme-color" media="(prefers-color-scheme: dark)" content={THEME_COLOR.dark} />

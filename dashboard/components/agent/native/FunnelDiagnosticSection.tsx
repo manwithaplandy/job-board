@@ -119,6 +119,9 @@ export function FunnelDiagnosticSection({
                   <span className="native-funnel__dot" data-ui-contract-geometry="data-viz" style={{ background: STAGE_COLOR[stage] }} aria-hidden="true" />
                   <Text type="supporting" weight="semibold" color="inherit">{STAGE_LABELS[stage]}</Text>
                 </HStack>
+                {/* A space in the text between the stage and its count: the visible label is the button's name,
+                    "Applied 5", word for word (the column draws no text of its own). */}
+                {" "}
                 <span className="native-funnel__val">{count}</span>
               </VStack>
             </Button>

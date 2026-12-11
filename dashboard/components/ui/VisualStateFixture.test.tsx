@@ -73,25 +73,25 @@ describe("every gallery state stands on stubs", () => {
 });
 
 describe("the long-content gallery state", () => {
-  test("renders the long title, the long company and the long primary label, in a job card and a job detail", () => {
+  test("renders the long title and the long company, in a job card and a job detail", () => {
     render(<VisualStateFixture state="long-content" />);
     expect(LONG_CONTENT).toEqual({
       title: "Principal Staff Software Engineer, Developer Infrastructure and Build Systems (Platform)",
       company: "Consolidated International Holdings Group",
-      action: "Generate a tailored résumé and cover letter",
     });
     // The card and the detail both show the title and the company (the card's own text is a visually truncated line).
     expect(screen.getAllByText(LONG_CONTENT.title, { exact: false }).length, "the title: card and detail").toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(LONG_CONTENT.company, { exact: false }).length, "the company: card and detail").toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole("button", { name: LONG_CONTENT.action })).not.toBeNull();
   });
 
-  test("is the view's one main-fill action, inside one main landmark", () => {
+  // Task M fix round 1, D7: what the public board's detail pane shows, and no action of the state's own.
+  test("shows the detail pane's secondary Apply and no main-fill action, inside one main landmark", () => {
     const { container } = render(<VisualStateFixture state="long-content" />);
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(container.querySelector('[data-visual-state="long-content"]')).not.toBeNull();
-    // No other link-button in the detail takes the main fill: "Apply on …" and "Prefill application" need an apply link and Greenhouse.
-    expect(screen.queryByRole("link", { name: /^Apply on/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Apply" }).getAttribute("data-variant")).toBe("secondary");
+    expect(screen.queryByRole("button", { name: /Generate a tailored/ })).toBeNull();
+    expect(container.querySelector('[data-visual-state="long-content"] [data-variant="primary"]')).toBeNull();
     expect(screen.queryByRole("button", { name: /Prefill application/ })).toBeNull();
   });
 

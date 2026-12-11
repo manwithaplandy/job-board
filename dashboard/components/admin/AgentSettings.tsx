@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
@@ -59,16 +59,25 @@ function Switch({
   value: boolean;
   onChange: (v: boolean) => void;
 }) {
+  // The help line is drawn under the control, not between the label and the control (where Selector draws its own
+  // `description`), so the three switches' labels share a line and their controls the next. It is still the
+  // control's description.
+  const helpId = useId();
   return (
-    <div className="admin-fields__end">
+    <VStack gap={1}>
       <Selector
         label={label}
-        description={description}
+        aria-describedby={description ? helpId : undefined}
         options={ON_OFF}
         value={value ? "on" : "off"}
         onChange={(next) => onChange(next === "on")}
       />
-    </div>
+      {description && (
+        <Text as="p" id={helpId} type="supporting" color="secondary">
+          {description}
+        </Text>
+      )}
+    </VStack>
   );
 }
 

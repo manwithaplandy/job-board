@@ -4,7 +4,7 @@ import { HARNESS_VIEWS, harnessPages, harnessRoutes, stateRoutes, sweep } from "
 import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // Task 12: the gallery pages on Astryx. Each page answers, has one main landmark and sends no request that changes
-// anything; the long-content state keeps its long title, company and action inside the viewport in both modes.
+// anything; the long-content state keeps its long title and company inside the viewport in both modes.
 // After the merge of main the list also holds the harness pages whose subjects main changed: the public board (it must
 // not save its filters on load, #89), the cut-off reply, and the shortlist and documents pages with main's Generate rows.
 const PAGES = [
@@ -37,22 +37,33 @@ for (const mode of ["light", "dark"] as const) {
       });
     }
 
-    for (const width of [390, 1440]) {
-      test(`long-content at ${width}: the three long strings are shown whole, nothing scrolls sideways, the page is on the palette and readable`, async ({ page }) => {
+    // Fix round 1, D7: the state shows what the public board's detail pane shows for the job (the secondary Apply
+    // among it), not a primary bar of its own; nothing is clipped at any width, 320 included.
+    for (const width of [320, 390, 1440]) {
+      test(`long-content at ${width}: the long title and company are shown whole, the detail's Apply is its own, nothing is clipped or scrolls sideways, the page is on the palette and readable`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
         await page.goto("/ui-gallery/states/long-content", { waitUntil: "networkidle" });
-        for (const text of [LONG_CONTENT.title, LONG_CONTENT.company, LONG_CONTENT.action]) {
+        for (const text of [LONG_CONTENT.title, LONG_CONTENT.company]) {
           await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
         }
         const overflow = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
         expect(overflow.scrollWidth, "document scrollWidth").toBeLessThanOrEqual(overflow.clientWidth);
-        const action = page.getByRole("button", { name: LONG_CONTENT.action });
+        await expect(page.getByRole("button", { name: /Generate a tailored/ }), "the retired signed-in action").toHaveCount(0);
+        const action = page.locator(".board-detail-pane .job-detail").getByRole("link", { name: "Apply" });
+        await expect(action).toBeVisible();
+        await expect(action).toHaveAttribute("data-variant", "secondary");
         const box = await action.boundingBox();
         expect(box, "the action's box").not.toBeNull();
         expect(box!.x, "the action starts inside the viewport").toBeGreaterThanOrEqual(0);
         expect(box!.x + box!.width, "the action ends inside the viewport").toBeLessThanOrEqual(width);
         expect(box!.height, "a 44px target at least").toBeGreaterThanOrEqual(36);
-        const clipped = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("h1, h2, h3, h4, button, a")].filter((el) => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible").map((el) => (el.textContent ?? "").trim().slice(0, 40)));
+        // No label is cut: nothing that names a thing (a heading, a button, a link, or the text inside one) is wider
+        // than a box that hides what does not fit.
+        const clipped = await page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>("h1, h2, h3, h4, button, a, button *, a *")]
+            .filter((el) => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible")
+            .map((el) => `${el.tagName.toLowerCase()} "${(el.textContent ?? "").trim().slice(0, 40)}"`),
+        );
         expect(clipped, "text cut off by its own box").toEqual([]);
         expect(await offPaletteColours(page, m), "palette").toEqual([]);
         const reading = await unreadableText(page);

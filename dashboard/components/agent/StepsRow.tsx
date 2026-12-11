@@ -49,25 +49,28 @@ export function StepsRow({
     );
   return (
     <div className="agent-steps" data-steps={state}>
-      {/* The label names the toggle; the time beside it is for the eye only (the Send button's
-          status announces the wait). */}
-      <Button
-        variant="ghost"
-        label={label}
-        className="agent-steps__toggle"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={onToggle}
-        icon={stateIcon}
-        endContent={<Icon icon={open ? ChevronUp : ChevronDown} size="sm" />}
-      >
-        <span className="agent-steps__label">{label}</span>
+      {/* The label names the toggle, and is all the text inside it: the button's name is its visible label, word
+          for word. The time is beside the button, not in it, and for the eye only (the Send button's status
+          announces the wait). */}
+      <div className="agent-steps__head">
+        <Button
+          variant="ghost"
+          label={label}
+          className="agent-steps__toggle"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={onToggle}
+          icon={stateIcon}
+          endContent={<Icon icon={open ? ChevronUp : ChevronDown} size="sm" />}
+        >
+          <span className="agent-steps__label">{label}</span>
+        </Button>
         {state === "working" && (
           <span className="agent-steps__timer" aria-hidden="true" data-steps-part="timer">
             {formatElapsed(elapsedMs)}
           </span>
         )}
-      </Button>
+      </div>
       <ul id={panelId} className="agent-steps__panel" hidden={!open} data-steps-part="panel">
         {summary.groups.map((g) => (
           <li key={g.key}>

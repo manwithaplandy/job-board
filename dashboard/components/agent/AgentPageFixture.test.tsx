@@ -40,6 +40,7 @@ import { normalizeAskText } from "@/lib/agent/surfaces/v3/bridge";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { AGENT_HARNESS_ONLY_STATES, AGENT_PAGE_FIXTURE_STATES, APPROVAL_TITLE, ASK_PENDING_TEXT, CODE_CHART_STAGES, LONG_TAB_LABELS, LONG_TOKEN } from "./agentPageFixtureStates";
 import { WORKSPACE_UPDATING } from "./workspace/WorkspacePane";
+import { labelsNotInName } from "@/lib/testing/labelInName";
 
 // A tab's shown label: its text without the parts hidden from view or from assistive technology
 // (an Astryx tab draws its label twice, once hidden, to hold its width when bold).
@@ -370,4 +371,11 @@ describe("Spec 09 adaptive hybrid fixtures", () => {
     expect(container.querySelector("iframe[sandbox]")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Open shortlist" })).toBeTruthy();
   });
+});
+
+// Task M fix round 1, D8. On every agent page state, a control named by aria-label holds the text written inside it
+// (the steps toggle held a timer its name did not; a funnel button read "Applied5" under the name "Applied 5").
+test.each([...AGENT_PAGE_FIXTURE_STATES, ...AGENT_HARNESS_ONLY_STATES])("%s: every control's name holds the text written inside it", (state) => {
+  const { container } = render(<AgentPageFixture state={state} />);
+  expect(labelsNotInName(container)).toEqual([]);
 });

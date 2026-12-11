@@ -129,20 +129,20 @@
      tiles with white initials, so they're theme-independent by design: the dark
      values are identical, which preserves the already-validated white-text contrast. */
   --logo-1: #3f6695;
-  --logo-2: #4f8a7e;
-  --logo-3: #8a6da3;
-  --logo-4: #a9663f;
+  --logo-2: #487e73;
+  --logo-3: #8669a0;
+  --logo-4: #a6643e;
   --logo-5: #4a7a52;
-  --logo-6: #b08a3e;
-  --logo-7: #6f88a8;
+  --logo-6: #8f7032;
+  --logo-7: #5c7799;
   --logo-8: #9a5b6e;
   --logo-9: #586b8c;
-  --logo-10: #5f8f6a;
-  --logo-11: #9c6a4a;
-  --logo-12: #5e7e9e;
-  --logo-13: #8a7d52;
+  --logo-10: #547e5e;
+  --logo-11: #9b6a4a;
+  --logo-12: #597896;
+  --logo-13: #80744c;
   --logo-14: #7a6aa0;
-  --logo-15: #4f8a86;
+  --logo-15: #487e7b;
   --logo-16: #a05f5f;
 
   /* Fit-score badge tint lightness — only the oklch LIGHTNESS is a token so the
@@ -257,20 +257,20 @@
 
   /* Logo/avatar tiles — identical to light (opaque, white-text, theme-independent). */
   --logo-1: #3f6695;
-  --logo-2: #4f8a7e;
-  --logo-3: #8a6da3;
-  --logo-4: #a9663f;
+  --logo-2: #487e73;
+  --logo-3: #8669a0;
+  --logo-4: #a6643e;
   --logo-5: #4a7a52;
-  --logo-6: #b08a3e;
-  --logo-7: #6f88a8;
+  --logo-6: #8f7032;
+  --logo-7: #5c7799;
   --logo-8: #9a5b6e;
   --logo-9: #586b8c;
-  --logo-10: #5f8f6a;
-  --logo-11: #9c6a4a;
-  --logo-12: #5e7e9e;
-  --logo-13: #8a7d52;
+  --logo-10: #547e5e;
+  --logo-11: #9b6a4a;
+  --logo-12: #597896;
+  --logo-13: #80744c;
   --logo-14: #7a6aa0;
-  --logo-15: #4f8a86;
+  --logo-15: #487e7b;
   --logo-16: #a05f5f;
 
   /* Fit-score badge tint lightness — subtle colored chips on charcoal (first pass;
@@ -390,20 +390,20 @@
   
     /* Logo/avatar tiles — identical to light (opaque, white-text, theme-independent). */
     --logo-1: #3f6695;
-    --logo-2: #4f8a7e;
-    --logo-3: #8a6da3;
-    --logo-4: #a9663f;
+    --logo-2: #487e73;
+    --logo-3: #8669a0;
+    --logo-4: #a6643e;
     --logo-5: #4a7a52;
-    --logo-6: #b08a3e;
-    --logo-7: #6f88a8;
+    --logo-6: #8f7032;
+    --logo-7: #5c7799;
     --logo-8: #9a5b6e;
     --logo-9: #586b8c;
-    --logo-10: #5f8f6a;
-    --logo-11: #9c6a4a;
-    --logo-12: #5e7e9e;
-    --logo-13: #8a7d52;
+    --logo-10: #547e5e;
+    --logo-11: #9b6a4a;
+    --logo-12: #597896;
+    --logo-13: #80744c;
     --logo-14: #7a6aa0;
-    --logo-15: #4f8a86;
+    --logo-15: #487e7b;
     --logo-16: #a05f5f;
   
     /* Fit-score badge tint lightness — subtle colored chips on charcoal (first pass;
@@ -463,6 +463,12 @@ body {
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @keyframes rf-spin { to { transform: rotate(360deg); } }
+
+/* An entry page (/login, /signup, /reset-password) is static HTML that knows nothing of its query. Opened with a
+   query that changes it (an invite code, an error, the "sent" confirmation), it is not painted until React has
+   drawn it for that query: the head script marks <html>, the components that read the query take the mark off in
+   the commit that draws them (lib/entryQuery.ts; Task M fix round 1, D9). visibility, so the layout is ready. */
+:root[data-entry-query="pending"] [data-entry-shell] { visibility: hidden; }
 
 /* Visible keyboard focus for inline-styled inputs (replaces removed outlines).
    The blue rides the box-shadow, NOT border-color: every consumer sets its `border`

@@ -1,20 +1,18 @@
 "use client";
 
-import { Button } from "@astryxdesign/core/Button";
-import { Icon } from "@astryxdesign/core/Icon";
-import { VStack } from "@astryxdesign/core/VStack";
-import { Sparkles } from "lucide-react";
 import type { JobRow } from "@/lib/types";
 import { JobDetail, type JobDetailProps } from "./JobDetail";
 import { JobList } from "./JobList";
 
 export type VisualBoardStateName = "selected" | "filter-empty" | "loading" | "error-retry" | "long-content";
 
-/** The long-content state's three long strings (Astryx plan Task 12, Review Focus 3): what the pill-shaped controls and the cards must wrap or truncate at 390px. */
+/**
+ * The long-content state's long strings (Astryx plan Task 12, Review Focus 3): what the cards and the detail header
+ * must wrap or truncate at 390px and 320px.
+ */
 export const LONG_CONTENT = {
   title: "Principal Staff Software Engineer, Developer Infrastructure and Build Systems (Platform)",
   company: "Consolidated International Holdings Group",
-  action: "Generate a tailored résumé and cover letter",
 } as const;
 
 const noop = () => {};
@@ -27,9 +25,10 @@ const JOB: JobRow = {
   experience_score: 90, comp_score: 91, fit_score: 92, skill_gaps: ["Domain onboarding"],
   url: "https://boards.greenhouse.io/acme/jobs/visual-1",
 };
-// The long-content job has no apply link, so the detail draws no "Apply" action and the state's own primary button
-// (below) is the view's one main fill.
-const LONG_JOB: JobRow = { ...JOB, id: "visual-job-long", title: LONG_CONTENT.title, company_name: LONG_CONTENT.company, ats: "lever", url: null };
+// The long-content job is a public posting like any other: it has an apply link, so the detail draws what the public
+// board draws for it, the secondary Apply among it (Task M fix round 1, D7; the state used to add a primary bar of
+// its own, a signed-in action the product no longer has).
+const LONG_JOB: JobRow = { ...JOB, id: "visual-job-long", title: LONG_CONTENT.title, company_name: LONG_CONTENT.company, ats: "greenhouse", url: "https://boards.greenhouse.io/consolidated/jobs/visual-long" };
 
 function detailProps(state: VisualBoardStateName): Omit<JobDetailProps, "job"> {
   return {
@@ -50,12 +49,7 @@ export function VisualBoardState({ state }: { state: VisualBoardStateName }) {
         <div className="board-list-pane">
           <JobList jobs={[LONG_JOB]} selectedId={LONG_JOB.id} onSelect={noop} onClearFilters={noop} hasUnfilteredJobs />
         </div>
-        <div className="board-detail-pane">
-          <VStack gap={4}>
-            <Button variant="primary" label={LONG_CONTENT.action} icon={<Icon icon={Sparkles} />} />
-            <JobDetail job={LONG_JOB} {...detailProps("selected")} />
-          </VStack>
-        </div>
+        <div className="board-detail-pane"><JobDetail job={LONG_JOB} {...detailProps("selected")} /></div>
       </div>
     );
   }

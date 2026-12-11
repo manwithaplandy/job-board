@@ -43,7 +43,9 @@
 .agent-threads__item { width: 100%; min-width: 0; justify-content: flex-start; }
 .agent-threads__item > * { min-width: 0; }
 .agent-threads__item[aria-current="page"] { color: var(--color-text-accent); background: var(--color-accent-muted); }
-.agent-threads__title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An Astryx Text cut to one line (it shows a cut title in full when the pointer rests on it); the row's own colour
+   and type, as the plain span it replaced had. */
+.agent-threads__title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font: inherit; }
 /* One rule above the footer: the activity panel's own top rule and inset are dropped inside it. */
 .agent-threads__footer { display: grid; gap: var(--spacing-2); justify-items: start; min-width: 0; padding-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
 .agent-threads__footer > * { max-width: 100%; }
@@ -231,10 +233,12 @@
 
 /* The steps row (spec 08 section 7.2): chrome above the answer, not part of it. */
 .agent-steps { display: grid; min-width: 0; border-radius: var(--radius-element); background: var(--color-background-muted); color: var(--color-text-secondary); }
-.agent-steps__toggle { justify-content: flex-start; width: 100%; height: auto; min-height: var(--size-element-md); white-space: normal; text-align: start; }
+/* The toggle and, while working, the time beside it (outside the button: the button's text is its name). */
+.agent-steps__head { display: flex; align-items: center; min-width: 0; }
+.agent-steps__toggle { flex: 1 1 auto; justify-content: flex-start; width: auto; min-width: 0; height: auto; min-height: var(--size-element-md); white-space: normal; text-align: start; }
 .agent-steps__toggle > :last-child { margin-inline-start: auto; }
 .agent-steps__label { min-width: 0; overflow-wrap: anywhere; }
-.agent-steps__timer { margin-inline-start: var(--spacing-2); font-variant-numeric: tabular-nums; font-weight: var(--font-weight-normal); }
+.agent-steps__timer { flex: none; padding-inline: var(--spacing-1) var(--spacing-3); font-size: var(--text-supporting-size); font-variant-numeric: tabular-nums; font-weight: var(--font-weight-normal); }
 .agent-steps__spinner, .agent-steps__icon { display: inline-flex; flex: none; }
 .agent-steps__spinner--inline { margin-inline-start: var(--spacing-2); vertical-align: middle; }
 .agent-steps__panel {

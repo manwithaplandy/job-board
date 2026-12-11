@@ -906,6 +906,105 @@ test("at 390px no line of the meta line starts with its separator", { tag: "@siz
   }
 });
 
+// Fix round 1, D6. The detail header held the title between the company disc and the fit ring at every width: at
+// a 320px window the title's column was 114px (80px in the long-content frame) and words broke inside themselves
+// ("Infrastruc/ture"). Where the pane's column is too narrow for the three in a row, the disc and the ring share
+// the first row and the title and company take the full row under them; a word breaks only when it alone is wider
+// than that row.
+type HeaderLook = { split: string[]; titleWidth: number; columnWidth: number; logo: number[]; title: number[]; ring: number[] | null; pageSw: number; pageCw: number };
+const headerLook = (page: Page): Promise<HeaderLook> =>
+  page.locator(".job-detail__header").first().evaluate((header) => {
+    const box = (el: Element) => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; };
+    const column = header.querySelector<HTMLElement>(".job-detail__title")!;
+    const heading = column.querySelector("h1")!;
+    const company = heading.nextElementSibling!;
+    const split: string[] = [];
+    for (const el of [heading, company]) {
+      const room = el.getBoundingClientRect().width;
+      const probe = document.createElement("span");
+      const cs = getComputedStyle(el);
+      probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${cs.font};letter-spacing:${cs.letterSpacing};`;
+      document.body.appendChild(probe);
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        // A word, or a part of one up to a hyphen or slash (a line may end after those).
+        for (const m of (node.nodeValue ?? "").matchAll(/[^\s\-\/]+[\-\/]?/g)) {
+          const range = document.createRange();
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+          if (lines.size <= 1) continue;
+          probe.textContent = m[0];
+          if (probe.getBoundingClientRect().width <= room) split.push(m[0]);
+        }
+      }
+      probe.remove();
+    }
+    const ring = header.querySelector(".job-detail__ring");
+    return {
+      split,
+      titleWidth: Math.round(heading.getBoundingClientRect().width),
+      columnWidth: Math.round(header.getBoundingClientRect().width),
+      logo: box(header.querySelector(".job-detail__logo")!),
+      title: box(column),
+      ring: ring ? box(ring) : null,
+      pageSw: document.documentElement.scrollWidth,
+      pageCw: document.documentElement.clientWidth,
+    };
+  });
+
+test.describe("the detail header: no word of the title or company is split unless it is wider than its row", () => {
+  const PLACES: { name: string; go: (page: Page, viewport: { width: number; height: number }) => Promise<void> }[] = [
+    { name: "the detail harness", go: (page, viewport) => openDetail(page, "ready", viewport) },
+    {
+      name: "the board",
+      go: async (page, viewport) => {
+        await open(page, viewport);
+        await card(page, "Senior Product Engineer 1").getByText("Senior Product Engineer 1", { exact: true }).click();
+        await expect(page.locator(".board-detail-pane").getByRole("heading", { level: 1 })).toHaveText("Senior Product Engineer 1");
+      },
+    },
+    {
+      name: "long-content",
+      go: async (page, viewport) => {
+        await page.setViewportSize(viewport);
+        await page.goto("/ui-gallery/states/long-content", { waitUntil: "networkidle" });
+        await expect(page.locator(".board-detail-pane").getByRole("heading", { level: 1 })).toBeVisible();
+      },
+    },
+  ];
+  for (const place of PLACES) {
+    for (const width of [320, 390]) {
+      test(`${place.name} at ${width}: the title and company have the full row, under the disc and the ring`, async ({ page }) => {
+        await place.go(page, { width, height: 844 });
+        const look = await headerLook(page);
+        expect(look.split, "words drawn on two lines that would fit their row").toEqual([]);
+        expect(look.titleWidth, "the title's box").toBeGreaterThanOrEqual(200);
+        expect(look.titleWidth, "the title has the header's whole row").toBeGreaterThanOrEqual(look.columnWidth - 1);
+        expect(look.title[1], "the title starts under the disc").toBeGreaterThanOrEqual(look.logo[3]);
+        if (look.ring) {
+          expect(look.title[1], "the title starts under the ring").toBeGreaterThanOrEqual(look.ring[3]);
+          expect(look.ring[2], "the ring is at the row's end").toBeGreaterThanOrEqual(look.title[2] - 1);
+          expect(look.ring[0], "the ring is clear of the disc").toBeGreaterThanOrEqual(look.logo[2]);
+        }
+        expect(look.logo[0], "the disc is at the row's start").toBeLessThanOrEqual(look.title[0] + 1);
+        expect(look.pageSw, "the page does not scroll sideways").toBeLessThanOrEqual(look.pageCw);
+      });
+    }
+  }
+
+  test("the detail harness at 1440: the three stay in one row, the title between the disc and the ring", async ({ page }) => {
+    await openDetail(page, "ready", { width: 1440, height: 900 });
+    const look = await headerLook(page);
+    expect(look.split).toEqual([]);
+    expect(look.title[0], "the title starts after the disc").toBeGreaterThanOrEqual(look.logo[2]);
+    expect(look.title[1], "the title starts level with the disc").toBeLessThan(look.logo[3]);
+    expect(look.ring, "the harness job has a fit ring").not.toBeNull();
+    expect(look.ring![0], "the ring is after the title").toBeGreaterThanOrEqual(look.title[2]);
+    expect(look.ring![1], "the ring is level with the title").toBeLessThan(look.title[3]);
+  });
+});
+
 test.describe("other jobs, and the pane's fills", () => {
   /** The buttons and links in the pane that carry the theme's main fill. */
   const mainFills = (page: Page) => pane(page).evaluate((root) => {

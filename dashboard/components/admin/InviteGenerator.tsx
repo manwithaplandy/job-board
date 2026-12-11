@@ -105,16 +105,19 @@ export function InviteGenerator({ action = createInviteAction }: {
               <StableLabel shown={busy ? GENERATING : GENERATE} all={[GENERATE, GENERATING]} />
             </Button>
           </div>
+          {/* Under the fields, in the grid's first column: the button's box (an outlined one, as a field's is) and the
+              field that takes its place start at the fields' own edge. */}
+          <div className="admin-fields__under">
+            {showCustom ? (
+              <TextInput ref={takeFocus} label="Custom code" placeholder="e.g. TEAM-2026" value={customCode} onChange={setCustomCode} />
+            ) : (
+              <Button variant="secondary" label="Use a custom code" onClick={() => {
+                arm(); // the field replaces this button, so it takes focus
+                setShowCustom(true);
+              }} />
+            )}
+          </div>
         </div>
-
-        {showCustom ? (
-          <TextInput ref={takeFocus} label="Custom code" placeholder="e.g. TEAM-2026" value={customCode} onChange={setCustomCode} />
-        ) : (
-          <Button variant="ghost" label="Use a custom code" onClick={() => {
-            arm(); // the field replaces this button, so it takes focus
-            setShowCustom(true);
-          }} />
-        )}
 
         <Announce>{busy ? "Generating invite" : minted ? "Invite created" : ""}</Announce>
         {error && <InlineAlert>{error}</InlineAlert>}

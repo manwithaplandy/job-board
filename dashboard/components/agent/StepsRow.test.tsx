@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { StepSummary } from "@/lib/agent/steps";
+import { labelsNotInName } from "@/lib/testing/labelInName";
 import { StepsRow } from "./StepsRow";
 
 afterEach(cleanup);
@@ -37,9 +38,21 @@ test("working: the current label and a timer that screen readers skip", () => {
 });
 
 test("working with no steps yet still shows the row", () => {
-  row({ state: "working", summary: none, currentLabel: "Thinking", elapsedMs: 0 });
+  const { container } = row({ state: "working", summary: none, currentLabel: "Thinking", elapsedMs: 0 });
   expect(toggle().textContent).toContain("Thinking");
-  expect(toggle().textContent).toContain("0:00");
+  expect(container.querySelector('[data-steps="working"] [data-steps-part="timer"]')?.textContent).toBe("0:00");
+});
+
+// Task M fix round 1, D8: the toggle's name is its visible label, word for word. The time is drawn beside the
+// button, in the same row, and is no part of the button's text.
+test("working: the toggle's text is its label and nothing else; the timer is beside it, not inside", () => {
+  const { container } = row({ state: "working", summary: none, currentLabel: "Searching your reviewed jobs", elapsedMs: 65_000 });
+  expect(toggle().getAttribute("aria-label")).toBe("Searching your reviewed jobs");
+  expect(toggle().textContent?.trim()).toBe("Searching your reviewed jobs");
+  expect(labelsNotInName(container)).toEqual([]);
+  const timer = container.querySelector('[data-steps-part="timer"]')!;
+  expect(toggle().contains(timer)).toBe(false);
+  expect(timer.parentElement).toBe(toggle().parentElement);
 });
 
 test("done: the headline, and no timer", () => {

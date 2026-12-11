@@ -50,9 +50,15 @@ function DocText({ children }: { children: string }) {
   );
 }
 
-function ResumePreview({ resume }: { resume: TailoredResume }) {
+/**
+ * The document's page scrolls inside itself past its height, so it is a named region the keyboard can reach and
+ * scroll (the way the documents page's text regions are), with the theme's focus ring (blocks-layout.css).
+ */
+const pageRegion = (label: string) => ({ className: "agent-block-page", role: "region", "aria-label": label, tabIndex: 0 }) as const;
+
+function ResumePreview({ resume, label }: { resume: TailoredResume; label: string }) {
   return (
-    <div className="agent-block-page">
+    <div {...pageRegion(label)}>
       <Text as="p" weight="bold" className="agent-block-wrap">
         {resume.name}
       </Text>
@@ -136,9 +142,9 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
       {text === null ? (
         <BlockNote>{block.doc === "resume" ? "No tailored résumé for this job yet." : "No cover letter for this job yet."}</BlockNote>
       ) : block.doc === "resume" && fields.resume ? (
-        <ResumePreview resume={fields.resume} />
+        <ResumePreview resume={fields.resume} label={`${title} text`} />
       ) : (
-        <div className="agent-block-page">
+        <div {...pageRegion(`${title} text`)}>
           <DocText>{text}</DocText>
         </div>
       )}

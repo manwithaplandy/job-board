@@ -43,11 +43,17 @@ describe.each([
     expect(contrast(palette.onFocus[m], palette.focus[m])).toBeGreaterThanOrEqual(4.5);
   });
 
-  test("a company badge's initials read on every badge colour", () => {
-    // Decorative (the card names the company), bold, and unchanged from the old tiles: 3:1.
-    for (let i = 1; i <= 16; i++) {
-      expect(contrast(palette.logoInk[m], palette[`logo${i}` as keyof typeof palette][m])).toBeGreaterThanOrEqual(3);
-    }
+  // Task M fix round 1, D4. The initials are small text on a phone (13px bold on the card), so they need 4.5:1, not
+  // the 3:1 of large text: every badge colour, with the one ink, in each mode. The set is counted so a seventeenth
+  // colour cannot be added outside this test.
+  test("a company badge's initials read on every badge colour, as small text", () => {
+    const tints = Object.keys(palette).filter((key) => /^logo\d+$/.test(key));
+    expect(tints).toHaveLength(16);
+    const low = tints
+      .map((key) => ({ key, ratio: contrast(palette.logoInk[m], palette[key as keyof typeof palette][m]) }))
+      .filter((t) => t.ratio < 4.5)
+      .map((t) => `${t.key} ${t.ratio.toFixed(2)}:1`);
+    expect(low).toEqual([]);
   });
 
   test("each status colour reads on its own tint", () => {

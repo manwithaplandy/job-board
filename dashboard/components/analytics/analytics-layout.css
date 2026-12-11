@@ -12,7 +12,9 @@
 }
 
 /* 2. The overview and the section nav (sticky; the scroll-spy scanline in PipelineDashboard reads its height). */
-.analytics-overview { scroll-margin-top: 130px; }
+/* The stat tiles start the page's section gap under the intro line, the gap that is under them too (before the
+   section nav); they started right under it (Task M fix round 1, D5). */
+.analytics-overview { scroll-margin-top: 130px; margin-block-start: var(--spacing-6); }
 .analytics-summary { max-width: 760px; margin-block-start: var(--spacing-3); }
 .analytics-summary strong { color: var(--color-text-primary); }
 .analytics-nav {

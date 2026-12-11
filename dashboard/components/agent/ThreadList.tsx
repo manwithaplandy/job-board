@@ -79,16 +79,14 @@ export function ThreadList({
         <ul className="agent-threads__list">
           {threads.map((t) => (
             <li key={t.id}>
-              {/* The title is cut with an ellipsis inside the column; the link keeps its full name. */}
-              <Button
-                href={host.threadHref(t.id)}
-                variant="ghost"
-                label={t.title}
-                className="agent-threads__item"
-                aria-current={t.id === currentId ? "page" : undefined}
-                tooltip={t.title}
-              >
-                <span className="agent-threads__title">{t.title}</span>
+              {/* The title is cut with an ellipsis inside the column; the link keeps its full name. Only a title
+                  that is cut is shown again, in full, and beside the list, not over the row above: the pointer
+                  resting on it gets the Text's own tooltip, keyboard focus the Button's. A tooltip on every row
+                  drew each title twice, and several at once as focus ran down the list (Task M fix round 1, D9). */}
+              <Button href={host.threadHref(t.id)} variant="ghost" label={t.title} className="agent-threads__item" aria-current={t.id === currentId ? "page" : undefined}>
+                <Text maxLines={1} hasTruncateTooltip="end" className="agent-threads__title">
+                  {t.title}
+                </Text>
               </Button>
             </li>
           ))}

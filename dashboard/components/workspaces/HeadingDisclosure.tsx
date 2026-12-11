@@ -43,6 +43,9 @@ export function HeadingDisclosure({
           <HStack justify="start" align="center" width="100%" gap={2}>
             <Icon icon={open ? ChevronDown : ChevronRight} size="sm" />
             <Text type="large" weight="bold">{title}</Text>
+            {/* A space in the text between the title and the count, so the visible label reads "Skipped 3", the
+                button's name word for word (the row's gap draws the distance; a flex row draws no text of its own). */}
+            {" "}
             <Text type="supporting" weight="semibold">{count}</Text>
           </HStack>
         </Button>

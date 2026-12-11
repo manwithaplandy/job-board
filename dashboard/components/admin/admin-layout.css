@@ -20,8 +20,12 @@
    button's spacer is a label-sized blank, putting the button level with the fields' controls. */
 .admin-fields__action { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); }
 .admin-fields__spacer { visibility: hidden; }
-.admin-fields > .admin-fields__end { align-self: end; }
-.admin-fields--generator { grid-template-columns: minmax(180px, 1fr) 140px 200px auto; }
+/* The generator's note, max uses and expiry, then its button. The expiry's column holds its placeholder whole: the
+   date field keeps 60px at each side for its calendar and clear buttons, which left "Select a date" 78px of a 200px
+   column and cut its last letter (Task M fix round 1, D5). Under the fields, in the first column, "Use a custom
+   code" and the field that takes its place. */
+.admin-fields--generator { grid-template-columns: minmax(160px, 1fr) 140px 232px auto; }
+.admin-fields__under { grid-column: 1; min-width: 0; }
 .admin-fields--settings { grid-template-columns: minmax(0, 200px) minmax(0, 150px) auto; }
 .admin-fields--agent { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .admin-form { max-width: var(--content-form); min-width: 0; }

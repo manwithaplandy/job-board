@@ -49,7 +49,8 @@ for (const mode of ["light", "dark"] as const) {
         await page.setViewportSize({ width: 390, height: 900 });
         await open(page, p);
         // Open what can open, so its controls are measured too.
-        for (const name of [/^Skipped/, "Agent activity (2)", "Show résumé text"]) {
+        // (View résumé: a generated document's text, with its Download PDF and Copy.)
+        for (const name of [/^Skipped/, "Agent activity (2)", "Show résumé text", "View résumé"]) {
           const t = page.getByRole("button", { name }).first();
           if (await t.count()) await t.click();
         }
@@ -152,13 +153,13 @@ test.describe("shortlist actions", () => {
     await open(page, "shortlist");
     await page.getByRole("checkbox", { name: "Compare Engineer 2" }).check({ force: true });
     await page.getByRole("checkbox", { name: "Compare Engineer 3" }).check({ force: true });
-    await expect(page.getByRole("link", { name: "Compare" })).toHaveAttribute("href", "/agent?compare=gh%3Aacme%3A2,gh%3Aacme%3A3");
+    await expect(page.getByRole("link", { name: "Compare" })).toHaveAttribute("href", "/?compare=gh%3Aacme%3A2,gh%3Aacme%3A3");
   });
 
   test("the empty state keeps its words and its call to action", async ({ page }) => {
     await open(page, "shortlist", "&empty=1");
     await expect(page.getByText("Nothing on your shortlist yet")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Ask the agent" })).toHaveAttribute("href", "/agent");
+    await expect(page.getByRole("link", { name: "Ask the agent" })).toHaveAttribute("href", "/");
     await page.getByRole("button", { name: "Refresh suggestions" }).click();
     await expect.poll(async () => (await named(page, "refreshSuggested")).length).toBe(1);
   });
@@ -251,8 +252,9 @@ test.describe("documents", () => {
   test("the generated documents show their badges and the empty page keeps its words", async ({ page }) => {
     await open(page, "documents");
     const list = page.getByRole("list", { name: "Generated documents" });
-    await expect(list.getByText("Cover letter")).toBeVisible();
-    await expect(list.getByText("Outdated")).toBeVisible();
+    // The badges' own words, whole: the row's "View cover letter" button holds the same words.
+    await expect(list.getByText("Cover letter", { exact: true })).toBeVisible();
+    await expect(list.getByText("Outdated", { exact: true })).toBeVisible();
     await open(page, "documents", "&empty=1");
     await expect(page.getByText("No résumé yet. Upload one below, or add it on your profile.")).toBeVisible();
     await expect(page.getByText("No uploads yet.")).toBeVisible();
@@ -921,6 +923,431 @@ test.describe("layout and live regions, round 2", () => {
     await open(page, "looking-for");
     expect(await samples(() => page.getByRole("button", { name: "Approve", exact: true }).click()), "across Approve").toHaveLength(1);
   });
+});
+
+// ---- Main's #88, moved to Astryx in the merge: documents from a shortlist row, and reading them on /documents ----
+
+const GENERATION_REFUSED = "You’ve used this month’s generations. They reset next month.";
+const DETAILS_PENDING = "Job details are being prepared. Try again shortly.";
+const REPLACE_RESUME = "Replace the résumé you have for this job? It uses one generation from your monthly allowance.";
+const documentsOf = (row: Locator, title: string) => row.getByRole("group", { name: `Documents for ${title}` });
+
+test.describe("a shortlist row's documents", () => {
+  test("Generate résumé sends the job and document once; the row then offers Regenerate and View documents, with focus kept", async ({ page }) => {
+    await open(page, "shortlist");
+    const row = page.getByRole("article", { name: "Engineer 2" });
+    const group = documentsOf(row, "Engineer 2");
+    await expect(group.getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"]);
+    await expect(group.getByRole("link", { name: "View documents" })).toHaveCount(0);
+    await group.getByRole("button", { name: "Generate résumé" }).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => named(page, "generateDocument")).toEqual([{ name: "generateDocument", args: ["gh:acme:2", "resume"] }]);
+    await expect(group.getByRole("button", { name: "Regenerate résumé" })).toBeFocused();
+    await expect(group.getByRole("button", { name: "Generate cover letter" })).toBeVisible();
+    await expect(group.getByRole("link", { name: "View documents" })).toHaveAttribute("href", "/documents");
+    await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveCount(0);
+  });
+
+  test("Regenerate asks first: focus goes to Cancel, Cancel returns it and sends nothing, confirming sends one generation", async ({ page }) => {
+    await open(page, "shortlist");
+    const row = page.getByRole("article", { name: "Engineer 3" });
+    const group = documentsOf(row, "Engineer 3");
+    await expect(group.getByRole("button")).toHaveText(["Regenerate résumé", "Generate cover letter"]);
+    await expect(group.getByRole("link", { name: "View documents" })).toHaveAttribute("href", "/documents");
+    await group.getByRole("button", { name: "Regenerate résumé" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(row.getByText(REPLACE_RESUME)).toBeVisible();
+    await expect(row.getByRole("button", { name: "Cancel" })).toBeFocused();
+    // The confirmation takes the documents' place: only one of the two is ever shown.
+    await expect(group).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(row.getByText(REPLACE_RESUME)).toHaveCount(0);
+    await expect(group.getByRole("button", { name: "Regenerate résumé" })).toBeFocused();
+    expect(await named(page, "generateDocument")).toEqual([]);
+    await waitArmed(page);
+    await page.keyboard.press("Enter");
+    await waitArmed(page);
+    await row.getByRole("button", { name: "Regenerate", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => named(page, "generateDocument")).toEqual([{ name: "generateDocument", args: ["gh:acme:3", "resume"] }]);
+    await expect(row.getByText(REPLACE_RESUME)).toHaveCount(0);
+    await expect(group.getByRole("button", { name: "Regenerate résumé" })).toBeFocused();
+  });
+
+  test("while a generation is starting its button is busy and says what is being written; a second press sends nothing", async ({ page }) => {
+    await open(page, "shortlist", "&slow=1");
+    const row = page.getByRole("article", { name: "Engineer 2" });
+    const group = documentsOf(row, "Engineer 2");
+    const button = group.getByRole("button").first();
+    const before = (await button.boundingBox())!;
+    await button.click();
+    await expect(button).toHaveAttribute("aria-busy", "true");
+    await expect(row.getByRole("status").filter({ hasText: "Generating the résumé" })).toBeAttached();
+    // The other document's button is not busy.
+    await expect(group.getByRole("button").nth(1)).not.toHaveAttribute("aria-busy", "true");
+    const busy = (await button.boundingBox())!;
+    expect(Math.abs(busy.width - before.width), "the busy button keeps its width").toBeLessThanOrEqual(0.5);
+    expect(Math.abs(busy.height - before.height), "the busy button keeps its height").toBeLessThanOrEqual(0.5);
+    await waitArmed(page);
+    await button.click({ force: true });
+    await expect(group.getByRole("button", { name: "Regenerate résumé" })).toBeVisible();
+    await page.waitForTimeout(300);
+    expect((await named(page, "generateDocument")).length).toBe(1);
+    await expect(row.getByText(REPLACE_RESUME)).toHaveCount(0);
+  });
+
+  test("a refused generation shows the route's own words in an error alert in its row, and the row still offers Generate", async ({ page }) => {
+    await open(page, "shortlist", "&fail=1");
+    const row = page.getByRole("article", { name: "Engineer 2" });
+    await documentsOf(row, "Engineer 2").getByRole("button", { name: "Generate cover letter" }).click();
+    await failures(page, GENERATION_REFUSED);
+    await expect(row.locator('.astryx-banner[data-status="error"]').filter({ hasText: GENERATION_REFUSED })).toHaveCount(1);
+    await expect(page.locator('.astryx-banner[data-status="error"]')).toHaveCount(1);
+    await expect(documentsOf(row, "Engineer 2").getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"]);
+    expect(await named(page, "generateDocument")).toEqual([{ name: "generateDocument", args: ["gh:acme:2", "cover"] }]);
+    await focusIsReal(page);
+  });
+
+  test("a posting whose details are still being fetched says so as a status in its row, never as an alert", async ({ page }) => {
+    await open(page, "shortlist");
+    const row = page.getByRole("article", { name: "Engineer 4" });
+    await documentsOf(row, "Engineer 4").getByRole("button", { name: "Generate résumé" }).click();
+    await expect(row.getByRole("status").filter({ hasText: DETAILS_PENDING })).toBeVisible();
+    await expect(row.locator(".astryx-banner").filter({ hasText: DETAILS_PENDING })).toHaveAttribute("data-status", "info");
+    await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveCount(0);
+    await expect(page.locator('.astryx-banner[data-status="error"]')).toHaveCount(0);
+    // Nothing started: the row still offers Generate, and a later press clears the note.
+    await expect(documentsOf(row, "Engineer 4").getByRole("button")).toHaveText(["Generate résumé", "Generate cover letter"]);
+    await focusIsReal(page);
+  });
+
+  test("a skipped job with a closed posting offers no documents", async ({ page }) => {
+    await open(page, "shortlist");
+    await page.getByRole("button", { name: /^Skipped/ }).click();
+    const row = page.getByRole("article", { name: "Engineer 5" });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole("group", { name: /^Documents for/ })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: /^Documents for/ })).toHaveCount(5);
+  });
+
+  test("the confirmation's two buttons are 44px and stay inside the row at 390 @size", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await open(page, "shortlist");
+    const row = page.getByRole("article", { name: "Engineer 3" });
+    await documentsOf(row, "Engineer 3").getByRole("button", { name: "Regenerate résumé" }).click();
+    await expect(row.getByText(REPLACE_RESUME)).toBeVisible();
+    const edge = (await row.boundingBox())!;
+    for (const name of ["Regenerate", "Cancel"]) {
+      const b = (await row.getByRole("button", { name, exact: true }).boundingBox())!;
+      expect(b.height, `${name} height`).toBeGreaterThanOrEqual(44);
+      expect(b.width, `${name} width`).toBeGreaterThanOrEqual(44);
+      expect(b.x, `${name} starts inside the row`).toBeGreaterThanOrEqual(edge.x);
+      expect(b.x + b.width, `${name} ends inside the row`).toBeLessThanOrEqual(edge.x + edge.width + 0.5);
+    }
+    const { sw, cw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+    expect(sw).toBeLessThanOrEqual(cw);
+  });
+
+  test("a double tap on Generate sends one generation and opens no confirmation; one on the confirmation's Regenerate sends one @size", async ({ page }) => {
+    test.skip(test.info().project.name !== "touch", "a touch project test");
+    const doubleTap = async (target: Locator) => {
+      await target.scrollIntoViewIfNeeded();
+      const box = (await target.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.touchscreen.tap(x, y);
+      await page.waitForTimeout(60);
+      await page.touchscreen.tap(x, y);
+    };
+    await open(page, "shortlist");
+    const two = page.getByRole("article", { name: "Engineer 2" });
+    await doubleTap(documentsOf(two, "Engineer 2").getByRole("button", { name: "Generate résumé" }));
+    await page.waitForTimeout(700);
+    expect(await named(page, "generateDocument")).toEqual([{ name: "generateDocument", args: ["gh:acme:2", "resume"] }]);
+    await expect(two.getByText(REPLACE_RESUME)).toHaveCount(0);
+
+    await open(page, "shortlist");
+    const three = page.getByRole("article", { name: "Engineer 3" });
+    await documentsOf(three, "Engineer 3").getByRole("button", { name: "Regenerate résumé" }).tap();
+    await expect(three.getByText(REPLACE_RESUME)).toBeVisible();
+    await waitArmed(page);
+    await doubleTap(three.getByRole("button", { name: "Regenerate", exact: true }));
+    await page.waitForTimeout(700);
+    // One generation, of the résumé: the second tap neither repeats it nor starts the cover letter that moved under the finger.
+    expect(await named(page, "generateDocument")).toEqual([{ name: "generateDocument", args: ["gh:acme:3", "resume"] }]);
+    await expect(three.getByText(REPLACE_RESUME)).toHaveCount(0);
+  });
+});
+
+test.describe("a generated document on /documents", () => {
+  const generatedRow = (page: Page, n: number) => page.getByRole("list", { name: "Generated documents" }).getByRole("listitem").nth(n);
+
+  test("View résumé reads the job's documents once and shows the text; the cover letter comes from the same read; Hide closes", async ({ page }) => {
+    await open(page, "documents");
+    const row = generatedRow(page, 0);
+    const view = row.getByRole("button", { name: "View résumé" });
+    await expect(view).toHaveAttribute("aria-expanded", "false");
+    expect(await named(page, "readGeneratedDocument")).toEqual([]);
+    const closed = (await view.boundingBox())!;
+    await view.click();
+    const text = row.getByRole("region", { name: /: résumé text$/ });
+    await expect(text).toContainText("Led a platform team of six.");
+    const hide = row.getByRole("button", { name: "Hide résumé" });
+    await expect(hide).toHaveAttribute("aria-expanded", "true");
+    await expect(hide).toBeFocused();
+    const opened = (await hide.boundingBox())!;
+    expect(Math.abs(opened.width - closed.width), "View and Hide are one size").toBeLessThanOrEqual(0.5);
+    expect(await named(page, "readGeneratedDocument")).toEqual([{ name: "readGeneratedDocument", args: ["gh:acme:51"] }]);
+    await row.getByRole("button", { name: "View cover letter" }).click();
+    await expect(row.getByRole("region", { name: /: cover letter text$/ })).toContainText("Dear Hiring Manager,");
+    await expect(row.getByRole("region", { name: /: résumé text$/ })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "View résumé" })).toHaveAttribute("aria-expanded", "false");
+    expect((await named(page, "readGeneratedDocument")).length).toBe(1);
+    await row.getByRole("button", { name: "Hide cover letter" }).click();
+    await expect(row.getByRole("region")).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Download PDF" })).toHaveCount(0);
+  });
+
+  test("Download PDF saves a file named for the job, and Copy puts the text on the clipboard and says so", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open(page, "documents");
+    const row = generatedRow(page, 1);
+    // This job has a résumé only.
+    await expect(row.getByRole("button", { name: "View cover letter" })).toHaveCount(0);
+    await row.getByRole("button", { name: "View résumé" }).click();
+    await expect(row.getByRole("region", { name: /: résumé text$/ })).toBeVisible();
+    const download = page.waitForEvent("download");
+    await row.getByRole("button", { name: "Download PDF" }).click();
+    expect((await download).suggestedFilename()).toBe("Resume - Acme Systems - Engineer 52.pdf");
+    const copy = row.getByRole("button", { name: "Copy", exact: true });
+    const before = (await copy.boundingBox())!;
+    await copy.click();
+    const copied = row.getByRole("button", { name: "Copied", exact: true });
+    await expect(copied).toBeVisible();
+    await expect(row.getByRole("status").filter({ hasText: "Copied to the clipboard." })).toBeAttached();
+    const after = (await copied.boundingBox())!;
+    expect(Math.abs(after.width - before.width), "Copy and Copied are one size").toBeLessThanOrEqual(0.5);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Ada Lovelace");
+    await focusIsReal(page);
+  });
+
+  test("a copy the browser refuses says so in an error alert beside the buttons", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")) } });
+    });
+    await open(page, "documents");
+    const row = generatedRow(page, 1);
+    await row.getByRole("button", { name: "View résumé" }).click();
+    await row.getByRole("button", { name: "Copy", exact: true }).click();
+    await failures(page, "Copying didn't work here. Select the text instead.");
+    await expect(row.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  });
+
+  test("a document that cannot be opened says so in an error alert, with nothing to download", async ({ page }) => {
+    await open(page, "documents", "&fail=1");
+    const row = generatedRow(page, 0);
+    await row.getByRole("button", { name: "View résumé" }).click();
+    await failures(page, "That document could not be opened. Try again.");
+    await expect(row.getByRole("button", { name: "Download PDF" })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Hide résumé" })).toBeFocused();
+  });
+
+  for (const width of [390, 1440]) {
+    test(`at ${width} the open text scrolls inside its own box, takes focus with the theme's ring, and nothing scrolls sideways`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, "documents");
+      const row = generatedRow(page, 0);
+      await row.getByRole("button", { name: "View résumé" }).click();
+      const text = row.getByRole("region", { name: /: résumé text$/ });
+      await expect(text).toBeVisible();
+      const { sw, cw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+      expect(sw).toBeLessThanOrEqual(cw);
+      const inside = await row.evaluate((root) => {
+        const edge = root.getBoundingClientRect().right + 0.5;
+        return [...root.querySelectorAll<HTMLElement>("*")].filter((el) => el.offsetWidth > 0 && el.getBoundingClientRect().right > edge).map((el) => el.tagName);
+      });
+      expect(inside, "everything inside the row").toEqual([]);
+      // Reached with Tab after the row's buttons, with the palette's focus ring.
+      await row.getByRole("button", { name: "Hide résumé" }).focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await expect(text).toBeFocused();
+      const ring = await text.evaluate((el) => ({ style: getComputedStyle(el).outlineStyle, width: parseFloat(getComputedStyle(el).outlineWidth) }));
+      expect(ring.style).toBe("solid");
+      expect(ring.width).toBeGreaterThanOrEqual(2);
+    });
+  }
+});
+
+for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
+  test.describe(`documents from main, palette sweep (${scheme})`, () => {
+    test.use({ colorScheme: scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
+    });
+    const sweeps = async (page: Page, state: string) => {
+      await page.waitForTimeout(450); // a colour transition or a fade has settled
+      expect(await offPaletteColours(page, m), `${state}: palette`).toEqual([]);
+      const reading = await unreadableText(page);
+      expect(reading.failures, `${state}: reading`).toEqual([]);
+      expect(reading.unassessed, `${state}: text over a background-image`).toEqual([]);
+    };
+
+    test("a shortlist row's confirmation, its busy button, a refusal and the still-fetching note", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "shortlist");
+      const three = page.getByRole("article", { name: "Engineer 3" });
+      await documentsOf(three, "Engineer 3").getByRole("button", { name: "Regenerate résumé" }).click();
+      await expect(three.getByText(REPLACE_RESUME)).toBeVisible();
+      await sweeps(page, "the confirmation");
+      const four = page.getByRole("article", { name: "Engineer 4" });
+      await documentsOf(four, "Engineer 4").getByRole("button", { name: "Generate résumé" }).click();
+      await expect(four.getByRole("status").filter({ hasText: DETAILS_PENDING })).toBeVisible();
+      await sweeps(page, "the still-fetching note");
+      await open(page, "shortlist", "&fail=1");
+      await documentsOf(page.getByRole("article", { name: "Engineer 2" }), "Engineer 2").getByRole("button", { name: "Generate résumé" }).click();
+      await failures(page, GENERATION_REFUSED);
+      await sweeps(page, "a refusal");
+    });
+
+    test("a generated résumé and cover letter open on /documents, and a document that cannot be opened", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "documents");
+      const row = page.getByRole("list", { name: "Generated documents" }).getByRole("listitem").first();
+      await row.getByRole("button", { name: "View résumé" }).click();
+      await expect(row.getByRole("region", { name: /: résumé text$/ })).toBeVisible();
+      await sweeps(page, "résumé open");
+      await row.getByRole("button", { name: "View cover letter" }).click();
+      await expect(row.getByRole("region", { name: /: cover letter text$/ })).toBeVisible();
+      await sweeps(page, "cover letter open");
+      await open(page, "documents", "&fail=1");
+      await page.getByRole("list", { name: "Generated documents" }).getByRole("listitem").first().getByRole("button", { name: "View résumé" }).click();
+      await failures(page, "That document could not be opened. Try again.");
+      await sweeps(page, "a failed read");
+    });
+
+    test("the invite dialog", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "shortlist");
+      await page.getByRole("button", { name: /^Account/ }).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await sweeps(page, "the account menu");
+      await page.getByRole("menuitem", { name: "Invite" }).click();
+      const dialog = page.getByRole("dialog", { name: "Invite someone to Rolefit" });
+      await expect(dialog.getByText("3 of 5 invites left")).toBeVisible();
+      await sweeps(page, "the invite dialog");
+    });
+  });
+}
+
+// ---- The account menu's invite dialog. It was driven from the board harness, which hosted the signed-in header
+// until main's #88 made the board public-only; the workspaces harness has the signed-in header and stub invite actions. ----
+
+/**
+ * The dialog fits the viewport, and every visible control in it can be brought into view by
+ * the mouse wheel over the dialog (a user's scroll: scrollIntoView would also scroll a
+ * container that clips its content without letting anyone scroll it) and then pressed.
+ */
+async function expectDialogReachable(page: Page, dialog: Locator) {
+  const viewport = page.viewportSize()!;
+  await page.waitForTimeout(300);
+  const d = (await dialog.boundingBox())!;
+  expect(d.y, "dialog top").toBeGreaterThanOrEqual(-0.5);
+  expect(d.x, "dialog left").toBeGreaterThanOrEqual(-0.5);
+  expect(d.y + d.height, "dialog bottom").toBeLessThanOrEqual(viewport.height + 0.5);
+  expect(d.x + d.width, "dialog right").toBeLessThanOrEqual(viewport.width + 0.5);
+  const focusables = dialog.locator('button:not([disabled]), a[href], input:not([type="hidden"]), textarea, [role="radio"]');
+  const n = await focusables.count();
+  expect(n).toBeGreaterThan(2);
+  // Start from the top of the dialog's content, then go down through the controls in order.
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+  for (let tries = 0; tries < 10; tries++) await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(100);
+  // In view: its box lies inside the dialog's box (so the user's scroll, not a script's, put it there).
+  const inView = async (el: Locator) => {
+    const b = await el.boundingBox();
+    return b != null && b.y >= d.y - 0.5 && b.y + b.height <= d.y + d.height + 0.5 && b.y + b.height <= viewport.height + 0.5;
+  };
+  for (let i = 0; i < n; i++) {
+    const el = focusables.nth(i);
+    // Visually hidden controls (a popover's fallback close) are reached through their labels or keys.
+    if (await el.evaluate((node) => (node as HTMLElement).offsetWidth <= 1 || (node as HTMLElement).closest("[hidden]") !== null)) continue;
+    await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+    for (let tries = 0; tries < 30 && !(await inView(el)); tries++) {
+      await page.mouse.wheel(0, 60);
+      await page.waitForTimeout(30);
+    }
+    const name = await el.evaluate((node) => node.getAttribute("aria-label") || node.textContent || node.tagName);
+    expect(await inView(el), `control ${i} (${name}) scrolls into view by wheel`).toBe(true);
+    // ...and would take a press there (Playwright's own hit check, without acting).
+    await el.hover({ trial: true, timeout: 2_000 }); // receives the pointer there (an aria-disabled Send counts too)
+  }
+  // Back to the top: the title and Close are reachable.
+  for (let tries = 0; tries < 30; tries++) await page.mouse.wheel(0, -200);
+}
+
+test.describe("the invite dialog", () => {
+  test("opened from the account menu, focus held inside, real typing posted, Escape and Close return focus to the account button", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "shortlist");
+    const account = page.getByRole("button", { name: /^Account/ });
+    const openInvite = async () => {
+      await account.click();
+      await page.getByRole("menuitem", { name: "Invite" }).click();
+      const dialog = page.getByRole("dialog", { name: "Invite someone to Rolefit" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText("3 of 5 invites left")).toBeVisible();
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      return dialog;
+    };
+    let dialog = await openInvite();
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press("Tab");
+      expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    }
+    const emails = dialog.getByRole("textbox", { name: "Email addresses" });
+    await emails.click();
+    await page.keyboard.type("ada@example.com, grace@example.com");
+    await expect(emails).toHaveValue("ada@example.com, grace@example.com");
+    await dialog.getByRole("button", { name: "Send invites" }).click();
+    await expect(dialog.getByText("grace@example.com")).toBeVisible();
+    expect(await posted(page)).toEqual([{ name: "sendInvites", args: ["ada@example.com, grace@example.com"] }]);
+    await expect(dialog.getByText("1 of 5 invites left")).toBeVisible();
+    // Generate a code: the copy buttons are there, 44px.
+    await dialog.getByRole("button", { name: "Generate code" }).click();
+    const copy = dialog.getByRole("button", { name: "Copy RF-TEST-0001" });
+    await expect(copy).toBeVisible();
+    expect((await copy.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // Passing a button shows its tooltip, and while a tooltip is up Escape closes the tooltip first
+    // (Astryx, WCAG 1.4.13). At a person's pace it has gone by the next press.
+    await page.waitForTimeout(600);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(account).toBeFocused();
+
+    dialog = await openInvite();
+    await dialog.getByRole("button", { name: /close/i }).click();
+    await expect(dialog).toBeHidden();
+    await expect(account).toBeFocused();
+  });
+
+  for (const viewport of [{ width: 390, height: 300 }, { width: 1024, height: 400 }]) {
+    test(`in a ${viewport.width}x${viewport.height} viewport it stays inside it and scrolls its content`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "shortlist");
+      await page.setViewportSize(viewport);
+      await page.getByRole("button", { name: /^Account/ }).click();
+      await page.getByRole("menuitem", { name: "Invite" }).click();
+      const invite = page.getByRole("dialog", { name: "Invite someone to Rolefit" });
+      await expect(invite.getByText("3 of 5 invites left")).toBeVisible();
+      await expectDialogReachable(page, invite);
+      await invite.getByRole("button", { name: "Generate code" }).click();
+      await expect(invite.getByRole("button", { name: "Copy RF-TEST-0001" })).toBeAttached();
+      await expectDialogReachable(page, invite);
+      await invite.getByRole("button", { name: /close/i }).click();
+      await expect(invite).toBeHidden();
+    });
+  }
 });
 
 for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {

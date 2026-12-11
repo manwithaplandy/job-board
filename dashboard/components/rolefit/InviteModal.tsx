@@ -20,8 +20,8 @@ import {
   type SendResult,
 } from "@/app/actions/userInvites";
 
-/** The invite dialog's three server actions. The board harness (/ui-gallery/board) provides
- * stubs, so a browser spec can drive the dialog without a signed-in user with a plan. */
+/** The invite dialog's three server actions. The workspaces harness (/ui-gallery/workspaces)
+ * provides stubs, so a browser spec can drive the dialog without a signed-in user with a plan. */
 export interface InviteActions {
   getInviteStatusAction: typeof getInviteStatusAction;
   sendInvitesAction: typeof sendInvitesAction;

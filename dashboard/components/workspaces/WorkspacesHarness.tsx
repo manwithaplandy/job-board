@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { VStack } from "@astryxdesign/core/VStack";
 import { CompaniesView } from "@/components/companies/CompaniesView";
 import { AgentPageView } from "@/components/agent/AgentPageView";
+import { InviteActionsContext, type InviteActions } from "@/components/rolefit/InviteModal";
 import { AppHeader } from "@/components/shell/AppHeader";
 import { AppShell } from "@/components/shell/AppShell";
 import { DocumentsPage } from "@/components/workspaces/DocumentsPage";
@@ -25,7 +26,8 @@ export type HarnessPage = "shortlist" | "applications" | "documents" | "looking-
 // the same layout. Each stub records its name and arguments into [data-testid=posted], then changes the
 // harness's own copy of the data the way the real action and the refresh after it would. `fail` makes
 // every stub throw after recording (a document's generation answers with the route's refusal instead);
-// `empty` renders the empty states.
+// `empty` renders the empty states. The account menu's Invite dialog talks to stub actions too, for a user
+// with a plan (3 of 5 invites left): they record what was sent and never fail.
 export function WorkspacesHarness({ page, fail = false, empty = false, slow = false }: { page: HarnessPage; fail?: boolean; empty?: boolean; slow?: boolean }) {
   const initial = empty ? EMPTY_STATE_ROWS : SAMPLE;
   const [posted, setPosted] = useState<Array<{ name: string; args: unknown[] }>>([]);
@@ -53,6 +55,16 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
     apply();
     return ok;
   }
+
+  const [invites] = useState<InviteActions>(() => ({
+    getInviteStatusAction: async () => ({ ok: true, remaining: 3, granted: 5, emailConfigured: true }),
+    sendInvitesAction: async (emails: string) => {
+      setPosted((all) => [...all, { name: "sendInvites", args: [emails] }]);
+      const list = emails.split(/[\s,;]+/).filter(Boolean);
+      return { ok: true, remaining: 3 - list.length, results: list.map((email) => ({ email, status: "sent" as const, detail: "invite sent" })) };
+    },
+    generateInviteCodeAction: async () => ({ ok: true, code: "RF-TEST-0001", link: "https://rolefit.app/signup?code=RF-TEST-0001", remaining: 2 }),
+  }));
 
   const actions: WorkspaceActions = {
     setShortlistState: (jobId, state, reasonCode, reasonText) =>
@@ -229,12 +241,14 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
 
   return (
     <WorkspaceActionsContext.Provider value={actions}>
+      <InviteActionsContext value={invites}>
       <AppShell
         header={<AppHeader current={page === "companies" ? "companies" : page} email="ada@example.com" isAdmin={false} />}
         {...(page === "agent" ? { height: "fill" as const, className: "agent-page-frame" } : null)}
       >
         {body}
       </AppShell>
+      </InviteActionsContext>
       <div hidden data-testid="posted">{JSON.stringify(posted)}</div>
     </WorkspaceActionsContext.Provider>
   );

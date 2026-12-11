@@ -4,7 +4,18 @@ import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // Task 12: the gallery pages on Astryx. Each page answers, has one main landmark and sends no request that changes
 // anything; the long-content state keeps its long title, company and action inside the viewport in both modes.
-const PAGES = ["/ui-gallery", "/ui-gallery/agent", "/ui-gallery/sandbox-harness", "/ui-gallery/states/long-content"] as const;
+// After the merge of main the list also holds the harness pages whose subjects main changed: the public board (it must
+// not save its filters on load, #89), the cut-off reply, and the shortlist and documents pages with main's Generate rows.
+const PAGES = [
+  "/ui-gallery",
+  "/ui-gallery/agent",
+  "/ui-gallery/agent?cutoff=1",
+  "/ui-gallery/sandbox-harness",
+  "/ui-gallery/states/long-content",
+  "/ui-gallery/board",
+  "/ui-gallery/workspaces?page=shortlist",
+  "/ui-gallery/workspaces?page=documents",
+] as const;
 
 for (const mode of ["light", "dark"] as const) {
   const m = mode === "light" ? 0 : 1;

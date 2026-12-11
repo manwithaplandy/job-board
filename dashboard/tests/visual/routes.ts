@@ -56,11 +56,11 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // The production profile settings forms with fixed data and a stubbed save action (Astryx plan Task 5),
   // driven by tests/theme/profile-forms.spec.ts: the first edit to each kind of field is kept, saved and reset.
   { id: "profile-forms-harness", path: "/ui-gallery/profile-forms", access: "public", family: "profile", state: "forms-harness", shell: "none", source: "app/ui-gallery/profile-forms/page.tsx", harness: "tests/theme/profile-forms.spec.ts" },
-  // The production board with fixed rows and stubbed actions (Astryx plan Task 6), driven by
+  // The production board (the public one) with fixed rows (Astryx plan Task 6), driven by
   // tests/theme/board.spec.ts: card selection, the filter menus, the pay slider, the virtualized list, typing.
   { id: "board-harness", path: "/ui-gallery/board", access: "public", family: "board", state: "harness", shell: "board", source: "app/ui-gallery/board/page.tsx", harness: "tests/theme/board.spec.ts" },
-  // The production job detail with fixed data and stubbed actions (Astryx plan Task 7), driven by
-  // tests/theme/board.spec.ts: real typing in its forms, each generation panel's states, 44px controls.
+  // The production job detail with fixed data (Astryx plan Task 7), driven by tests/theme/board.spec.ts:
+  // the detail read's ready, loading and failed states, wrapping, 44px controls.
   { id: "board-detail-harness", path: "/ui-gallery/board/detail", access: "public", family: "board", state: "detail-harness", shell: "none", source: "app/ui-gallery/board/detail/page.tsx", harness: "tests/theme/board.spec.ts" },
   // The production workspace and companies pages' bodies in the app shell, with fixed sample data and stubbed
   // actions (Astryx plan Task 8), driven by tests/theme/workspaces.spec.ts: each row action, the memo's typing,

@@ -9,7 +9,7 @@ import { offPaletteColours, unreadableText } from "./paletteSweep";
 // real keys into an Astryx field, and cannot see where focus lands when a control goes away. Nothing here reaches a
 // backend or a model: the harness's stubs (app/ui-gallery/agent/AgentHarnessStubs.tsx) answer the chat route with a
 // streamed fixed reply, the upload route with an attached document, and record each request into
-// [data-testid=agent-harness-posted]. ?fail=1 makes a send and an upload fail.
+// [data-testid=agent-harness-posted]. ?fail=1 makes a send and an upload fail; ?cutoff=1 cuts a sent turn off.
 
 const URL = (state: string, extra = "") => `/ui-gallery/agent?state=${state}${extra}`;
 type Posted = { url: string; body: unknown };
@@ -674,7 +674,7 @@ test.describe("fix round 1: the harness stays inside the gallery (A1, A2)", () =
     await page.evaluate(() => {
       (window as unknown as { __sameDocument: boolean }).__sameDocument = true;
     });
-    await page.getByRole("link", { name: "Rolefit board" }).click();
+    await page.getByRole("link", { name: "Rolefit home" }).click();
     await page.waitForURL((u) => !u.pathname.startsWith("/ui-gallery"));
     await page.waitForLoadState("networkidle");
     expect(await page.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument === true), "a client-side navigation: one document").toBe(true);
@@ -830,6 +830,39 @@ test.describe("fix round 1: below 1100px every pane switch reaches its pane (B1)
         await expect(toChat).toBeChecked();
         await expect.poll(async () => (await paneGeometry(page)).chat.inView).toBe(true);
         expect(await page.evaluate(() => !!document.activeElement?.closest('[data-agent="pane-switch"]'))).toBe(true);
+      });
+    }
+  }
+});
+
+// Main #87: a reply cut off at its output limit fails its turn and says why, in the failed-turn alert. The harness's
+// ?cutoff=1 ends a sent turn's stream after three words with the route's output-limit code.
+test.describe("a reply cut off at the output limit", () => {
+  for (const mode of ["light", "dark"] as const) {
+    for (const width of [390, 1440]) {
+      test(`${mode} at ${width}: the turn's alert says so, offers Retry, stays on the palette and inside the page`, async ({ page }) => {
+        await setMode(page, mode);
+        await page.setViewportSize({ width, height: 844 });
+        await open(page, "agent-page-conversation", "&cutoff=1");
+        await composer(page).fill("Which roles fit?");
+        await page.keyboard.press("Enter");
+        const error = page.locator('[data-agent="turn-error"]');
+        await expect(error).toBeVisible();
+        await expect(error.getByRole("alert")).toHaveText("The reply got too long and was cut off before it finished. Retry, or ask for less at once.");
+        await expect(error).toBeInViewport();
+        const retry = error.getByRole("button", { name: "Retry" });
+        const box = (await retry.boundingBox())!;
+        expect(box.height, "Retry is a 44px target").toBeGreaterThanOrEqual(44);
+        const { sw, cw } = await noPageScroll(page);
+        expect(sw, "no sideways scroll").toBeLessThanOrEqual(cw);
+        await page.waitForTimeout(450); // a colour transition or a fade has settled
+        expect(await offPaletteColours(page, mode === "light" ? 0 : 1), "palette").toEqual([]);
+        const reading = await unreadableText(page);
+        expect(reading.failures, "reading").toEqual([]);
+        expect(reading.unassessed, "text over a background-image").toEqual([]);
+        // Retry sends the question again.
+        await retry.click();
+        await expect.poll(async () => (await sends(page)).length).toBe(2);
       });
     }
   }

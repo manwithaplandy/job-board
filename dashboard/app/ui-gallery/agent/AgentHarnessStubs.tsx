@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
 import type { WorkspaceLoad } from "@/app/actions/agent";
 import { AgentHostProvider, type AgentHost } from "@/components/agent/agentHost";
+import { OUTPUT_LIMIT_CODE } from "@/lib/agent/config";
 import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 
 /**
@@ -14,7 +15,9 @@ import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/wor
  * - fetch: the agent's client code reaches three route handlers with fetch (the chat's transport, the upload,
  *   the review poll). While this provider is mounted, and only then, window.fetch answers exactly those three
  *   same-origin paths in the browser: a reply streams in word by word, an upload comes back attached, the review
- *   poll finds nothing running. With `fail`, a send gets a 500, an upload is refused and a workspace action fails. On unmount (a client-side
+ *   poll finds nothing running. With `fail`, a send gets a 500, an upload is refused and a workspace action fails.
+ *   With `cutoff`, a reply stops after three words with the route's output-limit code (a turn cut off at its
+ *   output limit, main #87). On unmount (a client-side
  *   navigation out of the harness) the native fetch is put back. Any other non-GET request made through fetch
  *   (a server action is a POST with a Next-Action header) is refused and recorded, never sent.
  * - the agent host (components/agent/agentHost.tsx): every server action the agent page calls and every
@@ -38,7 +41,10 @@ type Blocked = { kind: "request" | "navigation"; method?: string; url: string; s
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-function streamedReply(): Response {
+/** How many words of the reply arrive before a cut-off turn's stream ends in the output-limit error. */
+const CUTOFF_AFTER = 3;
+
+function streamedReply(cutoff = false): Response {
   const stream = new ReadableStream<UIMessageChunk>({
     async start(controller) {
       const id = `harness-${Date.now()}`;
@@ -48,6 +54,12 @@ function streamedReply(): Response {
       for (const [i, word] of HARNESS_REPLY_WORDS.entries()) {
         await sleep(WORD_MS);
         controller.enqueue({ type: "text-delta", id: "t1", delta: i === 0 ? word : ` ${word}` });
+        if (cutoff && i + 1 === CUTOFF_AFTER) {
+          // What the route sends for a step that hit its output limit: the fixed code, never the provider's words.
+          controller.enqueue({ type: "error", errorText: OUTPUT_LIMIT_CODE });
+          controller.close();
+          return;
+        }
       }
       controller.enqueue({ type: "text-end", id: "t1" });
       controller.enqueue({ type: "finish-step" });
@@ -81,9 +93,9 @@ function requestOf(input: RequestInfo | URL, init: RequestInit | undefined): { u
   return { url: new URL(href, window.location.href), method, headers };
 }
 
-type Answer = { fail: boolean; record: (p: Posted) => void };
+type Answer = { fail: boolean; cutoff?: boolean; record: (p: Posted) => void };
 
-async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | undefined, { fail, record }: Answer): Promise<Response> {
+async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | undefined, { fail, cutoff = false, record }: Answer): Promise<Response> {
   if (path === "/api/review/request") return Response.json({ status: null });
   if (path === "/api/agent/upload") {
     const body = await bodyOf(init);
@@ -98,7 +110,7 @@ async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | 
     await sleep(WORD_MS);
     return Response.json({ error: "internal" }, { status: 500 });
   }
-  return streamedReply();
+  return streamedReply(cutoff);
 }
 
 /** The fetch the harness installs: the three stubbed paths answered here, other non-GETs refused, GETs passed on. */
@@ -162,11 +174,14 @@ export function mountHarnessFetch(stub: typeof fetch): () => void {
 export function AgentHarnessStubs({
   state,
   fail,
+  cutoff = false,
   workspace,
   children,
 }: {
   state: string;
   fail: boolean;
+  /** A sent turn is cut off at its output limit after a few words. */
+  cutoff?: boolean;
   /** The state's workspace and memo rows, as the page was given them: what a reload reads back. */
   workspace?: WorkspaceLoad;
   children: ReactNode;
@@ -180,9 +195,9 @@ export function AgentHarnessStubs({
   // A layout effect of this provider runs before any passive effect of the page under it (the review poll starts
   // in one), and its cleanup runs when the harness unmounts, so the stub lives exactly as long as the harness.
   useLayoutEffect(() => {
-    const installed = harnessFetch(fetchBeforeHarness(), { fail, record: (p) => setPosted((all) => [...all, p]) }, (b) => setBlocked((all) => [...all, b]));
+    const installed = harnessFetch(fetchBeforeHarness(), { fail, cutoff, record: (p) => setPosted((all) => [...all, p]) }, (b) => setBlocked((all) => [...all, b]));
     return mountHarnessFetch(installed);
-  }, [fail]);
+  }, [fail, cutoff]);
 
   const host = useMemo<AgentHost>(() => {
     const log = (call: string, ...args: unknown[]) => setCalls((all) => [...all, { call, args }]);

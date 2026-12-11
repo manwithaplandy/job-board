@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { RolefitBoard, type RolefitBoardProps } from "./RolefitBoard";
+import { RolefitBoard, jobDetailPath, type RolefitBoardProps } from "./RolefitBoard";
 import { DEFAULT_FILTERS } from "@/lib/rolefit/filter";
 import type { JobRow } from "@/lib/types";
 
@@ -105,6 +105,39 @@ describe("the public board", () => {
     expect(screen.getByText("Build the platform.")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Apply/ }).getAttribute("href")).toBe("https://boards.greenhouse.io/acme/jobs/1");
     expect(calls.filter((u) => u === "/api/jobs/job-1")).toHaveLength(1);
+  });
+
+  // Task M fix round 1, D3: a Workday id is `workday:{token}:{path}`, and the path holds slashes (and can hold
+  // percent-encoded characters). Put into the request path as it is, it named another route: a 404, and every
+  // Workday posting on the public board said "Couldn't load full job details".
+  for (const id of [
+    "workday:acme:/job/San-Francisco/Senior-Engineer_R-123",
+    "workday:acme:/en-US/careers/job/London/Staff%20Engineer%2FPlatform_R-9",
+    "greenhouse:acme:123",
+  ]) {
+    test(`the detail read of ${id} is one path segment that decodes to the id`, async () => {
+      const calls = mockFetch({ body: { description: "Build the platform." } });
+      window.history.replaceState({}, "", `/?job=${encodeURIComponent(id)}`);
+      render(<RolefitBoard {...baseProps} jobs={[{ ...job, id }]} />);
+      await screen.findByRole("heading", { name: "Staff Engineer", level: 1 });
+      const [request] = calls.filter((u) => u.startsWith("/api/jobs/"));
+      const segments = new URL(request, "http://board.test").pathname.split("/");
+      expect(segments.slice(0, 3)).toEqual(["", "api", "jobs"]);
+      expect(segments, request).toHaveLength(4);
+      expect(decodeURIComponent(segments[3])).toBe(id);
+      expect(request).not.toMatch(/[?#]/);
+    });
+  }
+
+  test("jobDetailPath: every character with a meaning in a URL is escaped, and the id comes back whole", () => {
+    for (const id of ["workday:a:/job/x/y_R-1", "a:b:c%2Fd", "a:b:c?d=e#f", "a:b:100%", "a:b:c d", "a:b:..", "a:b:/"]) {
+      const path = jobDetailPath(id);
+      expect(path.startsWith("/api/jobs/")).toBe(true);
+      const segment = path.slice("/api/jobs/".length);
+      expect(segment, id).not.toMatch(/[/?#: ]/);
+      expect(decodeURIComponent(segment)).toBe(id);
+      expect(new URL(path, "http://board.test").pathname.split("/")).toHaveLength(4);
+    }
   });
 
   test("a failed detail read says so and Retry reads it again", async () => {

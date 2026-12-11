@@ -19,7 +19,8 @@ const ACTIVITY: ActivityItem[] = [
 
 // The agent page with fixed threads, messages and workspaces, driven by tests/theme/agent.spec.ts. ?state= picks
 // one of the gallery's agent-page-* states or a harness-only one (agentPageFixtureStates.ts); ?fail=1 makes a send,
-// an upload and a workspace reload fail, for the error paths; ?cutoff=1 cuts a sent turn off at its output limit.
+// an upload and a workspace reload fail, for the error paths; ?cutoff=1 cuts a sent turn off at its output limit;
+// ?grows=1 makes a sent turn's reply long, arriving a paragraph at a time, and the turn's end bring a workspace.
 //
 // THIS IS A SERVER COMPONENT, composed exactly as app/page.tsx is: AppShell, the header, the test-data badge
 // and the page's props are built on the server, and AgentPageView, AgentChat and StartConversation are the client
@@ -30,9 +31,9 @@ const ACTIVITY: ActivityItem[] = [
 export default async function AgentHarnessPage({
   searchParams,
 }: {
-  searchParams: Promise<{ state?: string; fail?: string; cutoff?: string; t?: string; compare?: string }>;
+  searchParams: Promise<{ state?: string; fail?: string; cutoff?: string; grows?: string; t?: string; compare?: string }>;
 }) {
-  const { state = "agent-page-conversation", fail, cutoff, t, compare } = await searchParams;
+  const { state = "agent-page-conversation", fail, cutoff, grows, t, compare } = await searchParams;
   if (!isAgentHarnessState(state)) notFound();
   const fixture = agentPageProps(state);
   // ?t= is a conversation the harness opened itself (a thread link, New conversation, the first Send on the empty
@@ -57,7 +58,13 @@ export default async function AgentHarnessPage({
   const pair = compare?.split(",");
   const compared = other !== null && pair?.length === 2 && pair[0] !== pair[1] ? ([pair[0], pair[1]] as const) : null;
   return (
-    <AgentHarnessStubs state={state} fail={fail === "1"} cutoff={cutoff === "1"} workspace={page.workspace}>
+    <AgentHarnessStubs
+      state={state}
+      fail={fail === "1"}
+      cutoff={cutoff === "1"}
+      grows={grows === "1" ? agentPageProps("agent-page-workspace-one").workspace : undefined}
+      workspace={page.workspace}
+    >
       <AppShell height="fill" className="agent-page-frame" header={<AppHeader current="agent" email="sam@example.com" isAdmin showAccount={false} />}>
         <AgentPageView badge={<TestDataBadge admin clock={page.clock} />} threads={page.threads} currentId={page.currentId} notFound={false} activity={ACTIVITY}>
           {page.open ? (

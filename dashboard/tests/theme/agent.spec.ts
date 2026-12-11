@@ -836,6 +836,110 @@ test.describe("fix round 1: below 1100px every pane switch reaches its pane (B1)
 });
 
 // Main #87: a reply cut off at its output limit fails its turn and says why, in the failed-turn alert. The harness's
+// Task M fix round 1, D2: the transcript stays at its bottom while the reader is there. On real data a reply left
+// the transcript short of its bottom (96px after a plain reply, 370px with the last lines under the composer after a
+// reply that added a workspace tab): the page scrolled only when a message was created, not when its text arrived
+// after that or re-wrapped in the narrower column beside a new workspace. ?grows=1 is that reply: fourteen
+// paragraphs ("Point N of 14: …"), one at a time, and a workspace at the turn's end.
+test.describe("the transcript follows a reply that grows and opens a workspace", () => {
+  const LAST_LINE = "That is the last line of the reply.";
+  const transcript = (page: Page) => page.locator('[data-agent="transcript"]');
+  const conversation = (page: Page) => page.locator('[data-agent="conversation"]');
+  /** How far the transcript is from its bottom, read after a frame has been laid out (not between a commit and its frame). */
+  const shortOfBottom = (page: Page) =>
+    transcript(page).evaluate(
+      (el) => new Promise<number>((done) => requestAnimationFrame(() => setTimeout(() => done(Math.round(el.scrollHeight - el.scrollTop - el.clientHeight)), 0))),
+    );
+  /** Where the reply's last line is against the composer and the transcript's own box. */
+  async function lastLine(page: Page) {
+    const [line, dock, log] = [
+      await page.getByText(LAST_LINE).last().boundingBox(),
+      await page.locator('[data-agent="composer"]').boundingBox(),
+      await transcript(page).boundingBox(),
+    ];
+    if (!line || !dock || !log) throw new Error("the last line, the composer or the transcript has no box");
+    return { bottom: Math.round(line.y + line.height), top: Math.round(line.y), composerTop: Math.round(dock.y), logTop: Math.round(log.y), logBottom: Math.round(log.y + log.height) };
+  }
+  async function expectLastLineInView(page: Page, when: string) {
+    await expect.poll(async () => (await lastLine(page)).bottom - (await lastLine(page)).composerTop, `${when}: the last line's bottom edge against the composer's top edge`).toBeLessThanOrEqual(0);
+    const at = await lastLine(page);
+    expect(at.top, `${when}: the last line is inside the transcript's box, not above it`).toBeGreaterThanOrEqual(at.logTop);
+    expect(at.bottom, `${when}: and not below it`).toBeLessThanOrEqual(at.logBottom + 1);
+    expect(at.bottom, `${when}: and on screen`).toBeLessThanOrEqual(page.viewportSize()!.height);
+  }
+  async function send(page: Page) {
+    await composer(page).fill("Which role fits me best?");
+    await composer(page).press("Enter");
+    await expect.poll(async () => (await sends(page)).length).toBe(1);
+  }
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    test(`at ${viewport.width}px: after the reply finishes and its workspace opens, the last line is above the composer, at once and later`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await open(page, "agent-page-conversation", "&grows=1");
+      await expect(conversation(page), "no workspace yet").not.toHaveAttribute("data-workspace-open", "true");
+      await send(page);
+      // From 900px the transcript is a scroll box of its own from the start: it is at its bottom after each step.
+      if (viewport.width >= 900) {
+        for (const step of [2, 5, 8, 11, 14]) {
+          await expect(transcript(page).getByText(`Point ${step} of 14:`, { exact: false })).toBeVisible({ timeout: 10_000 });
+          await expect.poll(() => shortOfBottom(page), `short of the bottom after paragraph ${step}`).toBeLessThanOrEqual(4);
+        }
+      }
+      await expect(transcript(page).getByText(LAST_LINE)).toBeAttached({ timeout: 10_000 });
+      await expect(transcript(page)).not.toHaveAttribute("aria-busy", "true");
+      // The turn's end reads the workspace: the pane opens (beside the chat from 1100px, behind the switch below).
+      await expect(conversation(page)).toHaveAttribute("data-workspace-open", "true");
+      await expect(page.locator('[data-agent="workspace"]')).toBeAttached();
+      await expectLastLineInView(page, "when the workspace has opened");
+      expect(await shortOfBottom(page), "the transcript is at its bottom").toBeLessThanOrEqual(4);
+      await page.waitForTimeout(3_000);
+      await expectLastLineInView(page, "three seconds later");
+      expect(await shortOfBottom(page), "three seconds later").toBeLessThanOrEqual(4);
+
+      if (viewport.width < 1100) {
+        // The pane switch: to the workspace and back to the chat.
+        const sw = page.locator('[data-agent="pane-switch"]');
+        await sw.getByRole("radio", { name: /^Workspace/ }).click();
+        await expect(conversation(page)).toHaveAttribute("data-pane", "workspace");
+        await page.waitForTimeout(500);
+        await sw.getByRole("radio", { name: "Chat" }).click();
+        await expect(conversation(page)).toHaveAttribute("data-pane", "chat");
+        await page.waitForTimeout(500);
+        await expectLastLineInView(page, "back on the chat pane");
+      }
+      if (viewport.width >= 1100) {
+        // Hiding the workspace gives the chat its width back (the same text on fewer lines): still at the bottom.
+        await page.locator('[data-agent="workspace"] .agent-ws-hide').click();
+        await expect(conversation(page)).not.toHaveAttribute("data-workspace-open", "true");
+        await expect.poll(() => shortOfBottom(page), "after the workspace was hidden").toBeLessThanOrEqual(4);
+        await expectLastLineInView(page, "after the workspace was hidden");
+      }
+    });
+  }
+
+  test("a reader who scrolled up while the reply grew keeps their place, through the reply's end and the workspace opening", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "agent-page-conversation", "&grows=1");
+    await send(page);
+    await expect(transcript(page).getByText("Point 5 of 14:", { exact: false })).toBeVisible({ timeout: 10_000 });
+    // The reader goes back up to their own message, with the wheel.
+    await transcript(page).hover();
+    await page.mouse.wheel(0, -400);
+    await expect.poll(() => shortOfBottom(page)).toBeGreaterThan(200);
+    const own = transcript(page).getByText("Which role fits me best?");
+    await expect(own).toBeInViewport();
+    await expect(transcript(page).getByText(LAST_LINE)).toBeAttached({ timeout: 10_000 });
+    await expect(conversation(page)).toHaveAttribute("data-workspace-open", "true");
+    await page.waitForTimeout(1_000);
+    expect(await shortOfBottom(page), "not pulled to the bottom").toBeGreaterThan(200);
+    await expect(own, "their own message is still on screen").toBeInViewport();
+    // Back at the bottom by their own scroll, the transcript follows again.
+    await transcript(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect.poll(() => shortOfBottom(page)).toBeLessThanOrEqual(4);
+  });
+});
+
 // ?cutoff=1 ends a sent turn's stream after three words with the route's output-limit code.
 test.describe("a reply cut off at the output limit", () => {
   for (const mode of ["light", "dark"] as const) {

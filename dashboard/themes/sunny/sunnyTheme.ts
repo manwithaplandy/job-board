@@ -61,6 +61,19 @@ const pressedToggle = {
 // it wins over the hover while the pointer is down.
 const HOVER = ':hover:not([aria-disabled="true"]):not([aria-pressed="true"])';
 const PRESS = ':hover:active:not([aria-disabled="true"]):not([aria-pressed="true"])';
+/**
+ * A card's hover and press sit UNDER its content (Task M fix round 1, D1). Astryx paints both as a layer over the
+ * whole card, its ::after, in --color-overlay-hover and --color-overlay-pressed: a tint, with the neutral theme's
+ * translucent black or white. This theme's two overlay colours are opaque surfaces (see the tokens above: a menu row's
+ * highlight, where the colour is the row's own fill and text keeps 4.5:1 on it), so the layer covered the card: the
+ * row of the board under the pointer drew its fill and outline and nothing else, no title, company, avatar or badge.
+ * The card becomes its own stacking context and the layer goes to z-index -1 inside it: above the card's own fill and
+ * border, beneath everything in the card. The hover and the press read as the card's fill changing, as they do on
+ * every other control of this theme. (Every Astryx component that paints `--_press-overlay` through a pseudo-element
+ * needs this: the two cards here; the Thumbnail does too and is not used. lib/theme/overlayLayer.test.ts holds
+ * the list to Astryx's own files.)
+ */
+const overlayUnderContent = { base: { isolation: "isolate", "::after": { zIndex: "-1" } } };
 const pointerStates = (hover: string, press: string, border?: string) => ({
   [HOVER]: { backgroundColor: hover, ...(border ? { borderColor: border } : {}) },
   [PRESS]: { backgroundColor: press, ...(border ? { borderColor: border } : {}) },
@@ -427,7 +440,8 @@ export const sunnyTheme = defineTheme({
     },
 
     // Interaction colour for selected, checked and progress states (spec section 2).
-    "selectable-card": { "selected:true": { borderColor: interaction, boxShadow: `inset 0 0 0 2px ${interaction}` } },
+    "selectable-card": { ...overlayUnderContent, "selected:true": { borderColor: interaction, boxShadow: `inset 0 0 0 2px ${interaction}` } },
+    "clickable-card": overlayUnderContent,
     "checkbox-indicator": { checked: { backgroundColor: interaction, borderColor: interaction, color: onInteraction } },
     // The glyphs drawn on the interaction colour: the check and dash, the switch's thumb.
     "checkbox-indicator-check": { base: { color: onInteraction } },

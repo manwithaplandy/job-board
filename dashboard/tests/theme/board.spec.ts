@@ -1202,6 +1202,135 @@ test.describe("an untouched visit saves nothing, on load or on leaving", () => {
   }
 });
 
+// Task M fix round 1, D3: the detail read of a posting whose id holds slashes (Workday: `workday:{token}:/job/...`)
+// reaches the route handler. The board asked for /api/jobs/<id> with the id as written, so the slashes made it another
+// path and Next answered with its 404 page: every Workday posting showed "Couldn't load full job details". The client
+// now encodes the id (RolefitBoard's jobDetailPath, unit-tested); this is the other half, on the production build:
+// the encoded path is routed to app/api/jobs/[id] and the handler is given the id decoded. This build has no database
+// (DATABASE_URL points at a closed port), so a read that gets past the handler's id check fails inside the handler:
+// the handler's own answers are told from Next's 404 page by their type.
+test("GET /api/jobs/<encoded id>: an id with slashes, a colon and a percent sign reaches the handler; unencoded, it is another path", async ({ request }) => {
+  const WORKDAY = "workday:acme:/job/San-Francisco/Senior-Engineer_R-123";
+  const PERCENT = "workday:acme:/job/100%25-Remote/Engineer_R-1";
+  for (const id of [WORKDAY, PERCENT, "greenhouse:acme:123"]) {
+    const res = await request.get(`/api/jobs/${encodeURIComponent(id)}`);
+    const type = res.headers()["content-type"] ?? "";
+    expect(type, `${id}: not Next's 404 page`).not.toContain("text/html");
+    // Past the id check and into the read, which has no database here (500); with one it is the posting (200).
+    expect([200, 500], `${id}: answered by the handler after its id check (was ${res.status()})`).toContain(res.status());
+  }
+  // The handler's own 404, as JSON: it was reached, was given the decoded id, and refused it.
+  const refused = await request.get(`/api/jobs/${encodeURIComponent("not an id/at all")}`);
+  expect(refused.status()).toBe(404);
+  expect(await refused.json()).toEqual({ error: "not found" });
+  // What the board used to ask for: the id's slashes are path separators, and no route is there.
+  const unencoded = await request.get(`/api/jobs/${WORKDAY}`);
+  expect(unencoded.status()).toBe(404);
+  expect(unencoded.headers()["content-type"]).toContain("text/html");
+});
+
+// Task M fix round 1, D1: a card under the pointer keeps its content. Astryx paints a card's hover and press as a
+// layer over the whole card (its ::after); with this theme's opaque overlay colours that layer hid the title, the
+// company, the avatar and the badge of every hovered row (seen on a production build, on real data, as "the row I
+// clicked went blank"). Proved by paint, not by computed styles (those were all normal): a screenshot of the card
+// with one part hidden must differ from the card as shown, for every part, while the pointer is over it and while
+// it is pressed (by more than the one-level noise two screenshots of the same paint have at a rounded corner).
+/**
+ * How many pixels of two same-size screenshots differ by more than a rounding (two shots of the same paint differ by
+ * one level at an anti-aliased corner). Counted in a blank page's canvas, so the page under the pointer is not touched.
+ */
+async function changedPixels(page: Page, a: Buffer, b: Buffer): Promise<number> {
+  const bench = await page.context().newPage();
+  try {
+    return await bench.evaluate(async ([one, two]) => {
+      const pixels = async (base64: string) => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(bitmap, 0, 0);
+        return context.getImageData(0, 0, bitmap.width, bitmap.height);
+      };
+      const [x, y] = [await pixels(one), await pixels(two)];
+      if (x.width !== y.width || x.height !== y.height) return x.width * x.height;
+      let changed = 0;
+      for (let i = 0; i < x.data.length; i += 4) {
+        // Eight levels: far above the noise, and under the dark mode's step from a card's fill to its hover (14 to 21).
+        if (Math.abs(x.data[i] - y.data[i]) > 8 || Math.abs(x.data[i + 1] - y.data[i + 1]) > 8 || Math.abs(x.data[i + 2] - y.data[i + 2]) > 8) changed++;
+      }
+      return changed;
+    }, [a.toString("base64"), b.toString("base64")]);
+  } finally {
+    await bench.close();
+  }
+}
+/** Fewer changed pixels than this is no paint: a glyph alone is more. */
+const PAINTED_PX = 12;
+/** The parts of `target` (each a selector inside it) that are NOT painted now: hiding one changes nothing. */
+async function unpaintedParts(page: Page, target: Locator, parts: readonly string[]): Promise<string[]> {
+  // The layer's colour transition has ended.
+  await target.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null))));
+  const clip = await box(target);
+  const shown = await page.screenshot({ clip });
+  const missing: string[] = [];
+  for (const part of parts) {
+    const el = target.locator(part).first();
+    await expect(el, part).toBeVisible();
+    await el.evaluate((node) => ((node as HTMLElement).style.visibility = "hidden"));
+    const hidden = await page.screenshot({ clip });
+    await el.evaluate((node) => ((node as HTMLElement).style.visibility = ""));
+    if ((await changedPixels(page, shown, hidden)) < PAINTED_PX) missing.push(part);
+  }
+  return missing;
+}
+const overlayOf = (target: Locator) => target.evaluate((el) => getComputedStyle(el, "::after").backgroundColor);
+const CARD_PARTS = [".job-card__title", ".job-card__logo", ".job-card__fit", ".job-card__content > .astryx-text", ".job-card__chips"] as const;
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`a card under the pointer keeps its content (${scheme})`, () => {
+    test.use({ colorScheme: scheme });
+    test.beforeEach(async ({ context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: scheme, url: baseURL! }]);
+    });
+
+    test("a row of the board, hovered, pressed, selected and hovered again: its title, company, avatar, badge and chips are painted", async ({ page }) => {
+      await open(page);
+      const row = card(page, "Staff Data Engineer 4");
+      expect(await unpaintedParts(page, row, CARD_PARTS), "at rest (the check itself: every part is found by hiding it)").toEqual([]);
+      const rest = await page.screenshot({ clip: await box(row) });
+
+      await row.hover();
+      await expect.poll(() => row.evaluate((el) => el.matches(":hover"))).toBe(true);
+      await expect.poll(() => overlayOf(row), "the hover layer is drawn").not.toBe("rgba(0, 0, 0, 0)");
+      expect(await unpaintedParts(page, row, CARD_PARTS), "hovered").toEqual([]);
+      expect(await changedPixels(page, rest, await page.screenshot({ clip: await box(row) })), "the hover still shows: the card's fill is not the one at rest").toBeGreaterThan(1000);
+
+      await page.mouse.down();
+      await expect.poll(() => row.evaluate((el) => el.matches(":active"))).toBe(true);
+      expect(await unpaintedParts(page, row, CARD_PARTS), "pressed").toEqual([]);
+      await page.mouse.up();
+
+      // The press selected it; the pointer has not moved (the reported case).
+      await expect(cardControl(page, "Staff Data Engineer 4")).toBeChecked();
+      await expect.poll(() => row.evaluate((el) => el.matches(":hover"))).toBe(true);
+      expect(await unpaintedParts(page, row, CARD_PARTS), "selected, with the pointer still over it").toEqual([]);
+    });
+
+    test("the proof page's selectable card, hovered and pressed: its text is painted", async ({ page }) => {
+      await page.goto("/ui-gallery/theme-proof", { waitUntil: "networkidle" });
+      const proof = page.locator('[data-proof="selectable-card"]');
+      await proof.scrollIntoViewIfNeeded();
+      const text = ['[data-proof="selectable-card-text"]'];
+      await proof.hover();
+      await expect.poll(() => overlayOf(proof), "the hover layer is drawn").not.toBe("rgba(0, 0, 0, 0)");
+      expect(await unpaintedParts(page, proof, text), "hovered").toEqual([]);
+      await page.mouse.down();
+      expect(await unpaintedParts(page, proof, text), "pressed").toEqual([]);
+      await page.mouse.up();
+      expect(await unpaintedParts(page, proof, text), "after the press, the pointer still over it").toEqual([]);
+    });
+  });
+}
+
 // Task 8 fix round 3: every colour the board paints is a palette value, in both modes, with its menus open.
 for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
   test.describe(`palette sweep (${scheme})`, () => {

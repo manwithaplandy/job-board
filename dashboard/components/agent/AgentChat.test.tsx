@@ -1872,6 +1872,112 @@ describe("fix round 2, A5: a shrinking transcript keeps its bottom only when the
 });
 
 
+describe("Task M fix round 1, D2: at the bottom, the transcript follows whatever moves its bottom; scrolled up, it stays put", () => {
+  // jsdom lays nothing out: the heights are set by hand and the ResizeObserver is driven by the test. What it was
+  // asked to watch is recorded: a reply that grows changes the height of the transcript's content, not of its box.
+  let resized: (() => void) | null = null;
+  let watched: Element[] = [];
+  beforeEach(() => {
+    resized = null;
+    watched = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized = cb;
+        }
+        observe(el: Element) {
+          watched.push(el);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  function layOut(container: HTMLElement) {
+    const el = container.querySelector<HTMLElement>('[data-agent="transcript"]')!;
+    const box = { client: 600, scroll: 2000, top: 0 };
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => box.client });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => Math.max(box.scroll, box.client) });
+    Object.defineProperty(el, "scrollTop", {
+      configurable: true,
+      get: () => box.top,
+      set: (v: number) => void (box.top = Math.max(0, Math.min(v, Math.max(0, box.scroll - box.client)))),
+    });
+    act(() => resized?.());
+    return { el, box };
+  }
+  const short = (box: { client: number; scroll: number; top: number }) => Math.max(0, box.scroll - box.client) - box.top;
+  const textOnly = [ask("u1", "Which roles fit?"), reply("a1", [text("Here are two roles.")])];
+  const open = () => layOut(render(<AgentChat threadId={THREAD} initialMessages={textOnly} notice={null} />).container);
+
+  test("the transcript's content is watched as well as its box: a reply's growth changes only the content's height", () => {
+    const { el } = open();
+    expect(el.firstElementChild, "Astryx's list draws one inner element that holds the messages").not.toBeNull();
+    expect(watched).toContain(el);
+    expect(watched, "the element whose height is the conversation's").toContain(el.firstElementChild);
+  });
+
+  test("at the bottom: a reply that grows after its message was created is followed, step after step", () => {
+    const { box } = open();
+    expect(short(box), "a transcript opens at its bottom").toBe(0);
+    for (let step = 1; step <= 8; step++) {
+      // The streamed text adds lines: the content is taller, the transcript's own box is the same.
+      box.scroll += 12 * step;
+      act(() => resized?.());
+      expect(short(box), `short of the bottom after step ${step}`).toBe(0);
+    }
+  });
+
+  test("at the bottom: the workspace opening (a narrower column, the same text on more lines) and closing leave it at the bottom", () => {
+    const { box } = open();
+    box.scroll += 370;
+    act(() => resized?.());
+    expect(short(box), "after the workspace opened").toBe(0);
+    box.scroll -= 370;
+    act(() => resized?.());
+    expect(short(box), "after it closed").toBe(0);
+  });
+
+  test("below 900px the transcript is part of the page until a workspace opens: as a scroll box it opens at its bottom, whatever was read before", () => {
+    const { el, box } = open();
+    // The reader scrolled up in an earlier workspace's transcript.
+    box.top = 300;
+    fireEvent.scroll(el);
+    // The workspace closes: the transcript is part of the page, as tall as its content, with nothing to scroll.
+    // (A browser may or may not report a scroll for the position this resets; none is fired here.)
+    box.client = box.scroll;
+    box.top = 0;
+    act(() => resized?.());
+    // A reply's workspace opens: the transcript is a scroll box again, shorter than its content.
+    box.client = 420;
+    act(() => resized?.());
+    expect(short(box), "at the bottom: the reply that brought the workspace is the last thing in it").toBe(0);
+  });
+
+  test("scrolled up: a growing reply, a narrower column and a shorter box all leave the reading position", () => {
+    const { el, box } = open();
+    box.top = 500;
+    fireEvent.scroll(el);
+    box.scroll += 300;
+    act(() => resized?.());
+    expect(box.top, "while the reply grows").toBe(500);
+    box.scroll += 370;
+    act(() => resized?.());
+    expect(box.top, "when the workspace opens").toBe(500);
+    box.client -= 80;
+    act(() => resized?.());
+    expect(box.top, "when the composer grows").toBe(500);
+    // Back at the bottom by the reader's own scroll: followed again.
+    box.top = box.scroll - box.client;
+    fireEvent.scroll(el);
+    box.scroll += 90;
+    act(() => resized?.());
+    expect(short(box), "followed again once the reader returned to the bottom").toBe(0);
+  });
+});
+
+
 describe("fix round 4, A2: the end-of-turn bookkeeping runs once per turn", () => {
   test("an SDK error (onError, then onFinish) ends the turn once", () => {
     const bookkeeping = vi.fn();

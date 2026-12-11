@@ -255,7 +255,7 @@ export default function ThemeProofPage() {
               </DropdownMenu>
             </HStack>
             <SelectableCard data-proof="selectable-card" label="Senior engineer at Acme" isSelected={selected} onChange={setSelected}>
-              Senior engineer at Acme
+              <span data-proof="selectable-card-text">Senior engineer at Acme</span>
             </SelectableCard>
             <HStack gap={2} wrap="wrap" vAlign="center">
               <Badge data-proof="badge" label="New" />

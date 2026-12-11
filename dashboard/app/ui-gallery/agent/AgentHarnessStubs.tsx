@@ -17,7 +17,9 @@ import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/wor
  *   same-origin paths in the browser: a reply streams in word by word, an upload comes back attached, the review
  *   poll finds nothing running. With `fail`, a send gets a 500, an upload is refused and a workspace action fails.
  *   With `cutoff`, a reply stops after three words with the route's output-limit code (a turn cut off at its
- *   output limit, main #87). On unmount (a client-side
+ *   output limit, main #87). With `grows`, a reply is long and arrives a paragraph at a time, and the reload at
+ *   the turn's end reads back a workspace the page did not have: the reply that opens the workspace pane
+ *   (Task M fix round 1, D2: the transcript has to follow both). On unmount (a client-side
  *   navigation out of the harness) the native fetch is put back. Any other non-GET request made through fetch
  *   (a server action is a POST with a Next-Action header) is refused and recorded, never sent.
  * - the agent host (components/agent/agentHost.tsx): every server action the agent page calls and every
@@ -47,13 +49,35 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** How many words of the reply arrive before a cut-off turn's stream ends in the output-limit error. */
 const CUTOFF_AFTER = 3;
 
-function streamedReply(cutoff = false): Response {
+/** How many paragraphs a growing reply has, and its last line (a spec finds the reply's end by it). */
+export const GROWING_PARAGRAPHS = 14;
+export const GROWING_LAST_LINE = "That is the last line of the reply.";
+// Each paragraph opens "Point N of 14:", so a spec can tell how far the reply has come.
+const GROWING_PARAGRAPH =
+  "Acme Systems fits you best: the role is remote, the pay band starts above your floor and the team builds the developer tooling you have spent the last four years on.";
+// Between paragraphs: long enough for a frame to be painted after each, short enough for a spec to sit through.
+const PARAGRAPH_MS = 120;
+
+function streamedReply(cutoff = false, grows = false): Response {
   const stream = new ReadableStream<UIMessageChunk>({
     async start(controller) {
       const id = `harness-${Date.now()}`;
       controller.enqueue({ type: "start", messageId: id });
       controller.enqueue({ type: "start-step" });
       controller.enqueue({ type: "text-start", id: "t1" });
+      if (grows) {
+        for (let i = 1; i <= GROWING_PARAGRAPHS; i++) {
+          await sleep(PARAGRAPH_MS);
+          controller.enqueue({ type: "text-delta", id: "t1", delta: `${i === 1 ? "" : "\n\n"}Point ${i} of ${GROWING_PARAGRAPHS}: ${GROWING_PARAGRAPH}` });
+        }
+        await sleep(PARAGRAPH_MS);
+        controller.enqueue({ type: "text-delta", id: "t1", delta: `\n\n${GROWING_LAST_LINE}` });
+        controller.enqueue({ type: "text-end", id: "t1" });
+        controller.enqueue({ type: "finish-step" });
+        controller.enqueue({ type: "finish" });
+        controller.close();
+        return;
+      }
       for (const [i, word] of HARNESS_REPLY_WORDS.entries()) {
         await sleep(WORD_MS);
         controller.enqueue({ type: "text-delta", id: "t1", delta: i === 0 ? word : ` ${word}` });
@@ -96,9 +120,9 @@ export function requestOf(input: RequestInfo | URL, init: RequestInit | undefine
   return { url: new URL(href, window.location.href), method, headers };
 }
 
-type Answer = { fail: boolean; cutoff?: boolean; record: (p: Posted) => void };
+type Answer = { fail: boolean; cutoff?: boolean; grows?: boolean; record: (p: Posted) => void };
 
-async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | undefined, { fail, cutoff = false, record }: Answer): Promise<Response> {
+async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | undefined, { fail, cutoff = false, grows = false, record }: Answer): Promise<Response> {
   if (path === "/api/review/request") return Response.json({ status: null });
   if (path === "/api/agent/upload") {
     const body = await bodyOf(init);
@@ -113,7 +137,7 @@ async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | 
     await sleep(WORD_MS);
     return Response.json({ error: "internal" }, { status: 500 });
   }
-  return streamedReply(cutoff);
+  return streamedReply(cutoff, grows);
 }
 
 /**
@@ -190,6 +214,7 @@ export function AgentHarnessStubs({
   state,
   fail,
   cutoff = false,
+  grows,
   workspace,
   threadHref,
   children,
@@ -198,6 +223,11 @@ export function AgentHarnessStubs({
   fail: boolean;
   /** A sent turn is cut off at its output limit after a few words. */
   cutoff?: boolean;
+  /**
+   * A sent turn's reply is long and arrives a paragraph at a time, and once a turn was sent a reload reads back this
+   * workspace instead of the state's own: the reply that opens the workspace pane.
+   */
+  grows?: WorkspaceLoad;
   /** The state's workspace and memo rows, as the page was given them: what a reload reads back. */
   workspace?: WorkspaceLoad;
   /** Where a conversation opens, when not in the agent harness (a state page opens it on itself). */
@@ -209,13 +239,18 @@ export function AgentHarnessStubs({
   const [calls, setCalls] = useState<HostCall[]>([]);
   const [blocked, setBlocked] = useState<Blocked[]>([]);
   const created = useRef(0);
+  const sent = useRef(0);
 
   // A layout effect of this provider runs before any passive effect of the page under it (the review poll starts
   // in one), and its cleanup runs when the harness unmounts, so the stub lives exactly as long as the harness.
   useLayoutEffect(() => {
-    const installed = harnessFetch(fetchBeforeHarness(), { fail, cutoff, record: (p) => setPosted((all) => [...all, p]) }, (b) => setBlocked((all) => [...all, b]));
+    const record = (p: Posted) => {
+      if (p.url === "/api/agent") sent.current += 1;
+      setPosted((all) => [...all, p]);
+    };
+    const installed = harnessFetch(fetchBeforeHarness(), { fail, cutoff, grows: grows !== undefined, record }, (b) => setBlocked((all) => [...all, b]));
     return mountHarnessFetch(installed);
-  }, [fail, cutoff]);
+  }, [fail, cutoff, grows]);
 
   const host = useMemo<AgentHost>(() => {
     const log = (call: string, ...args: unknown[]) => setCalls((all) => [...all, { call, args }]);
@@ -245,7 +280,9 @@ export function AgentHarnessStubs({
       // `fail` it fails. A state with no workspace reloads to none.
       loadWorkspace: async (threadId) => {
         log("loadWorkspace", threadId);
-        return fail ? null : (workspace ?? { workspace: null, memo: null });
+        if (fail) return null;
+        if (grows !== undefined && sent.current > 0) return grows;
+        return workspace ?? { workspace: null, memo: null };
       },
       undo: async (actionId) => (log("undo", actionId), { ok: true }),
       refreshSuggested: async () => (log("refreshSuggested"), 0),
@@ -258,7 +295,7 @@ export function AgentHarnessStubs({
         report: async (surfaceId, reason) => (log("frame.report", surfaceId, reason), null),
       },
     };
-  }, [router, state, fail, workspace, threadHref]);
+  }, [router, state, fail, workspace, grows, threadHref]);
 
   const workspaceActions = useMemo<Partial<WorkspaceActions>>(
     () => ({ undoAgent: host.undo, refreshSuggested: host.refreshSuggested }),

@@ -26,6 +26,15 @@ import { Text } from "@astryxdesign/core/Text";
 // with client-side search, facets and sort, and opens one role's posting beside the list.
 // A signed-in user's home is the agent page; nothing here reads or writes a user's data.
 
+/**
+ * Where a job's detail is read. The id is one path segment and must be escaped as one: a Workday id is
+ * `workday:{token}:{path}` (lib/jobIdValidator.ts) and its path holds slashes, so the bare id named another route
+ * and every Workday posting answered 404.
+ */
+export function jobDetailPath(id: string): string {
+  return `/api/jobs/${encodeURIComponent(id)}`;
+}
+
 // The lazy /api/jobs/[id] payload: the posting's description and apply link, which the
 // list payload leaves out.
 type JobDetailResponse = ReturnType<typeof parseJobDetailResponse>;
@@ -384,7 +393,7 @@ export function RolefitBoard({
     if (detailInFlightRef.current.has(id)) return;
     detailInFlightRef.current.add(id);
     setDetails((prev) => ({ ...prev, [id]: { status: "loading" } }));
-    fetch(`/api/jobs/${id}`)
+    fetch(jobDetailPath(id))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((raw: unknown) => {
         const detail=parseJobDetailResponse(raw);

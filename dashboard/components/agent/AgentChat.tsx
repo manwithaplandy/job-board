@@ -1242,49 +1242,64 @@ export function AgentChat({
   useFocusRescue(ws.hidden, () => inRoot(".agent-toolbar__show"));
   useFocusRescue(!ws.hidden, () => inRoot('[data-agent="workspace"] [role="tab"][aria-selected="true"]') ?? inRoot('[data-agent="workspace"] .agent-ws-hide'));
 
-  // Keep the latest reply visible above the bottom-pinned composer inside the desktop scroll pane.
+  // The transcript follows its own bottom (Task M fix round 1, D2). While the reader is at the bottom it stays there
+  // through everything that moves the bottom: a new message, a reply's text arriving after its message was created,
+  // the column narrowing when the workspace opens (the same text, more lines), the transcript becoming a scroll box
+  // of its own when a workspace opens below 900px, a notice or a taller composer taking room from it. A reader who
+  // scrolled up to an older message keeps their place through all of them.
+  //
+  // One state for both effects below: `atBottom` is the reader's intent, not a measurement. It is left only by a
+  // scroll that moves up and does not land at the bottom, the same rule as Astryx's follow lock (fix round 3, B4:
+  // while a composer grew line by line the browser reported a scroll that moved down but stopped short; judged by
+  // position alone the reader looked as if they had left). Reaching the bottom counts at once, and a transcript
+  // with nothing to scroll is at its bottom.
+  const follow = useRef({ atBottom: true, lastTop: 0 });
+  // A new message (the reader's own, or the reply to it) brings the transcript to its bottom, wherever it was.
   const messageCount = messages.length;
   useEffect(() => {
     const el = transcriptRef.current;
     if (!el || messageCount === 0) return;
     el.scrollTop = el.scrollHeight;
+    follow.current.atBottom = true;
+    follow.current.lastTop = el.scrollTop;
   }, [messageCount]);
 
-  // A notice under the transcript (a failed send's alert) or a taller composer takes room from the
-  // transcript: keep what was at its bottom in view, so the failed message is never cut off under
-  // the alert (fix round 1, B2). Only when the reader was at the bottom: someone scrolled up to read
-  // an older message keeps their place (fix round 2, A5).
+  // Both boxes are watched: the transcript's own (its height changes when a notice arrives or the composer grows,
+  // fix round 1, B2; its width when the workspace opens) and its content's (Astryx's ChatMessageList draws one inner
+  // element, whose height is the conversation's: it grows with every streamed word and with every reflow). Before D2
+  // only the transcript's own height was watched, so a reply that grew after its message was created, or re-wrapped
+  // in a narrower column, left the reader short of the bottom with the last lines under the composer. A
+  // ResizeObserver reports after layout and before paint, so no frame is painted short. (This transcript is a bare
+  // ChatMessageList: Astryx's ChatLayout and its stream-scroll spring are not mounted, fix round 4, A4.)
   const hasTranscript = messageCount > 0;
   useEffect(() => {
     const el = transcriptRef.current;
     if (!el || !hasTranscript || typeof ResizeObserver === "undefined") return;
-    const atBottomNow = () => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK_PX;
-    let height = el.clientHeight;
-    let atBottom = atBottomNow();
-    // The reader leaves the bottom only by a scroll that moves up and does not land at the bottom, the same rule as
-    // Astryx's follow lock (fix round 3, B4). While a composer grew line by line, the browser reported a scroll that
-    // moved down but stopped short of the bottom: judged by its position alone, the reader looked as if they had left
-    // the bottom and the next resize was not anchored. Reaching the bottom counts at once. (This transcript is a bare
-    // ChatMessageList: Astryx's ChatLayout and its stream-scroll spring are not mounted, fix round 4, A4.)
-    let lastTop = el.scrollTop;
+    const state = follow.current;
+    const room = () => el.scrollHeight - el.clientHeight;
+    const atBottomNow = () => room() - el.scrollTop <= BOTTOM_SLACK_PX;
+    state.atBottom = atBottomNow();
+    state.lastTop = el.scrollTop;
     const onScroll = () => {
       const top = el.scrollTop;
-      if (atBottomNow()) atBottom = true;
-      else if (top < lastTop) atBottom = false;
-      lastTop = top;
+      if (atBottomNow()) state.atBottom = true;
+      else if (top < state.lastTop) state.atBottom = false;
+      state.lastTop = top;
     };
     const observer = new ResizeObserver(() => {
-      const next = el.clientHeight;
-      // At the bottom before the resize: at the bottom after it (fix round 3, B4). Not a delta: a composer that grows
+      // Nothing to scroll (the transcript is part of the page below 900px with no workspace, or it is short): that
+      // is the bottom, so the transcript opens at its bottom when it next becomes a scroll box.
+      if (room() <= BOTTOM_SLACK_PX) state.atBottom = true;
+      // At the bottom before the change: at the bottom after it. Not a delta (fix round 3, B4): a composer that grows
       // a line at a time resizes many times, and a delta that fell short once left the reader short ever after.
-      if (next !== height && atBottom) {
-        el.scrollTop = el.scrollHeight - el.clientHeight;
-        lastTop = el.scrollTop;
-      }
-      height = next;
+      if (!state.atBottom) return;
+      el.scrollTop = room();
+      state.lastTop = el.scrollTop;
     });
     el.addEventListener("scroll", onScroll, { passive: true });
     observer.observe(el);
+    const content = el.firstElementChild;
+    if (content) observer.observe(content);
     return () => {
       el.removeEventListener("scroll", onScroll);
       observer.disconnect();

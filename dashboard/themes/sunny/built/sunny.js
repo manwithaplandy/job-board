@@ -823,9 +823,23 @@ export const sunnyTheme = {
       }
     },
     "selectable-card": {
+      "base": {
+        "isolation": "isolate",
+        "::after": {
+          "zIndex": "-1"
+        }
+      },
       "selected:true": {
         "borderColor": "var(--color-interaction)",
         "boxShadow": "inset 0 0 0 2px var(--color-interaction)"
+      }
+    },
+    "clickable-card": {
+      "base": {
+        "isolation": "isolate",
+        "::after": {
+          "zIndex": "-1"
+        }
       }
     },
     "checkbox-indicator": {

@@ -1,0 +1,1148 @@
+"use client";
+
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Divider } from "@astryxdesign/core/Divider";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  FileText,
+  History,
+  MessageSquare,
+  MessageSquarePlus,
+  Pencil,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
+  User,
+} from "lucide-react";
+import { useAppToast } from "@/components/ui/useAppToast";
+import { useAgentHost } from "@/components/agent/agentHost";
+import {
+  docKindLabel,
+  findQuoteMatchesInText,
+  LIVE_DOC_LIMITS,
+  markdownFilename,
+  openCommentsCount,
+  quoteExistsInDocument,
+  stripInlineMarkdown,
+  type LiveDocumentComment,
+  type LiveDocumentPayload,
+  type LiveDocumentVersionSummary,
+} from "@/lib/agent/workspace/liveDocument";
+import type { HostLiveDocumentElement } from "@/lib/agent/workspace/host";
+import "./live-document.css";
+
+type DocMode = "review" | "edit" | "history";
+type CommentFilter = "open" | "resolved" | "all";
+
+export interface LiveDocumentViewProps {
+  threadId: string | null;
+  element: HostLiveDocumentElement;
+  onRefreshWorkspace?: () => Promise<boolean>;
+  onSteer?: (prompt: string) => void;
+  agentBusy?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Safe Markdown block parser & inline quote highlighter (no raw HTML)
+// ---------------------------------------------------------------------------
+
+type DocBlock =
+  | { kind: "h1" | "h2" | "h3" | "p"; text: string }
+  | { kind: "hr" }
+  | { kind: "ul"; items: string[] };
+
+function parseMarkdownBlocks(markdown: string): DocBlock[] {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: DocBlock[] = [];
+  let paragraph: string[] = [];
+  let bullets: string[] = [];
+
+  const flushParagraph = () => {
+    if (paragraph.length === 0) return;
+    blocks.push({ kind: "p", text: paragraph.join(" ") });
+    paragraph = [];
+  };
+  const flushBullets = () => {
+    if (bullets.length === 0) return;
+    blocks.push({ kind: "ul", items: bullets });
+    bullets = [];
+  };
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      flushParagraph();
+      flushBullets();
+      continue;
+    }
+    if (/^---+$|^\*\*\*+$/.test(trimmed)) {
+      flushParagraph();
+      flushBullets();
+      blocks.push({ kind: "hr" });
+      continue;
+    }
+    const heading = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    if (heading) {
+      flushParagraph();
+      flushBullets();
+      const level = heading[1].length;
+      blocks.push({ kind: level === 1 ? "h1" : level === 2 ? "h2" : "h3", text: heading[2].trim() });
+      continue;
+    }
+    const bullet = /^[-*•]\s+(.+)$/.exec(trimmed);
+    if (bullet) {
+      flushParagraph();
+      bullets.push(bullet[1].trim());
+      continue;
+    }
+    flushBullets();
+    paragraph.push(trimmed);
+  }
+  flushParagraph();
+  flushBullets();
+  return blocks;
+}
+
+/** Renders simple inline Markdown (**bold**, *italic*, `code`) as safe React elements. */
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const re = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > last) out.push(text.slice(last, match.index));
+    const token = match[0];
+    if (token.startsWith("**")) out.push(<strong key={match.index}>{token.slice(2, -2)}</strong>);
+    else if (token.startsWith("*")) out.push(<em key={match.index}>{token.slice(1, -1)}</em>);
+    else out.push(<code key={match.index} className="live-doc__inline-code">{token.slice(1, -1)}</code>);
+    last = match.index + token.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/** Renders text with inline comment quote highlights (preserving inline markdown outside quotes). */
+function renderTextWithHighlights(
+  text: string,
+  comments: readonly LiveDocumentComment[],
+  activeCommentId: string | null,
+): { nodes: ReactNode[]; matchedCommentIds: string[] } {
+  const matches = findQuoteMatchesInText(text, comments);
+  const plain = stripInlineMarkdown(text);
+  const fallbackIds = comments
+    .filter((c) => c.status === "open" && c.quote && !matches.some((m) => m.commentId === c.id) && plain.includes(stripInlineMarkdown(c.quote)))
+    .map((c) => c.id);
+  if (matches.length === 0) return { nodes: renderInlineMarkdown(text), matchedCommentIds: fallbackIds };
+
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  for (const m of matches) {
+    if (m.start > cursor) {
+      nodes.push(<Fragment key={`t-${cursor}`}>{renderInlineMarkdown(text.slice(cursor, m.start))}</Fragment>);
+    }
+    nodes.push(
+      <mark
+        key={`m-${m.commentId}-${m.start}`}
+        className="live-doc__mark"
+        data-comment-id={m.commentId}
+        data-active={activeCommentId === m.commentId ? "true" : undefined}
+      >
+        {renderInlineMarkdown(text.slice(m.start, m.end))}
+      </mark>,
+    );
+    cursor = m.end;
+  }
+  if (cursor < text.length) {
+    nodes.push(<Fragment key={`t-${cursor}`}>{renderInlineMarkdown(text.slice(cursor))}</Fragment>);
+  }
+  return { nodes, matchedCommentIds: [...matches.map((m) => m.commentId), ...fallbackIds] };
+}
+
+function formatShortTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export function LiveDocumentView({
+  threadId,
+  element,
+  onRefreshWorkspace,
+  onSteer,
+  agentBusy = false,
+}: LiveDocumentViewProps) {
+  const host = useAgentHost();
+  const appToast = useAppToast();
+
+  // Keep an optimistic latest copy so user edits/comments reflect immediately before the workspace reload settles.
+  const [optimisticDoc, setOptimisticDoc] = useState<LiveDocumentPayload | null>(null);
+  const incomingDoc = element.document;
+  const doc =
+    optimisticDoc &&
+    incomingDoc &&
+    optimisticDoc.documentId === incomingDoc.documentId &&
+    optimisticDoc.docRev >= incomingDoc.docRev
+      ? optimisticDoc
+      : (incomingDoc ?? optimisticDoc);
+
+  const [mode, setMode] = useState<DocMode>("review");
+  const [commentsOpen, setCommentsOpen] = useState(true);
+  const [commentFilter, setCommentFilter] = useState<CommentFilter>("open");
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+
+  // Direct editor state, tracked against the revision it was seeded from (no setState-in-effect).
+  const [syncedDocKey, setSyncedDocKey] = useState(() => (doc ? `${doc.documentId}:${doc.docRev}` : ""));
+  const [draftTitle, setDraftTitle] = useState(doc?.title ?? element.title);
+  const [draftContent, setDraftContent] = useState(doc?.content ?? "");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [explicitConflict, setExplicitConflict] = useState<LiveDocumentPayload | null>(null);
+
+  // Selection-to-comment state
+  const paperRef = useRef<HTMLDivElement>(null);
+  const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
+
+  // Comment composer state
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerQuote, setComposerQuote] = useState<string | null>(null);
+  const [composerBody, setComposerBody] = useState("");
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
+
+  // Reply composer state
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [replyBody, setReplyBody] = useState("");
+
+  // History state
+  const [versions, setVersions] = useState<LiveDocumentVersionSummary[] | null>(null);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [expandedVersionId, setExpandedVersionId] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  // Toolbar action states
+  const [copied, setCopied] = useState(false);
+  const [confirmPromote, setConfirmPromote] = useState(false);
+  const [promoting, setPromoting] = useState(false);
+
+  const currentDocKey = doc ? `${doc.documentId}:${doc.docRev}` : "";
+  const isDirty = doc !== null && (draftTitle !== doc.title || draftContent !== doc.content);
+  const syncedDocId = syncedDocKey.split(":")[0] ?? "";
+  const docSwitched = doc !== null && doc.documentId !== syncedDocId;
+
+  // Adjust editor buffers during render when a newer revision arrives and the user is not mid-edit.
+  if (doc && currentDocKey !== syncedDocKey && (docSwitched || !isDirty || mode !== "edit")) {
+    setSyncedDocKey(currentDocKey);
+    setDraftTitle(doc.title);
+    setDraftContent(doc.content);
+    setExplicitConflict(null);
+  }
+
+  const conflictDoc =
+    explicitConflict ??
+    (doc && mode === "edit" && isDirty && currentDocKey !== syncedDocKey ? doc : null);
+
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(t);
+  }, [copied]);
+
+  const blocks = useMemo(() => (doc ? parseMarkdownBlocks(doc.content) : []), [doc]);
+
+  const loadHistory = useCallback(async () => {
+    if (!threadId || !doc) return;
+    setLoadingVersions(true);
+    try {
+      const list = await host.listLiveDocumentVersions(threadId, doc.documentId);
+      setVersions(list);
+    } catch {
+      setVersions([]);
+    } finally {
+      setLoadingVersions(false);
+    }
+  }, [host, threadId, doc]);
+
+  const switchMode = (next: DocMode) => {
+    setMode(next);
+    setSelectedQuote(null);
+    if (next === "edit" && doc && !isDirty) {
+      setDraftTitle(doc.title);
+      setDraftContent(doc.content);
+    }
+    if (next === "history") void loadHistory();
+  };
+
+  // Capture text selection inside the formatted document paper
+  const handleSelectionCheck = () => {
+    if (mode !== "review" || !paperRef.current) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (!paperRef.current.contains(range.commonAncestorContainer)) return;
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (text.length >= 2 && text.length <= LIVE_DOC_LIMITS.quoteMax) {
+      setSelectedQuote(text);
+    }
+  };
+
+  const openCommentOnSelection = (quote: string | null) => {
+    setCommentsOpen(true);
+    setComposerQuote(quote);
+    setComposerOpen(true);
+    setCommentError(null);
+    setSelectedQuote(null);
+  };
+
+  const saveDirectEdit = async (opts?: { force?: boolean; askReview?: boolean }) => {
+    if (!threadId || !doc || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await host.saveLiveDocument(threadId, {
+        documentId: doc.documentId,
+        title: draftTitle,
+        content: draftContent,
+        ...(opts?.force ? {} : { expectedDocRev: doc.docRev }),
+      });
+      if (!res.ok) {
+        if (res.reason === "conflict") {
+          setExplicitConflict(res.currentDocument);
+          setSaveError(`Updated to v${res.currentDocRev} while you were editing.`);
+        } else {
+          setSaveError(res.message);
+        }
+        return;
+      }
+      setOptimisticDoc(res.document);
+      setSyncedDocKey(`${res.document.documentId}:${res.document.docRev}`);
+      setDraftTitle(res.document.title);
+      setDraftContent(res.document.content);
+      setExplicitConflict(null);
+      appToast.info("Saved changes to live document.");
+      await onRefreshWorkspace?.();
+      if (opts?.askReview && onSteer) {
+        onSteer(`I just edited "${res.document.title}" (documentId: ${res.document.documentId}). Please review my latest changes and share feedback or comments.`);
+      }
+    } catch {
+      setSaveError("Could not save changes. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEditorKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (isDirty && !saving) void saveDirectEdit();
+    }
+  };
+
+  const postComment = async () => {
+    if (!threadId || !doc || commentBusy) return;
+    const body = composerBody.trim();
+    if (!body) {
+      setCommentError("Write a comment before posting.");
+      return;
+    }
+    setCommentBusy(true);
+    setCommentError(null);
+    try {
+      const res = await host.commentLiveDocument(threadId, {
+        documentId: doc.documentId,
+        action: "add",
+        ...(composerQuote ? { quote: composerQuote } : {}),
+        body,
+      });
+      if (!res.ok) {
+        setCommentError(res.message);
+        return;
+      }
+      setOptimisticDoc(res.document);
+      setComposerBody("");
+      setComposerQuote(null);
+      setComposerOpen(false);
+      if (res.commentId) setActiveCommentId(res.commentId);
+      setCommentFilter("open");
+      await onRefreshWorkspace?.();
+    } catch {
+      setCommentError("Could not post comment. Try again.");
+    } finally {
+      setCommentBusy(false);
+    }
+  };
+
+  const postReply = async (commentId: string) => {
+    if (!threadId || !doc || commentBusy) return;
+    const body = replyBody.trim();
+    if (!body) return;
+    setCommentBusy(true);
+    setCommentError(null);
+    try {
+      const res = await host.commentLiveDocument(threadId, {
+        documentId: doc.documentId,
+        action: "reply",
+        commentId,
+        body,
+      });
+      if (!res.ok) {
+        setCommentError(res.message);
+        return;
+      }
+      setOptimisticDoc(res.document);
+      setReplyBody("");
+      setReplyingTo(null);
+      await onRefreshWorkspace?.();
+    } catch {
+      setCommentError("Could not post reply. Try again.");
+    } finally {
+      setCommentBusy(false);
+    }
+  };
+
+  const mutateComment = async (action: "resolve" | "reopen" | "delete", commentId: string) => {
+    if (!threadId || !doc || commentBusy) return;
+    setCommentBusy(true);
+    setCommentError(null);
+    try {
+      const res = await host.commentLiveDocument(threadId, {
+        documentId: doc.documentId,
+        action,
+        commentId,
+      });
+      if (!res.ok) {
+        setCommentError(res.message);
+        return;
+      }
+      setOptimisticDoc(res.document);
+      if (action === "delete" && activeCommentId === commentId) setActiveCommentId(null);
+      await onRefreshWorkspace?.();
+    } catch {
+      setCommentError("Could not update comment. Try again.");
+    } finally {
+      setCommentBusy(false);
+    }
+  };
+
+  const restoreVersion = async (targetSurfaceId: string) => {
+    if (!threadId || !doc || restoringId) return;
+    setRestoringId(targetSurfaceId);
+    try {
+      const res = await host.restoreLiveDocumentVersion(threadId, doc.documentId, targetSurfaceId);
+      if (!res.ok) {
+        appToast.error("message" in res ? res.message : "Could not restore version.");
+        return;
+      }
+      setOptimisticDoc(res.document);
+      setSyncedDocKey(`${res.document.documentId}:${res.document.docRev}`);
+      setDraftTitle(res.document.title);
+      setDraftContent(res.document.content);
+      setMode("review");
+      appToast.info(`Restored version as v${res.document.docRev}.`);
+      await onRefreshWorkspace?.();
+    } catch {
+      appToast.error("Could not restore version. Try again.");
+    } finally {
+      setRestoringId(null);
+    }
+  };
+
+  const copyMarkdown = async () => {
+    if (!doc) return;
+    try {
+      await navigator.clipboard.writeText(doc.content);
+      setCopied(true);
+    } catch {
+      appToast.error("Could not copy to clipboard.");
+    }
+  };
+
+  const downloadMarkdown = () => {
+    if (!doc) return;
+    const blob = new Blob([doc.content], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = markdownFilename(doc.title, doc.documentId);
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const promoteToProfileResume = async () => {
+    if (!threadId || !doc || promoting) return;
+    setPromoting(true);
+    try {
+      const res = await host.saveLiveDocumentAsProfileResume(threadId, doc.documentId);
+      if (!res.ok) {
+        appToast.error(res.message);
+        return;
+      }
+      setConfirmPromote(false);
+      appToast.info(res.changed ? "Saved as your profile résumé (previous version archived)." : "Your profile résumé already matches this version.");
+    } catch {
+      appToast.error("Could not update your profile résumé.");
+    } finally {
+      setPromoting(false);
+    }
+  };
+
+  if (!doc) {
+    return (
+      <div className="agent-view" data-view data-live-document={element.id}>
+        <Card padding={4} className="agent-view-card">
+          <Heading level={3}>{element.title}</Heading>
+          <Text as="p" color="secondary">
+            This live document could not be loaded.
+          </Text>
+        </Card>
+      </div>
+    );
+  }
+
+  const openCount = openCommentsCount(doc);
+  const resolvedCount = doc.comments.length - openCount;
+  const visibleComments = doc.comments.filter((c) =>
+    commentFilter === "all" ? true : commentFilter === "open" ? c.status === "open" : c.status === "resolved",
+  );
+  const canPersist = threadId !== null;
+
+  return (
+    <div className="agent-view" data-view data-live-document={doc.documentId}>
+      <Card padding={4} className="agent-view-card">
+        <div className="live-doc">
+          {/* Header */}
+          <div className="live-doc__header">
+            <div className="live-doc__title-row">
+              <Badge label={docKindLabel(doc.docKind)} variant="info" />
+              <Heading level={3} className="live-doc__title">
+                {doc.title}
+              </Heading>
+              <Badge label={`v${doc.docRev}`} variant="neutral" />
+              {isDirty && <Badge label="Unsaved edits" variant="warning" />}
+            </div>
+
+            <div className="live-doc__meta">
+              <Text as="span" type="supporting" color="secondary">
+                {doc.updatedBy === "user" ? "Edited by you" : "Edited by assistant"}
+                {doc.changeSummary ? ` · ${doc.changeSummary}` : ""}
+              </Text>
+              {doc.jobId && <Badge label="Tailored for job" variant="teal" />}
+            </div>
+
+            <div className="live-doc__toolbar">
+              <SegmentedControl
+                label="Live document mode"
+                value={mode}
+                onChange={(v) => switchMode(v as DocMode)}
+              >
+                <SegmentedControlItem value="review" label="Review" icon={<Icon icon={FileText} size="sm" />} />
+                <SegmentedControlItem value="edit" label="Edit" icon={<Icon icon={Pencil} size="sm" />} />
+                <SegmentedControlItem value="history" label="History" icon={<Icon icon={History} size="sm" />} />
+              </SegmentedControl>
+
+              <div className="live-doc__toolbar-actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label={copied ? "Copied" : "Copy"}
+                  icon={<Icon icon={copied ? Check : Copy} size="sm" />}
+                  onClick={() => void copyMarkdown()}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label="Download .md"
+                  icon={<Icon icon={Download} size="sm" />}
+                  onClick={downloadMarkdown}
+                />
+                {doc.docKind === "resume" && canPersist && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    label="Use as profile résumé"
+                    onClick={() => setConfirmPromote((v) => !v)}
+                  />
+                )}
+                {mode !== "history" && (
+                  <Button
+                    variant={commentsOpen ? "primary" : "secondary"}
+                    size="sm"
+                    label={`Comments (${openCount})`}
+                    icon={<Icon icon={MessageSquare} size="sm" />}
+                    onClick={() => setCommentsOpen((v) => !v)}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Inline confirm strip for promoting to profile résumé */}
+          {confirmPromote && (
+            <div className="live-doc__banner" role="region" aria-label="Confirm profile résumé replacement">
+              <Text as="p" type="supporting" className="live-doc__banner-text">
+                Replace your Rolefit profile résumé with this live document? Your current résumé will be kept in version history.
+              </Text>
+              <HStack gap={2} wrap="wrap">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  label="Confirm replacement"
+                  isLoading={promoting}
+                  isDisabled={promoting}
+                  onClick={() => void promoteToProfileResume()}
+                />
+                <Button variant="ghost" size="sm" label="Cancel" isDisabled={promoting} onClick={() => setConfirmPromote(false)} />
+              </HStack>
+            </div>
+          )}
+
+          {/* Selection-to-comment banner in Review mode */}
+          {mode === "review" && selectedQuote && canPersist && (
+            <div className="live-doc__banner" data-testid="live-doc-selection-bar" role="region" aria-label="Selected text actions">
+              <Text as="p" type="supporting" className="live-doc__banner-text">
+                Selected: “{selectedQuote.length > 100 ? `${selectedQuote.slice(0, 100)}…` : selectedQuote}”
+              </Text>
+              <HStack gap={2} wrap="wrap">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  label="Comment on selection"
+                  icon={<Icon icon={MessageSquarePlus} size="sm" />}
+                  onClick={() => openCommentOnSelection(selectedQuote)}
+                />
+                <Button variant="ghost" size="sm" label="Dismiss" onClick={() => setSelectedQuote(null)} />
+              </HStack>
+            </div>
+          )}
+
+          {/* Main Body */}
+          {mode === "history" ? (
+            <div className="live-doc__versions" data-testid="live-doc-history">
+              {loadingVersions ? (
+                <Text as="p" color="secondary">
+                  Loading version history…
+                </Text>
+              ) : !versions || versions.length === 0 ? (
+                <Text as="p" color="secondary">
+                  No earlier versions recorded yet.
+                </Text>
+              ) : (
+                versions.map((v) => {
+                  const isCurrent = v.docRev === doc.docRev;
+                  const expanded = expandedVersionId === v.surfaceId;
+                  return (
+                    <div key={v.surfaceId} className="live-doc__version-card">
+                      <HStack gap={2} wrap="wrap" justify="between" vAlign="center">
+                        <HStack gap={2} wrap="wrap" vAlign="center">
+                          <Badge label={`v${v.docRev}`} variant={isCurrent ? "info" : "neutral"} />
+                          <Badge label={v.updatedBy === "user" ? "You" : "Assistant"} variant="neutral" />
+                          {isCurrent && <Badge label="Current" variant="success" />}
+                          <Text as="span" type="supporting" weight="semibold">
+                            {v.changeSummary ?? v.title}
+                          </Text>
+                        </HStack>
+                        <HStack gap={2} wrap="wrap" vAlign="center">
+                          <Text as="span" type="supporting" color="secondary">
+                            {formatShortTime(v.updatedAt)}
+                          </Text>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            label={expanded ? "Hide preview" : "Preview"}
+                            onClick={() => setExpandedVersionId(expanded ? null : v.surfaceId)}
+                          />
+                          {!isCurrent && canPersist && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              label="Restore"
+                              icon={<Icon icon={RotateCcw} size="sm" />}
+                              isLoading={restoringId === v.surfaceId}
+                              isDisabled={restoringId !== null}
+                              onClick={() => void restoreVersion(v.surfaceId)}
+                            />
+                          )}
+                        </HStack>
+                      </HStack>
+                      {expanded && <pre className="live-doc__version-preview">{v.content}</pre>}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            <div className="live-doc__body" data-comments-open={commentsOpen ? "true" : "false"}>
+              {/* Left / Primary: Formatted Review Paper OR Direct Markdown Editor */}
+              {mode === "review" ? (
+                <div
+                  ref={paperRef}
+                  className="live-doc__paper"
+                  data-testid="live-doc-paper"
+                  onMouseUp={handleSelectionCheck}
+                  onKeyUp={handleSelectionCheck}
+                >
+                  {blocks.map((block, i) => {
+                    if (block.kind === "hr") return <Divider key={i} />;
+                    if (block.kind === "ul") {
+                      return (
+                        <ul key={i} className="live-doc__list">
+                          {block.items.map((item, j) => {
+                            const { nodes, matchedCommentIds } = renderTextWithHighlights(item, doc.comments, activeCommentId);
+                            const focused = activeCommentId !== null && matchedCommentIds.includes(activeCommentId);
+                            return (
+                              <li key={j} className="live-doc__list-item" data-focused={focused ? "true" : undefined}>
+                                <span>{nodes}</span>
+                                {matchedCommentIds.length > 0 && (
+                                  <span className="live-doc__block-pins">
+                                    {matchedCommentIds.map((cid) => (
+                                      <Button
+                                        key={cid}
+                                        variant={activeCommentId === cid ? "primary" : "ghost"}
+                                        size="sm"
+                                        label={`Comment ${cid}`}
+                                        icon={<Icon icon={MessageSquare} size="sm" />}
+                                        onClick={() => {
+                                          setActiveCommentId(cid);
+                                          setCommentsOpen(true);
+                                          setCommentFilter("open");
+                                        }}
+                                      />
+                                    ))}
+                                  </span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      );
+                    }
+                    const { nodes, matchedCommentIds } = renderTextWithHighlights(block.text, doc.comments, activeCommentId);
+                    const focused = activeCommentId !== null && matchedCommentIds.includes(activeCommentId);
+                    return (
+                      <div key={i} className="live-doc__block" data-focused={focused ? "true" : undefined}>
+                        {block.kind === "h1" ? (
+                          <Heading level={2} className="live-doc__h1">
+                            {nodes}
+                          </Heading>
+                        ) : block.kind === "h2" ? (
+                          <Heading level={3} className="live-doc__h2">
+                            {nodes}
+                          </Heading>
+                        ) : block.kind === "h3" ? (
+                          <Heading level={4} className="live-doc__h3">
+                            {nodes}
+                          </Heading>
+                        ) : (
+                          <Text as="p" className="live-doc__p">
+                            {nodes}
+                          </Text>
+                        )}
+                        {matchedCommentIds.length > 0 && (
+                          <div className="live-doc__block-pins">
+                            {matchedCommentIds.map((cid) => (
+                              <Button
+                                key={cid}
+                                variant={activeCommentId === cid ? "primary" : "ghost"}
+                                size="sm"
+                                label={`Comment ${cid}`}
+                                icon={<Icon icon={MessageSquare} size="sm" />}
+                                onClick={() => {
+                                  setActiveCommentId(cid);
+                                  setCommentsOpen(true);
+                                  setCommentFilter("open");
+                                }}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {canPersist && (
+                    <Text as="p" type="supporting" color="secondary">
+                      Tip: Select any text above to leave an inline comment, or switch to Edit to modify directly.
+                    </Text>
+                  )}
+                </div>
+              ) : (
+                <div className="live-doc__editor" data-testid="live-doc-editor" onKeyDown={handleEditorKeyDown}>
+                  {conflictDoc && (
+                    <div className="live-doc__banner" data-tone="warning" role="alert">
+                      <Text as="p" type="supporting" className="live-doc__banner-text">
+                        The document moved to v{conflictDoc.docRev} ({conflictDoc.updatedBy === "agent" ? "edited by assistant" : "updated elsewhere"}) while you were editing.
+                      </Text>
+                      <HStack gap={2} wrap="wrap">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          label="Load latest"
+                          onClick={() => {
+                            setOptimisticDoc(conflictDoc);
+                            setSyncedDocKey(`${conflictDoc.documentId}:${conflictDoc.docRev}`);
+                            setDraftTitle(conflictDoc.title);
+                            setDraftContent(conflictDoc.content);
+                            setExplicitConflict(null);
+                            setSaveError(null);
+                          }}
+                        />
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          label="Save my version anyway"
+                          isLoading={saving}
+                          onClick={() => void saveDirectEdit({ force: true })}
+                        />
+                      </HStack>
+                    </div>
+                  )}
+
+                  <TextInput
+                    label="Document title"
+                    value={draftTitle}
+                    onChange={setDraftTitle}
+                    isDisabled={!canPersist || saving}
+                  />
+
+                  <TextArea
+                    label="Document content (Markdown)"
+                    value={draftContent}
+                    onChange={setDraftContent}
+                    rows={20}
+                    isDisabled={!canPersist || saving}
+                    description="Use # for your name, ## for sections, ### for roles, and - for bullet points. Press Cmd/Ctrl+S to save."
+                  />
+
+                  {saveError && (
+                    <Text as="p" type="supporting" className="live-doc__error" role="alert">
+                      {saveError}
+                    </Text>
+                  )}
+
+                  <div className="live-doc__editor-footer">
+                    <Text as="span" type="supporting" color="secondary">
+                      {isDirty ? "Unsaved changes" : `Saved · v${doc.docRev}`}
+                    </Text>
+                    <HStack gap={2} wrap="wrap">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        label="Discard"
+                        isDisabled={!isDirty || saving}
+                        onClick={() => {
+                          setDraftTitle(doc.title);
+                          setDraftContent(doc.content);
+                          setSaveError(null);
+                          setExplicitConflict(null);
+                        }}
+                      />
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        label="Save"
+                        icon={<Icon icon={Save} size="sm" />}
+                        isLoading={saving}
+                        isDisabled={!canPersist || !isDirty || saving}
+                        onClick={() => void saveDirectEdit()}
+                      />
+                      {onSteer && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          label="Save & ask assistant"
+                          icon={<Icon icon={Sparkles} size="sm" />}
+                          isDisabled={!canPersist || saving || agentBusy}
+                          onClick={() => void saveDirectEdit({ askReview: true })}
+                        />
+                      )}
+                    </HStack>
+                  </div>
+                </div>
+              )}
+
+              {/* Right / Secondary: Comments Panel */}
+              {commentsOpen && (
+                <aside className="live-doc__comments" aria-label="Document comments" data-testid="live-doc-comments">
+                  <div className="live-doc__comments-head">
+                    <Heading level={4}>Comments</Heading>
+                    {canPersist && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        label="Add comment"
+                        icon={<Icon icon={MessageSquarePlus} size="sm" />}
+                        onClick={() => openCommentOnSelection(null)}
+                      />
+                    )}
+                  </div>
+
+                  <SegmentedControl
+                    label="Filter comments"
+                    value={commentFilter}
+                    onChange={(v) => setCommentFilter(v as CommentFilter)}
+                  >
+                    <SegmentedControlItem value="open" label={`Open (${openCount})`} />
+                    <SegmentedControlItem value="resolved" label={`Resolved (${resolvedCount})`} />
+                    <SegmentedControlItem value="all" label={`All (${doc.comments.length})`} />
+                  </SegmentedControl>
+
+                  {openCount > 0 && onSteer && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      width="100%"
+                      label={`Ask assistant to address open comments (${openCount})`}
+                      icon={<Icon icon={Sparkles} size="sm" />}
+                      isDisabled={agentBusy}
+                      onClick={() =>
+                        onSteer(
+                          `Please read "${doc.title}" (documentId: ${doc.documentId}) and address all open comments, updating the document and resolving the comments you handle.`,
+                        )
+                      }
+                    />
+                  )}
+
+                  {composerOpen && (
+                    <div className="live-doc__composer" data-testid="live-doc-comment-composer">
+                      {composerQuote && (
+                        <VStack gap={1}>
+                          <blockquote className="live-doc__quote">
+                            <Text as="span" type="supporting">
+                              “{composerQuote}”
+                            </Text>
+                          </blockquote>
+                          <Button variant="ghost" size="sm" label="Remove quote" onClick={() => setComposerQuote(null)} />
+                        </VStack>
+                      )}
+                      <TextArea
+                        label="New comment"
+                        placeholder="Ask for a rewrite, suggest stronger metrics, or leave a note for the assistant…"
+                        value={composerBody}
+                        onChange={setComposerBody}
+                        rows={3}
+                        isDisabled={commentBusy}
+                      />
+                      {commentError && (
+                        <Text as="p" type="supporting" className="live-doc__error" role="alert">
+                          {commentError}
+                        </Text>
+                      )}
+                      <HStack gap={2} justify="end">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          label="Cancel"
+                          isDisabled={commentBusy}
+                          onClick={() => {
+                            setComposerOpen(false);
+                            setComposerQuote(null);
+                            setComposerBody("");
+                            setCommentError(null);
+                          }}
+                        />
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          label="Post comment"
+                          isLoading={commentBusy}
+                          isDisabled={commentBusy || composerBody.trim() === ""}
+                          onClick={() => void postComment()}
+                        />
+                      </HStack>
+                    </div>
+                  )}
+
+                  {visibleComments.length === 0 ? (
+                    <Text as="p" type="supporting" color="secondary">
+                      {commentFilter === "open"
+                        ? "No open comments. Select text in the document or click Add comment to start a thread."
+                        : commentFilter === "resolved"
+                          ? "No resolved comments yet."
+                          : "No comments yet."}
+                    </Text>
+                  ) : (
+                    <VStack gap={2}>
+                      {visibleComments.map((c) => {
+                        const active = activeCommentId === c.id;
+                        const quoteStillMatches = c.quote ? quoteExistsInDocument(doc.content, c.quote) : true;
+                        const isReplying = replyingTo === c.id;
+                        return (
+                          <div
+                            key={c.id}
+                            className="live-doc__comment-card"
+                            data-comment-card={c.id}
+                            data-active={active ? "true" : undefined}
+                            data-resolved={c.status === "resolved" ? "true" : undefined}
+                          >
+                            <HStack gap={2} justify="between" vAlign="center" wrap="wrap">
+                              <HStack gap={1} vAlign="center">
+                                <Icon icon={c.author === "agent" ? Sparkles : User} size="sm" />
+                                <Text as="span" type="supporting" weight="semibold">
+                                  {c.author === "agent" ? "Assistant" : "You"}
+                                </Text>
+                                <Text as="span" type="supporting" color="secondary">
+                                  #{c.id}
+                                </Text>
+                              </HStack>
+                              <HStack gap={1} vAlign="center">
+                                {c.status === "resolved" && <Badge label="Resolved" variant="success" />}
+                                <Text as="span" type="supporting" color="secondary">
+                                  {formatShortTime(c.createdAt)}
+                                </Text>
+                              </HStack>
+                            </HStack>
+
+                            {c.quote && (
+                              <blockquote className="live-doc__quote">
+                                <Text as="span" type="supporting">
+                                  “{c.quote}”
+                                </Text>
+                                {!quoteStillMatches && (
+                                  <Text as="p" type="supporting" color="secondary">
+                                    Text changed since this comment was left
+                                  </Text>
+                                )}
+                              </blockquote>
+                            )}
+
+                            <Text as="p" type="supporting">
+                              {c.body}
+                            </Text>
+
+                            {c.replies.length > 0 && (
+                              <div className="live-doc__replies">
+                                {c.replies.map((r) => (
+                                  <div key={r.id} className="live-doc__reply">
+                                    <HStack gap={1} vAlign="center">
+                                      <Icon icon={r.author === "agent" ? Sparkles : User} size="sm" />
+                                      <Text as="span" type="supporting" weight="semibold">
+                                        {r.author === "agent" ? "Assistant" : "You"}
+                                      </Text>
+                                    </HStack>
+                                    <Text as="p" type="supporting">
+                                      {r.body}
+                                    </Text>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {isReplying && (
+                              <VStack gap={2}>
+                                <TextArea
+                                  label={`Reply to ${c.id}`}
+                                  placeholder="Write a reply…"
+                                  value={replyBody}
+                                  onChange={setReplyBody}
+                                  rows={2}
+                                  isDisabled={commentBusy}
+                                />
+                                <HStack gap={2} justify="end">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    label="Cancel"
+                                    isDisabled={commentBusy}
+                                    onClick={() => {
+                                      setReplyingTo(null);
+                                      setReplyBody("");
+                                    }}
+                                  />
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    label="Post reply"
+                                    isLoading={commentBusy}
+                                    isDisabled={commentBusy || replyBody.trim() === ""}
+                                    onClick={() => void postReply(c.id)}
+                                  />
+                                </HStack>
+                              </VStack>
+                            )}
+
+                            <HStack gap={1} wrap="wrap">
+                              {c.quote && quoteStillMatches && mode === "review" && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  label={active ? "Highlighted" : "Locate"}
+                                  onClick={() => setActiveCommentId(active ? null : c.id)}
+                                />
+                              )}
+                              {canPersist && !isReplying && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  label="Reply"
+                                  onClick={() => {
+                                    setReplyingTo(c.id);
+                                    setReplyBody("");
+                                  }}
+                                />
+                              )}
+                              {c.status === "open" && onSteer && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  label="Ask assistant"
+                                  icon={<Icon icon={Sparkles} size="sm" />}
+                                  isDisabled={agentBusy}
+                                  onClick={() =>
+                                    onSteer(
+                                      `Please address comment ${c.id} on "${doc.title}" (documentId: ${doc.documentId}): "${c.body.slice(0, 160)}"`,
+                                    )
+                                  }
+                                />
+                              )}
+                              {canPersist && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  label={c.status === "open" ? "Resolve" : "Reopen"}
+                                  icon={<Icon icon={c.status === "open" ? CheckCircle2 : RotateCcw} size="sm" />}
+                                  isDisabled={commentBusy}
+                                  onClick={() => void mutateComment(c.status === "open" ? "resolve" : "reopen", c.id)}
+                                />
+                              )}
+                              {canPersist && c.author === "user" && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  label="Delete"
+                                  icon={<Icon icon={Trash2} size="sm" />}
+                                  isDisabled={commentBusy}
+                                  onClick={() => void mutateComment("delete", c.id)}
+                                />
+                              )}
+                            </HStack>
+                          </div>
+                        );
+                      })}
+                    </VStack>
+                  )}
+                </aside>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+}

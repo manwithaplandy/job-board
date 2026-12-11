@@ -48,6 +48,7 @@ import { useWorkspace } from "./workspace/useWorkspace";
 import { SHOW_WORKSPACE, WorkspacePane } from "./workspace/WorkspacePane";
 import { ReceiptAnnouncer, RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspace/WorkspaceReceipt";
 import { acceptedEditReceipt } from "@/lib/agent/workspace/editOutput";
+import { acceptedLiveDocumentReceipt, isLiveDocumentMutationTool } from "@/lib/agent/workspace/liveDocumentOutput";
 
 // The agent chat (plan Tasks 0.14 and 1.20). The server owns history (D7): every request
 // carries only the thread id and either the new message's id, text and attached document
@@ -332,23 +333,29 @@ function presentedSurfaceId(part: ToolPart): string | null {
   return view.kind === "surface" ? view.surfaceId : null;
 }
 
-/** The receipt of an edit_workspace part whose output is an accepted edit (spec 10 S9.1), or null. */
+/** The receipt of an edit_workspace or live document tool part whose output succeeded, or null. */
 function editReceipt(part: ToolPart) {
-  if (getToolName(part) !== "edit_workspace" || part.state !== "output-available") return null;
-  return acceptedEditReceipt(part.output);
+  if (part.state !== "output-available") return null;
+  const name = getToolName(part);
+  if (name === "edit_workspace") return acceptedEditReceipt(part.output);
+  if (isLiveDocumentMutationTool(name)) return acceptedLiveDocumentReceipt(part.output);
+  return null;
 }
 
-/** A completed part that stored something the workspace shows: a view, or an accepted workspace edit. */
+/** A completed part that stored something the workspace shows: a view, an accepted workspace edit, or a live document update. */
 function storedForWorkspace(part: ToolPart): boolean {
   return presentedSurfaceId(part) !== null || editReceipt(part) !== null;
 }
 
-/** The last present or edit_workspace part of a message that is still being written, or null. */
+/** The last present, edit_workspace or live document part of a message that is still being written, or null. */
 function buildingPartOf(m: UIMessage | undefined): { toolName: string; input: unknown } | null {
   if (!m || m.role !== "assistant") return null;
   const part = toolPartsOf(m).findLast((p) => {
     const name = getToolName(p);
-    return (isPresentToolName(name) || name === "edit_workspace") && presentView(p).kind === "building";
+    return (
+      (isPresentToolName(name) || name === "edit_workspace" || name === "create_live_document" || name === "update_live_document") &&
+      presentView(p).kind === "building"
+    );
   });
   return part ? { toolName: getToolName(part), input: part.input } : null;
 }
@@ -416,7 +423,7 @@ function MessageView({
     }
     if (!isToolUIPart(part)) return [];
     const name = getToolName(part);
-    if (isPresentToolName(name) || name === "edit_workspace") {
+    if (isPresentToolName(name) || name === "edit_workspace" || isLiveDocumentMutationTool(name)) {
       const view = renderPresent(part);
       return view ? [<Fragment key={i}>{view}</Fragment>] : [];
     }
@@ -943,7 +950,7 @@ export function AgentChat({
           memoChanged ||= proposeMemoOutputSchema.safeParse(part.output).success;
           continue;
         }
-        if (!isPresentToolName(getToolName(part)) && getToolName(part) !== "edit_workspace") continue;
+        if (!isPresentToolName(getToolName(part)) && getToolName(part) !== "edit_workspace" && !isLiveDocumentMutationTool(getToolName(part))) continue;
         seen.add(part.toolCallId);
         // An accepted edit is a new stored version, read like a present result's view; a refused
         // one stored nothing.
@@ -1425,7 +1432,8 @@ export function AgentChat({
     setPane("workspace");
   };
   const renderPresent = (part: ToolPart): ReactNode => {
-    if (getToolName(part) === "edit_workspace") {
+    const toolName = getToolName(part);
+    if (toolName === "edit_workspace" || isLiveDocumentMutationTool(toolName)) {
       // An accepted edit's server-written receipt; Show while its tab is still there. A refused edit
       // shows nothing: the steps row reports it.
       const receipt = editReceipt(part);
@@ -1572,6 +1580,8 @@ export function AgentChat({
           )}
         </section>
         <WorkspacePane
+          threadId={threadId}
+          agentBusy={busy}
           state={ws}
           building={building}
           awaitingReload={awaitingReload}

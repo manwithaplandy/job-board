@@ -58,7 +58,15 @@ const READ = [
   "search_jobs",
 ];
 const APPROVAL = ["generate_documents", "propose_profile_details", "refine_documents", "set_resume", "start_application_prep"];
-const INTERACTIVE = ["ask_user", "edit_workspace", "read_workspace"];
+const INTERACTIVE = [
+  "ask_user",
+  "comment_live_document",
+  "create_live_document",
+  "edit_workspace",
+  "read_live_document",
+  "read_workspace",
+  "update_live_document",
+];
 // writeTools(ctx): the six undoable writes and propose_memo_change, which lives in the same
 // group and so goes with it (spec S10.4 leaves out writeTools as a whole).
 const WRITE = [
@@ -100,9 +108,21 @@ describe("buildTools and ToolCtx.fromView", () => {
 });
 
 describe("the workspace tools replace present (Task 3.6)", () => {
-  test("an unattended run has none of edit_workspace, read_workspace and ask_user", () => {
+  test("an unattended run has none of edit_workspace, read_workspace, live document tools and ask_user", () => {
     const got = names(ctx({ unattended: true }));
-    for (const n of ["edit_workspace", "read_workspace", "ask_user", "present", "present_visual"]) expect(got).not.toContain(n);
+    for (const n of [
+      "edit_workspace",
+      "read_workspace",
+      "create_live_document",
+      "read_live_document",
+      "update_live_document",
+      "comment_live_document",
+      "ask_user",
+      "present",
+      "present_visual",
+    ]) {
+      expect(got).not.toContain(n);
+    }
   });
 
   test.each([false, true])("an attended run has edit_workspace and read_workspace and no present (code views %s)", (on) => {

@@ -26,7 +26,20 @@ import { parseOrNull } from "@/lib/zodParse";
 import { describePendingApproval, type PendingApproval } from "@/lib/agent/actions/approvalCard";
 import { memoRows } from "@/lib/agent/surfaces/host";
 import { loadThreadWorkspace, type HostWorkspace } from "@/lib/agent/workspace/host";
+import type { LiveDocumentVersionSummary } from "@/lib/agent/workspace/liveDocument";
+import {
+  commentLiveDocumentByUser,
+  listLiveDocumentVersions,
+  readLiveDocumentForThread,
+  restoreLiveDocumentVersionByUser,
+  updateLiveDocumentByUser,
+  type CommentOpInput,
+  type UserCommentActionResult,
+  type UserDocumentSaveResult,
+} from "@/lib/agent/workspace/liveDocumentStore";
 import { getMemo } from "@/lib/workspaces/memo";
+import { ResumeInputError, setResumeFromText } from "@/lib/workspaces/resumeVersions";
+import { safeErrorMessage } from "@/lib/safeError";
 import type { BlockRows } from "@/components/agent/blocks/types";
 
 // The pages that show agent writes, refreshed after a successful undo. undoAction does
@@ -293,4 +306,115 @@ export async function describeApprovalAction(threadId: string, approvalId: strin
   if (!claims) return { status: "invalid" };
   if (typeof threadId !== "string" || typeof approvalId !== "string") return { status: "invalid" };
   return describePendingApproval(claims.id, threadId, approvalId, claims.email);
+}
+
+// ---------------------------------------------------------------------------
+// Live document actions (direct human edits, comments, version history, profile save)
+// ---------------------------------------------------------------------------
+
+/** Saves direct human edits to a live document's title and/or Markdown content. */
+export async function saveLiveDocumentAction(
+  threadId: string,
+  input: { documentId: string; title?: string; content: string; expectedDocRev?: number },
+): Promise<UserDocumentSaveResult> {
+  const userId = await requireUserId();
+  await assertNotDeleted(userId);
+  if (typeof threadId !== "string" || !UUID_RE.test(threadId)) {
+    return { ok: false, reason: "not_found", message: "Conversation not found." };
+  }
+  if (!input || typeof input.documentId !== "string" || typeof input.content !== "string") {
+    return { ok: false, reason: "invalid", message: "Invalid document update." };
+  }
+  if (!(await getThread(userId, threadId))) {
+    return { ok: false, reason: "not_found", message: "Conversation not found." };
+  }
+  try {
+    return await updateLiveDocumentByUser(userId, threadId, input);
+  } catch (e) {
+    return { ok: false, reason: "invalid", message: safeErrorMessage("live-doc.save", e, "Could not save changes. Try again.") };
+  }
+}
+
+/** Performs a human comment action (add, reply, resolve, reopen, delete) on a live document. */
+export async function commentLiveDocumentAction(
+  threadId: string,
+  input: { documentId: string } & CommentOpInput,
+): Promise<UserCommentActionResult> {
+  const userId = await requireUserId();
+  await assertNotDeleted(userId);
+  if (typeof threadId !== "string" || !UUID_RE.test(threadId)) {
+    return { ok: false, reason: "not_found", message: "Conversation not found." };
+  }
+  if (!input || typeof input.documentId !== "string") {
+    return { ok: false, reason: "invalid", message: "Invalid comment request." };
+  }
+  if (!(await getThread(userId, threadId))) {
+    return { ok: false, reason: "not_found", message: "Conversation not found." };
+  }
+  try {
+    return await commentLiveDocumentByUser(userId, threadId, input);
+  } catch (e) {
+    return { ok: false, reason: "invalid", message: safeErrorMessage("live-doc.comment", e, "Could not save comment. Try again.") };
+  }
+}
+
+/** Reads recent revisions of a live document for its version history view. */
+export async function listLiveDocumentVersionsAction(
+  threadId: string,
+  documentId: string,
+): Promise<LiveDocumentVersionSummary[]> {
+  const claims = await getUserClaims();
+  if (!claims) return [];
+  const userId = claims.id;
+  if (typeof threadId !== "string" || !UUID_RE.test(threadId) || typeof documentId !== "string") return [];
+  if (!(await getThread(userId, threadId))) return [];
+  return listLiveDocumentVersions(userId, threadId, documentId);
+}
+
+/** Restores an earlier revision of a live document as a new head revision. */
+export async function restoreLiveDocumentVersionAction(
+  threadId: string,
+  documentId: string,
+  targetSurfaceId: string,
+): Promise<UserDocumentSaveResult> {
+  const userId = await requireUserId();
+  await assertNotDeleted(userId);
+  if (typeof threadId !== "string" || !UUID_RE.test(threadId) || typeof documentId !== "string" || typeof targetSurfaceId !== "string") {
+    return { ok: false, reason: "not_found", message: "Version not found." };
+  }
+  if (!(await getThread(userId, threadId))) {
+    return { ok: false, reason: "not_found", message: "Conversation not found." };
+  }
+  try {
+    return await restoreLiveDocumentVersionByUser(userId, threadId, documentId, targetSurfaceId);
+  } catch (e) {
+    return { ok: false, reason: "invalid", message: safeErrorMessage("live-doc.restore", e, "Could not restore version. Try again.") };
+  }
+}
+
+export type PromoteResumeResult = { ok: true; changed: boolean } | { ok: false; message: string };
+
+/** Promotes a live document's Markdown content to the user's profile résumé (archiving the previous résumé). */
+export async function saveLiveDocumentAsProfileResumeAction(
+  threadId: string,
+  documentId: string,
+): Promise<PromoteResumeResult> {
+  const userId = await requireUserId();
+  await assertNotDeleted(userId);
+  if (typeof threadId !== "string" || !UUID_RE.test(threadId) || typeof documentId !== "string") {
+    return { ok: false, message: "That live document could not be found." };
+  }
+  if (!(await getThread(userId, threadId))) {
+    return { ok: false, message: "Conversation not found." };
+  }
+  const read = await readLiveDocumentForThread(userId, threadId, documentId);
+  if (!read.ok) return { ok: false, message: read.message };
+  try {
+    const out = await setResumeFromText(userId, read.document.content);
+    for (const path of ["/documents", "/profile", "/profile/resume", "/"]) revalidatePath(path);
+    return { ok: true, changed: out.changed };
+  } catch (e) {
+    if (e instanceof ResumeInputError) return { ok: false, message: e.message };
+    return { ok: false, message: safeErrorMessage("live-doc.promote-resume", e, "Could not update your profile résumé. Try again.") };
+  }
 }

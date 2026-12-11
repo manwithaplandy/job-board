@@ -356,18 +356,39 @@ test.describe("a failed save", () => {
   }
 });
 
+/** Every request that left the page with a method other than GET or HEAD, and everything the gallery's seal refused. */
+function watch(page: Page) {
+  const left: string[] = [];
+  const refused: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET" && request.method() !== "HEAD") left.push(`${request.method()} ${new globalThis.URL(request.url()).pathname}`);
+  });
+  page.on("console", (message) => {
+    if (message.text().startsWith("The gallery refused")) refused.push(message.text());
+  });
+  return { left, refused };
+}
+
 test.describe("the billing buttons", () => {
-  /** Stubs the Stripe routes: every request is counted, held 600ms, and answered with a local URL. */
-  async function stub(page: Page, status = 200, body: unknown = { url: `${URL("hub")}` }) {
-    const calls: { path: string; method: string; body: string | null }[] = [];
-    await page.route("**/api/stripe/**", async (route) => {
-      const request = route.request();
-      calls.push({ path: new globalThis.URL(request.url()).pathname, method: request.method(), body: request.postData() });
-      await new Promise((done) => setTimeout(done, 600));
-      await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  // The harness answers the two Stripe routes in the browser and records each call in [data-testid=posted] as
+  // { stripe: [route, body] }: nothing a gallery page does leaves it (Task M fix round 1, B3), so there is no request
+  // for the test to intercept, and one that did leave would be a failure. `slow` holds each answer for 700ms of the
+  // page's clock, which the test owns, so "pressed again while the first is in flight" does not depend on the machine.
+  const stripeCalls = async (page: Page) => (await posted(page)).flatMap((entry) => (entry.stripe ? [entry.stripe] : []));
+  /** The calls recorded once the page has drawn them and had two more turns to draw any other. */
+  const settledCalls = async (page: Page, expected: string[][]) => {
+    await expect.poll(() => stripeCalls(page)).toEqual(expected);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 2; i++) {
+        await new Promise<void>((turn) => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => turn();
+          channel.port2.postMessage(null);
+        });
+      }
     });
-    return calls;
-  }
+    expect(await stripeCalls(page)).toEqual(expected);
+  };
   const press = async (page: Page, name: string) => {
     const box = (await page.getByRole("button", { name }).boundingBox())!;
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -375,32 +396,76 @@ test.describe("the billing buttons", () => {
   };
 
   test("Subscribe posts the plan to the checkout route once, however often it is pressed, and follows the URL", async ({ page }) => {
-    await page.goto(URL("billing"), { waitUntil: "networkidle" });
-    const calls = await stub(page);
+    const seen = watch(page);
+    await page.clock.install();
+    await page.goto(`${URL("billing")}&slow=1`, { waitUntil: "networkidle" });
     const box = await press(page, "Subscribe to Pro");
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.waitForURL(/form=hub/);
-    expect(calls).toEqual([{ path: "/api/stripe/checkout", method: "POST", body: JSON.stringify({ plan: "pro" }) }]);
+    // The first press's request is still held: three presses, one call.
+    await settledCalls(page, [["checkout", JSON.stringify({ plan: "pro" })]]);
+    expect(new globalThis.URL(page.url()).searchParams.get("went"), "not followed before the answer").toBeNull();
+    await page.clock.fastForward(1_000);
+    await page.waitForURL(/[?&]went=checkout/);
+    expect(seen.left, "requests that left the page").toEqual([]);
+    expect(seen.refused, "nothing reached the seal").toEqual([]);
   });
 
   test("Manage billing posts to the portal route once, with no body, and follows the URL", async ({ page }) => {
-    await page.goto(URL("billing"), { waitUntil: "networkidle" });
-    const calls = await stub(page);
+    const seen = watch(page);
+    await page.clock.install();
+    await page.goto(`${URL("billing")}&slow=1`, { waitUntil: "networkidle" });
     const box = await press(page, "Manage billing");
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.waitForURL(/form=hub/);
-    expect(calls).toEqual([{ path: "/api/stripe/portal", method: "POST", body: null }]);
+    await settledCalls(page, [["portal", ""]]);
+    await page.clock.fastForward(1_000);
+    await page.waitForURL(/[?&]went=portal/);
+    expect(seen.left, "requests that left the page").toEqual([]);
+    expect(seen.refused, "nothing reached the seal").toEqual([]);
   });
 
   test("a refused request is announced and the button can be pressed again", async ({ page }) => {
-    await page.goto(URL("billing"), { waitUntil: "networkidle" });
-    const calls = await stub(page, 500, { error: "Checkout is unavailable." });
+    const seen = watch(page);
+    await page.goto(`${URL("billing")}&fail=1`, { waitUntil: "networkidle" });
     await press(page, "Subscribe to Pro");
-    await expect(page.getByRole("alert").filter({ hasText: "Checkout is unavailable." })).toHaveCount(1);
+    await expect(page.getByRole("alert").filter({ hasText: "Billing is not available right now. Please try again." })).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Subscribe to Pro" })).toBeVisible();
     await press(page, "Subscribe to Pro");
-    await expect.poll(() => calls.length).toBe(2);
+    await expect.poll(async () => (await stripeCalls(page)).length).toBe(2);
+    expect(await stripeCalls(page)).toEqual([["checkout", JSON.stringify({ plan: "pro" })], ["checkout", JSON.stringify({ plan: "pro" })]]);
+    expect(new globalThis.URL(page.url()).searchParams.get("went"), "a refusal is not followed").toBeNull();
+    expect(seen.left, "requests that left the page").toEqual([]);
+    expect(seen.refused, "nothing reached the seal").toEqual([]);
+  });
+
+});
+
+// Task M fix round 1, a second correction to B3: the résumé form's file field posts the chosen file to the extract
+// route itself, the moment it is chosen. The harness answers it; before, the seal refused it and the field said the
+// file could not be read.
+test.describe("the résumé form's file field", () => {
+  test("the résumé form: a chosen PDF is answered by the harness, its text reaches the form, and nothing reaches the seal or leaves the page", async ({ page }) => {
+    const seen = watch(page);
+    await page.goto(URL("resume"), { waitUntil: "networkidle" });
+    await page.getByLabel("Upload PDF").setInputFiles({ name: "cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 a test file") });
+    await expect(page.getByText("Extracted — review the text below, then Save.")).toBeVisible();
+    await expect(page.getByText("cv.pdf", { exact: true })).toBeVisible();
+    expect((await posted(page)).flatMap((entry) => (entry.extract ? [entry.extract] : []))).toEqual([["file", "cv.pdf", "application/pdf", "20"]]);
+    await page.getByRole("button", { name: /review extracted text/i }).click();
+    await expect(page.getByRole("textbox", { name: "Reviewed résumé text" })).toHaveValue(/^# Ada Lovelace\n\nText the gallery made up/);
+    await expect(page.getByTestId("gallery-blocked")).toHaveText("[]");
+    expect(seen.left, "requests that left the page").toEqual([]);
+    expect(seen.refused, "nothing reached the seal").toEqual([]);
+  });
+
+  test("the résumé form with fail=1: the harness answers as the route does for a file it cannot read, and the field says so", async ({ page }) => {
+    const seen = watch(page);
+    await page.goto(`${URL("resume")}&fail=1`, { waitUntil: "networkidle" });
+    await page.getByLabel("Upload PDF").setInputFiles({ name: "cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 a test file") });
+    await expect(page.getByText(/Couldn't read that file/)).toBeVisible();
+    await expect(page.getByTestId("gallery-blocked")).toHaveText("[]");
+    expect(seen.left, "requests that left the page").toEqual([]);
+    expect(seen.refused, "nothing reached the seal").toEqual([]);
   });
 });
 

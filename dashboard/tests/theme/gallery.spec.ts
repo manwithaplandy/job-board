@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { LONG_CONTENT } from "../../components/rolefit/VisualBoardState";
-import { HARNESS_VIEWS, harnessPages, harnessRoutes, stateRoutes, sweep } from "./gallerySeal";
+import { HARNESS_VIEWS, MAX_SAME_NAME, harnessPages, harnessRoutes, stateRoutes, sweep } from "./gallerySeal";
 import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // Task 12: the gallery pages on Astryx. Each page answers, has one main landmark and sends no request that changes
@@ -205,6 +205,21 @@ test.describe("the state pages call stand-ins, never the server", () => {
 
 // B3: the seal as a rule. Every state the build prerendered and every view of every harness page: each control is
 // pressed and each form submitted, and nothing that could write may leave the page or even reach the seal.
+/**
+ * Pages with a control that draws another of itself each time it is pressed, so "every one" has no end: the sweep
+ * presses controls of one role and name MAX_SAME_NAME times and reports the names it then left. Each page where that
+ * is expected is named here with the names and the reason; anywhere else a name left over fails the page.
+ *
+ * (Task M fix round 1, a second correction to B3. The looking-for page's sweep ran out of presses, 160 of them on
+ * "Show text" and "Restore" alone, from the commit that added it: the page was last seen passing before the sweep
+ * was made to fail when it runs out.)
+ */
+const MAKES_MORE_OF_ITSELF: Record<string, string[]> = {
+  // A memo version's Restore saves that version's text as a new version (history is never rewritten: the real action
+  // does the same), and the new version's row has a Show text and, once it is no longer current, a Restore of its own.
+  "/ui-gallery/workspaces?page=looking-for": ["button|Restore", "button|Show text"],
+};
+
 test.describe("every control of every gallery page and state is pressed, and none of them writes", () => {
   test.describe.configure({ timeout: 180_000 });
 
@@ -212,6 +227,8 @@ test.describe("every control of every gallery page and state is pressed, and non
     expect(Object.keys(HARNESS_VIEWS).sort()).toEqual(harnessRoutes());
     for (const views of Object.values(HARNESS_VIEWS)) expect(views.length).toBeGreaterThan(0);
     expect(stateRoutes().length).toBeGreaterThan(40);
+    // No stale exception: each page named as one whose controls multiply is a page the sweep visits.
+    for (const path of Object.keys(MAKES_MORE_OF_ITSELF)) expect([...stateRoutes(), ...harnessPages()]).toContain(path);
   });
 
   for (const path of [...stateRoutes(), ...harnessPages()]) {
@@ -221,6 +238,7 @@ test.describe("every control of every gallery page and state is pressed, and non
       expect(result.writes, `requests that left the page (pressed: ${result.pressed.length}, forms: ${result.submitted})`).toEqual([]);
       expect(result.refused, "controls with no stand-in: the seal had to refuse what they asked for").toEqual([]);
       expect(result.capped, `the sweep ran out of presses (${result.pressed.length}) with controls left`).toBe(false);
+      expect(result.repeated, `names pressed ${MAX_SAME_NAME} times with controls of that name still unpressed`).toEqual(MAKES_MORE_OF_ITSELF[path] ?? []);
     });
   }
 });

@@ -47,6 +47,7 @@ import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
 import { MENU_MAX_HEIGHT } from "@/components/ui/menuSize";
 import { Alert } from "@/components/ui/SystemStates";
 import { RangeSlider } from "@/components/ui/RangeSlider";
+import { useResumeExtractStandIn } from "../GallerySeal";
 
 const MARKDOWN = `## Why this role fits
 
@@ -82,6 +83,8 @@ const LONG_MENU = Array.from({ length: 14 }, (_, i) => `Option ${i + 1}`);
 
 export default function ThemeProofPage() {
   const showToast = useToast();
+  // The résumé field below posts a chosen file to the extract route itself; on this page the gallery answers it.
+  useResumeExtractStandIn();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [text, setText] = useState("");
   const [notes, setNotes] = useState("");

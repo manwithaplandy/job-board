@@ -69,8 +69,12 @@ export const REFUSED = "The gallery refused";
 /** Signing out is a real form post in the app; the gallery's seal stops it, which is the stub for it. */
 const EXPECTED_REFUSALS = [/^The gallery refused POST \/auth\/signout \(a form\)$/];
 
-/** `capped`: the sweep stopped at its press limit with controls still unpressed, so it proves nothing about the rest. */
-export type Sweep = { pressed: string[]; submitted: number; writes: string[]; refused: string[]; capped: boolean };
+/**
+ * `capped`: the sweep stopped at its press limit with controls still unpressed, so it proves nothing about the rest.
+ * `repeated`: each role and name that was pressed MAX_SAME_NAME times with controls of that role and name still
+ * unpressed, which were then left. A spec names the pages where that is expected and why.
+ */
+export type Sweep = { pressed: string[]; submitted: number; writes: string[]; refused: string[]; capped: boolean; repeated: string[] };
 
 const INTERACTIVE = [
   "button", "summary", "input[type=submit]", "input[type=button]", "input[type=checkbox]", "input[type=radio]",
@@ -79,6 +83,12 @@ const INTERACTIVE = [
 ].join(", ");
 
 const MAX_PRESSES = 160;
+/**
+ * How often controls of one role and name are pressed. A control that draws another of itself each time it is pressed
+ * (a memo version's Restore saves a new version, whose row has a Restore of its own) would otherwise be pressed until
+ * the sweep ran out of presses, and the page's other controls with it. The names left over are returned, not dropped.
+ */
+export const MAX_SAME_NAME = 40;
 
 /**
  * Loads `path`, types into every text field, chooses a file for every file input, presses every enabled control once (twice at most: a control that is
@@ -134,13 +144,17 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   await load();
 
   const presses = new Map<string, number>();
+  const sameName = new Map<string, number>();
+  const repeated = new Set<string>();
   let refills = 0;
   let capped = true;
   for (let i = 0; i < MAX_PRESSES; i++) {
     const done = [...presses].filter(([, times]) => times >= 2).map(([key]) => key);
     const once = [...presses].filter(([, times]) => times === 1).map(([key]) => key);
-    const key = await page.evaluate(({ selector, done, once }) => {
+    const full = [...sameName].filter(([, times]) => times >= MAX_SAME_NAME).map(([base]) => base);
+    const found = await page.evaluate(({ selector, done, once, full }) => {
       const seen = new Map<string, number>();
+      const left: string[] = [];
       for (const el of document.querySelectorAll<HTMLElement>(selector)) {
         if (el.closest("a[href]") || el.closest("[hidden], [inert], [aria-hidden=true]")) continue;
         if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
@@ -154,13 +168,20 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
         if (done.includes(key)) continue;
         // A control already pressed once is pressed again only if it is a new element (drawn again since).
         if (once.includes(key) && el.dataset.sealPressed === "1") continue;
+        // Pressed often enough under this role and name: what is left of it is reported, not pressed.
+        if (full.includes(base)) {
+          if (!left.includes(base)) left.push(base);
+          continue;
+        }
         for (const old of document.querySelectorAll("[data-seal-target]")) old.removeAttribute("data-seal-target");
         el.dataset.sealTarget = "1";
         el.dataset.sealPressed = "1";
-        return key;
+        return { key, base, left };
       }
-      return null;
-    }, { selector: INTERACTIVE, done, once }).catch(() => null);
+      return { key: null, base: null, left };
+    }, { selector: INTERACTIVE, done, once, full }).catch(() => ({ key: null, base: null, left: [] as string[] }));
+    for (const base of found.left) repeated.add(base);
+    const key = found.key;
     if (key === null) {
       if (!here()) {
         await load();
@@ -172,6 +193,7 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
       break;
     }
     presses.set(key, (presses.get(key) ?? 0) + 1);
+    if (found.base !== null) sameName.set(found.base, (sameName.get(found.base) ?? 0) + 1);
     pressed.push(key);
     const target = page.locator("[data-seal-target]");
     // A real press where the control can take one (it takes well under 100ms); a control under another layer (a
@@ -199,5 +221,5 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   await page.waitForLoadState("networkidle").catch(() => {});
   // Leaving is when a beacon goes.
   await page.goto("about:blank");
-  return { pressed, submitted, writes, refused, capped };
+  return { pressed, submitted, writes, refused, capped, repeated: [...repeated].sort() };
 }

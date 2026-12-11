@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useGalleryAnswers } from "@/app/ui-gallery/GallerySeal";
+import { useGalleryAnswers, useResumeExtractStandIn } from "@/app/ui-gallery/GallerySeal";
 import { EMPTY_EXCLUSIONS } from "@/lib/rolefit/companyExclusions";
 import type { ORModel } from "@/lib/openrouter";
 import type { ProfileRow } from "@/lib/types";
@@ -56,14 +56,20 @@ export function ProfileFormsHarness({ form, slow = false, fail = false }: { form
   };
   // The billing buttons post to the Stripe routes themselves and follow the URL that comes back. Here the two
   // routes are answered in the browser: the "Stripe page" is this page again (nothing is asked of Stripe), or the
-  // routes' refusal with `fail`. Each call is recorded first.
+  // routes' refusal with `fail`. Each call is recorded first, and `slow` holds the answer like a save's.
   useGalleryAnswers(({ url, method, body }) => {
     if (method !== "POST" || (url.pathname !== "/api/stripe/checkout" && url.pathname !== "/api/stripe/portal")) return null;
     const went = url.pathname.slice("/api/stripe/".length);
     setPosted((all) => [...all, { stripe: [went, typeof body === "string" ? body : ""] }]);
-    if (fail) return Response.json({ error: "Billing is not available right now. Please try again." }, { status: 500 });
-    return Response.json({ url: `/ui-gallery/profile-forms?form=billing&went=${went}` });
+    return (async () => {
+      if (slow) await new Promise((done) => setTimeout(done, 700));
+      if (fail) return Response.json({ error: "Billing is not available right now. Please try again." }, { status: 500 });
+      return Response.json({ url: `/ui-gallery/profile-forms?form=billing&went=${went}` });
+    })();
   });
+  // The résumé form's file field posts the chosen file to the extract route itself. Answered in the browser too:
+  // what was sent is recorded (the form field, then the file's name, type and size) and fixed text comes back.
+  useResumeExtractStandIn((fields) => setPosted((all) => [...all, { extract: fields.flat() }]), fail);
   // The account deletion stub records what it received and never deletes anything.
   const deleteAction = async (_previous: DeleteAccountState, data: FormData): Promise<DeleteAccountState> => {
     if (slow) await new Promise((done) => setTimeout(done, 700));

@@ -27,7 +27,7 @@ const KNOWN_SECTION_SKELETONS: Record<string, PreviewSkeletonKind> = {
   JobSpotlight: "spotlight",
 };
 
-export type PreviewToolName = "present" | "present_visual" | "edit_workspace";
+export type PreviewToolName = "present" | "present_visual" | "edit_workspace" | "create_live_document" | "update_live_document";
 
 const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 /**
@@ -57,7 +57,11 @@ function partialOps(input: unknown): Array<{ op: Record<string, unknown>; at: nu
  * stored label is, in order. The id holds an underscore, which a tab slug never does, so it can
  * never equal a real tab's id; it is still a valid DOM id. Never throws.
  */
-export function pendingTabsOf(input: unknown): Array<{ id: string; label: string }> {
+export function pendingTabsOf(input: unknown, toolName?: string): Array<{ id: string; label: string }> {
+  if (toolName === "create_live_document") {
+    const label = tabLabel(asRecord(input)?.title);
+    return label ? [{ id: "pending_live_doc", label }] : [];
+  }
   return partialOps(input).flatMap(({ op, at }) => {
     const label = op.op === "add_tab" ? tabLabel(op.label) : null;
     return label ? [{ id: `pending_${at}`, label }] : [];
@@ -90,6 +94,10 @@ function parsePartialEdit(input: unknown): PartialSurfacePreview {
  */
 export function parsePartialSurfacePreview(input: unknown, toolName: PreviewToolName): PartialSurfacePreview {
   if (toolName === "edit_workspace") return parsePartialEdit(input);
+  if (toolName === "create_live_document" || toolName === "update_live_document") {
+    const title = shownText(asRecord(input)?.title, VIEW_TITLE_MAX);
+    return { title: title ?? "Drafting live document…", sectionTypes: ["LiveDocument"], skeleton: "generic", isVisual: false };
+  }
   const isVisual = toolName === "present_visual";
   const base: PartialSurfacePreview = {
     title: null,

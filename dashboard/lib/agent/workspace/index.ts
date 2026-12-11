@@ -50,6 +50,14 @@ function details(e: WorkspaceElement): string[] {
     case "CodeView":
     case "LegacyView":
       return [quoted(e.title, VIEW_TITLE_MAX)];
+    case "LiveDocument":
+      return [
+        quoted(e.title, VIEW_TITLE_MAX),
+        ...(e.docKind ? [`kind=${e.docKind}`] : []),
+        `docRev=${e.docRev}`,
+        `openComments=${e.openCommentCount}`,
+        `editedBy=${e.updatedBy}`,
+      ];
   }
 }
 

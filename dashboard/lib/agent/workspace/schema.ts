@@ -84,6 +84,18 @@ export const WorkspaceElementSchema = z.discriminatedUnion("type", [
   CalloutSection.extend(id),
   z.object({ ...id, type: z.literal("CodeView"), title: viewTitle, surfaceId }).strict(),
   z.object({ ...id, type: z.literal("LegacyView"), title: viewTitle, surfaceId }).strict(),
+  z
+    .object({
+      ...id,
+      type: z.literal("LiveDocument"),
+      title: viewTitle,
+      surfaceId,
+      docRev: z.number().int().min(1),
+      openCommentCount: z.number().int().min(0),
+      updatedBy: z.enum(["agent", "user"]),
+      docKind: z.enum(["resume", "cover_letter", "document"]).optional(),
+    })
+    .strict(),
 ]);
 export type WorkspaceElement = z.infer<typeof WorkspaceElementSchema>;
 
@@ -146,6 +158,6 @@ export function parseWorkspacePayload(raw: unknown): WorkspacePayload | null {
 /** True when any view element still holds the placeholder id: the payload is not storable yet. */
 export function hasPendingSurface(payload: WorkspacePayload): boolean {
   return payload.tabs.some((t) =>
-    t.elements.some((e) => (e.type === "CodeView" || e.type === "LegacyView") && e.surfaceId === PENDING_SURFACE_ID),
+    t.elements.some((e) => (e.type === "CodeView" || e.type === "LegacyView" || e.type === "LiveDocument") && e.surfaceId === PENDING_SURFACE_ID),
   );
 }

@@ -229,6 +229,26 @@ export function AgentHarnessStubs({
         log("loadWorkspace", threadId);
         return fail ? null : (workspace ?? { workspace: null, memo: null });
       },
+      saveLiveDocument: async (threadId, input) => {
+        log("saveLiveDocument", threadId, input.documentId);
+        return { ok: false, reason: "invalid", message: "Gallery preview cannot save changes." };
+      },
+      commentLiveDocument: async (threadId, input) => {
+        log("commentLiveDocument", threadId, input.documentId, input.action);
+        return { ok: false, reason: "invalid", message: "Gallery preview cannot save comments." };
+      },
+      listLiveDocumentVersions: async (threadId, documentId) => {
+        log("listLiveDocumentVersions", threadId, documentId);
+        return [];
+      },
+      restoreLiveDocumentVersion: async (threadId, documentId, targetSurfaceId) => {
+        log("restoreLiveDocumentVersion", threadId, documentId, targetSurfaceId);
+        return { ok: false, reason: "invalid", message: "Gallery preview cannot restore versions." };
+      },
+      saveLiveDocumentAsProfileResume: async (threadId, documentId) => {
+        log("saveLiveDocumentAsProfileResume", threadId, documentId);
+        return { ok: false, message: "Gallery preview cannot update your profile résumé." };
+      },
       undo: async (actionId) => (log("undo", actionId), { ok: true }),
       refreshSuggested: async () => (log("refreshSuggested"), 0),
       threadHref: (id, compare) => harnessThreadHref(state, id, compare),

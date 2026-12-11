@@ -3,13 +3,18 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
+  commentLiveDocumentAction,
   confirmIntentAction,
   describeApprovalAction,
   executeIntentAction,
   executeMemoIntentAction,
+  listLiveDocumentVersionsAction,
   loadWorkspaceAction,
   newThread,
   renameThreadAction,
+  restoreLiveDocumentVersionAction,
+  saveLiveDocumentAction,
+  saveLiveDocumentAsProfileResumeAction,
   undoAgentAction,
 } from "@/app/actions/agent";
 import { refreshSuggestedAction } from "@/app/actions/shortlist";
@@ -31,6 +36,11 @@ export type AgentHost = {
   executeMemoIntent: typeof executeMemoIntentAction;
   confirmIntent: typeof confirmIntentAction;
   loadWorkspace: typeof loadWorkspaceAction;
+  saveLiveDocument: typeof saveLiveDocumentAction;
+  commentLiveDocument: typeof commentLiveDocumentAction;
+  listLiveDocumentVersions: typeof listLiveDocumentVersionsAction;
+  restoreLiveDocumentVersion: typeof restoreLiveDocumentVersionAction;
+  saveLiveDocumentAsProfileResume: typeof saveLiveDocumentAsProfileResumeAction;
   undo: typeof undoAgentAction;
   refreshSuggested: typeof refreshSuggestedAction;
   /** Where a conversation opens (with the compare a new comparison carries). */
@@ -73,6 +83,12 @@ export function useAgentHost(): AgentHost {
         executeMemoIntent: (threadId, raw) => executeMemoIntentAction(threadId, raw),
         confirmIntent: (token) => confirmIntentAction(token),
         loadWorkspace: (threadId) => loadWorkspaceAction(threadId),
+        saveLiveDocument: (threadId, input) => saveLiveDocumentAction(threadId, input),
+        commentLiveDocument: (threadId, input) => commentLiveDocumentAction(threadId, input),
+        listLiveDocumentVersions: (threadId, documentId) => listLiveDocumentVersionsAction(threadId, documentId),
+        restoreLiveDocumentVersion: (threadId, documentId, targetSurfaceId) =>
+          restoreLiveDocumentVersionAction(threadId, documentId, targetSurfaceId),
+        saveLiveDocumentAsProfileResume: (threadId, documentId) => saveLiveDocumentAsProfileResumeAction(threadId, documentId),
         undo: (actionId) => undoAgentAction(actionId),
         refreshSuggested: () => refreshSuggestedAction(),
         threadHref: agentThreadHref,

@@ -7,6 +7,7 @@ import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import type { HostSurface } from "@/lib/agent/surfaces/host";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
+import type { LiveDocumentPayload } from "@/lib/agent/workspace/liveDocument";
 import type { BlockRows } from "@/components/agent/blocks/types";
 import type { HostWorkspace, HostWorkspaceElement, HostWorkspaceTab } from "./host";
 import { hostNativeElement, isNativeElement, metricIndexOf, workspaceMetricSpecs } from "./native";
@@ -14,6 +15,12 @@ import { hostNativeElement, isNativeElement, metricIndexOf, workspaceMetricSpecs
 /** A view element's row, ready to show: its surface, and the ids of the earlier rows of its chain. */
 export interface StoredView {
   surface: HostSurface;
+  earlierIds?: readonly string[];
+}
+
+/** A live document element's row, ready to show: its parsed payload and earlier revision ids. */
+export interface StoredLiveDocument {
+  document: LiveDocumentPayload;
   earlierIds?: readonly string[];
 }
 
@@ -40,6 +47,8 @@ export interface StoredWorkspaceParts {
   head: { id: string; threadId: string; createdAt: string; payload: WorkspacePayload };
   /** The row a view element shows, or null when it may not show one (missing, foreign, a workspace row, a code view that is not variant 3). */
   view: (type: "CodeView" | "LegacyView", surfaceId: string) => StoredView | null;
+  /** The row a live document element shows, or null when missing/unreadable. */
+  document?: (surfaceId: string) => StoredLiveDocument | null;
   /** The native elements' live data: their jobs and reviews, their metric definitions run now, in workspaceMetricSpecs order. */
   gathered: GatheredData;
   /** The rows the native elements bind to (packages, the catalog clock, gone jobs, failed metrics, stale evidence, shortlist states). */
@@ -54,6 +63,19 @@ export function assembleStoredWorkspace(p: StoredWorkspaceParts): HostWorkspace 
   const tabs = p.head.payload.tabs.map((t): HostWorkspaceTab => {
     const elements = t.elements.map((e): HostWorkspaceElement => {
       if (isNativeElement(e)) return hostNativeElement(e, metricIndex);
+      if (e.type === "LiveDocument") {
+        const stored = p.document?.(e.surfaceId) ?? null;
+        tabOfSurface[e.surfaceId] = t.id;
+        for (const earlier of stored?.earlierIds ?? []) tabOfSurface[earlier] = t.id;
+        return {
+          id: e.id,
+          kind: "document",
+          type: "LiveDocument",
+          title: stored?.document.title ?? e.title,
+          surfaceId: e.surfaceId,
+          document: stored?.document ?? null,
+        };
+      }
       const view = p.view(e.type, e.surfaceId);
       if (view) {
         tabOfSurface[view.surface.id] = t.id;

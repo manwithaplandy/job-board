@@ -25,6 +25,7 @@ const METRIC_REFS = ["stageMetricRef", "trendMetricRef", "responseRateMetricRef"
  */
 function contentKey(e: HostWorkspaceElement): string {
   if (e.kind === "stored") return `stored:${JSON.stringify([e.surface.id, e.title])}`;
+  if (e.kind === "document") return `doc:${JSON.stringify([e.surfaceId, e.title, e.document?.docRev ?? 0])}`;
   const section: Record<string, unknown> = { ...e.section };
   for (const ref of METRIC_REFS) if (section[ref] !== undefined) section[ref] = true;
   return `native:${JSON.stringify(canonicalJson({ section, metricSpecs: e.metricSpecs }))}`;

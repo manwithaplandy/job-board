@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useGalleryAnswers } from "@/app/ui-gallery/GallerySeal";
 import { EMPTY_EXCLUSIONS } from "@/lib/rolefit/companyExclusions";
 import type { ORModel } from "@/lib/openrouter";
 import type { ProfileRow } from "@/lib/types";
@@ -53,6 +54,16 @@ export function ProfileFormsHarness({ form, slow = false, fail = false }: { form
     if (fail) return { status: "error", message: "Changes were not saved. Please try again.", fieldErrors: {} };
     return { status: "success", savedAt: "2026-07-10T12:00:00Z" };
   };
+  // The billing buttons post to the Stripe routes themselves and follow the URL that comes back. Here the two
+  // routes are answered in the browser: the "Stripe page" is this page again (nothing is asked of Stripe), or the
+  // routes' refusal with `fail`. Each call is recorded first.
+  useGalleryAnswers(({ url, method, body }) => {
+    if (method !== "POST" || (url.pathname !== "/api/stripe/checkout" && url.pathname !== "/api/stripe/portal")) return null;
+    const went = url.pathname.slice("/api/stripe/".length);
+    setPosted((all) => [...all, { stripe: [went, typeof body === "string" ? body : ""] }]);
+    if (fail) return Response.json({ error: "Billing is not available right now. Please try again." }, { status: 500 });
+    return Response.json({ url: `/ui-gallery/profile-forms?form=billing&went=${went}` });
+  });
   // The account deletion stub records what it received and never deletes anything.
   const deleteAction = async (_previous: DeleteAccountState, data: FormData): Promise<DeleteAccountState> => {
     if (slow) await new Promise((done) => setTimeout(done, 700));

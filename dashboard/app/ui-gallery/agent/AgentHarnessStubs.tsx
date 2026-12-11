@@ -37,7 +37,10 @@ const STUBBED_PATHS = ["/api/agent", "/api/agent/upload", "/api/review/request"]
 
 type Posted = { url: string; body: unknown };
 type HostCall = { call: string; args: unknown[] };
-type Blocked = { kind: "request" | "navigation"; method?: string; url: string; serverAction?: boolean };
+/** How every refusal by the gallery starts, in the console and in the error a refused fetch rejects with. */
+export const REFUSED = "The gallery refused";
+
+export type Blocked = { kind: "request" | "navigation"; method?: string; url: string; serverAction?: boolean };
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -86,7 +89,7 @@ async function bodyOf(init: RequestInit | undefined): Promise<unknown> {
   return null;
 }
 
-function requestOf(input: RequestInfo | URL, init: RequestInit | undefined): { url: URL; method: string; headers: Headers } {
+export function requestOf(input: RequestInfo | URL, init: RequestInit | undefined): { url: URL; method: string; headers: Headers } {
   const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
@@ -113,16 +116,22 @@ async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | 
   return streamedReply(cutoff);
 }
 
-/** The fetch the harness installs: the three stubbed paths answered here, other non-GETs refused, GETs passed on. */
-export function harnessFetch(real: typeof fetch, answers: Answer, block: (b: Blocked) => void): typeof fetch {
+/**
+ * The fetch the harness installs: the three stubbed paths answered here, other non-GETs refused, GETs passed on.
+ * With no `answers` nothing is stubbed: that is the seal every gallery page stands on (../GallerySeal.tsx), which
+ * refuses and records every request that could change something.
+ */
+export function harnessFetch(real: typeof fetch, answers: Answer | null, block: (b: Blocked) => void): typeof fetch {
   return async (input: RequestInfo | URL, init?: RequestInit) => {
     const { url, method, headers } = requestOf(input, init);
     const sameOrigin = url.origin === window.location.origin;
-    const stubbed = sameOrigin ? STUBBED_PATHS.find((p) => p === url.pathname) : undefined;
-    if (stubbed) return answer(stubbed, init, answers);
+    const stubbed = answers && sameOrigin ? STUBBED_PATHS.find((p) => p === url.pathname) : undefined;
+    if (answers && stubbed) return answer(stubbed, init, answers);
     if (method !== "GET" && method !== "HEAD") {
       block({ kind: "request", method, url: url.href, serverAction: headers.has("next-action") });
-      throw new TypeError(`The agent harness refused ${method} ${url.pathname}: the gallery never writes.`);
+      // Said aloud as well: the record above is lost if the page navigates, and a developer should see it.
+      console.warn(`${REFUSED} ${method} ${url.pathname}${headers.has("next-action") ? " (a server action)" : ""}`);
+      throw new TypeError(`${REFUSED} ${method} ${url.pathname}: the gallery never writes.`);
     }
     return real(input, init);
   };
@@ -146,19 +155,25 @@ let original: typeof fetch | null = null;
 const mountedStubs: (typeof fetch)[] = [];
 
 /** The fetch that was there before the first harness provider mounted (the current one when none is mounted). */
-function fetchBeforeHarness(): typeof fetch {
+export function fetchBeforeHarness(): typeof fetch {
   return original ?? window.fetch;
 }
 
 /**
  * Installs `stub` for one mounted provider; the returned cleanup removes it, restoring the original after the last.
  * The stub is installed first and recorded after (fix round 3, A7), so an assignment that throws leaves no entry.
+ *
+ * `base` is the gallery's seal (../GallerySeal.tsx): it goes UNDER every harness's stub, whichever mounted first
+ * (a page's effects run before its layout's), so a harness's answers still reach the page and the seal is what is
+ * left when the harness unmounts.
  */
-export function mountHarnessFetch(stub: typeof fetch): () => void {
+export function mountHarnessFetch(stub: typeof fetch, base = false): () => void {
   const before = window.fetch;
-  window.fetch = stub;
+  const top = base ? (mountedStubs.at(-1) ?? stub) : stub;
+  window.fetch = top;
   if (mountedStubs.length === 0) original = before;
-  mountedStubs.push(stub);
+  if (base) mountedStubs.unshift(stub);
+  else mountedStubs.push(stub);
   return () => {
     const i = mountedStubs.lastIndexOf(stub);
     if (i !== -1) mountedStubs.splice(i, 1);
@@ -176,6 +191,7 @@ export function AgentHarnessStubs({
   fail,
   cutoff = false,
   workspace,
+  threadHref,
   children,
 }: {
   state: string;
@@ -184,6 +200,8 @@ export function AgentHarnessStubs({
   cutoff?: boolean;
   /** The state's workspace and memo rows, as the page was given them: what a reload reads back. */
   workspace?: WorkspaceLoad;
+  /** Where a conversation opens, when not in the agent harness (a state page opens it on itself). */
+  threadHref?: AgentHost["threadHref"];
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -231,7 +249,7 @@ export function AgentHarnessStubs({
       },
       undo: async (actionId) => (log("undo", actionId), { ok: true }),
       refreshSuggested: async () => (log("refreshSuggested"), 0),
-      threadHref: (id, compare) => harnessThreadHref(state, id, compare),
+      threadHref: threadHref ?? ((id, compare) => harnessThreadHref(state, id, compare)),
       push: go("push"),
       replace: go("replace"),
       // The sandbox frame's describe and report: no chip from database values, no stored fallback.
@@ -240,7 +258,7 @@ export function AgentHarnessStubs({
         report: async (surfaceId, reason) => (log("frame.report", surfaceId, reason), null),
       },
     };
-  }, [router, state, fail, workspace]);
+  }, [router, state, fail, workspace, threadHref]);
 
   const workspaceActions = useMemo<Partial<WorkspaceActions>>(
     () => ({ undoAgent: host.undo, refreshSuggested: host.refreshSuggested }),

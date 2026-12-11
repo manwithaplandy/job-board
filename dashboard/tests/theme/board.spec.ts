@@ -1129,32 +1129,55 @@ test.describe("focus on load", () => {
 
 // Main #89: the board saves the visitor's filters only when they change. On load nothing is posted, also once the
 // saved filters have been read back (the save used to follow that read on every visit); one change is saved once.
-test("the board posts nothing on load, and a changed filter is saved once", async ({ page }) => {
-  const saves: string[] = [];
-  const others: string[] = [];
+//
+// The gallery never writes, so the harness answers the save and the leaving beacon in the browser and records them
+// (BoardHarness, [data-testid=posted]): the board's own code makes the same calls it makes in the app. The network
+// is watched as well: nothing that is not a GET may leave the page.
+type Save = { name: "saveFilters" | "beacon"; args: [string | null] };
+const savesOf = async (page: Page): Promise<Save[]> => JSON.parse((await page.getByTestId("posted").textContent()) ?? "[]") as Save[];
+function watchWrites(page: Page): string[] {
+  const writes: string[] = [];
   page.on("request", (r) => {
-    if (r.method() === "GET" || r.method() === "HEAD") return;
-    if (new URL(r.url()).pathname === "/api/board-filters") saves.push(r.postData() ?? "");
-    else others.push(`${r.method()} ${r.url()}`);
+    if (r.method() !== "GET" && r.method() !== "HEAD") writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
   });
+  return writes;
+}
+
+test("the board posts nothing on load, and a changed filter is saved once", async ({ page }) => {
+  const writes = watchWrites(page);
   await open(page);
   // Past the save's 400ms debounce, twice over.
   await page.waitForTimeout(1_000);
-  expect(saves, "nothing saved on load").toEqual([]);
+  expect(await savesOf(page), "nothing saved on load").toEqual([]);
   await page.getByRole("radio", { name: "Remote", exact: true }).click();
-  await expect.poll(() => saves.length).toBe(1);
-  const saved: unknown = JSON.parse(saves[0]);
-  expect(saved).toMatchObject({ remote: "remote", includeOlderLive: false, search: "", sort: "match" });
+  await expect.poll(async () => (await savesOf(page)).length).toBe(1);
+  const [save] = await savesOf(page);
+  expect(save.name).toBe("saveFilters");
+  expect(JSON.parse(save.args[0]!)).toMatchObject({ remote: "remote", includeOlderLive: false, search: "", sort: "match" });
   await page.waitForTimeout(1_000);
-  expect(saves, "the change is saved once").toHaveLength(1);
+  expect(await savesOf(page), "the change is saved once").toHaveLength(1);
   // Leaving the page with nothing unsaved sends no beacon.
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  expect(await savesOf(page), "no beacon for a saved state").toHaveLength(1);
   await page.goto("about:blank");
-  expect(saves, "no beacon for a saved state").toHaveLength(1);
-  expect(others, "no other request that changes anything").toEqual([]);
+  expect(writes, "no request that changes anything left the page").toEqual([]);
 });
 
-// The rest of #89's rule, on a visit that changes nothing. Leaving sends a beacon only for an unsaved change: the
-// page's own sendBeacon is recorded, and `pagehide` is fired as the browser fires it when the page goes.
+test("leaving with a change not yet saved sends it as a beacon, once, and the harness keeps it in the browser", async ({ page }) => {
+  const writes = watchWrites(page);
+  await open(page);
+  await page.getByRole("radio", { name: "Remote", exact: true }).click();
+  // Inside the 400ms debounce: the change is not saved yet when the page goes.
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  const saves = await savesOf(page);
+  expect(saves.map((s) => s.name)).toEqual(["beacon"]);
+  expect(JSON.parse(saves[0].args[0]!)).toMatchObject({ remote: "remote" });
+  await page.goto("about:blank");
+  expect(writes, "no request that changes anything left the page").toEqual([]);
+});
+
+// The rest of #89's rule, on a visit that changes nothing. Leaving sends a beacon only for an unsaved change;
+// `pagehide` is fired as the browser fires it when the page goes.
 test.describe("an untouched visit saves nothing, on load or on leaving", () => {
   const SAVED = { remote: "remote", sort: "newest", search: "", cats: [], locs: [], sources: [], industries: [], sizes: [], countries: [], minFit: 0, payMin: 0, payMax: null, payIncludeUndisclosed: false };
   const CASES: Array<{ name: string; answer: { status: number; json: unknown }; remoteChosen: boolean }> = [
@@ -1164,28 +1187,17 @@ test.describe("an untouched visit saves nothing, on load or on leaving", () => {
   ];
   for (const c of CASES) {
     test(c.name, async ({ page }) => {
-      await page.addInitScript(() => {
-        const sent: string[] = [];
-        Object.defineProperty(window, "__beacons", { value: sent });
-        navigator.sendBeacon = (url: string | URL) => {
-          sent.push(String(url));
-          return true;
-        };
-      });
-      const saves: string[] = [];
-      page.on("request", (r) => {
-        if (r.method() !== "GET" && r.method() !== "HEAD" && new URL(r.url()).pathname === "/api/board-filters") saves.push(r.postData() ?? "");
-      });
+      const writes = watchWrites(page);
       await open(page, undefined, c.answer);
       // The saved filters are on the board before anything is judged: Remote chosen, or All as served.
       await expect(page.getByRole("radio", { name: c.remoteChosen ? "Remote" : "All", exact: true })).toBeChecked();
       // Past the save's 400ms debounce, twice over.
       await page.waitForTimeout(1_000);
-      expect(saves, "nothing saved on load").toEqual([]);
+      expect(await savesOf(page), "nothing saved on load").toEqual([]);
       await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-      const beacons = await page.evaluate(() => (window as unknown as { __beacons: string[] }).__beacons);
-      expect(beacons, "no beacon on leaving").toEqual([]);
-      expect(saves, "nothing saved on leaving").toEqual([]);
+      expect(await savesOf(page), "no save and no beacon on leaving").toEqual([]);
+      await page.goto("about:blank");
+      expect(writes, "no request that changes anything left the page").toEqual([]);
     });
   }
 });

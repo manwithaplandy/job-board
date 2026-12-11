@@ -8,6 +8,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { GalleryPage } from "@/app/ui-gallery/GalleryPage";
+import { StateStubs } from "@/app/ui-gallery/states/StateStubs";
 import { TextField } from "./FormFields";
 import { PageHeader } from "./Navigation";
 import { Alert, EmptyState, ErrorState } from "./SystemStates";
@@ -76,7 +77,16 @@ const COPY: Record<string, { eyebrow: string; title: string; description: string
 
 export const VISUAL_STATE_KEYS = Object.keys(COPY);
 
+/**
+ * One gallery state, inside the stubs every state stands on (app/ui-gallery/states/StateStubs.tsx): the live
+ * components drawn here (the shortlist board, the agent chat, the agent page with its account menu) call stand-ins,
+ * never a server action or a route handler.
+ */
 export function VisualStateFixture({ state }: { state: string }) {
+  return <StateStubs state={state}><VisualState state={state} /></StateStubs>;
+}
+
+function VisualState({ state }: { state: string }) {
   // The whole agent page with fixed data, for the agent page screenshots
   // (scripts/agent-screens.ts). Not in the visual-regression inventory.
   if (isAgentPageFixtureState(state)) return <AgentPageFixture state={state} />;

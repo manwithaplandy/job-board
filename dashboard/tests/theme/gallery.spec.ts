@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { LONG_CONTENT } from "../../components/rolefit/VisualBoardState";
+import { HARNESS_VIEWS, harnessPages, harnessRoutes, stateRoutes, sweep } from "./gallerySeal";
 import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // Task 12: the gallery pages on Astryx. Each page answers, has one main landmark and sends no request that changes
@@ -61,3 +62,154 @@ for (const mode of ["light", "dark"] as const) {
     }
   });
 }
+
+// Task M fix round 1, B1 to B3: nothing a gallery page does may change anything. A signed-in visitor can open the
+// gallery, and its pages draw production components; each stands on stand-ins for what those components call, and
+// under them the gallery's seal refuses any request that could write (app/ui-gallery/GallerySeal.tsx).
+
+// What the agent harness's stub streams back for a send (HARNESS_REPLY_WORDS, app/ui-gallery/agent/AgentHarnessStubs.tsx).
+const HARNESS_REPLY = "Here is what I found: Acme fits you best.";
+
+function watchWrites(page: Page): string[] {
+  const writes: string[] = [];
+  page.on("request", (r) => { if (r.method() !== "GET" && r.method() !== "HEAD") writes.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+  return writes;
+}
+function watchRefusals(page: Page): string[] {
+  const refused: string[] = [];
+  page.on("console", (m) => { if (m.text().startsWith("The gallery refused")) refused.push(m.text()); });
+  return refused;
+}
+const record = async (page: Page, testId: string): Promise<Array<Record<string, unknown>>> => JSON.parse((await page.getByTestId(testId).textContent()) ?? "[]") as Array<Record<string, unknown>>;
+
+test.describe("the state pages call stand-ins, never the server", () => {
+  // B1: the shortlist states mounted the production board with the real server actions behind it.
+  test("states/workspaces-empty: Refresh suggestions is answered by the stub and nothing leaves the page", async ({ page }) => {
+    const writes = watchWrites(page);
+    const refused = watchRefusals(page);
+    await page.goto("/ui-gallery/states/workspaces-empty", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "Refresh suggestions" }).click();
+    await expect.poll(() => record(page, "posted")).toEqual([{ name: "refreshSuggested", args: [] }]);
+    // The board says the action was done, not that it failed.
+    await expect(page.getByText("Suggestions refreshed.").first()).toBeAttached();
+    await expect(page.getByText("Suggestions could not be refreshed. Try again.")).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    expect(writes, "requests that are not a GET").toEqual([]);
+    expect(refused, "nothing reached the seal").toEqual([]);
+  });
+
+  test("states/workspaces-agent-marker: Undo and a row's own action are answered by the stubs and nothing leaves the page", async ({ page }) => {
+    const writes = watchWrites(page);
+    const refused = watchRefusals(page);
+    await page.goto("/ui-gallery/states/workspaces-agent-marker", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: /^Undo/ }).first().click();
+    await expect.poll(async () => (await record(page, "posted")).map((p) => p.name)).toEqual(["undoAgent"]);
+    // The app ignores a press within 400ms of the last (ArmedButton).
+    await page.waitForTimeout(450);
+    await page.getByRole("button", { name: "Refresh suggestions" }).click();
+    await expect.poll(async () => (await record(page, "posted")).map((p) => p.name)).toEqual(["undoAgent", "refreshSuggested"]);
+    await page.waitForLoadState("networkidle");
+    expect(writes, "requests that are not a GET").toEqual([]);
+    expect(refused, "nothing reached the seal").toEqual([]);
+  });
+
+  // B2: the agent states mounted an enabled chat on the production transport.
+  test("states/agent-empty: a typed, sent message is answered in the browser and nothing leaves the page", async ({ page }) => {
+    const writes = watchWrites(page);
+    const refused = watchRefusals(page);
+    await page.goto("/ui-gallery/states/agent-empty", { waitUntil: "networkidle" });
+    await page.getByRole("textbox").first().fill("Which roles fit me best?");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await record(page, "agent-harness-posted")).map((p) => p.url)).toEqual(["/api/agent"]);
+    await expect(page.getByText(HARNESS_REPLY).first()).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(writes, "requests that are not a GET").toEqual([]);
+    expect(refused, "nothing reached the seal").toEqual([]);
+  });
+
+  test("states/agent-page-conversation: a send, New conversation (a server action) and the account menu's Invite are all stand-ins", async ({ page }) => {
+    const writes = watchWrites(page);
+    const refused = watchRefusals(page);
+    await page.goto("/ui-gallery/states/agent-page-conversation", { waitUntil: "networkidle" });
+    await page.getByRole("textbox", { name: /message/i }).first().fill("And the next one?");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await record(page, "agent-harness-posted")).map((p) => p.url)).toEqual(["/api/agent"]);
+    await expect(page.getByText(HARNESS_REPLY).first()).toBeVisible();
+
+    // The account menu's Invite reads the invite status and can generate a code: both server actions in the app.
+    await page.getByRole("button", { name: /^Account/ }).click();
+    await page.getByRole("menuitem", { name: "Invite" }).click();
+    const dialog = page.getByRole("dialog", { name: "Invite someone to Rolefit" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: /code/i }).first().click();
+    await expect.poll(async () => (await record(page, "posted")).map((p) => p.name)).toContain("generateInviteCode");
+    await page.keyboard.press("Escape");
+
+    // New conversation is the server action newThread in the app.
+    await page.getByRole("button", { name: "New conversation" }).first().click();
+    await expect.poll(async () => (await record(page, "agent-harness-host")).map((c) => c.call)).toContain("newThread");
+    await page.waitForLoadState("networkidle");
+    expect(writes, "requests that are not a GET").toEqual([]);
+    expect(refused, "nothing reached the seal").toEqual([]);
+  });
+
+  test("the seal itself: a write no stand-in answers is refused in the browser and said aloud, a read goes through", async ({ page }) => {
+    const writes = watchWrites(page);
+    const refused = watchRefusals(page);
+    await page.goto("/ui-gallery/states/billing-current", { waitUntil: "networkidle" });
+    const outcome = await page.evaluate(async () => {
+      const post = await fetch("/api/board-filters", { method: "POST", body: "{}" }).then(() => "sent", (error: Error) => error.message);
+      const action = await fetch(window.location.href, { method: "POST", headers: { "Next-Action": "abc" }, body: "[]" }).then(() => "sent", (error: Error) => error.message);
+      const beacon = navigator.sendBeacon("/api/board-filters", "{}");
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/auth/signout";
+      document.body.appendChild(form);
+      form.requestSubmit();
+      const get = await fetch("/ui-gallery").then((r) => r.status);
+      return { post, action, beacon, get };
+    });
+    expect(outcome.post).toContain("The gallery refused POST /api/board-filters");
+    expect(outcome.action).toContain("The gallery refused POST /ui-gallery/states/billing-current");
+    expect(outcome.beacon).toBe(false);
+    expect(outcome.get).toBe(200);
+    await page.waitForLoadState("networkidle");
+    expect(new URL(page.url()).pathname, "the form did not navigate").toBe("/ui-gallery/states/billing-current");
+    expect(refused).toEqual([
+      "The gallery refused POST /api/board-filters",
+      "The gallery refused POST /ui-gallery/states/billing-current (a server action)",
+      "The gallery refused POST /api/board-filters (a beacon)",
+      "The gallery refused POST /auth/signout (a form)",
+    ]);
+    // A state page stands on the agent harness's stubs as well, whose fetch is the one on top: it refused the two
+    // fetches (the same refusal, the same words), and the seal under it the beacon and the form.
+    expect((await record(page, "agent-harness-blocked")).map((b) => `${b.method} ${new URL(String(b.url)).pathname}${b.serverAction ? " action" : ""}`)).toEqual([
+      "POST /api/board-filters",
+      "POST /ui-gallery/states/billing-current action",
+    ]);
+    expect((await record(page, "gallery-blocked")).map((b) => `${b.method} ${new URL(String(b.url)).pathname}`)).toEqual(["POST /api/board-filters", "POST /auth/signout"]);
+    expect(writes, "requests that are not a GET").toEqual([]);
+  });
+});
+
+// B3: the seal as a rule. Every state the build prerendered and every view of every harness page: each control is
+// pressed and each form submitted, and nothing that could write may leave the page or even reach the seal.
+test.describe("every control of every gallery page and state is pressed, and none of them writes", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test("every harness page on disk has its views listed for the sweep", () => {
+    expect(Object.keys(HARNESS_VIEWS).sort()).toEqual(harnessRoutes());
+    for (const views of Object.values(HARNESS_VIEWS)) expect(views.length).toBeGreaterThan(0);
+    expect(stateRoutes().length).toBeGreaterThan(40);
+  });
+
+  for (const path of [...stateRoutes(), ...harnessPages()]) {
+    test(`${path}: no press and no submit sends a request that is not a GET`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const result = await sweep(page, path);
+      expect(result.writes, `requests that left the page (pressed: ${result.pressed.length}, forms: ${result.submitted})`).toEqual([]);
+      expect(result.refused, "controls with no stand-in: the seal had to refuse what they asked for").toEqual([]);
+      expect(result.capped, `the sweep ran out of presses (${result.pressed.length}) with controls left`).toBe(false);
+    });
+  }
+});

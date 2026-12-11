@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { VStack } from "@astryxdesign/core/VStack";
 import { CompaniesView } from "@/components/companies/CompaniesView";
+import { AgentHarnessStubs } from "@/app/ui-gallery/agent/AgentHarnessStubs";
 import { AgentPageView } from "@/components/agent/AgentPageView";
 import { InviteActionsContext, type InviteActions } from "@/components/rolefit/InviteModal";
 import { AppHeader } from "@/components/shell/AppHeader";
@@ -17,6 +18,9 @@ import { SectionTitle, WorkspaceScreen } from "@/components/workspaces/Workspace
 import { COMPANIES, EMPTY_COMPANIES, EMPTY_STATE_ROWS, MANY_ACTIVITY, SAMPLE } from "@/components/workspaces/workspacesHarnessData";
 import type { CompanyBrowseRow } from "@/lib/types";
 import type { ApplicationRow, MemoDoc, MemoVersion, Stage } from "@/lib/workspaces/types";
+
+/** Where the agent page's own navigation goes from the harness: nowhere else. */
+const agentThreadHref = (id: string) => `/ui-gallery/workspaces?page=agent&t=${encodeURIComponent(id)}`;
 
 export type HarnessPage = "shortlist" | "applications" | "documents" | "looking-for" | "companies" | "agent";
 
@@ -207,7 +211,10 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
       case "agent":
         // The agent page's layout (its thread list and the activity panel in the sidebar's footer) with
         // twenty-five changes, to check the panel's height is capped and it scrolls inside itself.
+        // New conversation, a rename and the footer's Undo are server actions and navigations of the agent page: they
+        // get the agent harness's stand-ins, and a conversation it opens opens on this page.
         return (
+          <AgentHarnessStubs state="agent-page-conversation" fail={fail} threadHref={agentThreadHref}>
           <AgentPageView
             badge={null}
             threads={[
@@ -221,6 +228,7 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
           >
             <div data-testid="agent-conversation">The conversation</div>
           </AgentPageView>
+          </AgentHarnessStubs>
         );
       case "companies":
         return (

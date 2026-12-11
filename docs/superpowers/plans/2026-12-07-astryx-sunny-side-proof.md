@@ -501,12 +501,11 @@ outlived it:
 - `components/rolefit/board-layout.css` (Astryx tokens only, Task 6; in `MIGRATED_ROOTS`): the
   board's list side. The frame (a full-height column with its panes scrolling inside it above
   760px; `height: auto` and the document scrolling at 760px and below), the 400px list pane and
-  the detail pane, the header's search width (460px) and the operator status hidden at 1280px
+  the detail pane, the header's search width (460px) and the AI-REVIEWED badge hidden at 1280px
   and below, the filter bar (strip, active trigger on `--color-accent-muted`, the 128px count
   slot, the phone summary and two triggers a row at 760px and below), the job card's logo
-  disc, fit badge, chips row and Reject slot, the arrival animation, the upsell's floating
-  card, the résumé dialog's upload area and the invite dialog's lists, and the gallery's board
-  stories; and (Task 7 fix round 2) the landmarks' rules: `.board-banner`, `.board-main` keeping
+  disc, fit badge and chips row, the arrival animation, the invite dialog's lists, and the
+  gallery's board stories; and (Task 7 fix round 2) the landmarks' rules: `.board-banner`, `.board-main` keeping
   the frame's column, and the `.board-skip-link` kept off screen until it is focused. The phone search row is still `.astryx-top-nav > :has(.board-search)` with `order:
   1` (TopNav keeps its regions as direct children; no documented class names them):
   `tests/theme/board.spec.ts` now checks the search sits below the brand at 390px, so a TopNav
@@ -522,22 +521,13 @@ outlived it:
 - `components/rolefit/board.css`: deleted in Task 7.
 - `components/rolefit/job-detail.css` (Astryx tokens only, Task 7; under `components/rolefit` in
   `MIGRATED_ROOTS`): the detail pane's column (880px, centred, `overflow-wrap: anywhere`, 30/36/70px
-  padding, 20/16/48px at 760px and below), the header wrapping and the action row starting at the
-  left at 760px and below, the company disc and the fit ring's centre label, the generation rows'
-  tints (muted / success / error), the generated artifact's surface box (a 260px scroll for the
-  letter), the résumé score's grid (`minmax(0,150px) repeat(5,44px)`, five equal columns under its
-  label at 520px and below) with the pressed score on the soft highlight and the interaction ring,
-  the generation rows and action rows stacking full width at 520px and below, the review-now card's
-  gutter, the stable-width button labels, and (fix round 2) one keyboard focus ring for every
-  element in the pane that takes focus but is not a control (`.job-detail :where(div, p, span,
-  section, article, pre):focus-visible`). That covers the cover letter's scroll box, which Chrome
-  makes focusable and drew with its own 1px blue ring, and a busy generation row that has been
-  given focus. Breakpoints in CSS, as before. (The native `<summary>` rule went in fix round 1.)
- The only change to `app/globals.css` beyond
-the three imports: the element defaults for `input`, `textarea`, `select` and placeholders
-moved into `@layer reset` (see "Theme build"), the body font is `var(--font-family-body)`,
-and the old `html { color-scheme }` rules are gone (Astryx sets `color-scheme`). Later tasks
-add entries here as they move layout rules beside components.
+  padding, 20/16/48px at 760px and below), the header wrapping at 760px and below, the company
+  disc and the fit ring's centre label, the sub-score rows, the posting read's panel
+  (`.review-panel`), the stable-width button labels, and (fix round 2) one keyboard focus ring
+  for every element in the pane that takes focus but is not a control (`.job-detail :where(div, p,
+  span, section, article, pre):focus-visible`). Breakpoints in CSS, as before. (The native
+  `<summary>` rule went in fix round 1; the generation rows, the résumé score's grid and the
+  review-now card's gutter went with their subjects in the merge of main, see the last section.)
 
 ## Entry and reading pages (Task 4)
 
@@ -678,7 +668,8 @@ add entries here as they move layout rules beside components.
 
 - **The frame.** `RolefitBoard` renders `div.board-frame[data-board-shell]` (the shell contract
   and `tests/visual/runtime-contracts.ts` count `[data-board-shell]`; `.app-shell--board` is
-  gone), then the `Header`, the lifecycle row, the `FilterBar`, the review panel and
+  gone), then the `Header`, the lifecycle row (the "Include older live jobs" checkbox and the
+  discovery page links), the `FilterBar` and
   `div.board-workspace` holding `div.board-list-pane` (the virtualizer's scroll element, via
   `listScrollRef`) and `div.board-detail-pane` (`tabIndex=-1`, the focus-return target, via
   `detailRef`). The detail task renders inside `.board-detail-pane` and should keep both refs
@@ -691,10 +682,8 @@ add entries here as they move layout rules beside components.
   pointer cannot reach the hidden input itself: click the title text). A standalone card
   toggles, so `onChange` always selects; pressing the selected card keeps it. The root carries
   `data-job-card` (the board's keys) and `data-arrival` (the live-arrival entrance). The board's
-  own j/k/arrow/Escape keys treat a focused card checkbox as a card, not a field. The Reject
-  button sits inside the card at the end of the chips row (a 44px secondary Button in a slot
-  that is always there, `opacity: 0` until the card is hovered or focused within); Tab goes
-  card, its Reject, next card.
+  own j/k/arrow/Escape keys treat a focused card checkbox as a card, not a field. A card
+  holds no button (the public board has no card action); Tab goes card to card.
 - **The fit badge** is a span with `fitColor(fit).strong` / `.textOn` inline, the number only
   (aria-hidden; the card's name carries the fit). Company initials are white on `--logo-N`
   through a new local token, `--logo-ink` (`palette.logoInk`), with a 3:1 floor in
@@ -717,31 +706,23 @@ add entries here as they move layout rules beside components.
   value", "Maximum value"); an `InternationalizationProvider` with `overrides` around it keeps
   the old names, "Minimum pay" and "Maximum pay". The thumbs are `div[role=slider]`, so jsdom
   tests drive them with keys, not `change` events.
-- **Dialogs** (`ProfileModal`, `InviteModal`) are Astryx `Dialog` + `DialogHeader` (the title
+- **Dialogs** (`InviteModal`) are Astryx `Dialog` + `DialogHeader` (the title
   is the name and takes focus on open). jsdom needs `stubNativeDialog()`
   (`components/rolefit/nativeDialogStub.ts`: `showModal`, `close`, `CSS.escape`). **Escape and
   tooltips:** passing keyboard focus over the header's Close button shows its tooltip, and while
   a tooltip is up Escape closes the tooltip first (Astryx's rule, WCAG 1.4.13); a second Escape
-  closes the dialog. The résumé form posts `resume_text` (a controlled `TextArea`, `htmlName`)
-  and `resume_pdf` (a native, visually hidden file input labelled by the drop area), as before.
-- **Toasts.** The Rejected / Applied Undo toast and the action errors are `useAppToast()` now
-  (the board's own pills are gone). `useAppToast().info/error` return a dismiss function and take
-  options `{ durationMs, onHide }` (small changes to `components/ui/useAppToast.ts`): the Undo
-  toast stays 5s as before (an action toast is 10s by default); a newer Undo takes the previous
-  one down; a failed mark-applied takes down its own Undo. Errors stay until dismissed. **Focus:**
-  Astryx's toast does not put focus anywhere when it closes, so when the focused Undo or close
-  button unmounts, focus falls to `<body>` (and the board's focus-return effect has already run
-  while focus was still in the toast). Undo now takes focus to the restored card at once; any
-  other close (the close control, an error toast) waits for the toast to go and, if focus fell
-  to `<body>`, puts it on the job's card or the detail pane. A toast holding focus never times
-  out (Astryx pauses it on hover and focus). The upsell notice stays the board's own floating
-  card, with an always-mounted status region.
+  closes the dialog.
+- **Toasts.** `useAppToast().info/error` return a dismiss function and take options
+  `{ durationMs, onHide }` (`components/ui/useAppToast.ts`; an action toast is 10s by default).
+  Errors stay until dismissed. Astryx's toast does not put focus anywhere when it closes, and a
+  toast holding focus never times out (Astryx pauses it on hover and focus). The public board
+  raises no toast of its own.
 - **The browser guard:** `/ui-gallery/board` (`components/rolefit/BoardHarness.tsx`) renders the
-  production board with forty fixed rows (one very long title), signed in, with stubbed actions;
-  the résumé form's posts and the invite dialog's sends land in `[data-testid=posted]`. The invite
-  dialog's three server actions come from `InviteActionsContext` (exported by `InviteModal`,
-  defaulting to the real actions), which the harness fills with stubs for a user with a plan.
-  `tests/theme/board.spec.ts` (run by `npm run test:theme`) answers `/api/jobs/*` with 404 itself.
+  production board, the public one, with forty fixed rows (one very long title; `?mixed=1` gives
+  rows of two heights). The invite dialog's three server actions come from `InviteActionsContext`
+  (exported by `InviteModal`, defaulting to the real actions); the workspaces harness fills it with
+  stubs for a user with a plan, since the dialog opens from the account menu of the signed-in pages.
+  `tests/theme/board.spec.ts` (run by `npm run test:theme`) answers `/api/jobs/*` itself.
 
 ### Task 6, fix round 1
 
@@ -761,9 +742,7 @@ add entries here as they move layout rules beside components.
   the new one is two rows (104px) to 1352px and one row (60px) from 1353px. The spec holds one row
   from 1360px and no overlapping parts from 1281px.
 - **The role count** keeps the end of whichever strip row it lands on (`margin-inline-start: auto`),
-  with Sort after it. Measured on `cd489066`, the old count sat at the start of the second row at
-  1281px and 1440px with "Rejected · 1" showing; the reviewer asked for it right-aligned in every
-  status view, so this is a deliberate change from that.
+  with Sort after it.
 - **The virtual list's row estimate** is the mean of the rows measured so far (re-measuring once
   when it moves by a pixel or more), not 116px: the scroll height holds within 1% top to bottom.
 - **Menu names:** the triggers are named "Category", "Pay", … as before; each popup is named as the
@@ -775,12 +754,9 @@ add entries here as they move layout rules beside components.
 
 ### Task 6, fix round 2
 
-- **Focus after a card Reject on a phone.** The list-only view has no detail pane to take stranded
-  focus, so it fell to `<body>`. `focusFallback` (RolefitBoard): the detail pane when it is on screen
-  (unchanged above 760px); otherwise the next card after a card Reject (`selectionAfterRemoval`), or
-  the list pane itself (`tabIndex=-1`) when there is none. Toast closes use the same fallback. After
-  Undo the restored card takes focus, also when Astryx has already put focus back where it was
-  before the toast (it does: often the next card).
+- **Stranded focus on a phone.** The list-only view has no detail pane to take stranded focus.
+  `focusFallback` (RolefitBoard): the detail pane when it is on screen (unchanged above 760px);
+  otherwise the list pane itself (`tabIndex=-1`).
 - **Dialogs in short viewports.** Dialog content now sits in Astryx `Layout` with the `DialogHeader`
   as its header and a `LayoutContent` (scrollable by default) for the rest: the title and Close stay
   put and the content scrolls by wheel or swipe, inside Astryx's `75dvh` cap. No local CSS. The spec
@@ -797,80 +773,40 @@ add entries here as they move layout rules beside components.
 - **The whole of `components/rolefit` is in `MIGRATED_ROOTS`** (the individual file entries,
   `AccountMenu.tsx` and `ResumeUploadField.tsx` included, are gone). `board.css` is deleted;
   `job-detail.css` (Surviving CSS) is imported from `app/globals.css` in its place.
-- **One main fill in the detail pane:** "Apply on {ATS}" (an Astryx primary `Button` with `href`,
-  `target="_blank"`); "Prefill application" is primary only when the job has no apply url (as
-  before), and the not-yet-reviewed fallback "Apply" is primary. Everything else that was primary
-  before (Generate résumé / cover letter, Download PDF, Retry, Save, Save edit, Save score, Save
-  correction, the two Sign in links) is secondary now. "Reject" is `destructive`. Unit test:
-  `ApplicationPanel.test.tsx` reads `data-variant`; browser: the board spec compares every button's
-  background with `--color-accent` in four states.
+- **No main fill in the detail pane:** "Apply on {ATS}" (an Astryx `Button` with `href`,
+  `target="_blank"`) and the not-yet-reviewed fallback "Apply" are secondary and the posting
+  read's Retry is ghost: the header's "Sign up" is the board's one main fill. Browser: the board spec
+  compares every button's background with `--color-accent`.
 - **Sub-scores** are Astryx `ProgressBar`s (`label` = "Skills match" etc., `isLabelHidden`), between
   a visible label and percentage that are `aria-hidden` (the bar's name and `aria-valuenow` carry
   both). The bar paints in the interaction colour (the theme's `progress-bar-fill` key).
-- **Generation instructions** is an Astryx `Collapsible` (controlled; its trigger is the full-width
-  44px header row; `chevronPosition="start"`). The old title was a button, not a heading, so it
-  stays a button. Closed, the content is not rendered at all (the text lives in the board's
-  state), so nothing hidden stays focusable. The textarea's name is now
-  "Generation instructions for the résumé / cover letter" (a label is required; hidden). "Saved" is
-  in an always-mounted `role="status"`. The Application questions panel is a `Collapsible` too.
-- **Saving buttons keep their width** (fix round 1): Save / Save edit / Save score / Save correction /
-  Prefill / Review my board now / the Copy buttons draw their words with `StableLabel`
-  (`components/rolefit/detailControls.tsx`): every label they can show in one grid cell, the others
-  `visibility: hidden` and `aria-hidden`, so the button is exactly as wide as its longest words (the
-  first version's `ch` widths overestimated and squeezed the Application header). The Button's
-  `label` is always the shown words, so its accessible name is what it shows; "Copied!" is
-  announced from a visually hidden live region beside the button, not inside it.
-- **The corrections form:** taxonomy selects are Astryx `Selector`s (`"—"` is the option `""`,
-  saved as `null`, as before); scores are `NumberInput`s (0–100, `description="0–100"`,
-  `hasClear`: clearing commits `null`, as the old empty field did). A NumberInput commits on blur
-  or Enter, not per key, and clamps a number outside 0–100 as it commits (150 → 100, -5 → 0).
-  **Fix round 1:** text that is not a number ("a7") was kept on show with Astryx's error while the
-  form held the previous value. Now (`entryErrorBehavior="blur-or-enter"`, `onEntryErrorChange`)
-  the field is redrawn from the form's value (a new key) and "Skills must be a number from 0 to
-  100." is announced; it keeps focus after Enter or a move to its own clear button. So the field
-  always shows what Save posts. Posted object otherwise unchanged.
+- **Buttons whose words change keep their width** (fix round 1): they draw their words with
+  `StableLabel` (`components/rolefit/detailControls.tsx`): every label they can show in one grid
+  cell, the others `visibility: hidden` and `aria-hidden`, so the button is exactly as wide as its
+  longest words. The Button's `label` is always the shown words, so its accessible name is what it
+  shows; "Copied!" is announced from a visually hidden live region beside the button, not inside it.
 - **Theme key changed (fix round 1):** `collapsible-trigger` is a pill (`--radius-full`), so its
   focus ring follows a rounded shape (it was a square box). The theme spec focuses the proof
   page's collapsible by keyboard and checks the ring and the radius.
-- **Disclosures (fix round 1):** the saved application description, the current application
-  questions and the saved review description were native `<details>` (no marker, the browser's
-  focus ring). They are `DetailDisclosure`s now (a controlled `Collapsible`, chevron, 44px pill
-  trigger row, content not rendered when closed), closed by default. Their titles were `<summary>`
-  text, not headings, so they stay so.
-- **Action row (fix round 1):** Reject, Mark as applied, Un-reject and the applied chip's Undo are
-  `ArmedButton`s: a press counted as part of a multi-click (`event.detail > 1`), or one within
-  400ms of the previous press on any of them, is ignored. Without it a double tap on Mark as
-  applied at 390px landed its second tap on the Undo that took its place. Unit tests that press
-  two of them mock `performance.now`.
-- **Focus (fix round 1):** Cancel during a generation and "Reset to generated" unmount
-  themselves; focus goes to the control that replaces them (Generate / Regenerate / Retry, via
-  `useFocusReplacement`; "Edit letter").
+- **Disclosures (fix round 1):** a `DetailDisclosure` is a controlled `Collapsible` (chevron, 44px
+  trigger row, content not rendered when closed), closed by default; its title is not a heading.
+  Used by the agent's activity, a memo version's text and a résumé's text.
+- **Action rows (fix round 1):** a row of actions whose press replaces or moves the control under
+  the pointer uses `ArmedButton`s: a press counted as part of a multi-click (`event.detail > 1`),
+  or one within 400ms of the previous press on any of them, is ignored (with `href` it is a link
+  under the same guard). Unit tests that press two of them mock `performance.now`.
 - **Layout (fix round 1):** the meta line joins with a no-break space before each "·", so no line
-  starts with one; at 520px and below the Application header stacks with Prefill and Apply full
-  width (`.generation-header`); a generated artifact's row has the old spacing (12px to the
-  artifact, 13px to the actions; `.generation-done`), so a closed instructions disclosure is
-  followed by 27px, not 39px.
+  starts with one.
 - **Theme key added:** `input-clear-button` (a field's 20px clear button) is a 44px square pulled
   back into the field's padding (`marginBlock: calc((44px - 20px) / -2)`), so the field stays 44px.
   On the proof page as `number-input`; the theme spec measures the field and its clear button.
-- **Status messages are announced:** the cover-letter editor's and résumé score's save results and
-  the instruction "Saved" are now in `role="status"` regions (before, the editor's and the score's
-  were plain text). Wording unchanged.
-- **Actions context:** `DetailActionsContext` (`components/rolefit/DetailActions.ts`) holds the four
-  server actions the detail pane's own forms call (correction, cover-letter save and reset, résumé
-  score), defaulting to the real ones. Unit tests still `vi.mock` the action modules.
-- **The browser guard:** `/ui-gallery/board/detail?state=idle|generating|done|failed|partial`
-  (`&fail=1`: every stub fails; `&noapply=1`, `&unreviewed=1`, `&saved=1`: no apply link, no
-  review, saved snapshots and current questions; `/ui-gallery/board?fail=1` makes the board
-  harness's reject / un-reject / mark applied / un-apply fail) renders the production `JobDetail` with fixed data (a very long
-  title, company name and unbroken token), signed in, stub actions recording into
-  `[data-testid=posted]`. `tests/theme/board.spec.ts` covers: selection shows the fit ring (arc =
-  the card badge's colour) and three named progress bars; Reject in the detail pane then Undo at
-  1440 and 390 with focus never on `<body>`; Back at 390; the instructions disclosure (whole row,
-  hidden when closed, out of the tab order, real typing kept and posted, "Saved" announced); the
-  cover-letter editor with real typing, `insertText` and Backspace; the corrections form; each
-  generation state; one main fill; no overflow at 1440/390; every control 44×44 (touch project
-  too).
+- **The browser guard:** `/ui-gallery/board/detail?state=ready|loading|error` (the posting read's
+  three states; `&noapply=1`, `&unreviewed=1`: no apply link, no review) renders the production
+  `JobDetail` with fixed data (a very long title, company name and unbroken token); Retry records
+  into `[data-testid=posted]`. `tests/theme/board.spec.ts` covers: selection shows the fit ring
+  (arc = the card badge's colour) and three named progress bars; the posting read (loading, a
+  failure with Retry, the description; focus never on `<body>`); Back at 390; no main fill in the
+  pane; no overflow at 1440/390; every control 44×44 (touch project too).
 - **jsdom notes:** an Astryx `Selector`'s options for every selector on the page are in the
   document; scope to the popup via the trigger's `aria-controls`. `NumberInput` commits on
   `blur`: `fireEvent.focus` / `change` / `blur`.
@@ -880,22 +816,10 @@ add entries here as they move layout rules beside components.
 - **Landmarks on the board.** The board composes its own frame (BOARD_SHELL_COMPOSITE_EXCEPTION),
   so it had no `main` and no banner. `RolefitBoard` now renders a "Skip to content" `Link` first
   (off screen until focused; it moves focus to the main landmark), the `Header` inside a `<header>`
-  (the banner) and everything after it (lifecycle row, filters, review-now card, the list and
+  (the banner) and everything after it (lifecycle row, filters, the list and
   detail panes) inside one `<main id="board-main" tabIndex={-1}>`. No nav sits in another nav.
   The live-hide selector in `tests/visual/routes.ts` became `[data-board-shell] .board-filters ~ *`.
-- **One main fill on the board:** the header's "Résumé" / "Set up profile" and the Review-now
-  card's action are secondary, so the detail pane's application action is the only main fill.
-  The signed-out header's "Sign up" stays primary: the ruling named only "Résumé" and the
-  Review-now action, and was not asked about.
-- **Focus never falls to `<body>` in the pane:** every control that unmounts itself hands focus
-  to whatever replaces it (`useFocusReplacement`):
-  - opening the correction form, the cover-letter editor or the résumé score moves focus to its
-    first field;
-  - Cancel, and a Save that collapses its form, move it back to the opener;
-  - Generate, Regenerate and Retry move it to Cancel or, when there is none (the board passes
-    none), to the busy row (`tabIndex=-1`);
-  - when a busy row settles, `useRefocusWhenSettled` puts focus on the panel's first control if it
-    fell to `<body>`.
+- **One main fill on the board:** the header's "Sign up".
 - **Chips show their whole text.** Astryx's `Badge` is one line at a fixed height with an
   ellipsis; the full text is only in a `title`. The theme's `badge` key now sets `whiteSpace:
   normal`, `overflowWrap: anywhere` and `height: auto`, so a long chip wraps inside itself. This
@@ -908,9 +832,6 @@ add entries here as they move layout rules beside components.
   - None of these apply to an aria-disabled button, and none use marigold. The theme spec checks,
     in both modes, that each variant's hover and press differ from rest and that its label keeps
     4.5:1 on the hovered fill.
-- **Switching the status view keeps the selected job.** Checked against `cd489066`: the old board
-  did the same (it selects by id across every pool, and changing the view never changed the
-  selection), so this is unchanged.
 
 ### Task 7, fix round 3
 
@@ -951,16 +872,14 @@ These supersede the round-1 and round-2 notes above where they differ.
   - The theme spec checks rest, hover and press for every variant and the pill in both modes:
     each different, label contrast at least 4.5:1, no marigold in light mode except a primary's
     own fills, and no hover change on a loading button.
-- **Busy states are announced outside their buttons** ("Starting…", "Saving…", "Prefilling…
-  ~60s"), from `Announce` regions mounted beside each button.
+- **Busy states are announced outside their buttons** ("Saving…", "Generating the résumé"), from
+  `Announce` regions mounted beside each button.
 - **`useFocusReplacement` is armed for one commit only:** `arm()` schedules a render of its owner,
   batched with the action's own update, and the owner's layout effect disarms after that commit.
   A press that never leads to a replacement (a plan gate) no longer leaves it armed.
-- **Signed out:** the detail pane's "Apply on …" (and the unreviewed fallback "Apply") are
-  secondary, so the header's "Sign up" is the board's one main fill (`?anon=1` on the board
-  harness; spec with and without a role open).
-- **The score refusal** ("Skills must be a number from 0 to 100.") has its own status region,
-  outside the form, so a Save pressed straight away neither replaces it nor closes it away.
+- **Signed out:** the board is only ever the public one (see the last section); its detail pane
+  has no main fill, so the header's "Sign up" is the board's one main fill (spec with and without
+  a role open).
 
 ## Workspaces and companies (Task 8)
 
@@ -1004,10 +923,9 @@ These supersede the round-1 and round-2 notes above where they differ.
 - **Neutral badge.** The neutral Badge reads `--color-background-gray` and `--color-text-gray` (Astryx's `.astryx-badge[data-variant="neutral"]` rule), which the built theme still carried as the neutral theme's `#e2e2e2` / `#1b1b1b` (dark `#303030` / `#d4d4d4`). `lib/theme/builtStylesheet.test.ts` did not fail on them because its leave-alone list exempted the whole named-hue family (`--color-{background,border,icon,text}-gray` among them) as "variants the app does not use", and the neutral Badge is the one that every default badge uses. The theme now sets the four gray tokens to the muted surface, the primary text, the border and the secondary icon colour (13:1 on the badge in light, 11:1 in dark); gray is out of the leave-alone list; the other named hues stay on it (the app uses status tones and `highlight`).
 - **Popup layers.** A popover, menu or tooltip root (`[data-astryx-layer-root]`, a `[popover]` element) takes the browser's own text colour (`CanvasText`: black in light, white in dark) and passes it to any text without a colour of its own. `app/globals.css` gives it `color: var(--color-text-primary)`. (Every row of the account menu already had the palette's primary text; the black was the layer root's.)
 - **The sweep.** `tests/theme/paletteSweep.ts` reads what the browser paints: the text colour of every element that holds text and of every popover or dialog root, every background, drawn border and outline, every box-shadow colour, and every svg part's fill and stroke, and fails on any that is not a palette colour of the current mode. Allowed without a palette entry: a colour with no alpha (nothing painted), a palette colour at any alpha (the hover, press and focus tints), and translucent black or white in a box-shadow (the drop shadow of a floating layer). Not sampled: elements at opacity 0 or without a box (the native inputs behind a checkbox, radio and switch have their own spec), and hover and focus states. It runs on the proof page (every component, the six badge tones and the four alert tones), with each popup open (account menu, filter menu, popover, selector list, calendar, toast), on each of the five workspace pages with every selector open, and on the board with the account menu, a filter menu and a role open, in light and dark.
-- **Pressed toggles, one treatment.** Secondary and ghost toggles that are on take the soft highlight, the interaction colour as border colour and a 2px inner ring in the interaction colour (plum `#6b3f86` light, lilac `#c8a9ff` dark; 6:1 or better on the fill and on the page), the look of the résumé score's chosen button, held under the pointer. The primary toggle keeps its marigold (or lilac) fill with the inner ring in its ink; the destructive toggle (Exclude) is the destructive fill. The theme spec asserts for secondary, ghost and primary that the pressed boundary (ring and border colour) differs from the same toggle at rest and from it under the pointer.
+- **Pressed toggles, one treatment.** Secondary and ghost toggles that are on take the soft highlight, the interaction colour as border colour and a 2px inner ring in the interaction colour (plum `#6b3f86` light, lilac `#c8a9ff` dark; 6:1 or better on the fill and on the page), held under the pointer. The primary toggle keeps its marigold (or lilac) fill with the inner ring in its ink; the destructive toggle (Exclude) is the destructive fill. The theme spec asserts for secondary, ghost and primary that the pressed boundary (ring and border colour) differs from the same toggle at rest and from it under the pointer.
 - **Failure alerts.** A failed action's alert is `InlineAlert` (the shared `Alert`, error tone, `role="alert"`, same words) placed after the action row of the row, form section or card it belongs to, never above it: a shortlist or browse row (`RowCard`'s `failure`), the Refresh suggestions row, a tracker row's Move, Add note and Save date groups, the agent marker (its parts sit in the row that holds it through `display: contents`, the alert wraps to its own line), a documents upload, a version's Restore, an upload row's confirmation, a memo proposal, the Save row and a memo version's Restore. Successes stay at the top of the page. The browser spec asserts for each failing action, at 1440 and 390 touch, that the alert is inside the viewport, at most 48px from the control (the layouts put it one 8 to 12px gap away), that the pressed control did not move, and that focus is still on it.
 - **Board focus on load.** `returnFocusIfStranded` now acts only when the element that held focus has just been removed or hidden (it remembers the last element that took focus and checks that it is gone or has no box); a fresh load, or a click on empty page, leaves focus on `<body>`, so the first Tab reaches "Skip to content".
-- **Hidden file inputs.** `.profile-upload__input` (the board's résumé dialog, in `board-layout.css`) now sets `outline: none` on focus as `.resume-upload__input` does; the area draws the ring. (The input the preview named is this one, in `ProfileModal.tsx`; `ResumeUploadField.tsx` has the documents input's class and was already fixed.)
 
 
 ### Task 8, fix round 4
@@ -1017,7 +935,7 @@ These supersede the round-1 and round-2 notes above where they differ.
 - **Clear filters and stranded focus.** `clearFilters` moves focus to the search field before the no-match state (and its button) goes. A `MutationObserver` on the document now runs the stranded-focus check after any removal or hiding, so no control that removes itself depends on a watched state changing (`returnFocusIfStranded`: acts only when focus is on `<body>` and the element that held it is gone or has no box; a toast's controls stay with `returnFocusAfterToast`). The detail harness (`/ui-gallery/board/detail`) is a standalone `JobDetail` with no `RolefitBoard` around it, so it has no focus return at all; the real board path passes.
 - **Every failure is announced.** The press clears the old alert before the transition starts (state set inside an async transition commits only with the transition's end, so clearing it there never unmounted the node); the failure then inserts a new one. Applies to the workspaces pages, the company card and the credit banner's Refresh.
 - **Alert in view.** `InlineAlert` scrolls itself into view (`block: "nearest"`, no animation, `scroll-margin-block` of 16px) when it mounts partly outside the window. Scrolling does not move focus. The company card and the credit banner use it too.
-- **Pressed destructive toggle (Exclude).** `variant:destructive` with `aria-pressed="true"`: border and a 2px inner ring in `--color-border-error` (the palette's error colour, 3:1 or better on its fill and the page), held under the pointer. `aria-pressed` is used by: the company card's Include and Exclude, the board's History toggle, the résumé score buttons, the agent intake, shortlist-queue and funnel and trade-off blocks (secondary and ghost: round 3's treatment), and the proof page; Exclude is the only destructive one.
+- **Pressed destructive toggle (Exclude).** `variant:destructive` with `aria-pressed="true"`: border and a 2px inner ring in `--color-border-error` (the palette's error colour, 3:1 or better on its fill and the page), held under the pointer. `aria-pressed` is used by: the company card's Include and Exclude, the agent intake, shortlist-queue and funnel and trade-off blocks (secondary and ghost: round 3's treatment), and the proof page; Exclude is the only destructive one.
 - **Popup row highlight.** `--color-overlay-hover` is the muted surface and `--color-overlay-pressed` the soft highlight. The row under the pointer and the chosen row of a select list (which the list highlights when it opens) share the muted fill; text on it reads.
 - **Credit banner announcements.** The list's standing count ("6 companies") is plain text; only what a search returns (`N matches`) is a live region. The refresh sequence is exactly "Refreshing…", "Refreshed.".
 
@@ -1109,7 +1027,7 @@ These supersede the round-1 and round-2 notes above where they differ.
   `Table`, `Slider` and the analytics `Chart` cards; chips use the Astryx `Badge` through the `TONES` mapping; data
   colours are `var(--color-data-categorical-*)` (no `--chart-*` left under `components/agent` outside the sandbox).
   The node names and enums the renderers accept are unchanged.
-- **Harness:** `/ui-gallery/agent?state=<state>[&fail=1]` (public; a SERVER component composed as `app/agent/page.tsx`
+- **Harness:** `/ui-gallery/agent?state=<state>[&fail=1]` (public; a SERVER component composed as the signed-in branch of `app/page.tsx`
   is; plain-module fixture data in `components/agent/agentPageFixtureData.ts`; the client stubs in
   `app/ui-gallery/agent/AgentHarnessStubs.tsx` answer the chat, upload and review routes in the browser, so nothing
   reaches a model or a database). States: every `agent-page-*` gallery state plus `agent-page-long` (every message
@@ -1149,3 +1067,56 @@ These supersede the round-1 and round-2 notes above where they differ.
 - **CSP `webrtc` console error:** left, and justified: the frame's policy string (`document.ts`, frozen) carries
   `webrtc 'block'`, which this Chromium reports as "Unrecognized Content-Security-Policy directive 'webrtc'." `tests/theme/agent.spec.ts`
   now lets through exactly that text, and fails if it comes from a page with fewer than half as many code views.
+
+## The merge of main (Task M)
+
+Main at `20fb508e` (#87 cut-off turns, #88 the agent page as the signed-in home and the retired
+signed-in board, #89 fewer function invocations) was merged into this branch. Main decides what
+exists and how it behaves; this branch decides how it looks. The notes above were edited where
+their subject went; what follows is new.
+
+- **The board is the public board only.** `RolefitBoard`, `JobCard`, `JobDetail`, `Header` and
+  `FilterBar` keep their Astryx markup and lose every signed-in part: the card's Reject, the Undo
+  toast, the status views, the résumé dialog, the generation panels, the cover-letter editor, the
+  résumé score, the corrections form and the review-now card, with `DetailActions.ts`,
+  `useRefocusWhenSettled` and their harness states (`?fail=1`, `?review=1`, `?anon=1`,
+  `state=idle|generating|done|failed|partial`, `&saved=1`). The detail pane reads the posting
+  itself (`/api/jobs/[id]`): loading, a failure with Retry, the description; harness
+  `/ui-gallery/board/detail?state=ready|loading|error`.
+- **The public header's navigation is named "Site"**, the signed-in one "Primary"
+  (`components/shell/AppHeader.tsx`): main's tests require that the public board has no
+  navigation named "Primary".
+- **The signed-in home is the agent page at `/`** (`app/page.tsx`; `/agent` redirects and keeps
+  its query). The page's Astryx composition from Task 10 moved to `app/page.tsx`'s signed-in
+  branch; the harness and the specs name that file.
+- **#89 through Astryx.** Every Astryx link (`Link`, `Button` with `href`, `Tab`, `TopNav` items)
+  renders through `AppLink` (`app/providers.tsx`), which sets `prefetch={false}`: main switched
+  prefetch off link by link, and Astryx hands its link component no per-link switch. Unit test
+  `app/providers.test.tsx`. No workspace component calls `router.refresh()` after a server action
+  (the actions revalidate); their tests wait on the action or the announcement. The board seeds
+  `lastSavedRef` from the initial filters, so a load saves nothing: `tests/theme/board.spec.ts`
+  ("the board posts nothing on load, and a changed filter is saved once").
+- **Generate and Regenerate on shortlist rows** (`components/workspaces/ShortlistRowCard.tsx`): a
+  group named "Documents for <title>" of secondary `ArmedButton`s (`isLoading` while a document is
+  being written, announced as "Generating the résumé" from an `Announce` region), a ghost
+  "View documents" link under the same double-press guard (it comes back under the pointer when
+  the confirmation closes), and Regenerate's confirmation in place of the group (focus to Cancel,
+  then back to the button that asked). A refusal is an `InlineAlert` after the group; a failed
+  triage action's alert sits after the triage buttons, before the group; "details are still being
+  fetched" is the shared `Alert` in its info tone. Harness: `page=shortlist` (`&slow=1`, `&fail=1`).
+- **Viewing a generated document** (`components/workspaces/DocumentsPage.tsx`): View / Hide with
+  `StableLabel`, one read per job, the text in a focusable scroll region, Download PDF and Copy
+  (announced). Harness: `page=documents`.
+- **The cut-off reply** (#87) is one more sentence in the failed-turn alert
+  (`[data-agent="turn-error"]`); harness `/ui-gallery/agent?cutoff=1`.
+- **The entry pages are static** (#89): the parts that read the query string are client
+  components in `components/auth/AuthEntryQueryState.tsx`, on Astryx; `tests/theme/entry.spec.ts`
+  drives `/login`, `/signup` and `/reset-password` with their query states in both modes.
+- **The invite dialog** opens from the account menu of the signed-in pages, so its browser specs
+  moved from the board spec to `tests/theme/workspaces.spec.ts`, and the workspaces harness fills
+  `InviteActionsContext` with stubs.
+- **Astryx's hidden alerts in jsdom.** Astryx keeps empty, visually hidden `role="alert"` regions in
+  the page (one per `NumberInput`, and one on `<body>` that outlives a test's cleanup and is
+  written a frame late). A test that means "no alert is shown" reads the alerts that have text,
+  and empties `[data-astryx-live-region]` before each test (`ShortlistBoard.test.tsx`).
+

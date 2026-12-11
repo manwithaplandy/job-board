@@ -39,10 +39,20 @@ export const workspacePanelId = (tabId: string) => `agent-workspace-panel-${tabI
 export const workspaceTabId = (tabId: string) => `tab-${tabId}`;
 
 function isPreviewTool(name: string): name is PreviewToolName {
-  return name === "present" || name === "present_visual" || name === "edit_workspace";
+  return (
+    name === "present" ||
+    name === "present_visual" ||
+    name === "edit_workspace" ||
+    name === "create_live_document" ||
+    name === "update_live_document"
+  );
 }
 
 export interface WorkspacePaneProps {
+  /** The conversation thread id, for interactive live document saves and comments. */
+  threadId?: string | null;
+  /** True while the assistant is currently writing a reply. */
+  agentBusy?: boolean;
   state: WorkspaceState;
   /** A present, present_visual or edit_workspace part still being written in the working turn. */
   building: { toolName: string; input: unknown } | null;
@@ -74,6 +84,8 @@ export interface WorkspacePaneProps {
 }
 
 export function WorkspacePane({
+  threadId = null,
+  agentBusy = false,
   state,
   building,
   awaitingReload = false,
@@ -117,8 +129,8 @@ export function WorkspacePane({
   // in flight alone never mounts it (final review C1).
   if (tabs.length === 0 && building === null && !awaitingReload && !loadFailed) return null;
 
-  const editing = building?.toolName === "edit_workspace";
-  const pending = editing ? pendingTabsOf(building.input) : [];
+  const editing = building?.toolName === "edit_workspace" || building?.toolName === "create_live_document" || building?.toolName === "update_live_document";
+  const pending = building?.toolName === "edit_workspace" || building?.toolName === "create_live_document" ? pendingTabsOf(building.input, building.toolName) : [];
   const items: Array<{ id: string; label: string; marked?: boolean; pending?: boolean }> = [
     ...tabs.map((t) => ({ id: t.id, label: t.label, marked: state.markedTabIds.includes(t.id) })),
     ...pending.map((p) => ({ id: p.id, label: p.label, pending: true })),
@@ -206,6 +218,9 @@ export function WorkspacePane({
                   }
                   initialRequest={initialRequest}
                   body={renderBody?.(element)}
+                  threadId={threadId}
+                  onRefreshWorkspace={state.refresh}
+                  agentBusy={agentBusy}
                   native={{
                     gathered: workspace.gathered,
                     rows: workspace.rows,

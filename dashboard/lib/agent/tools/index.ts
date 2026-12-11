@@ -13,6 +13,7 @@ import { writeTools } from "@/lib/agent/tools/write";
 import { approvalTools } from "@/lib/agent/tools/approval";
 import { askUserTool } from "@/lib/agent/tools/askUser";
 import { editWorkspaceTool } from "@/lib/agent/tools/editWorkspace";
+import { liveDocumentTools } from "@/lib/agent/tools/liveDocument";
 import { readWorkspaceTool } from "@/lib/agent/tools/readWorkspace";
 
 export interface ToolCtx {
@@ -108,6 +109,7 @@ function attendedInteractiveTools(ctx: ToolCtx) {
   return {
     edit_workspace: editWorkspaceTool(ctx),
     read_workspace: readWorkspaceTool(ctx),
+    ...liveDocumentTools(ctx),
     ask_user: askUserTool(ctx),
   };
 }

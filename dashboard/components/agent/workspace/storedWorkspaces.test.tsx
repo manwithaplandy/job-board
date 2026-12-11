@@ -206,6 +206,8 @@ function ownText(e: StoredElement): string {
       return LEGACY_HEADLINE;
     case "CodeView":
       return "";
+    case "LiveDocument":
+      return e.title;
   }
 }
 

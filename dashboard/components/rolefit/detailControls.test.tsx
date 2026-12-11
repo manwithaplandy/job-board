@@ -11,7 +11,7 @@ describe("ArmedButton", () => {
     vi.spyOn(performance, "now").mockImplementation(() => now);
     const first = vi.fn();
     const second = vi.fn();
-    const { rerender } = render(<ArmedButton label="Mark as applied" onClick={first} />);
+    const { rerender } = render(<ArmedButton label="Start preparing" onClick={first} />);
     fireEvent.click(screen.getByRole("button"), { detail: 1 });
     expect(first).toHaveBeenCalledTimes(1);
     // The pressed control is replaced in the same spot; the second tap 150ms later is ignored.

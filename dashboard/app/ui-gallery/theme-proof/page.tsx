@@ -155,7 +155,7 @@ export default function ThemeProofPage() {
             {/* A chosen value: the Typeahead shows it as a token whose label is a button. The app never turns on the
                 Typeahead's own clear button (ModelPicker draws its own 44px IconButton), so none is drawn here. */}
             <Typeahead<SearchableItem> data-proof="typeahead-selected" label="Chosen value" searchSource={LOCATION_SOURCE} value={{ id: "london", label: "London" }} onChange={() => {}} hasClear={false} debounceMs={0} />
-            {/* A number with a value and its clear button (the board's correction scores). */}
+            {/* A number with a value and its clear button (the admin pages' allowance and limit fields). */}
             <div data-proof="number-input"><NumberInput label="Score" description="0–100" value={score} onChange={(v) => setScore(v)} min={0} max={100} hasClear width={140} /></div>
             {/* The number and date fields as the Browse-all filter and the tracker use them (Task 8 fix round 1):
                 their focus border and ring are the interaction colour, and the date's calendar button is a 44px target. */}

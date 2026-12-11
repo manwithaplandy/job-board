@@ -37,8 +37,8 @@ const fieldBox = {
 
 /**
  * A toggle that is on (aria-pressed), secondary or ghost (Task 8 fix round 3): the soft highlight and a 2px boundary in
- * the interaction colour (plum in light, lilac in dark; 3:1 or better on the fill and on the page), the look of the
- * résumé score's chosen button. A fill alone read as a hover (the hover fill is one step off the page, the soft one two).
+ * the interaction colour (plum in light, lilac in dark; 3:1 or better on the fill and on the page).
+ * A fill alone read as a hover (the hover fill is one step off the page, the soft one two).
  * It holds under the pointer: the hover and press rules skip a pressed toggle. The primary and destructive toggles keep
  * their own fills (marigold stays a fill only) and show the boundary as an inner ring in their ink.
  */
@@ -592,7 +592,7 @@ export const sunnyTheme = defineTheme({
         },
       },
     },
-    // A field's clear (×) button (NumberInput's hasClear: the board's correction scores, Task 7)
+    // A field's clear (×) button (NumberInput's hasClear, Task 7)
     // is a 20px glyph button. A 44px square, pulled back into the field's padding so the field
     // stays 44px tall; the theme spec measures it (proof "number-input").
     "input-clear-button": {

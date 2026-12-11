@@ -20,11 +20,12 @@ const checkedCards = (page: Page) => page.locator('[data-job-card] input[type="c
 const roleCount = (page: Page) => page.getByRole("status").filter({ hasText: / of \d+ roles$/ }).filter({ visible: true });
 const count = async (page: Page) => Number((await roleCount(page).textContent())!.split(" of ")[0]);
 
-async function open(page: Page, viewport = { width: 1440, height: 900 }) {
+async function open(page: Page, viewport = { width: 1440, height: 900 }, savedFilters: { status: number; json: unknown } = { status: 200, json: {} }) {
   await page.setViewportSize(viewport);
-  // The detail fetch and the filter save have no server here: answer them so nothing waits.
+  // The detail fetch and the filter save have no server here: answer them so nothing waits. `savedFilters` is the
+  // answer to the board's read of the visitor's saved filters (none saved, unless a test says otherwise).
   await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
-  await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
+  await page.route("**/api/board-filters", (route) => route.fulfill(route.request().method() === "GET" ? savedFilters : { status: 200, json: {} }));
   await page.goto(BOARD, { waitUntil: "networkidle" });
   await expect(card(page, "Senior Product Engineer 1")).toBeVisible();
 }
@@ -1150,6 +1151,43 @@ test("the board posts nothing on load, and a changed filter is saved once", asyn
   await page.goto("about:blank");
   expect(saves, "no beacon for a saved state").toHaveLength(1);
   expect(others, "no other request that changes anything").toEqual([]);
+});
+
+// The rest of #89's rule, on a visit that changes nothing. Leaving sends a beacon only for an unsaved change: the
+// page's own sendBeacon is recorded, and `pagehide` is fired as the browser fires it when the page goes.
+test.describe("an untouched visit saves nothing, on load or on leaving", () => {
+  const SAVED = { remote: "remote", sort: "newest", search: "", cats: [], locs: [], sources: [], industries: [], sizes: [], countries: [], minFit: 0, payMin: 0, payMax: null, payIncludeUndisclosed: false };
+  const CASES: Array<{ name: string; answer: { status: number; json: unknown }; remoteChosen: boolean }> = [
+    { name: "with no saved filters", answer: { status: 200, json: {} }, remoteChosen: false },
+    { name: "when the saved filters cannot be read", answer: { status: 500, json: { error: "boom" } }, remoteChosen: false },
+    { name: "with saved filters that the board reads back and applies", answer: { status: 200, json: SAVED }, remoteChosen: true },
+  ];
+  for (const c of CASES) {
+    test(c.name, async ({ page }) => {
+      await page.addInitScript(() => {
+        const sent: string[] = [];
+        Object.defineProperty(window, "__beacons", { value: sent });
+        navigator.sendBeacon = (url: string | URL) => {
+          sent.push(String(url));
+          return true;
+        };
+      });
+      const saves: string[] = [];
+      page.on("request", (r) => {
+        if (r.method() !== "GET" && r.method() !== "HEAD" && new URL(r.url()).pathname === "/api/board-filters") saves.push(r.postData() ?? "");
+      });
+      await open(page, undefined, c.answer);
+      // The saved filters are on the board before anything is judged: Remote chosen, or All as served.
+      await expect(page.getByRole("radio", { name: c.remoteChosen ? "Remote" : "All", exact: true })).toBeChecked();
+      // Past the save's 400ms debounce, twice over.
+      await page.waitForTimeout(1_000);
+      expect(saves, "nothing saved on load").toEqual([]);
+      await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+      const beacons = await page.evaluate(() => (window as unknown as { __beacons: string[] }).__beacons);
+      expect(beacons, "no beacon on leaving").toEqual([]);
+      expect(saves, "nothing saved on leaving").toEqual([]);
+    });
+  }
 });
 
 // Task 8 fix round 3: every colour the board paints is a palette value, in both modes, with its menus open.

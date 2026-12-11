@@ -290,7 +290,7 @@ export async function unreadableText(page: Pick<Page, "evaluate">): Promise<{ fa
       if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 1 || rect.height <= 1) continue;
-      // Not painted at all: an ancestor at opacity 0 (a card's Reject, shown on hover) hides it as surely as its own.
+      // Not painted at all: an ancestor at opacity 0 (a control shown only on hover) hides it as surely as its own.
       if (reach(el) === 0) continue;
       const ink = parse(inkValue);
       if (!ink) { failures.add(`${el.tagName.toLowerCase()}${what}: colour ${inkValue} not read`); continue; }

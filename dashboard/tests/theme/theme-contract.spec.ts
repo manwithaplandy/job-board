@@ -54,7 +54,7 @@ const CONTROLS: [proof: string, within: string | undefined][] = [
   ["typeahead-selected", ".astryx-typeahead >> button"],
   // The disclosure's trigger is the whole header row.
   ["collapsible", "button"],
-  // A number field (Task 7: the board's correction scores) and its clear button (20px in Astryx).
+  // A number field (Task 7; the admin pages' allowance and limit fields) and its clear button (20px in Astryx).
   ["number-input", ".astryx-number-input"],
   ["number-input", "button"],
   // The Browse-all filter and the tracker's date (Task 8 fix round 1): the date's calendar button was 16px.

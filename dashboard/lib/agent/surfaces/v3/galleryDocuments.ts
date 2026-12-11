@@ -136,6 +136,7 @@ export const CODE_KIT_FIXTURE_DOCUMENT: SurfacePayloadV3 = {
 <div id="c-stacked"></div>
 <div id="c-scatter"></div>
 <div id="c-ring"></div>
+<div id="c-ring-empty"></div>
 <svg class="jb-chart" viewBox="0 0 240 90" role="img" aria-label="A chart drawn by hand with the kit's classes">
 <line class="jb-chart-axis" x1="0" y1="70" x2="240" y2="70"/>
 <rect class="jb-chart-bar" x="10" y="30" width="30" height="40"/>
@@ -201,6 +202,7 @@ fill("c-area", { viz: "area", title: "Two series over time", format: "number", s
 fill("c-stacked", { viz: "stacked", title: "Stages by month, stacked", format: "number", series: [{ name: "Applied", tone: "stage", points: [{ label: "Oct", value: 5 }, { label: "Nov", value: 7 }] }, { name: "Screen", tone: "amber", points: [{ label: "Oct", value: 2 }, { label: "Nov", value: 4 }] }, { name: "Offer", tone: "violet", points: [{ label: "Oct", value: 0 }, { label: "Nov", value: 2 }] }] });
 fill("c-scatter", { viz: "scatter", title: "Fit against pay", xLabel: "Fit", yLabel: "Pay", xy: [{ x: 62, y: 140, label: "A" }, { x: 71, y: 165, label: "B", tone: "good" }, { x: 84, y: 180, label: "C", tone: "violet" }, { x: 90, y: 210, label: "D", tone: "amber" }] });
 host.chart(document.getElementById("c-ring"), { viz: "donut", title: "Where applications are, as a ring", format: "number", points: POINTS, onSelect: function () {} });
+fill("c-ring-empty", { viz: "donut", title: "Replies so far, as a ring: none yet", format: "number", points: [{ label: "Screen", value: 0 }, { label: "Interview", value: 0 }, { label: "Offer", value: 0 }] });
 host.table(document.getElementById("t-roles"), {
   caption: "Roles by fit",
   columns: [{ key: "role", label: "Role", sortable: true }, { key: "company", label: "Company" }, { key: "fit", label: "Fit", align: "end", sortable: true }],

@@ -58,6 +58,33 @@ describe("useAppToast", () => {
     expect(screen.getAllByRole("status").some((status) => status.textContent?.includes("Failed"))).toBe(false);
   });
 
+  // Task M fix round 1, B5: main's failed-generation toast went after ten seconds; on Astryx an error stays until it
+  // is dismissed unless it is told how long to stay.
+  test("an error given a duration goes by itself after it (onHide runs); one given none stays", async () => {
+    // Astryx holds a toast's timer while the window is not focused, and a jsdom window never is.
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const hidden = vi.fn();
+    function Timed() {
+      const toast = useAppToast();
+      return (
+        <>
+          <button type="button" onClick={() => toast.error("Generation failed", undefined, { durationMs: 150, onHide: () => hidden("timed") })}>show timed</button>
+          <button type="button" onClick={() => toast.error("Save failed", undefined, { onHide: () => hidden("untimed") })}>show untimed</button>
+        </>
+      );
+    }
+    render(<LayerProvider><Timed /></LayerProvider>);
+    act(() => fireEvent.click(screen.getByRole("button", { name: "show untimed" })));
+    act(() => fireEvent.click(screen.getByRole("button", { name: "show timed" })));
+    await waitFor(() => expect(document.querySelectorAll("[data-toast-id]")).toHaveLength(2));
+    await waitFor(() => expect(hidden).toHaveBeenCalledWith("timed"), { timeout: 3_000 });
+    // Well past the timed one's duration, the other is still up and was never hidden.
+    await act(() => new Promise((done) => setTimeout(done, 400)));
+    expect(hidden).not.toHaveBeenCalledWith("untimed");
+    expect([...document.querySelectorAll("[data-toast-id]")].some((row) => row.textContent?.includes("Save failed"))).toBe(true);
+    focused.mockRestore();
+  });
+
   test("info can carry two actions side by side; the first pressed runs once and the other is ignored", async () => {
     const undo = vi.fn();
     const view = vi.fn();

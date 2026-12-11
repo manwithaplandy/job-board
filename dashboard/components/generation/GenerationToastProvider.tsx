@@ -27,6 +27,8 @@ import {
 const GENERATED_DOCUMENTS_PATH = "/documents";
 
 const POLL_INTERVAL_MS = 4_000;
+/** How long a failed generation's toast stays up (main's ten seconds). */
+const FAILED_TOAST_MS = 10_000;
 // An optimistic notifyStarted() row survives merges for this long even if a poll
 // response predating the 202 doesn't include it yet.
 const OPTIMISTIC_TTL_MS = 30_000;
@@ -99,8 +101,9 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
     const copy = toastCopyFor(job);
     const body = copy.description ? `${copy.title}. ${copy.description}` : copy.title;
     // "View" goes to the documents page, which lists what was generated for each job.
-    // A failed generation stored nothing to view.
-    if (copy.tone === "error") toast.error(body);
+    // A failed generation stored nothing to view, and its toast goes after ten seconds, as on main (an Astryx error
+    // otherwise stays until it is dismissed; the row that failed says so too, on its page).
+    if (copy.tone === "error") toast.error(body, undefined, { durationMs: FAILED_TOAST_MS });
     else toast.info(body, { label: "View", onAction: () => router.push(GENERATED_DOCUMENTS_PATH) });
   }, [router, toast]);
 

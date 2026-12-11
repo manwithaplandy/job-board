@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // Every Astryx link goes through AppLink, which turns Next's prefetch off (main's #89: a prefetch of
 // one of this app's pages is a function invocation). A link that lost the switch would bring them back.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Button } from "@astryxdesign/core/Button";
@@ -40,4 +42,28 @@ test("an Astryx Link and a Button with href render Next's Link with prefetch off
 test("a caller cannot turn prefetch back on", () => {
   render(<AppLink href="/companies" prefetch>Companies</AppLink>);
   expect(seen.props).toEqual([{ href: "/companies", prefetch: false }]);
+});
+
+// Task M fix round 1, B7: every toast goes through useAppToast (Astryx's toast, in the LayerProvider). The old
+// library's Toaster stayed mounted in the providers, with its styling, after its last caller had gone.
+const ROOT = path.resolve(__dirname, "..");
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const file = path.join(dir, name);
+    if (name === "node_modules" || name.startsWith(".")) return [];
+    if (statSync(file).isDirectory()) return sources(file);
+    return /\.(ts|tsx|css)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [file] : [];
+  });
+}
+
+test("nothing the app ships imports sonner, mounts its Toaster or styles its toasts", () => {
+  const offenders: string[] = [];
+  for (const file of ["app", "components", "lib", "themes"].flatMap((dir) => sources(path.join(ROOT, dir)))) {
+    const text = readFileSync(file, "utf8");
+    const where = path.relative(ROOT, file);
+    if (/from\s+["']sonner["']|require\(["']sonner["']\)|import\(["']sonner["']\)/.test(text)) offenders.push(`${where}: imports sonner`);
+    if (/<Toaster\b/.test(text)) offenders.push(`${where}: mounts a Toaster`);
+    if (file.endsWith(".css") && /sonner/i.test(text)) offenders.push(`${where}: a sonner rule`);
+  }
+  expect(offenders).toEqual([]);
 });

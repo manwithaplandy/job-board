@@ -236,17 +236,22 @@ test.describe("documents", () => {
     await failures(page, "That change could not be saved. Try again.");
   });
 
+  // The upload is the page's own fetch. The gallery lets no write leave the page (Task M fix round 1, B3), so the
+  // harness answers it and records the form it was sent: the route, the field and the file. Before the harness had
+  // that answer, the gallery's seal refused the upload and the page said it had not gone through.
   test("an upload posts the chosen file to the upload route", async ({ page }) => {
-    let body = "";
-    await page.route("**/api/agent/upload", async (route) => {
-      body = route.request().postData() ?? "";
-      await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    const left: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() !== "GET" && request.method() !== "HEAD") left.push(`${request.method()} ${request.url()}`);
     });
     await open(page, "documents");
     await page.locator('input[type="file"]').setInputFiles({ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("hello") });
     await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await expect.poll(() => body).toContain('filename="notes.md"');
+    await expect.poll(() => named(page, "upload")).toEqual([{ name: "upload", args: ["/api/agent/upload", [["file", "notes.md", "text/markdown", 5]]] }]);
     await expect(page.getByRole("status").filter({ hasText: "Uploaded notes.md." }).first()).toBeVisible();
+    await expect(page.locator('.astryx-banner[data-status="error"]')).toHaveCount(0);
+    expect(JSON.parse((await page.getByTestId("gallery-blocked").textContent()) ?? "[]"), "nothing reached the gallery's seal").toEqual([]);
+    expect(left, "nothing left the page").toEqual([]);
   });
 
   test("the generated documents show their badges and the empty page keeps its words", async ({ page }) => {
@@ -1413,7 +1418,6 @@ test.describe("a failed action's alert sits beside its control @size", () => {
     {
       page: "documents", name: "Upload", text: "That upload did not go through. Try again.",
       prepare: async (p) => {
-        await p.route("**/api/agent/upload", (route) => route.fulfill({ status: 500, json: { error: "boom" } }));
         await p.getByLabel("Add a file").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
       },
       control: (p) => p.getByRole("button", { name: "Upload", exact: true }),

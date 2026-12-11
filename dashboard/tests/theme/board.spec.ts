@@ -1127,6 +1127,44 @@ test.describe("focus on load", () => {
   }
 });
 
+// Fix round 1, B8 (the ruling on doubt 4). On a fresh board nothing holds focus; `j` selects the first role. Main
+// then focused the detail pane, so the next Tab went into the role just opened; the merged stranded-focus rule
+// returned early and Tab started at the page header. A selection made with the board's own keys focuses the pane
+// once it has committed; nothing else about the stranded-focus rule changes (the tests above).
+test.describe("a role selected with j, with nothing focused", () => {
+  for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
+    test(`at ${viewport.width}px: focus goes to the detail pane, and the next Tab lands inside it`, async ({ page }) => {
+      await open(page, viewport);
+      expect(await page.evaluate(() => document.activeElement === document.body), "nothing holds focus on a fresh board").toBe(true);
+      await page.keyboard.press("j");
+      const pane = page.locator(".board-detail-pane");
+      await expect(pane.getByRole("heading", { level: 1 })).toHaveText("Senior Product Engineer 1");
+      await expect(pane, "the detail pane has focus").toBeFocused();
+      await page.keyboard.press("Tab");
+      const landed = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        const pane = document.querySelector(".board-detail-pane");
+        return { inside: !!el && !!pane && pane.contains(el) && el !== pane, what: el ? `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40)}"` : "nothing" };
+      });
+      expect(landed.inside, `Tab landed on ${landed.what}`).toBe(true);
+    });
+  }
+
+  test("k and the arrow keys do the same; a second j with the pane focused keeps focus on it", async ({ page }) => {
+    await open(page);
+    const pane = page.locator(".board-detail-pane");
+    await page.keyboard.press("ArrowDown");
+    await expect(pane.getByRole("heading", { level: 1 })).toHaveText("Senior Product Engineer 1");
+    await expect(pane).toBeFocused();
+    await page.keyboard.press("j");
+    await expect(pane.getByRole("heading", { level: 1 })).not.toHaveText("Senior Product Engineer 1");
+    await expect(pane).toBeFocused();
+    await page.keyboard.press("k");
+    await expect(pane.getByRole("heading", { level: 1 })).toHaveText("Senior Product Engineer 1");
+    await expect(pane).toBeFocused();
+  });
+});
+
 // Main #89: the board saves the visitor's filters only when they change. On load nothing is posted, also once the
 // saved filters have been read back (the save used to follow that read on every visit); one change is saved once.
 //

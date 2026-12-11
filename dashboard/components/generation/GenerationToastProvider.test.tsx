@@ -177,6 +177,8 @@ describe("GenerationToastProvider", () => {
     await flush(0);
     expect(mocks.toastError).toHaveBeenCalledTimes(1);
     expect(mocks.toastError.mock.calls[0][1]).toBeUndefined();
+    // And it goes after ten seconds, as main's did (fix round 1, B5): an Astryx error otherwise stays until dismissed.
+    expect(mocks.toastError.mock.calls[0][2]).toEqual({ durationMs: 10_000 });
   });
 
   test("notifyStarted shows pending immediately and kicks a poll", async () => {

@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { VStack } from "@astryxdesign/core/VStack";
 import { CompaniesView } from "@/components/companies/CompaniesView";
 import { AgentHarnessStubs } from "@/app/ui-gallery/agent/AgentHarnessStubs";
+import { useGalleryAnswers } from "@/app/ui-gallery/GallerySeal";
 import { AgentPageView } from "@/components/agent/AgentPageView";
 import { InviteActionsContext, type InviteActions } from "@/components/rolefit/InviteModal";
 import { AppHeader } from "@/components/shell/AppHeader";
@@ -24,6 +25,27 @@ const agentThreadHref = (id: string) => `/ui-gallery/workspaces?page=agent&t=${e
 
 export type HarnessPage = "shortlist" | "applications" | "documents" | "looking-for" | "companies" | "agent";
 
+type Posted = { name: string; args: unknown[] };
+
+/**
+ * The documents page's Upload is the page's own fetch to POST /api/agent/upload, not an action the harness could
+ * replace, so the gallery's seal refused it and the page said "did not go through" whatever was chosen (Task M fix
+ * round 1: a correction to B3). Answered here instead, while the documents page is drawn: the file is recorded as
+ * the form field it was sent in, nothing leaves the page, and `fail` answers as the route does when it breaks.
+ */
+function UploadStandIn({ record, fail, slow }: { record: (posted: Posted) => void; fail: boolean; slow: boolean }) {
+  useGalleryAnswers(({ url, method, body }) => {
+    if (method !== "POST" || url.pathname !== "/api/agent/upload") return null;
+    const fields = body instanceof FormData ? [...body.entries()].map(([field, value]) => (value instanceof File ? [field, value.name, value.type, value.size] : [field, value])) : null;
+    record({ name: "upload", args: [url.pathname, fields] });
+    return (async () => {
+      if (slow) await new Promise((done) => setTimeout(done, 700));
+      return fail ? Response.json({ error: "internal" }, { status: 500 }) : Response.json({});
+    })();
+  });
+  return null;
+}
+
 // The production workspace and companies pages' bodies, inside the app shell, with fixed sample data and
 // stubbed server actions, for tests/theme/workspaces.spec.ts. The page files read the signed-in user's
 // data under RLS, so nothing can render them without a database; this renders the same components with
@@ -34,7 +56,8 @@ export type HarnessPage = "shortlist" | "applications" | "documents" | "looking-
 // with a plan (3 of 5 invites left): they record what was sent and never fail.
 export function WorkspacesHarness({ page, fail = false, empty = false, slow = false }: { page: HarnessPage; fail?: boolean; empty?: boolean; slow?: boolean }) {
   const initial = empty ? EMPTY_STATE_ROWS : SAMPLE;
-  const [posted, setPosted] = useState<Array<{ name: string; args: unknown[] }>>([]);
+  const [posted, setPosted] = useState<Posted[]>([]);
+  const record = useCallback((p: Posted) => setPosted((all) => [...all, p]), []);
   const [shortlist, setShortlist] = useState(initial.shortlist);
   const [markers, setMarkers] = useState(initial.shortlistMarkers);
   const [stages, setStages] = useState<Record<string, Stage>>(initial.stages);
@@ -195,6 +218,7 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
       case "documents":
         return (
           <WorkspaceScreen page="documents" activity={activity}>
+            <UploadStandIn record={record} fail={fail} slow={slow} />
             <DocumentsPage resume={resume} versions={resumeVersions} documents={documents} generated={initial.generated} />
           </WorkspaceScreen>
         );

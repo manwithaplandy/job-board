@@ -2,7 +2,7 @@
 import { discoveryVisible } from "@/lib/jobLifecycleState";
 
 import { parseJobDetailResponse } from "@/lib/jobPayloadNotice";
-import { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue, useSyncExternalStore } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useDeferredValue, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { JobRow } from "@/lib/types";
 import type { BoardFilterState } from "@/lib/rolefit/filter";
@@ -108,6 +108,14 @@ export function RolefitBoard({
   // UI state
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The selection as the board's own keys last left it. `latestSelection` is the committed selection, moved ahead
+  // by each key press so two presses inside one render step twice; `keySelection` holds the selection a key press
+  // asked for until the selection effect has seen it, which is how that effect knows a change came from a key.
+  const latestSelection = useRef<string | null>(null);
+  const keySelection = useRef<{ id: string | null } | null>(null);
+  useLayoutEffect(() => {
+    latestSelection.current = selectedId;
+  }, [selectedId]);
 
   // Refs
   const detailRef = useRef<HTMLDivElement>(null);
@@ -360,14 +368,22 @@ export function RolefitBoard({
       if (el?.closest('[role="menu"], [aria-haspopup], [role="dialog"], dialog, [role="slider"], [role="radiogroup"]')) return;
       // Suppress while a filter menu is open so its own keys and focus win.
       if (openMenu) return;
+      // A key that leaves the selection where it is (j on the last role) asks for nothing, so it cannot mark a
+      // later change, made some other way, as its own.
+      const selectByKey = (next: string | null) => {
+        if (next === latestSelection.current) return;
+        latestSelection.current = next;
+        keySelection.current = { id: next };
+        setSelectedId(next);
+      };
       if (e.key === "j" || e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedId((id) => stepSelection(visibleIds, id, 1));
+        selectByKey(stepSelection(visibleIds, latestSelection.current, 1));
       } else if (e.key === "k" || e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedId((id) => stepSelection(visibleIds, id, -1));
+        selectByKey(stepSelection(visibleIds, latestSelection.current, -1));
       } else if (e.key === "Escape") {
-        setSelectedId(null);
+        selectByKey(null);
       }
     }
     document.addEventListener("keydown", onKey);
@@ -504,6 +520,12 @@ export function RolefitBoard({
   useEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0;
     if (isNarrow && selectedId) window.scrollTo(0, 0);
+    // A selection the board's own keys made while nothing held focus (a fresh board, `j`) takes focus to the detail
+    // pane, as main does, so the next Tab starts in the role just opened and not at the page header. Only a key's
+    // selection does this: a deep link read on load, a press on a card and a passive update fall to the rule below.
+    const byKey = keySelection.current !== null && keySelection.current.id === selectedId;
+    keySelection.current = null;
+    if (byKey && document.activeElement === document.body) detailRef.current?.focus({ preventScroll: true });
     // A selection change remounts JobDetail (its DetailErrorBoundary key changes), and on
     // the narrow layout it unmounts the Back button, so focus can silently drop to <body>
     // and the next Tab restarts at the top of the page. Return it to the detail container,

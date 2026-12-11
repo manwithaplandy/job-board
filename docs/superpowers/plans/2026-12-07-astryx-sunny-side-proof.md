@@ -430,11 +430,15 @@ links said `"page"`); tests assert `"true"`.
 `info(body, action?)` and `error(body, action?)` (an optional action on `error` too, because the
 failed-generation toast keeps its View). An action is a ghost `Button` in the toast's end slot
 that runs once and dismisses the toast; an action toast stays 10 seconds (as sonner's did;
-Astryx pauses it on hover and focus); an error stays until dismissed (Astryx's default).
+Astryx pauses it on hover and focus); an error stays until dismissed (Astryx's default) unless it
+is given a duration (`options.durationMs`): the failed-generation toast, which carries no action
+since main's #88, takes ten seconds as main's did (Task M fix round 1, B5).
 Astryx has no success or warning type: `GenerationToastProvider` sends a success and a partial
 (warning) ready as `info`, a failure as `error`, and one line of text, `"<title>. <note>"`.
 Sonner's `<Toaster />` moved from `GenerationToastProvider` to `app/providers.tsx`, unchanged,
-for its three remaining callers.
+for its three remaining callers; once the last of them had moved to `useAppToast` it was
+removed with its styling (Task M fix round 1, B7; `app/providers.test.tsx` fails if anything the
+app ships imports sonner again). The dependency itself goes in the clean-up task.
 
 **Composites.** `Alert` is a `Banner` (`danger` → `status="error"` with `role="alert"`, which
 Banner puts on the message alone; the other tones `role="status"` on the frame); the title is

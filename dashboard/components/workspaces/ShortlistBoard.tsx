@@ -29,6 +29,8 @@ const NO_STAGES: Record<string, Stage> = {};
 const NO_DOCUMENTS: Record<string, RowDocuments> = {};
 
 const GENERATE_FAILED = "That document couldn’t be started. Try again.";
+/** The refresh's key among the board's actions (a row's is its job id, which always holds a colon). */
+const REFRESH = "refresh";
 
 /** The route's `error` string, when the response body carries one. */
 function errorOf(body: unknown): string | null {
@@ -110,6 +112,10 @@ export function ShortlistBoard({
   const remember = useRestoreFocus(shown);
   // What happened, said from a live region outside every button: busy while saving, then the result.
   const [announcement, setAnnouncement] = useState("");
+  // Which action the transition is running: `pending` is one flag for all of them, and the Refresh control once read
+  // it as its own, so a row saved in another section was announced as "Refreshing suggestions" too (fix round 1, B4).
+  const [busyWith, setBusyWith] = useState<"refresh" | "save">("save");
+  const refreshing = pending && busyWith === "refresh";
 
   const titleOf = (jobId: string) => rows.find((r) => r.jobId === jobId)?.job.title ?? browse.find((b) => b.jobId === jobId)?.title ?? "the job";
   const run = (key: string, work: () => Promise<unknown>, failure: string, done: string) => {
@@ -119,6 +125,7 @@ export function ShortlistBoard({
     // Cleared where the press happens, not inside the transition (which commits its updates together with its end):
     // the old alert goes at once and a failure inserts a new one, which is announced again.
     setFailed(null);
+    setBusyWith(key === REFRESH ? "refresh" : "save");
     startTransition(async () => {
       setAnnouncement("");
       try {
@@ -150,7 +157,7 @@ export function ShortlistBoard({
   const refresh = () => {
     // The button goes once suggestions arrive: focus goes to the first of them.
     remember(null, '[data-workspace-section="suggested"] [data-workspace-row]');
-    run("refresh", () => refreshSuggested(), "Suggestions could not be refreshed. Try again.", "Suggestions refreshed.");
+    run(REFRESH, () => refreshSuggested(), "Suggestions could not be refreshed. Try again.", "Suggestions refreshed.");
   };
   const startPreparing = (jobId: string) =>
     run(jobId, () => setStage(jobId, "preparing"), "That job could not be added to your applications. Try again.", `${titleOf(jobId)} is now on your applications at Preparing.`);
@@ -220,8 +227,9 @@ export function ShortlistBoard({
 
   return (
     <VStack gap={6} data-workspace-board>
-      {/* Busy comes from the transition (an async transition holds its own state updates until it ends), then the result. */}
-      <Announce>{pending ? "Saving" : announcement}</Announce>
+      {/* Busy comes from the transition (an async transition holds its own state updates until it ends), then the result.
+          The board's one live region: what is busy is named here, never beside a control. */}
+      <Announce>{pending ? (refreshing ? "Refreshing suggestions" : "Saving") : announcement}</Announce>
       <HStack gap={3} align="center" wrap="wrap">
         {compareHref ? (
           <Button variant="primary" href={compareHref} label="Compare" />
@@ -253,9 +261,8 @@ export function ShortlistBoard({
             <SectionTitle count={list.length}>{section.title}</SectionTitle>
             {section.state === "suggested" && list.length === 0 && (
               <HStack gap={2} wrap="wrap">
-                <ArmedButton variant="secondary" label="Refresh suggestions" onClick={refresh} isLoading={pending} />
-                <Announce>{pending ? "Refreshing suggestions" : ""}</Announce>
-                {failed?.key === "refresh" && <InlineAlert>{failed.text}</InlineAlert>}
+                <ArmedButton variant="secondary" label="Refresh suggestions" onClick={refresh} isLoading={refreshing} />
+                {failed?.key === REFRESH && <InlineAlert>{failed.text}</InlineAlert>}
               </HStack>
             )}
             {list.length === 0 ? <EmptyLine>{section.empty}</EmptyLine> : renderRows(list)}

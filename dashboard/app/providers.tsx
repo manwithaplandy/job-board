@@ -1,7 +1,6 @@
 "use client";
 import type { ComponentProps } from "react";
 import NextLink from "next/link";
-import { Toaster } from "sonner";
 import { LayerProvider } from "@astryxdesign/core/Layer";
 import { LinkProvider } from "@astryxdesign/core/Link";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
@@ -23,43 +22,14 @@ export function AppLink(props: ComponentProps<typeof NextLink>) {
  * renders "system" first, as the static HTML is, and takes the reader's choice from the
  * `rolefit-theme` cookie before paint), Next's Link for every Astryx link, and the layer
  * root that holds toasts (useAppToast). "system" leaves `<html>` without `data-theme`, so
- * the theme's light-dark() values follow the OS in CSS alone.
- *
- * Sonner's Toaster stays mounted, as it was in GenerationToastProvider, for the three
- * callers still on sonner (the agent's UndoToast and AgentChat, the admin
- * ClassificationLauncher) until their surfaces move to useAppToast; the final cleanup
- * task removes it and the dependency.
+ * the theme's light-dark() values follow the OS in CSS alone. Every toast is an Astryx
+ * toast in that layer root: nothing else is mounted for them.
  */
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider>
       <LinkProvider component={AppLink}>
-        <LayerProvider>
-          {children}
-          {/* Bottom-right, styled as a dark action pill; the description tint lives in
-              globals.css ([data-sonner-toast]). */}
-          <Toaster
-            position="bottom-right"
-            gap={8}
-            toastOptions={{
-              style: {
-                background: "var(--toast-bg)",
-                color: "var(--text-on-accent)",
-                border: "none",
-                borderRadius: "12px",
-                boxShadow: "var(--shadow-toast)",
-                fontSize: "13.5px",
-                fontWeight: 600,
-                fontFamily: "inherit",
-              },
-              actionButtonStyle: {
-                background: "var(--accent)",
-                color: "var(--text-on-accent)",
-                fontWeight: 700,
-              },
-            }}
-          />
-        </LayerProvider>
+        <LayerProvider>{children}</LayerProvider>
       </LinkProvider>
     </ThemeProvider>
   );

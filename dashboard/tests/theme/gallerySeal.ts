@@ -81,7 +81,7 @@ const INTERACTIVE = [
 const MAX_PRESSES = 160;
 
 /**
- * Loads `path`, types into every text field, presses every enabled control once (twice at most: a control that is
+ * Loads `path`, types into every text field, chooses a file for every file input, presses every enabled control once (twice at most: a control that is
  * drawn again after its own press is pressed again) and submits every form once. Links are left alone: they
  * navigate away. Controls inside a layer a press opened (a menu, a dialog) are found on the next pass, like any
  * other. If a press navigates, the page is loaded again and the sweep goes on with what is left.
@@ -118,6 +118,12 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
     for (const field of await page.locator("textarea:visible, input[type=text]:visible, input[type=search]:visible, input[type=email]:visible, input:not([type]):visible").all()) {
       if (!(await field.isEditable().catch(() => false)) || (await field.inputValue().catch(() => "x")) !== "") continue;
       filled = (await field.fill("seal@example.com", { timeout: 1_000 }).then(() => true, () => false)) || filled;
+    }
+    // And something to upload: an Upload button is disabled until a file is chosen (the documents page), so a sweep
+    // that chose none never pressed it, and the seal's refusal of that upload went unseen (Task M fix round 1).
+    for (const input of await page.locator("input[type=file]").all()) {
+      if ((await input.evaluate((el: HTMLInputElement) => el.files?.length ?? 0).catch(() => 1)) > 0) continue;
+      filled = (await input.setInputFiles({ name: "seal.txt", mimeType: "text/plain", buffer: Buffer.from("seal") }, { timeout: 1_000 }).then(() => true, () => false)) || filled;
     }
     return filled;
   };

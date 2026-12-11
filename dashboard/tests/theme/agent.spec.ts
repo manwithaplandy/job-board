@@ -1749,8 +1749,9 @@ for (const mode of ["light", "dark"] as const) {
       await frame.locator("jb-select button, jb-select [role=combobox]").first().click();
       await page.keyboard.press("ArrowDown");
       const classes = [...new Set([...KIT_CSS.matchAll(/([^{}]+)\{/g)].flatMap((x) => [...x[1].matchAll(/\.([A-Za-z_][\w-]*)/g)].map((y) => y[1])))];
-      // jb-chart-probe: a measuring element the kit removes at once. jb-chart-ring: a rule no kit code uses (dead CSS, reported).
-      const missing = await frame.evaluate((names) => names.filter((n) => n !== "jb-chart-probe" && n !== "jb-chart-ring" && !document.querySelector("." + n)), classes);
+      // jb-chart-probe: a measuring element the kit removes at once. (jb-chart-ring is drawn by the donut with nothing
+      // in it, below.)
+      const missing = await frame.evaluate((names) => names.filter((n) => n !== "jb-chart-probe" && !document.querySelector("." + n)), classes);
       expect(missing, "kit classes drawn nowhere in the frame").toEqual([]);
       await page.keyboard.press("Escape");
       // KIT DEFECT (reported in Task 12, kit not changed): in dark the unfilled part of jb-slider's native range track is the
@@ -1775,6 +1776,47 @@ for (const mode of ["light", "dark"] as const) {
       expect(fills.length).toBeGreaterThanOrEqual(2);
       for (const f of fills) expect(Math.abs(f.got - f.want), `meter ${f.want}`).toBeLessThanOrEqual(1);
       expect(await frame.locator("svg.jb-chart text").count(), "the charts drew labels").toBeGreaterThan(5);
+    });
+
+    // Fix round 1, B6: a donut whose values total zero has no slice to draw, so the kit draws a faint whole ring and
+    // the total, 0, in its middle. This reads the two parts themselves.
+    test("agent-page-code-kit: a donut whose values total zero draws its ring and its total, 0, in the palette's colours", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-code-kit");
+      const { frame } = await sandboxDocument(page, mode);
+      const chart = frame.locator("#c-ring-empty svg.jb-chart");
+      await expect(chart).toHaveCount(1);
+      const ring = chart.locator("circle.jb-chart-ring");
+      const total = chart.locator("text.jb-chart-total");
+      await ring.scrollIntoViewIfNeeded();
+      await expect(ring).toBeVisible();
+      await expect(total).toBeVisible();
+      await expect(total).toHaveText("0");
+      await expect(chart.locator("path.jb-chart-mark"), "a donut with nothing in it has no slice").toHaveCount(0);
+      const drawn = await chart.evaluate((svg) => {
+        const ring = svg.querySelector(".jb-chart-ring") as SVGCircleElement;
+        const total = svg.querySelector(".jb-chart-total") as SVGTextElement;
+        const r = ring.getBoundingClientRect();
+        const t = total.getBoundingClientRect();
+        const rs = getComputedStyle(ring);
+        return {
+          ring: { stroke: rs.stroke, fill: rs.fill, width: Number.parseFloat(rs.strokeWidth), opacity: Number(rs.opacity), box: [Math.round(r.width), Math.round(r.height)] },
+          total: { fill: getComputedStyle(total).fill, box: [Math.round(t.width), Math.round(t.height)] },
+          // The total sits in the ring's hole: its centre is the ring's centre, to within the text's own height.
+          offCentre: [Math.abs(r.left + r.width / 2 - (t.left + t.width / 2)), Math.abs(r.top + r.height / 2 - (t.top + t.height / 2))],
+        };
+      });
+      expect(hexOf(drawn.ring.stroke), "the ring's stroke").toBe(palette.data6[m]);
+      expect(drawn.ring.fill, "the ring is a stroke, not a disc").toBe("none");
+      expect(drawn.ring.width, "the ring's stroke width").toBeGreaterThan(8);
+      expect(drawn.ring.opacity, "the ring is faint, and there").toBeGreaterThan(0.2);
+      expect(Math.min(...drawn.ring.box), "the ring's size").toBeGreaterThan(60);
+      expect(hexOf(drawn.total.fill), "the total's ink").toBe(palette.text[m]);
+      expect(Math.min(...drawn.total.box), "the total's size").toBeGreaterThan(4);
+      expect(drawn.offCentre[0], "the total is in the middle of the ring, across").toBeLessThanOrEqual(2);
+      expect(drawn.offCentre[1], "the total is in the middle of the ring, down").toBeLessThanOrEqual(drawn.total.box[1]);
+      // (The frame-wide palette sweep in the test above reads every svg part's stroke and fill, this ring and total
+      // among them, and that test now fails if no ring is drawn.)
     });
 
     test("agent-page-ask-pending: the view's own Send is not a main-fill action, so the composer's is the only one; Dismiss is readable", async ({ page }) => {

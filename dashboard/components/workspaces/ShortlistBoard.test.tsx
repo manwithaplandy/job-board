@@ -450,6 +450,54 @@ test("each triage action announces busy, then its result, from a live region out
   expect(region.closest("button")).toBeNull();
 });
 
+// Task M fix round 1, B4: the board's busy flag is one for every action, and the Refresh control read it as its own:
+// with Suggested empty, saving a row in another section announced "Refreshing suggestions" beside the board's
+// "Saving" and spun the Refresh button. What is pending is now known, and one live region says it.
+// What the page's own live regions say now (a busy Astryx button has a region of its own inside it, "Loading").
+const statuses = () =>
+  screen.getAllByRole("status").filter((r) => r.closest("button, a") === null).map((r) => r.textContent ?? "").filter((text) => text !== "");
+function held<T>(value: T) {
+  let release: () => void = () => {};
+  const promise = new Promise<T>((done) => (release = () => done(value)));
+  return { promise, release };
+}
+
+test("with Suggested empty, saving a row in another section says Saving and nothing about suggestions; Refresh is not busy", async () => {
+  const save = held(undefined);
+  actions.setShortlistStateAction.mockReturnValue(save.promise);
+  const { container } = renderBoard([row("gh:acme:1", { state: "shortlisted" })]);
+  const refresh = screen.getByRole("button", { name: "Refresh suggestions" });
+  fireEvent.click(screen.getByRole("button", { name: "Later" }));
+  // The held action is always released: React holds every later transition behind one that never ends.
+  try {
+    await waitFor(() => expect(statuses()).toContain("Saving"));
+    expect(statuses(), "everything a live region says while the row is saved").toEqual(["Saving"]);
+    expect(refresh.getAttribute("aria-busy"), "the Refresh control is not the one that is busy").not.toBe("true");
+    const own = [...container.querySelectorAll('[data-workspace-section="suggested"] [role="status"]')].filter((r) => r.closest("button, a") === null);
+    expect(own, "the Suggested section has no live region of its own").toEqual([]);
+  } finally {
+    save.release();
+  }
+  await announced("Saved Title gh:acme:1 for later.");
+  expect(statuses()).toEqual(["Saved Title gh:acme:1 for later."]);
+});
+
+test("a refresh says Refreshing suggestions, once, from the board's one live region, then its result", async () => {
+  const refreshed = held(3);
+  actions.refreshSuggestedAction.mockReturnValue(refreshed.promise);
+  renderBoard([row("gh:acme:1", { state: "shortlisted" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh suggestions" }));
+  try {
+    await waitFor(() => expect(statuses()).toContain("Refreshing suggestions"));
+    expect(statuses(), "one region, one message: not Saving as well").toEqual(["Refreshing suggestions"]);
+    expect(screen.getByRole("button", { name: /Refresh suggestions/ }).getAttribute("aria-busy")).toBe("true");
+  } finally {
+    refreshed.release();
+  }
+  await announced("Suggestions refreshed.");
+  expect(statuses()).toEqual(["Suggestions refreshed."]);
+});
+
 test("Shortlist, Skip, Start preparing, Add to shortlist and Refresh suggestions announce their results", async () => {
   const cases: Array<[() => void, string]> = [
     [() => fireEvent.click(screen.getByRole("button", { name: "Shortlist" })), "Shortlisted Title gh:acme:1."],

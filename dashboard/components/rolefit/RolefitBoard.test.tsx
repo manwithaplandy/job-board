@@ -250,3 +250,80 @@ describe("discovery", () => {
     expect(sendBeacon).not.toHaveBeenCalled();
   });
 });
+
+// Task M fix round 1, B8. A selection made with the board's own keys (j, k, the arrows) while nothing holds focus
+// takes focus to the detail pane once it has committed, as main does, so the next Tab starts in the role just
+// opened. Anything else that changes the selection (a deep link read on load, a press on a card) keeps the branch's
+// rule: focus is returned only when the control that held it has gone.
+describe("Task M fix round 1, B8: a selection made from the keyboard, with nothing focused, focuses the detail pane", () => {
+  const second: JobRow = { ...job, id: "job-2", title: "Platform Engineer", company_name: "Globex" };
+  const pane = () => document.querySelector<HTMLElement>(".board-detail-pane");
+  const key = (k: string) => fireEvent.keyDown(document.body, { key: k });
+  const shownTitle = () => screen.queryByRole("heading", { level: 1 })?.textContent ?? null;
+
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/");
+    mockFetch();
+  });
+
+  test("j with nothing focused selects the first role and focuses the detail pane; k and the arrows do the same", async () => {
+    render(<RolefitBoard {...baseProps} jobs={[job, second]} />);
+    expect(document.activeElement).toBe(document.body);
+    key("j");
+    await waitFor(() => expect(shownTitle()).toBe("Staff Engineer"));
+    expect(document.activeElement, "after j").toBe(pane());
+    // Focus back to nowhere (a click on empty page), then each of the other three keys.
+    for (const [k, title] of [["ArrowDown", "Platform Engineer"], ["k", "Staff Engineer"], ["j", "Platform Engineer"], ["ArrowUp", "Staff Engineer"]] as const) {
+      pane()!.blur();
+      expect(document.activeElement).toBe(document.body);
+      key(k);
+      await waitFor(() => expect(shownTitle()).toBe(title));
+      expect(document.activeElement, `after ${k}`).toBe(pane());
+    }
+  });
+
+  test("a control that holds focus keeps it when j changes the selection", async () => {
+    render(<RolefitBoard {...baseProps} jobs={[job, second]} />);
+    const held = screen.getByRole("link", { name: "Sign up" });
+    held.focus();
+    fireEvent.keyDown(held, { key: "j" });
+    await waitFor(() => expect(shownTitle()).toBe("Staff Engineer"));
+    expect(document.activeElement).toBe(held);
+  });
+
+  test("a selection that did not come from a key leaves focus where it was: a deep link read on load does not focus the pane", async () => {
+    window.history.replaceState({}, "", "/?job=job-1");
+    render(<RolefitBoard {...baseProps} jobs={[job, second]} />);
+    await waitFor(() => expect(shownTitle()).toBe("Staff Engineer"));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("a key that changes nothing (j on the last role) does not arm the next change: a press on a card then leaves focus where the press put it", async () => {
+    // jsdom lays nothing out, so the virtual list draws no row: give its scroller a height.
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(400);
+    window.history.replaceState({}, "", "/?job=job-2");
+    render(<RolefitBoard {...baseProps} jobs={[job, second]} />);
+    await waitFor(() => expect(shownTitle()).toBe("Platform Engineer"));
+    key("j");
+    expect(document.activeElement, "j on the last role moves nothing").toBe(document.body);
+    const card = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-job-card] input[type="checkbox"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    // A press that does not focus the card (fireEvent moves no focus): the selection changes with focus on <body>.
+    fireEvent.click(card);
+    await waitFor(() => expect(shownTitle()).toBe("Staff Engineer"));
+    expect(document.activeElement, "a selection by a press does not focus the pane").toBe(document.body);
+  });
+
+  test("Escape with nothing focused clears the selection and, as on main, leaves focus on the pane that stays", async () => {
+    window.history.replaceState({}, "", "/?job=job-1");
+    render(<RolefitBoard {...baseProps} jobs={[job, second]} />);
+    await waitFor(() => expect(shownTitle()).toBe("Staff Engineer"));
+    key("Escape");
+    await waitFor(() => expect(shownTitle()).not.toBe("Staff Engineer"));
+    expect(document.activeElement).toBe(pane());
+  });
+});

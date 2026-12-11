@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The application tracker (plan Task 1.6). The server actions are mocked.
 import { readFileSync } from "node:fs";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ApplicationEvent, ApplicationRow, Stage } from "@/lib/workspaces/types";
 
@@ -66,6 +66,12 @@ async function choose(scope: HTMLElement, name: string, option: string) {
   const row = await within(popup).findByRole("option", { name: option, hidden: true });
   fireEvent.mouseDown(row);
   fireEvent.click(row);
+}
+// The server actions revalidate their own page (#89), so nothing calls router.refresh(): a test waits for the
+// action and then for the transition around it to end.
+async function settled(action: { mock: { calls: unknown[] } }) {
+  await waitFor(() => expect(action.mock.calls.length).toBeGreaterThan(0));
+  await act(async () => {});
 }
 const unavailable = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
 
@@ -158,7 +164,8 @@ test("moving a row sends the new stage; closing asks for a reason first", async 
   await choose(card, "Stage", "Interviewing");
   fireEvent.click(within(card).getByRole("button", { name: "Move" }));
   await waitFor(() => expect(actions.setStageAction).toHaveBeenCalledWith("gh:a:1", "interviewing"));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalledTimes(1));
+  await settled(actions.setStageAction);
+  expect(actions.refresh).not.toHaveBeenCalled();
 
   await choose(card, "Stage", "Closed");
   expect(unavailable(within(card).getByRole("button", { name: "Move" }))).toBe(true);
@@ -173,7 +180,8 @@ test("a note and a next step are saved through their actions", async () => {
   fireEvent.change(within(card).getByRole("textbox", { name: "Add a note" }), { target: { value: "Sent thank-you email" } });
   fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
   await waitFor(() => expect(actions.addNoteAction).toHaveBeenCalledWith("gh:a:1", "Sent thank-you email"));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalledTimes(1));
+  await settled(actions.addNoteAction);
+  expect(actions.refresh).not.toHaveBeenCalled();
   const date = within(card).getByRole("combobox", { name: "Next step on" });
   fireEvent.change(date, { target: { value: "2026-12-02" } });
   fireEvent.blur(date);
@@ -237,8 +245,9 @@ test("a double press on Move moves the row once", async () => {
   const move = within(card).getByRole("button", { name: "Move" });
   fireEvent.click(move);
   fireEvent.click(move);
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  await settled(actions.setStageAction);
   expect(actions.setStageAction).toHaveBeenCalledTimes(1);
+  expect(actions.refresh).not.toHaveBeenCalled();
 });
 
 test("a failed move says so in an alert and the control goes back to the application's real stage", async () => {
@@ -259,8 +268,8 @@ test("after Move, the row comes back under its new stage with focus on it, not o
   await choose(card, "Stage", "Offer");
   within(card).getByRole("button", { name: "Move" }).focus();
   fireEvent.click(within(card).getByRole("button", { name: "Move" }));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
-  // The refresh remounts the row (its key carries updatedAt) in the Offer section.
+  await settled(actions.setStageAction);
+  // The action's revalidation remounts the row (its key carries updatedAt) in the Offer section.
   view.rerender(<TrackerBoard rows={[{ ...before, stage: "offer", updatedAt: "2026-11-11T12:00:00.000Z" }]} markers={{}} />);
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("article", { name: "Title gh:a:1" })));
 });

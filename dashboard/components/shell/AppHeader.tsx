@@ -74,7 +74,8 @@ function Brand({ isCurrent }: { isCurrent: boolean }) {
  * destinations move into a menu button that opens a MobileNav drawer (AppNavMenu); the
  * switch is CSS (components/shell/shell-layout.css), so the first paint is already right.
  * The drawer renders after the TopNav, not inside it, so its navigation landmark is a
- * sibling of the Primary one.
+ * sibling of the Primary one. The public board shows no destinations (showNavigation is
+ * false), so there the landmark is named "Site": "Primary" names the six destinations.
  */
 export function AppHeader({ current, email, isAdmin = false, center, actions, showAccount = true, showNavigation = true }: AppHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -82,7 +83,7 @@ export function AppHeader({ current, email, isAdmin = false, center, actions, sh
   return (
     <>
     <TopNav
-      label="Primary"
+      label={showNavigation ? "Primary" : "Site"}
       heading={<Brand isCurrent={current === "board"} />}
       startContent={showNavigation ? (
         <div className="shell-nav-wide">

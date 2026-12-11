@@ -8,7 +8,7 @@ import { AgentHostProvider, type AgentHost } from "@/components/agent/agentHost"
 import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 
 /**
- * The stubs of the agent harness (page.tsx). The page is a SERVER component composed as app/agent/page.tsx
+ * The stubs of the agent harness (page.tsx). The page is a SERVER component composed as app/page.tsx
  * is, so its stubs live here, in a client provider:
  *
  * - fetch: the agent's client code reaches three route handlers with fetch (the chat's transport, the upload,

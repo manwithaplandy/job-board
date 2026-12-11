@@ -14,7 +14,7 @@ import type { ActivityItem } from "@/lib/workspaces/activity";
 export const AgentShellContext = createContext<{ setWorkspaceOpen(open: boolean): void } | null>(null);
 
 /**
- * The agent workspace shell inside AppShell, shared by app/agent/page.tsx and
+ * The agent workspace shell inside AppShell, shared by app/page.tsx and
  * AgentPageFixture. On desktop (>= 900px) it fills 100vw × calc(100dvh - AppHeader)
  * with a flush-left collapsible sidebar and an edge-to-edge chat + workspace stage.
  */

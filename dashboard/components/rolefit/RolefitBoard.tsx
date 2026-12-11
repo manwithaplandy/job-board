@@ -525,6 +525,12 @@ export function RolefitBoard({
     return `?${params}`;
   };
 
+  // BOARD_SHELL_COMPOSITE_EXCEPTION: the board must own a viewport-height flex and
+  // overflow boundary around its virtualized list/detail panes. It adopts the shared
+  // shell header directly rather than nesting AppShell's content wrapper; the shell
+  // contract test keeps this intentional exception explicit. The frame's geometry (the
+  // full-height column above 760px, the two panes, which one scrolls, the list's 400px)
+  // lives in board-layout.css.
   return (
     <div className="board-frame" data-board-shell="" data-board-mode={isNarrow ? (selectedId ? "detail" : "list") : "split"}>
       {/* Landmarks as on every other page (Astryx's AppShell gives them there): the skip link,

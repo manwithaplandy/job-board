@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The documents page (plan Task 1.11). The server actions and fetch are mocked.
 import { readFileSync } from "node:fs";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { GeneratedDocuments } from "@/lib/workspaces/generatedDocuments";
 import type { ResumeVersion } from "@/lib/workspaces/resumeVersions";
@@ -73,6 +73,13 @@ const props = () => ({
 let now = 0; // never reset: the last press is remembered across tests
 /** The native file input, labelled by the "Add a file" pill. */
 const fileInput = () => screen.getByLabelText("Add a file") as HTMLInputElement;
+
+// The server actions revalidate their own page (#89), so nothing calls router.refresh(): a test waits for the
+// action and then for the transition around it to end.
+async function settled(action: { mock: { calls: unknown[] } }) {
+  await waitFor(() => expect(action.mock.calls.length).toBeGreaterThan(0));
+  await act(async () => {});
+}
 
 beforeEach(() => {
   // A press within 400ms of another on a confirmation's buttons is taken for a double tap (ArmedButton).
@@ -269,8 +276,10 @@ test("a double press on Delete permanently deletes once", async () => {
   const confirm = within(empty).getByRole("button", { name: "Delete permanently" });
   fireEvent.click(confirm);
   fireEvent.click(confirm);
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  await settled(actions.deleteDocumentAction);
   expect(actions.deleteDocumentAction).toHaveBeenCalledTimes(1);
+  // deleteDocumentAction already revalidates /documents; no redundant client router.refresh().
+  expect(actions.refresh).not.toHaveBeenCalled();
   expect(actions.deleteDocumentAction).toHaveBeenCalledWith(DOC_EMPTY);
 });
 

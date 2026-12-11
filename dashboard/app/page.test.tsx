@@ -95,14 +95,14 @@ test("a visitor with no session gets the public board, and nothing of the agent 
   knobs.claims = null;
   const { container } = await route({ t: "33333333-3333-4333-8333-333333333333" });
   expect(screen.getByTestId("public-board")).toBeTruthy();
-  expect(container.querySelector(".rf-agent-shell")).toBeNull();
+  expect(container.querySelector('[data-agent="shell"]')).toBeNull();
   expect(knobs.listThreads).not.toHaveBeenCalled();
   expect(knobs.getViewerPlan).not.toHaveBeenCalled();
 });
 
 test("a signed-in user gets the agent page, read as that user", async () => {
   const { container } = await route();
-  expect(container.querySelector(".rf-agent-shell")).toBeTruthy();
+  expect(container.querySelector('[data-agent="shell"]')).toBeTruthy();
   expect(screen.queryByTestId("public-board")).toBeNull();
   expect(knobs.listThreads).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
   expect(knobs.getViewerPlan).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", "user@example.com");

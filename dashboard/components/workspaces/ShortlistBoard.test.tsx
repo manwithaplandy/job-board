@@ -60,12 +60,24 @@ const NO_FILTERS = { verdict: null, minFit: null, remote: false } as const;
 
 // A finished action is known by its result announcement. The server actions revalidate their own
 // paths, so the board no longer follows them with a router.refresh() to wait on (main, #89).
+// Astryx keeps visually hidden live regions with role="alert" in the page (one per number field, and one on
+// <body> that outlives a test's cleanup, emptied before each test below). They are empty until something is
+// announced, so main's "no alert" and "the alert says" look at the alerts that say something.
+const shownAlerts = () => screen.queryAllByRole("alert").filter((alert) => (alert.textContent ?? "") !== "");
+const shownAlert = () => waitFor(() => {
+  const shown = shownAlerts();
+  expect(shown).toHaveLength(1);
+  return shown[0];
+});
 const announced = (text: string) => waitFor(() => expect(screen.getAllByRole("status").some((r) => r.textContent === text)).toBe(true));
 
 // A press within 400ms of another on a row's action buttons is taken for a double tap and ignored
 // (ArmedButton); these tests press one after another, so the clock moves a second per reading.
 let now = 0; // never reset: the last press is remembered across tests
-beforeEach(() => {
+beforeEach(async () => {
+  // Astryx writes an announcement on a later animation frame, so one made at the end of a test lands after it.
+  await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  for (const region of document.querySelectorAll("[data-astryx-live-region]")) region.textContent = "";
   vi.spyOn(performance, "now").mockImplementation(() => (now += 1000));
   actions.setShortlistStateAction.mockReset().mockResolvedValue(undefined);
   actions.refreshSuggestedAction.mockReset().mockResolvedValue(3);
@@ -516,7 +528,7 @@ test("Generate résumé posts the job and document, and hands the started genera
   expect(url).toBe("/api/documents/generate");
   expect(init.method).toBe("POST");
   expect(JSON.parse(init.body as string)).toEqual({ jobId: "lever:acme:1", document: "resume" });
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(shownAlerts()).toEqual([]);
 });
 
 test("a started generation the board cannot read asks the tracker to poll instead", async () => {
@@ -558,18 +570,18 @@ test("a refused generation shows the route's own message; a body with none shows
   stubFetch(429, { error: "You have used this month’s résumé generations.", code: "allowance_exhausted" });
   renderBoard([row("lever:acme:1")]);
   fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("You have used this month’s résumé generations.");
+  expect((await shownAlert()).textContent).toContain("You have used this month’s résumé generations.");
   cleanup();
   // A signed-out request is redirected to the login page: 200 with HTML, not a 202.
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html></html>", { status: 200 })));
   renderBoard([row("lever:acme:1")]);
   fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("That document couldn’t be started. Try again.");
+  expect((await shownAlert()).textContent).toContain("That document couldn’t be started. Try again.");
   cleanup();
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
   renderBoard([row("lever:acme:1")]);
   fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("That document couldn’t be started. Try again.");
+  expect((await shownAlert()).textContent).toContain("That document couldn’t be started. Try again.");
 });
 
 test("a posting whose details are still being fetched says so and starts nothing", async () => {
@@ -578,7 +590,7 @@ test("a posting whose details are still being fetched says so and starts nothing
   renderBoard([row("lever:acme:1")]);
   fireEvent.click(screen.getByRole("button", { name: "Generate résumé" }));
   expect(await screen.findByText("Job details are being prepared. Try again shortly.")).toBeTruthy();
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(shownAlerts()).toEqual([]);
   expect(actions.notifyStarted).not.toHaveBeenCalled();
   expect(actions.trackerRefresh).not.toHaveBeenCalled();
 });

@@ -35,8 +35,11 @@ describe("visual regression route inventory", () => {
       "admin", "agent", "analytics", "billing", "board", "companies", "entry", "feedback", "legal", "onboarding", "profile", "system-states", "workspaces",
     ]);
     const statesFor = (family: string) => new Set(VISUAL_ROUTES.filter((route) => route.family === family).map((route) => route.state));
-    // The public board (plan Tasks 3.8 and 3.10): its page and the four states it can reach.
-    expect([...statesFor("board")].sort()).toEqual(["default", "error-retry", "filter-empty", "loading", "selected"]);
+    // The public board (plan Tasks 3.8 and 3.10): its page and the four states it can reach, plus
+    // what the Astryx work added: the long-content stress state and the two test-driver pages
+    // (harnesses, skipped by the screenshot matrix).
+    expect([...statesFor("board")].sort()).toEqual(["default", "detail-harness", "error-retry", "filter-empty", "harness", "loading", "long-content", "selected"]);
+    expect(VISUAL_ROUTES.filter((route) => route.family === "board" && !route.harness).map((route) => route.state).sort()).toEqual(["default", "error-retry", "filter-empty", "loading", "long-content", "selected"]);
     for (const state of ["default", "error", "disabled", "destructive"]) expect(statesFor("profile").has(state)).toBe(true);
     expect(statesFor("admin").has("empty")).toBe(true);
     expect(statesFor("companies").has("empty")).toBe(true);
@@ -214,7 +217,13 @@ describe("visual regression route inventory", () => {
       ["agent-default", "authenticated", "agent", "app", "app/page.tsx"],
     ]);
     const board = VISUAL_ROUTES.filter((route) => route.family === "board" && !route.fixtureFor);
-    expect(board.map((route) => [route.id, route.path, route.access])).toEqual([["board-public-isr", "/board", "public"]]);
+    // The one board page is the public one; the other two are the gallery's test drivers of it.
+    expect(board.map((route) => [route.id, route.path, route.access])).toEqual([
+      ["board-harness", "/ui-gallery/board", "public"],
+      ["board-detail-harness", "/ui-gallery/board/detail", "public"],
+      ["board-public-isr", "/board", "public"],
+    ]);
+    expect(board.filter((route) => !route.harness).map((route) => route.id)).toEqual(["board-public-isr"]);
     expect(VISUAL_ROUTES.some((route) => route.path === "/agent")).toBe(false);
   });
 

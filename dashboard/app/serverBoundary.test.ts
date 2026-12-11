@@ -20,7 +20,7 @@ const PAGES = [
   "app/analytics/page.tsx",
   "app/ui-gallery/secondary/page.tsx",
   // Task 10: the agent page and its harness.
-  "app/agent/page.tsx",
+  "app/page.tsx",
   "app/ui-gallery/agent/page.tsx",
 ];
 

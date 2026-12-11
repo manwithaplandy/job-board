@@ -21,7 +21,7 @@ const ACTIVITY: ActivityItem[] = [
 // one of the gallery's agent-page-* states or a harness-only one (agentPageFixtureStates.ts); ?fail=1 makes a send,
 // an upload and a workspace reload fail, for the error paths.
 //
-// THIS IS A SERVER COMPONENT, composed exactly as app/agent/page.tsx is: AppShell, the header, the test-data badge
+// THIS IS A SERVER COMPONENT, composed exactly as app/page.tsx is: AppShell, the header, the test-data badge
 // and the page's props are built on the server, and AgentPageView, AgentChat and StartConversation are the client
 // components the real page renders, given the same plain data (built by agentPageFixtureData.ts, a plain module).
 // The stubs are a client provider (./AgentHarnessStubs.tsx), never function props from here. Nothing here reads or

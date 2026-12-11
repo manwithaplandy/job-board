@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The "What I'm looking for" page (plan Task 1.8). The server actions are mocked.
 import { readFileSync } from "node:fs";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { emptyMemoDoc } from "@/lib/workspaces/memoSchema";
 import type { MemoDoc, MemoProposal, MemoVersion } from "@/lib/workspaces/types";
@@ -41,6 +41,13 @@ function proposal(over: Partial<MemoProposal> = {}): MemoProposal {
 
 let now = 0; // never reset: the last press is remembered across tests
 const unavailable = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
+
+// The server actions revalidate their own page (#89), so nothing calls router.refresh(): a test waits for the
+// action and then for the transition around it to end.
+async function settled(action: { mock: { calls: unknown[] } }) {
+  await waitFor(() => expect(action.mock.calls.length).toBeGreaterThan(0));
+  await act(async () => {});
+}
 
 beforeEach(() => {
   // A press within 400ms of another on Approve or Decline is taken for a double tap (ArmedButton).
@@ -232,8 +239,9 @@ test("a double press on Save saves once", async () => {
   const save = screen.getByRole("button", { name: "Save" });
   fireEvent.click(save);
   fireEvent.click(save);
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  await settled(actions.saveMemoAction);
   expect(actions.saveMemoAction).toHaveBeenCalledTimes(1);
+  expect(actions.refresh).not.toHaveBeenCalled();
 });
 
 test("a double press on Approve resolves the proposal once", async () => {
@@ -242,8 +250,9 @@ test("a double press on Approve resolves the proposal once", async () => {
   const approve = screen.getByRole("button", { name: "Approve" });
   fireEvent.click(approve);
   fireEvent.click(approve);
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  await settled(actions.resolveProposalAction);
   expect(actions.resolveProposalAction).toHaveBeenCalledTimes(1);
+  expect(actions.refresh).not.toHaveBeenCalled();
 });
 
 test("Cancel edit goes back to Save and puts focus on it, not on <body>", async () => {
@@ -258,7 +267,7 @@ test("when a proposal is resolved its card goes and focus moves to the editor, n
   const view = render(<MemoEditor memo={{ version: 3, doc: doc(), pending: [proposal()] }} versions={[]} />);
   screen.getByRole("button", { name: "Approve" }).focus();
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-  await waitFor(() => expect(actions.refresh).toHaveBeenCalled());
+  await settled(actions.resolveProposalAction);
   view.rerender(<MemoEditor memo={{ version: 4, doc: proposal().proposedDoc, pending: [] }} versions={[]} />);
   await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(/Role and seniority/)));
 });

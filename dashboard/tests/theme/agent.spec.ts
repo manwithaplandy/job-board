@@ -118,7 +118,7 @@ const expectOnlyFrameCspNoise = async (page: Page, seen: { unknownWebrtc: number
 const LAYOUT_STATES = ["agent-page-empty", "agent-page-conversation", "agent-page-long", "agent-page-streaming", "agent-page-approval", "agent-page-failed", "agent-page-pane-workspace", "agent-page-workspace-tabs"] as const;
 
 // ---------------------------------------------------------------------------------------------------------------
-// The harness is a SERVER component composed as app/agent/page.tsx is: each state loads cold, in a production build.
+// The harness is a SERVER component composed as app/page.tsx is: each state loads cold, in a production build.
 
 test.describe("every state is served by the server-rendered harness without an error", () => {
   for (const state of AGENT_HARNESS_STATES) {

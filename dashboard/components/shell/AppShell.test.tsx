@@ -83,7 +83,7 @@ describe("AppShell", () => {
     const css = readFileSync("components/agent/agent-layout.css", "utf8");
     const rule = /@media \(max-width: 899\.98px\)\s*\{\s*(\.agent-page-frame:not\(:has\(\.agent-conversation\[data-workspace-open="true"\]\)\))\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*100dvh/s.exec(css);
     expect(rule).not.toBeNull();
-    for (const file of ["app/agent/page.tsx", "components/agent/AgentPageFixture.tsx"]) {
+    for (const file of ["app/page.tsx", "components/agent/AgentPageFixture.tsx"]) {
       expect(readFileSync(file, "utf8"), file).toContain('<AppShell height="fill" className="agent-page-frame"');
     }
 

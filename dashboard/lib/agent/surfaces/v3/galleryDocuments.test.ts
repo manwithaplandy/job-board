@@ -48,6 +48,29 @@ describe("the kit view's document", () => {
     expect(html).toContain("placeholder=");
   });
 
+  // Fix round 1, C2: the kit draws a bare range input and a bare textarea itself, so the view holds one of each with
+  // no look of its own (the browser spec sweeps them in both modes), and one of each that the view styles, to show
+  // that what a view writes still wins.
+  test("holds a bare range input and a bare textarea, and one of each that it styles itself", () => {
+    const style = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
+    const tags = (name: string) => [...html.matchAll(new RegExp(`<${name}\\b[^>]*>`, "g"))].map((m) => m[0]);
+    const ranges = tags("input").filter((tag) => /type="range"/.test(tag));
+    expect(ranges.filter((tag) => !/class=/.test(tag)).length, "bare range inputs").toBeGreaterThanOrEqual(1);
+    expect(ranges.filter((tag) => /class="kit-own-range"/.test(tag)).length, "range inputs the view styles").toBe(1);
+    const areas = tags("textarea");
+    expect(areas.filter((tag) => !/class=/.test(tag)).length, "bare textareas").toBeGreaterThanOrEqual(1);
+    expect(areas.filter((tag) => /class="kit-own-area"/.test(tag)).length, "textareas the view styles").toBe(1);
+    // What the view says about every textarea and range is layout only; their look is the kit's.
+    const general = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector]) => /textarea|type="range"/.test(selector.replace(/\/\*[\s\S]*?\*\//g, "")));
+    expect(general.length).toBeGreaterThan(0);
+    for (const [, selector, body] of general) {
+      const properties = body.split(";").map((d) => d.split(":")[0].trim()).filter(Boolean);
+      expect(properties.filter((property) => !["width", "min-width", "resize", "display"].includes(property)), selector.trim()).toEqual([]);
+    }
+    expect(style).toMatch(/\.kit-own-area \{[^}]*border-color: var\(--accent\);/);
+    expect(style).toMatch(/\.kit-own-range \{[^}]*height: var\(--target-size\);/);
+  });
+
   test("its own CSS fits a 222px frame: no grid column asks for more than the frame has", () => {
     const style = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
     const columns = [...style.matchAll(/minmax\(([^)]*\)?[^)]*)\)/g)].map((m) => m[0]);

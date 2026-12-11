@@ -1165,11 +1165,17 @@ for (const mode of MODES) {
         const want = rgb(palette.focus[mode.m]);
         await expect.poll(() => field.evaluate((el) => getComputedStyle(el).borderTopColor), { timeout: 3000 }).toBe(want);
         // Every colour of the box-shadow, and of all four borders, is the interaction colour: no marigold layer beside it.
-        const colours = await field.evaluate((el) => {
-          const cs = getComputedStyle(el);
-          const shadow = (cs.boxShadow.match(/rgba?\([^)]*\)/g) ?? []).map((c) => c.replace(/rgba\(([^,]+,[^,]+,[^,]+),\s*1\)/, "rgb($1)"));
-          return { shadow, borders: [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor], outline: cs.outlineStyle === "none" ? null : cs.outlineColor };
-        });
+        const read = () =>
+          field.evaluate((el) => {
+            const cs = getComputedStyle(el);
+            const shadow = (cs.boxShadow.match(/rgba?\([^)]*\)/g) ?? []).map((c) => c.replace(/rgba\(([^,]+,[^,]+,[^,]+),\s*1\)/, "rgb($1)"));
+            return { shadow, borders: [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor], outline: cs.outlineStyle === "none" ? null : cs.outlineColor };
+          });
+        // The ring's shadow has a transition of its own, which can end a frame after the border's: one read taken then
+        // was rgba(200, 169, 255, 0.996). Wait for the shadow to arrive as the border did, then hold it to the same
+        // exact colour (Task M fix round 1, C3).
+        await expect.poll(async () => (await read()).shadow.filter((c) => c !== want), { timeout: 3000, message: "box-shadow colours that are not yet the interaction colour" }).toEqual([]);
+        const colours = await read();
         expect(colours.shadow.length, "a focus ring is drawn").toBeGreaterThan(0);
         for (const c of colours.shadow) expect(c, "box-shadow colour").toBe(want);
         for (const c of colours.borders) expect(c, "border colour").toBe(want);

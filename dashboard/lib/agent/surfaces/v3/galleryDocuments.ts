@@ -50,8 +50,11 @@ export const CODE_KIT_FIXTURE_DOCUMENT: SurfacePayloadV3 = {
 .kit section { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .kit section > p, .kit section > h1, .kit section > h2, .kit section > h3 { margin: 0; }
 .kit-swatches { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); }
-/* The kit styles a textarea's placeholder and nothing else, so a view that draws one gives it a box from the kit's tokens (an unstyled one is the browser's monospace, square, default-grey box: reported in Task 12, not fixed here). */
-.kit textarea { width: 100%; min-height: var(--target-size); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-card); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: var(--font-size-control); resize: vertical; }
+/* A textarea and a range input take their look from the kit (fix round 1, C2): the view gives them their width and nothing else. One of each is styled by the view, to show that a view's own rule still wins. */
+.kit textarea { width: 100%; resize: vertical; }
+.kit input[type="range"] { display: block; width: 100%; }
+.kit-own-area { border-color: var(--accent); border-radius: var(--radius-card); }
+.kit-own-range { height: var(--target-size); }
 .kit-swatch { padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-muted); font-size: var(--font-size-small); }
 </style>
 <div class="kit">
@@ -98,6 +101,7 @@ export const CODE_KIT_FIXTURE_DOCUMENT: SurfacePayloadV3 = {
 <label class="jb-control__label" for="k-notes">Notes</label>
 <textarea id="k-notes" name="notes" rows="3" placeholder="Anything the recruiter should know"></textarea>
 <textarea name="filled" rows="2" aria-label="A note with text">A note with text in it.</textarea>
+<textarea class="kit-own-area" name="own" rows="2" aria-label="A note the view styled itself">A note in a box the view drew.</textarea>
 </section>
 
 <section aria-labelledby="k-controls">
@@ -107,6 +111,9 @@ export const CODE_KIT_FIXTURE_DOCUMENT: SurfacePayloadV3 = {
 <jb-toggle name="remote" label="Remote only" checked></jb-toggle>
 <jb-toggle name="relocate" label="Open to relocation"></jb-toggle>
 <jb-slider name="fit" label="Minimum fit" min="0" max="100" step="5" value="65"></jb-slider>
+<label class="jb-secondary" for="k-range">A range input the view wrote itself</label>
+<input id="k-range" type="range" name="plain" min="0" max="10" value="4">
+<input class="kit-own-range" type="range" name="tall" min="0" max="10" value="7" aria-label="A range input the view sized itself">
 <jb-tabs name="view" label="Views" value="0"><jb-tab label="Summary"><p class="jb-secondary">Three stages.</p></jb-tab><jb-tab label="Notes"><p class="jb-secondary">No notes yet.</p></jb-tab></jb-tabs>
 </section>
 

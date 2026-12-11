@@ -43,8 +43,39 @@ for (const mode of ["light", "dark"] as const) {
       test(`long-content at ${width}: the long title and company are shown whole, the detail's Apply is its own, nothing is clipped or scrolls sideways, the page is on the palette and readable`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
         await page.goto("/ui-gallery/states/long-content", { waitUntil: "networkidle" });
-        for (const text of [LONG_CONTENT.title, LONG_CONTENT.company]) {
-          await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
+        // Each pane draws both strings, and each is held to its own rule. (The page's first match is the list's card,
+        // which keeps one line by design, so the detail pane's title and company were never read: fix round 1, C3.)
+        const panes = await page.evaluate((texts) => {
+          const read = (pane: string) =>
+            texts.map((text) => {
+              const el = [...document.querySelectorAll<HTMLElement>(`${pane} *`)].find((n) => [...n.childNodes].some((c) => c.nodeType === 3 && (c.textContent ?? "").includes(text)));
+              if (!el) return null;
+              const s = getComputedStyle(el);
+              const box = el.getBoundingClientRect();
+              const line = Number.parseFloat(s.lineHeight);
+              return {
+                visible: el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+                cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+                ellipsis: s.textOverflow === "ellipsis" && s.overflowX !== "visible",
+                lines: Number.isFinite(line) ? Math.round(box.height / line) : -1,
+                left: box.left,
+                right: box.right,
+              };
+            });
+          return { list: read(".board-list-pane"), detail: read(".board-detail-pane") };
+        }, [LONG_CONTENT.title, LONG_CONTENT.company]);
+        for (const [i, name] of (["title", "company"] as const).entries()) {
+          const inDetail = panes.detail[i];
+          expect(inDetail, `the detail pane draws the ${name}`).not.toBeNull();
+          expect({ visible: inDetail!.visible, cut: inDetail!.cut, ellipsis: inDetail!.ellipsis }, `the detail pane's ${name} is whole: nothing of it is cut`).toEqual({ visible: true, cut: false, ellipsis: false });
+          expect(inDetail!.left, `the detail pane's ${name} starts inside the viewport`).toBeGreaterThanOrEqual(0);
+          expect(inDetail!.right, `the detail pane's ${name} ends inside the viewport`).toBeLessThanOrEqual(width);
+          const inList = panes.list[i];
+          expect(inList, `the list pane draws the ${name}`).not.toBeNull();
+          expect({ visible: inList!.visible, lines: inList!.lines }, `the list pane's ${name} keeps one line`).toEqual({ visible: true, lines: 1 });
+          expect(!inList!.cut || inList!.ellipsis, `the list pane's ${name}: what does not fit ends in an ellipsis`).toBe(true);
+          expect(inList!.left, `the list pane's ${name} starts inside the viewport`).toBeGreaterThanOrEqual(0);
+          expect(inList!.right, `the list pane's ${name} ends inside the viewport`).toBeLessThanOrEqual(width);
         }
         const overflow = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
         expect(overflow.scrollWidth, "document scrollWidth").toBeLessThanOrEqual(overflow.clientWidth);

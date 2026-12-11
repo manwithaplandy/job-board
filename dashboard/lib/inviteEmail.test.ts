@@ -114,6 +114,32 @@ describe("buildInviteEmail colours", () => {
     expect(light).not.toMatch(new RegExp(`[^-]color:\\s*${palette.main[0]}`, "i"));
   });
 
+  // Fix round 1, C3. The tests above find each palette colour somewhere in each mode's part of the HTML; a button
+  // whose fill and label had swapped, or a dark override on the wrong element, would pass them. These read the
+  // button itself: the cell's fill (its bgcolor attribute and its style, for clients that read only one), the
+  // link's own colour, and the two dark rules that override exactly those.
+  test("the button's cell is filled with main and its link is onMain, in light by attribute and style, in dark by override", () => {
+    const cell = html.match(/<td\b[^>]*class="rf-btn"[^>]*>/)?.[0] ?? "";
+    expect(cell, "the button's cell").not.toBe("");
+    const link = html.slice(html.indexOf(cell) + cell.length).match(/<a\b[^>]*>/)?.[0] ?? "";
+    expect(link, "the link in the button's cell").toContain('href="https://rolefit.app/signup?code=RF-AAAA-2222"');
+    const [main, onMain] = [palette.main[0].toLowerCase(), palette.onMain[0].toLowerCase()];
+    const styleOf = (tag: string) => Object.fromEntries((tag.match(/style="([^"]*)"/)?.[1] ?? "").split(";").filter(Boolean).map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim().toLowerCase()]));
+    expect(cell.match(/bgcolor="([^"]*)"/)?.[1].toLowerCase(), "the cell's bgcolor").toBe(main);
+    expect(styleOf(cell).background, "the cell's background").toBe(main);
+    expect(styleOf(cell).color, "the cell sets no text colour of its own").toBeUndefined();
+    expect(styleOf(link).color, "the link's colour").toBe(onMain);
+    expect(styleOf(link).background, "the link has no fill of its own").toBeUndefined();
+    // The dark block: one rule for the cell's fill and one for its link's colour, each marked important (an inline
+    // style outranks a stylesheet rule that is not).
+    const darkRule = (selector: string) => [...dark.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => sel.split(",").map((one) => one.trim()).includes(selector)).map(([, , body]) => body.trim().toLowerCase());
+    expect(darkRule(".rf-btn")).toEqual([`background: ${palette.main[1].toLowerCase()} !important;`]);
+    expect(darkRule(".rf-btn a")).toEqual([`color: ${palette.onMain[1].toLowerCase()} !important;`]);
+    // The two modes' buttons are not the same colours, so the overrides are doing something.
+    expect(palette.main[1].toLowerCase()).not.toBe(main);
+    expect(palette.onMain[1].toLowerCase()).not.toBe(onMain);
+  });
+
   test("text keeps its contrast in both modes: 4.5:1 for text, on the surface it is drawn on", () => {
     for (const m of [0, 1] as const) {
       const text = (key: "text" | "textSecondary" | "link", on: "surface" | "page" | "soft") => contrast(palette[key][m], palette[on][m]);

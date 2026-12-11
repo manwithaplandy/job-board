@@ -85,6 +85,9 @@ describe("the first message handed over by the empty page", () => {
       const answered = requests.filter((r) => !r.signal?.aborted);
       expect(answered, "requests that were not cancelled").toHaveLength(1);
       expect(answered[0].body).toContain("Find me remote roles");
+      // Fix round 1, C3: and no request at all besides it. A send that was started, cancelled and made again would
+      // leave one answered request too, and a turn the server may already have begun.
+      expect(requests, "every request made, cancelled or not").toHaveLength(1);
       expect(actions.renameThreadAction, "the thread is named once").toHaveBeenCalledTimes(1);
     });
   }
@@ -95,8 +98,35 @@ describe("the first message handed over by the empty page", () => {
     await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
     const answered = requests.filter((r) => !r.signal?.aborted);
     expect(answered).toHaveLength(1);
+    expect(requests, "every request made, cancelled or not").toHaveLength(1);
     expect(JSON.parse(answered[0].body).documentIds).toEqual(["doc-1", "doc-2"]);
   });
+
+  // Fix round 1, C3. StrictMode's second mount is the same component instance; a real unmount is not. A chat that is
+  // unmounted before its deferred send runs (the page was left, or its key changed, in the same task it mounted in)
+  // must neither send from the dead chat nor use the handed-over message up: the chat mounted next for the thread
+  // sends it, once, and shows the answer.
+  for (const [name, wrap] of [
+    ["in production", (node: React.ReactNode) => node],
+    ["in development (StrictMode)", (node: React.ReactNode) => <StrictMode>{node}</StrictMode>],
+  ] as const) {
+    test(`a chat unmounted before its send runs, then mounted again ${name}: the message is sent once, by the second`, async () => {
+      stashFirstMessage(THREAD, { text: "Find me remote roles", documentIds: ["doc-1"] });
+      // No await between the two: the first chat's microtask has not run when it is unmounted.
+      const first = render(wrap(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />));
+      first.unmount();
+      expect(requests, "nothing was sent by the chat that is gone").toHaveLength(0);
+      render(wrap(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />));
+      await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
+      await settle();
+      expect(screen.getAllByText("Find me remote roles", { selector: IN_TRANSCRIPT }), "the sent text, once").toHaveLength(1);
+      expect(screen.getAllByText("Here are two roles.", { selector: IN_TRANSCRIPT }), "the reply, once").toHaveLength(1);
+      expect(requests, "every request made, cancelled or not").toHaveLength(1);
+      expect(requests[0].signal?.aborted ?? false, "and it was not cancelled").toBe(false);
+      expect(JSON.parse(requests[0].body).documentIds).toEqual(["doc-1"]);
+      expect(actions.renameThreadAction, "the thread is named once").toHaveBeenCalledTimes(1);
+    });
+  }
 
   // ?compare=a,b on a conversation: one structured message, then the query is cleared once.
   for (const [name, wrap] of [
@@ -108,6 +138,7 @@ describe("the first message handed over by the empty page", () => {
       await screen.findByText("Here are two roles.", { selector: IN_TRANSCRIPT });
       const answered = requests.filter((r) => !r.signal?.aborted);
       expect(answered, "requests that were not cancelled").toHaveLength(1);
+      expect(requests, "every request made, cancelled or not").toHaveLength(1);
       expect(answered[0].body).toContain("greenhouse:acme:1001");
       expect(router.replace, "the query is cleared once").toHaveBeenCalledTimes(1);
     });

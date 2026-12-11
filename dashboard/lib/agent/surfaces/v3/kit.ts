@@ -460,8 +460,53 @@ const UTILITY_CSS = `
 }
 `;
 
+// A range input and a textarea a view wrote itself, and jb-slider's own input (a native range): drawn from the
+// tokens, not in the browser's look. In dark the browser's track was its own grey, 1.4:1 on the surface, and a
+// textarea's focus ring the browser's blue. Each element is named inside :where(), which weighs nothing, so any rule
+// a view wrote for its own element wins. A part of one engine in a selector list makes the other engine drop the
+// whole rule, so each engine's track and thumb has a rule of its own. The track is one colour: the part before the
+// thumb is not filled (fix round 1, C2).
+const BARE_CONTROLS_CSS = `
+:where(input[type="range"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  height: var(--space-4);
+  background: transparent;
+  accent-color: var(--focus-ring);
+  cursor: pointer;
+}
+:where(input[type="range"])::-webkit-slider-runnable-track { height: var(--space-1); border-radius: var(--radius-badge); background: var(--border-strong); }
+:where(input[type="range"])::-moz-range-track { height: var(--space-1); border-radius: var(--radius-badge); background: var(--border-strong); }
+:where(input[type="range"])::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  margin-top: calc((var(--space-1) - var(--space-4)) / 2);
+  border: 0;
+  border-radius: var(--radius-badge);
+  background: var(--focus-ring);
+}
+:where(input[type="range"])::-moz-range-thumb { width: var(--space-4); height: var(--space-4); border: 0; border-radius: var(--radius-badge); background: var(--focus-ring); }
+:where(input[type="range"]):disabled { opacity: 0.5; cursor: default; }
+:where(textarea) {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-control);
+  line-height: 1.5;
+}
+:where(input[type="range"]):focus-visible, :where(textarea):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+`;
+
 export const KIT_CSS: string =
-  tokenBlock(":root", KIT_TOKENS.light) + tokenBlock(':root[data-theme="dark"]', KIT_TOKENS.dark) + BASE_CSS + CHART_CSS + LAYOUT_CSS + CONTROLS_CSS + UTILITY_CSS;
+  tokenBlock(":root", KIT_TOKENS.light) + tokenBlock(':root[data-theme="dark"]', KIT_TOKENS.dark) + BASE_CSS + BARE_CONTROLS_CSS + CHART_CSS + LAYOUT_CSS + CONTROLS_CSS + UTILITY_CSS;
 
 // Plain ES2017 in a string: it is never bundled, it runs inside the frame. No "//"
 // anywhere in it (the static check reads "//" as a URL), so comments are /* */.

@@ -489,3 +489,70 @@ describe("variant 3 kit shapes (Task 11)", () => {
   });
 });
 
+
+// Task M fix round 1, C2. A view may hold a range input and a textarea it wrote itself, and jb-slider's own input is
+// a native range: all drew in the browser's look (in dark the range's track was the browser's grey, rgb(59, 59, 59),
+// 1.4:1 on the surface; a textarea's focus ring was the browser's blue `outline: auto`). The kit draws them from its
+// tokens, in rules that weigh nothing (:where), so whatever a view wrote for its own element still wins.
+describe("variant 3 kit: a bare range input and a bare textarea (fix round 1, C2)", () => {
+  const all = rules(KIT_CSS.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, ""));
+  const exactly = (selector: string) => all.filter(([sel]) => sel.includes(selector)).map(([, body]) => body).join(" ");
+  const RANGE = ':where(input[type="range"])';
+  const AREA = ":where(textarea)";
+
+  test("the range's track is the kit's control boundary and its thumb the interaction colour, in both engines' parts", () => {
+    expect(exactly(RANGE)).toMatch(/-webkit-appearance: none;/);
+    expect(exactly(RANGE)).toMatch(/(?:^|[\s;])appearance: none;/);
+    expect(exactly(RANGE)).toMatch(/background: transparent;/);
+    for (const track of ["::-webkit-slider-runnable-track", "::-moz-range-track"]) {
+      const body = exactly(RANGE + track);
+      expect({ track, fill: /background: var\(--border-strong\);/.test(body), round: /border-radius: var\(--radius-badge\);/.test(body), height: /height: var\(--space-1\);/.test(body) }).toEqual({ track, fill: true, round: true, height: true });
+    }
+    for (const thumb of ["::-webkit-slider-thumb", "::-moz-range-thumb"]) {
+      const body = exactly(RANGE + thumb);
+      expect({ thumb, fill: /background: var\(--focus-ring\);/.test(body), round: /border-radius: var\(--radius-badge\);/.test(body), size: /width: var\(--space-4\);/.test(body) && /height: var\(--space-4\);/.test(body), flat: /border: 0;/.test(body) }).toEqual({ thumb, fill: true, round: true, size: true, flat: true });
+    }
+    // WebKit and Blink do not centre a thumb taller than its track; Gecko does.
+    expect(exactly(RANGE + "::-webkit-slider-thumb")).toMatch(/margin-top: calc\(\(var\(--space-1\) - var\(--space-4\)\) \/ 2\);/);
+    // One engine's part in a selector list makes the other engine drop the whole rule: each has a rule of its own.
+    for (const [sel] of all) expect(sel.some((one) => one.includes("::-webkit-")) && sel.some((one) => one.includes("::-moz-")), sel.join(", ")).toBe(false);
+  });
+
+  test("a track and a thumb can be seen on the surface: 3:1 in both modes", () => {
+    for (const [mode, i] of [["light", 0], ["dark", 1]] as const) {
+      expect(contrast(palette[KIT_TOKEN_SOURCES["--border-strong"]][i], palette.surface[i]), `${mode} track`).toBeGreaterThanOrEqual(3);
+      expect(contrast(palette[KIT_TOKEN_SOURCES["--focus-ring"]][i], palette.surface[i]), `${mode} thumb`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test("a bare textarea has the kit's type, fill, border, padding and corners", () => {
+    const body = exactly(AREA);
+    for (const declaration of [
+      "font: inherit;", "font-size: var(--font-size-control);", "line-height: 1.5;", "padding: var(--space-2) var(--space-3);",
+      "border: 1px solid var(--border-strong);", "border-radius: var(--radius-control);", "background: var(--bg-surface);", "color: var(--text-primary);",
+    ]) {
+      expect(body, declaration).toContain(declaration);
+    }
+  });
+
+  test("both take the kit's focus ring, not the browser's", () => {
+    for (const selector of [`${RANGE}:focus-visible`, `${AREA}:focus-visible`]) {
+      expect(exactly(selector), selector).toMatch(/outline: 2px solid var\(--focus-ring\);\s*outline-offset: 2px;/);
+    }
+  });
+
+  test("every rule for them weighs nothing: the element is named only inside :where()", () => {
+    const named = all.flatMap(([sel]) => sel).filter((one) => /textarea|type="range"|slider-thumb|slider-runnable-track|range-thumb|range-track/.test(one));
+    // The placeholder rule (Task 11) is the kit's earlier rule, left as it was.
+    const added = named.filter((one) => one !== "textarea::placeholder");
+    expect(added.length).toBeGreaterThanOrEqual(9);
+    for (const one of added) expect(one, one).toMatch(/^:where\((?:textarea|input\[type="range"\])\)(?::[a-z-]+|::-[a-z-]+)?$/);
+  });
+
+  test("jb-slider's own input keeps its 44px target and takes the same track and thumb", () => {
+    const own = exactly(".jb-slider__input");
+    expect(own).toMatch(/min-height: var\(--target-size\);/);
+    // Nothing in its class rule puts the browser's look back.
+    expect(own).not.toMatch(/appearance:\s*auto/);
+  });
+});

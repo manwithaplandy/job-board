@@ -1,5 +1,6 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Frame, type Locator, type Page } from "@playwright/test";
 import { AGENT_HARNESS_STATES, APPROVAL_TITLE, LONG_TOKEN } from "../../components/agent/agentPageFixtureStates";
+import { KIT_POINTS } from "../../lib/agent/surfaces/v3/galleryDocuments";
 import { KIT_CSS } from "../../lib/agent/surfaces/v3/kit";
 import { palette } from "../../themes/sunny/palette";
 import { offPaletteColours, unreadableText } from "./paletteSweep";
@@ -1980,6 +1981,60 @@ async function sandboxDocument(page: Page, mode: "light" | "dark") {
   return { handle: handle!, frame: frame! };
 }
 
+/**
+ * A code view has drawn and stopped moving: its fonts are in, no animation or transition that ends is running, and its
+ * document has been the same size for six reads in a row, 30 ms apart (the host sizes the frame to its content, which
+ * lays the view out again). A condition in place of a fixed wait (Task M fix round 1, C3). The reads are on a timer and
+ * not on animation frames: at 320 the workspace's frame is beside the viewport, and Chromium gives a frame that is off
+ * screen no animation frames, so a condition polled on them would never be asked.
+ */
+async function frameSettled(frame: Frame) {
+  await frame.evaluate(() => {
+    delete (window as unknown as { __settled?: unknown }).__settled;
+  });
+  await frame.waitForFunction(
+    () => {
+      const w = window as unknown as { __settled?: { size: string; reads: number } };
+      const size = [document.documentElement.scrollWidth, document.documentElement.scrollHeight, window.innerWidth, window.innerHeight].join("x");
+      const moving = document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
+      const state = (w.__settled ??= { size, reads: 0 });
+      if (moving || document.fonts.status !== "loaded" || state.size !== size) {
+        state.size = size;
+        state.reads = 0;
+        return false;
+      }
+      state.reads += 1;
+      return state.reads >= 6;
+    },
+    undefined,
+    { polling: 30, timeout: 10_000 },
+  );
+}
+
+/** What a screenshot holds down each of the given columns (pixels across), as hex colours; read in a blank page's canvas. */
+async function paintedColumns(page: Page, png: Buffer, xs: number[]): Promise<string[][]> {
+  const bench = await page.context().newPage();
+  try {
+    return await bench.evaluate(
+      async ([base64, columns]) => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(bitmap, 0, 0);
+        return columns.map((x) => {
+          const data = context.getImageData(Math.max(0, Math.min(bitmap.width - 1, Math.round(x))), 0, 1, bitmap.height).data;
+          const column: string[] = [];
+          for (let i = 0; i < data.length; i += 4) column.push(`#${[data[i], data[i + 1], data[i + 2]].map((n) => n.toString(16).padStart(2, "0")).join("")}`);
+          return column;
+        });
+      },
+      [png.toString("base64"), xs] as [string, number[]],
+    );
+  } finally {
+    await bench.close();
+  }
+}
+
 for (const mode of ["light", "dark"] as const) {
   const m = mode === "light" ? 0 : 1;
   test.describe(`Task 11: the sandbox kit in ${mode}`, () => {
@@ -2030,25 +2085,37 @@ for (const mode of ["light", "dark"] as const) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await open(page, "agent-page-code-kit");
       const { frame } = await sandboxDocument(page, mode);
-      await page.waitForTimeout(600);
+      await frameSettled(frame);
+      const sweeps = async (state: string) => {
+        await frameSettled(frame);
+        // Every colour in the frame is the palette's: no entry is let through for the browser's own grey on a range
+        // input any more, because the kit draws the track itself (Task M fix round 1, C1 and C2).
+        expect(await offPaletteColours(frame, m), `${state}: palette, inside the frame`).toEqual([]);
+        const reading = await unreadableText(frame);
+        expect(reading.failures, `${state}: reading, inside the frame`).toEqual([]);
+        expect(reading.unassessed, `${state}: text over a background-image, inside the frame`).toEqual([]);
+        return reading.read;
+      };
       // jb-active is on an open select's option only: open the first select and move down once.
       await frame.locator("jb-select button, jb-select [role=combobox]").first().click();
       await page.keyboard.press("ArrowDown");
+      // The open list is swept as it stands (it was closed before the sweep ran: fix round 1, C3).
+      const active = frame.locator(".jb-select__option.jb-active");
+      await expect(active).toHaveCount(1);
+      await expect(active).toBeVisible();
+      expect(await frame.locator(".jb-select__option").count(), "the open list's options").toBe(3);
+      for (const option of await frame.locator(".jb-select__option").all()) await expect(option).toBeVisible();
+      const readOpen = await sweeps("the select open");
       const classes = [...new Set([...KIT_CSS.matchAll(/([^{}]+)\{/g)].flatMap((x) => [...x[1].matchAll(/\.([A-Za-z_][\w-]*)/g)].map((y) => y[1])))];
       // jb-chart-probe: a measuring element the kit removes at once. (jb-chart-ring is drawn by the donut with nothing
       // in it, below.)
       const missing = await frame.evaluate((names) => names.filter((n) => n !== "jb-chart-probe" && !document.querySelector("." + n)), classes);
       expect(missing, "kit classes drawn nowhere in the frame").toEqual([]);
       await page.keyboard.press("Escape");
-      // KIT DEFECT (reported in Task 12, kit not changed): in dark the unfilled part of jb-slider's native range track is the
-      // browser's own grey (#3b3b3b), because the kit sets accent-color and nothing else on it. Named here so the sweep
-      // stays strict for everything else; remove the entry when the kit draws the track from its tokens.
-      const nativeSliderTrack = mode === "dark" ? ["#3b3b3b"] : [];
-      expect(await offPaletteColours(frame, m, nativeSliderTrack), "palette, inside the frame").toEqual([]);
-      const reading = await unreadableText(frame);
-      expect(reading.failures, "reading, inside the frame").toEqual([]);
-      expect(reading.unassessed, "text over a background-image, inside the frame").toEqual([]);
-      expect(reading.read, "the sweep read the frame's text").toBeGreaterThan(40);
+      await expect(frame.locator(".jb-select__option.jb-active")).toHaveCount(0);
+      const readClosed = await sweeps("the select closed");
+      expect(readClosed, "the sweep read the frame's text").toBeGreaterThan(40);
+      expect(readOpen, "with the list open the sweep read its options too").toBeGreaterThan(readClosed);
       expect(seen.errors, "console errors").toEqual([]);
       await expectOnlyFrameCspNoise(page, seen);
     });
@@ -2057,11 +2124,27 @@ for (const mode of ["light", "dark"] as const) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await open(page, "agent-page-code-kit");
       const { frame } = await sandboxDocument(page, mode);
-      await page.waitForTimeout(600);
+      await frameSettled(frame);
       const fills = await frame.evaluate(() => [...document.querySelectorAll<HTMLElement>(".jb-meter__fill")].map((f) => ({ want: Number(f.dataset.fill), got: Math.round((f.getBoundingClientRect().width / (f.parentElement as HTMLElement).getBoundingClientRect().width) * 100) })));
       expect(fills.length).toBeGreaterThanOrEqual(2);
       for (const f of fills) expect(Math.abs(f.got - f.want), `meter ${f.want}`).toBeLessThanOrEqual(1);
       expect(await frame.locator("svg.jb-chart text").count(), "the charts drew labels").toBeGreaterThan(5);
+      // The donut's own total, in its hole: the sum of its points (any five texts in any chart passed before: fix round 1, C3).
+      const total = frame.locator("#c-ring svg.jb-chart text.jb-chart-total");
+      await expect(total).toHaveCount(1);
+      await total.scrollIntoViewIfNeeded();
+      await expect(total).toBeVisible();
+      await expect(total).toHaveText(String(KIT_POINTS.reduce((sum, point) => sum + point.value, 0)));
+      expect(await frame.locator("#c-ring svg.jb-chart path.jb-chart-mark").count(), "one slice for each point").toBe(KIT_POINTS.length);
+      const placed = await frame.locator("#c-ring svg.jb-chart").evaluate((svg) => {
+        const slices = [...svg.querySelectorAll(".jb-chart-mark")].map((slice) => slice.getBoundingClientRect());
+        const ring = { left: Math.min(...slices.map((b) => b.left)), right: Math.max(...slices.map((b) => b.right)), top: Math.min(...slices.map((b) => b.top)), bottom: Math.max(...slices.map((b) => b.bottom)) };
+        const t = svg.querySelector(".jb-chart-total")!.getBoundingClientRect();
+        return { fill: getComputedStyle(svg.querySelector(".jb-chart-total")!).fill, across: Math.abs((ring.left + ring.right) / 2 - (t.left + t.width / 2)), down: Math.abs((ring.top + ring.bottom) / 2 - (t.top + t.height / 2)), height: t.height };
+      });
+      expect(hexOf(placed.fill), "the total's ink").toBe(palette.text[m]);
+      expect(placed.across, "the total is in the middle of the ring, across").toBeLessThanOrEqual(2);
+      expect(placed.down, "the total is in the middle of the ring, down").toBeLessThanOrEqual(placed.height);
     });
 
     // Fix round 1, B6: a donut whose values total zero has no slice to draw, so the kit draws a faint whole ring and
@@ -2103,6 +2186,98 @@ for (const mode of ["light", "dark"] as const) {
       expect(drawn.offCentre[1], "the total is in the middle of the ring, down").toBeLessThanOrEqual(drawn.total.box[1]);
       // (The frame-wide palette sweep in the test above reads every svg part's stroke and fill, this ring and total
       // among them, and that test now fails if no ring is drawn.)
+    });
+
+    // Fix round 1, C2: a range input and a textarea a view wrote itself, with no class of the kit's, were drawn in the
+    // browser's own look: in dark a grey track at 1.4:1 on the surface, and the browser's blue focus ring on the
+    // textarea. The kit draws both from its tokens now, each named inside :where(), so whatever a view wrote for its
+    // own element still wins. The track and the thumb are read from a screenshot of each input: what is painted.
+    test("agent-page-code-kit: a range input and a textarea the view wrote itself are drawn in the kit's colours, and the view's own rules for them win", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, "agent-page-code-kit");
+      const { frame } = await sandboxDocument(page, mode);
+      await frameSettled(frame);
+      const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+      const css = (hex: string) => `rgb(${channels(hex).join(", ")})`;
+      const near = (a: string, b: string) => channels(a).every((v, i) => Math.abs(v - channels(b)[i]) <= 2);
+      /** The rows of a column painted in a colour: how many, and where their middle is. */
+      const run = (column: string[], colour: string) => {
+        const rows = column.flatMap((c, y) => (near(c, colour) ? [y] : []));
+        return { length: rows.length, middle: rows.length > 0 ? (rows[0] + rows[rows.length - 1] + 1) / 2 : -1 };
+      };
+      const luminance = (hex: string) => {
+        const [r, g, b] = channels(hex).map((n) => (n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const contrast = (a: string, b: string) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+      const track = palette.fieldBorder[m];
+      const thumb = palette.focus[m];
+
+      const RANGES = [
+        { name: "the bare range input", selector: "#k-range", height: 16 },
+        // The view gave this one the height of a touch target; the kit's own height did not override it.
+        { name: "the range input the view sized", selector: ".kit-own-range", height: 44 },
+        { name: "jb-slider's own input", selector: ".jb-slider__input", height: 44 },
+      ];
+      for (const { name, selector, height } of RANGES) {
+        const input = frame.locator(selector).first();
+        await input.scrollIntoViewIfNeeded();
+        const at = await input.evaluate((el) => {
+          const i = el as HTMLInputElement;
+          const box = i.getBoundingClientRect();
+          const s = getComputedStyle(i);
+          return { fraction: (Number(i.value) - Number(i.min)) / (Number(i.max) - Number(i.min)), width: box.width, height: box.height, fill: s.backgroundColor, appearance: s.appearance };
+        });
+        expect(at.fill, `${name}: the browser's own fill behind the track is gone`).toBe("rgba(0, 0, 0, 0)");
+        expect(at.appearance, `${name}: not the browser's look`).toBe("none");
+        expect(at.height, `${name}: its height`).toBe(height);
+        // The thumb is 16px across and travels the box's width less its own.
+        const centre = 8 + at.fraction * (at.width - 16);
+        const [before, onThumb, after] = await paintedColumns(page, await input.screenshot(), [centre / 2, centre, (centre + at.width) / 2]);
+        const backdrop = before[0];
+        expect(Object.values(palette).some((pair) => near(pair[m], backdrop)), `${name}: what is behind it (${backdrop}) is a palette colour`).toBe(true);
+        for (const [where, column] of [["before the thumb", before], ["after the thumb", after]] as const) {
+          const drawn = run(column, track);
+          const seen = [...new Set(column)].join(" ");
+          expect(drawn.length, `${name}: the track ${where} is 4px of the field border colour ${track} (painted: ${seen})`).toBeGreaterThanOrEqual(3);
+          expect(drawn.length, `${name}: the track ${where} is 4px tall (painted: ${seen})`).toBeLessThanOrEqual(5);
+          expect(Math.abs(drawn.middle - at.height / 2), `${name}: the track ${where} is in the middle of its box`).toBeLessThanOrEqual(1);
+          expect(column.filter((c) => !near(c, track) && !near(c, backdrop)).length, `${name}: nothing but the track is painted ${where}, an edge aside (painted: ${seen})`).toBeLessThanOrEqual(2);
+        }
+        const knob = run(onThumb, thumb);
+        expect(knob.length, `${name}: the thumb is 16px of the interaction colour ${thumb} (painted: ${[...new Set(onThumb)].join(" ")})`).toBeGreaterThanOrEqual(14);
+        expect(knob.length, `${name}: the thumb is 16px tall`).toBeLessThanOrEqual(16);
+        expect(Math.abs(knob.middle - at.height / 2), `${name}: the thumb is in the middle of its box`).toBeLessThanOrEqual(1);
+        expect(contrast(track, backdrop), `${name}: the track against what is behind it`).toBeGreaterThanOrEqual(3);
+        expect(contrast(thumb, backdrop), `${name}: the thumb against what is behind it`).toBeGreaterThanOrEqual(3);
+      }
+
+      const areas = await frame.evaluate(() => {
+        const read = (selector: string) => {
+          const s = getComputedStyle(document.querySelector(selector)!);
+          return { fill: s.backgroundColor, ink: s.color, border: `${s.borderTopWidth} ${s.borderTopStyle} ${s.borderTopColor}`, radius: s.borderTopLeftRadius, padding: `${s.paddingTop} ${s.paddingLeft}`, family: s.fontFamily, size: s.fontSize };
+        };
+        return { bare: read("#k-notes"), own: read(".kit-own-area"), body: getComputedStyle(document.body).fontFamily };
+      });
+      const kitArea = { fill: css(palette.surface[m]), ink: css(palette.text[m]), border: `1px solid ${css(palette.fieldBorder[m])}`, radius: "10px", padding: "8px 12px", family: areas.body, size: "14px" };
+      expect(areas.bare, "a bare textarea: the kit's fill, ink, border, radius, padding and type").toEqual(kitArea);
+      // The view's rule for its own textarea (a border in the link colour, a card's radius) wins; what it did not write is the kit's.
+      expect(areas.own, "the textarea the view styled").toEqual({ ...kitArea, border: `1px solid ${css(palette.link[m])}`, radius: "18px" });
+
+      // Focus from the keyboard: the kit's ring (2px, solid, the interaction colour), not the browser's `outline: auto`.
+      for (const selector of ["#k-notes", "#k-range"]) {
+        const control = frame.locator(selector);
+        await control.focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await expect(control).toBeFocused();
+        const ring = await control.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return { visible: el.matches(":focus-visible"), ring: `${s.outlineWidth} ${s.outlineStyle} ${s.outlineColor}`, offset: s.outlineOffset };
+        });
+        expect(ring, `${selector} focused from the keyboard`).toEqual({ visible: true, ring: `2px solid ${css(thumb)}`, offset: "2px" });
+      }
+      expect(await offPaletteColours(frame, m), "palette, with a range input focused").toEqual([]);
     });
 
     test("agent-page-ask-pending: the view's own Send is not a main-fill action, so the composer's is the only one; Dismiss is readable", async ({ page }) => {
@@ -2155,7 +2330,7 @@ for (const mode of ["light", "dark"] as const) {
         await page.setViewportSize({ width: 320, height: 900 });
         await open(page, state);
         const { frame } = await sandboxDocument(page, mode);
-        await page.waitForTimeout(600);
+        await frameSettled(frame);
         const { scrollWidth, clientWidth } = await frame.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
         const wide = await frame.evaluate((w) => [...document.querySelectorAll("body *")].filter((el) => !el.closest(".jb-sr-only") && el.getBoundingClientRect().right > w + 0.5).slice(0, 6).map((el) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""}`), clientWidth);
         expect(scrollWidth, `the frame document's scrollWidth (wider than ${clientWidth}: ${wide.join(", ")})`).toBeLessThanOrEqual(clientWidth);

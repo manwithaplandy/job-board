@@ -157,6 +157,81 @@ describe("ThemeProvider / useThemeChoice", () => {
     }
   });
 
+  // Task M fix round 2, A3. A page restored from the back/forward cache is the old document as it was left: no
+  // head script runs and nothing mounts, so the provider still held the choice it read on mount. Choose Dark, go to
+  // another page, choose Light in another tab, come Back: the page was Dark, and its control said Dark, against a
+  // cookie that said Light. A `pageshow` whose `persisted` is true is that restore: the cookie is read again.
+  /** What the browser sends when a page is shown: `persisted` is true only for a restore from the cache. */
+  const pageShown = (persisted: boolean) => {
+    const event = new Event("pageshow");
+    Object.defineProperty(event, "persisted", { value: persisted });
+    act(() => { window.dispatchEvent(event); });
+  };
+  const SYSTEM_COLORS = [`(prefers-color-scheme: light) ${THEME_COLOR.light}`, `(prefers-color-scheme: dark) ${THEME_COLOR.dark}`];
+
+  test("a page restored from the back/forward cache takes the cookie's choice as it is now: Light, then back to System, then Dark", () => {
+    renderProbe();
+    act(() => screen.getByText("go-dark").click());
+    expect(html().getAttribute("data-theme")).toBe("dark");
+
+    // Another tab chose Light while this page sat in the cache.
+    save("light");
+    pageShown(true);
+    expect(screen.getByTestId("choice").textContent).toBe("light");
+    expect(screen.getByTestId("astryx-mode").textContent).toBe("light");
+    expect(html().getAttribute("data-theme")).toBe("light");
+    expect(html().getAttribute("data-astryx-scheme")).toBe("light");
+    expect(themeColors()).toEqual([`all ${THEME_COLOR.light}`]);
+
+    // A change back to System takes the forced mode off again, and theme-color is the pair that follows the OS.
+    save("system");
+    pageShown(true);
+    expect(screen.getByTestId("choice").textContent).toBe("system");
+    expect(html().hasAttribute("data-theme")).toBe(false);
+    expect(themeColors()).toEqual(SYSTEM_COLORS);
+
+    save("dark");
+    pageShown(true);
+    expect(screen.getByTestId("choice").textContent).toBe("dark");
+    expect(html().getAttribute("data-theme")).toBe("dark");
+    expect(themeColors()).toEqual([`all ${THEME_COLOR.dark}`]);
+
+    // The cookie gone altogether (cleared in the other tab) is System.
+    clearCookie();
+    pageShown(true);
+    expect(screen.getByTestId("choice").textContent).toBe("system");
+    expect(html().hasAttribute("data-theme")).toBe(false);
+    expect(themeColors()).toEqual(SYSTEM_COLORS);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  test("a restore with the cookie unchanged changes nothing, and a first showing of the page (not persisted) does not read the cookie again", () => {
+    // The page as a load leaves it: the head script has written the cookie's mode and theme-color, then React mounted.
+    save("dark");
+    new Function(THEME_INIT_SCRIPT)();
+    renderProbe();
+    const before = { theme: html().getAttribute("data-theme"), colors: themeColors() };
+    expect(before).toEqual({ theme: "dark", colors: [`all ${THEME_COLOR.dark}`] });
+    pageShown(true);
+    expect(screen.getByTestId("choice").textContent).toBe("dark");
+    expect({ theme: html().getAttribute("data-theme"), colors: themeColors() }).toEqual(before);
+
+    // The first pageshow of a load has persisted false: the head script and the mount have already applied the cookie.
+    save("light");
+    pageShown(false);
+    expect(screen.getByTestId("choice").textContent).toBe("dark");
+    expect(html().getAttribute("data-theme")).toBe("dark");
+  });
+
+  test("the restore's listener goes with the provider", () => {
+    const { unmount } = renderProbe("dark");
+    unmount();
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.remove();
+    save("light");
+    pageShown(true);
+    expect(themeColors(), "an unmounted provider writes nothing").toEqual([]);
+  });
+
   test("the cookie lasts a year on every path and is not sent cross-site", () => {
     const writes: string[] = [];
     const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, "cookie")!;

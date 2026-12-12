@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Theme } from "@astryxdesign/core/theme";
 import { sunnyTheme } from "@/themes/sunny/built/sunny";
 import { readThemeChoice, THEME_COOKIE, writeThemeColor, type ThemeChoice } from "@/lib/theme";
@@ -25,6 +25,12 @@ const ONE_YEAR = 60 * 60 * 24 * 365;
  * Choosing writes the cookie, moves the Theme at once (it writes `data-theme` on <html>, or
  * removes it for System) and rewrites `<meta name="theme-color">`. Nothing asks the server:
  * no layout reads the cookie. The resolved light or dark mode is Astryx's `useTheme().mode`.
+ *
+ * A page restored from the back/forward cache is the old document as it was left: the head script
+ * does not run again and nothing mounts, so the choice held here can be older than the cookie
+ * (changed in another tab while this page sat in the cache). A `pageshow` whose `persisted` is
+ * true is that restore: the cookie is read again, a change back to System included, and the
+ * choice and `theme-color` follow it (Task M fix round 2, A3).
  */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [choice, setChoiceState] = useState<ThemeChoice>("system");
@@ -34,6 +40,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     // Not a derived value: it exists only in the browser, and the first render must match the static HTML.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (stored !== "system") setChoiceState(stored);
+  }, []);
+
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      const stored = readThemeChoice();
+      setChoiceState(stored);
+      writeThemeColor(stored);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
 
   const setChoice = useCallback((next: ThemeChoice) => {

@@ -1106,6 +1106,72 @@ test.describe("the appearance toggle", () => {
     expect(requests).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+  // Task M fix round 2, A3. A page restored from the back/forward cache is the old document as it was left: choose
+  // Dark, go to another page, choose Light in another tab, come Back, and the page was still Dark, with its control
+  // on Dark, against a cookie that said Light. The provider now reads the cookie again on a `pageshow` whose
+  // `persisted` is true.
+  //
+  // The event here is made by the test. No browser this suite can drive restores a page from that cache: Chromium's
+  // headless shell does not with Playwright's own arguments (they include --disable-back-forward-cache), nor without
+  // that flag (navigation.notRestoredReasons: "masked"), and WebKit does not either (probed on this build, fix
+  // round 2). So this is the real page, the real cookie and the real Theme, with the one thing the browser would
+  // send sent by hand; components/theme/ThemeProvider.test.tsx holds the same sequence in jsdom.
+  test("a page shown again from the back/forward cache takes the cookie's choice as it is now, a change back to System included", async ({ page, context, baseURL }) => {
+    const errors = watchConsole(page);
+    await page.goto(PROOF, { waitUntil: "networkidle" });
+    const toggle = page.locator('[data-proof="appearance"]');
+    await toggle.getByRole("radio", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect.poll(() => themeColors(page)).toEqual([`all ${palette.page[1]}`]);
+    const requests: string[] = [];
+    page.on("request", (request) => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
+    /** Another tab changes the cookie; then the browser shows this page again from its cache. */
+    const restoredWith = async (choice: "light" | "dark" | "system" | null) => {
+      if (choice === null) await context.clearCookies({ name: "rolefit-theme" });
+      else await context.addCookies([{ name: "rolefit-theme", value: choice, url: baseURL! }]);
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    };
+
+    await restoredWith("light");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect(toggle.getByRole("radio", { name: "Light" })).toHaveAttribute("aria-checked", "true");
+    await expect.poll(() => css(page, "body", "background-color")).toBe(rgb(palette.page[0]));
+    await expect.poll(() => themeColors(page)).toEqual([`all ${palette.page[0]}`]);
+    await expect(page.locator('[data-proof="resolved-mode"]')).toHaveText("Resolved mode: light");
+
+    await restoredWith("dark");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(toggle.getByRole("radio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
+    await expect.poll(() => css(page, "body", "background-color")).toBe(rgb(palette.page[1]));
+    await expect.poll(() => themeColors(page)).toEqual([`all ${palette.page[1]}`]);
+
+    // Back to System: the forced mode comes off <html>, and the OS (light here) decides again.
+    await restoredWith("system");
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
+    await expect(toggle.getByRole("radio", { name: "System" })).toHaveAttribute("aria-checked", "true");
+    await expect.poll(() => css(page, "body", "background-color")).toBe(rgb(palette.page[0]));
+    await expect.poll(() => themeColors(page)).toEqual([`(prefers-color-scheme: light) ${palette.page[0]}`, `(prefers-color-scheme: dark) ${palette.page[1]}`]);
+
+    await restoredWith("dark");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    // The cookie cleared in the other tab is System as well.
+    await restoredWith(null);
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
+    await expect(toggle.getByRole("radio", { name: "System" })).toHaveAttribute("aria-checked", "true");
+
+    // A first showing (persisted false) reads nothing: the head script and the mount have applied the cookie already.
+    await context.addCookies([{ name: "rolefit-theme", value: "dark", url: baseURL! }]);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false })));
+    await page.waitForTimeout(300);
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
+
+    // The restore asked the server for nothing, and the provider did not write the cookie itself.
+    await page.waitForLoadState("networkidle");
+    expect(requests).toEqual([]);
+    expect((await context.cookies()).find((c) => c.name === "rolefit-theme")?.value).toBe("dark");
+    expect(errors).toEqual([]);
+  });
 });
 
 

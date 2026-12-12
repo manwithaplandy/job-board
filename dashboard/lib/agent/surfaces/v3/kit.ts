@@ -488,7 +488,7 @@ const BARE_CONTROLS_CSS = `
   background: var(--focus-ring);
 }
 :where(input[type="range"])::-moz-range-thumb { width: var(--space-4); height: var(--space-4); border: 0; border-radius: var(--radius-badge); background: var(--focus-ring); }
-:where(input[type="range"]):disabled { opacity: 0.5; cursor: default; }
+:where(input[type="range"]:disabled) { opacity: 0.5; cursor: default; }
 :where(textarea) {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-strong);
@@ -499,7 +499,7 @@ const BARE_CONTROLS_CSS = `
   font-size: var(--font-size-control);
   line-height: 1.5;
 }
-:where(input[type="range"]):focus-visible, :where(textarea):focus-visible {
+:where(input[type="range"]:focus-visible), :where(textarea:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

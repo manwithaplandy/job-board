@@ -536,17 +536,17 @@ describe("variant 3 kit: a bare range input and a bare textarea (fix round 1, C2
   });
 
   test("both take the kit's focus ring, not the browser's", () => {
-    for (const selector of [`${RANGE}:focus-visible`, `${AREA}:focus-visible`]) {
+    for (const selector of [':where(input[type="range"]:focus-visible)', ":where(textarea:focus-visible)"]) {
       expect(exactly(selector), selector).toMatch(/outline: 2px solid var\(--focus-ring\);\s*outline-offset: 2px;/);
     }
   });
 
-  test("every rule for them weighs nothing: the element is named only inside :where()", () => {
+  test("the element and its states have zero specificity, including disabled and focus-visible", () => {
     const named = all.flatMap(([sel]) => sel).filter((one) => /textarea|type="range"|slider-thumb|slider-runnable-track|range-thumb|range-track/.test(one));
     // The placeholder rule (Task 11) is the kit's earlier rule, left as it was.
     const added = named.filter((one) => one !== "textarea::placeholder");
     expect(added.length).toBeGreaterThanOrEqual(9);
-    for (const one of added) expect(one, one).toMatch(/^:where\((?:textarea|input\[type="range"\])\)(?::[a-z-]+|::-[a-z-]+)?$/);
+    for (const one of added) expect(one, one).toMatch(/^:where\((?:textarea|input\[type="range"\])(?::disabled|:focus-visible)?\)(?:::-[a-z-]+)?$/);
   });
 
   test("jb-slider's own input keeps its 44px target and takes the same track and thumb", () => {

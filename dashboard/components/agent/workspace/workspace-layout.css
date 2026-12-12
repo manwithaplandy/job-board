@@ -30,22 +30,23 @@
 .agent-ws-title { flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The tab list scrolls sideways inside the header when the tabs do not fit (TabList overflow="scroll"). */
 .agent-ws-tabs { flex: 1 1 16rem; min-width: 0; }
-/* Astryx draws its arrows only on hover-capable devices. Leave room for each arrow and its
-   shadow outside the scrollport. While the list overflows, both ends keep their space so
-   appearing or disappearing arrows cannot move a tab under the pointer. */
+/* Keep focus padding inside the strip. A touch-only device has no arrows, so the selected
+   tab can use the full width without its last words disappearing into an edge fade. */
+.agent-ws-tabs > [role="tablist"] { margin-inline: 0; scroll-padding-inline: 0; mask-image: none; }
+/* Only hover-capable devices have scroll arrows. Keep space for both while the strip
+   overflows so an arrow appearing or disappearing cannot move a tab under the pointer. */
 @media (hover: hover) {
   .agent-ws-tabs:has(> button) { padding-inline: calc(var(--size-element-md) + var(--spacing-2)); }
-}
-/* Keep Astryx's focus padding inside the strip by cancelling its negative margins. */
-.agent-ws-tabs > [role="tablist"] { margin-inline: 0; scroll-padding-inline: var(--size-element-md); }
-.agent-ws-tabs:has(> button .lucide-chevron-left) > [role="tablist"] {
-  mask-image: linear-gradient(to right, transparent, black var(--spacing-6));
-}
-.agent-ws-tabs:has(> button .lucide-chevron-right) > [role="tablist"] {
-  mask-image: linear-gradient(to left, transparent, black var(--spacing-6));
-}
-.agent-ws-tabs:has(> button .lucide-chevron-left):has(> button .lucide-chevron-right) > [role="tablist"] {
-  mask-image: linear-gradient(to right, transparent, black var(--spacing-6), black calc(100% - var(--spacing-6)), transparent);
+  .agent-ws-tabs > [role="tablist"] { scroll-padding-inline: var(--size-element-md); }
+  .agent-ws-tabs:has(> button .lucide-chevron-left) > [role="tablist"] {
+    mask-image: linear-gradient(to right, transparent, black var(--spacing-6));
+  }
+  .agent-ws-tabs:has(> button .lucide-chevron-right) > [role="tablist"] {
+    mask-image: linear-gradient(to left, transparent, black var(--spacing-6));
+  }
+  .agent-ws-tabs:has(> button .lucide-chevron-left):has(> button .lucide-chevron-right) > [role="tablist"] {
+    mask-image: linear-gradient(to right, transparent, black var(--spacing-6), black calc(100% - var(--spacing-6)), transparent);
+  }
 }
 /* An unselected tab answers the pointer: Astryx's tab draws no hover of its own (carried from Task 8: the
    workspace tabs showed no hover change). The selected tab keeps its indicator. */

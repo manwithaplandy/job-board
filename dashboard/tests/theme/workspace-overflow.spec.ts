@@ -62,6 +62,26 @@ for (const mode of ["light", "dark"] as const) {
 
 test.describe("workspace tabs on a touch-only phone", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  for (const mode of ["light", "dark"] as const) {
+    test(`the selected label fits on entry and after keyboard navigation (${mode})`, async ({ page, context, baseURL }) => {
+      await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+      await page.goto(LONG_TABS, { waitUntil: "networkidle" });
+      const strip = page.getByRole("tablist", { name: "Workspace" });
+      const selected = strip.getByRole("tab", { selected: true });
+      const label = selected.locator("span > span:not([aria-hidden])");
+      for (const key of ["initial", "Home", "End"]) {
+        if (key !== "initial") {
+          await selected.press(key);
+          await page.keyboard.press("Enter");
+        }
+        await expect(label).toHaveText(key === "Home" ? LONG_TAB_LABELS[0] : LONG_TAB_LABELS.at(-1)!);
+        await expect(label).toBeInViewport({ ratio: 0.999, timeout: 2000 });
+        // A mask is paint only. An intersection check cannot tell if it fades the final digits.
+        await expect(strip).toHaveCSS("mask-image", "none");
+      }
+    });
+  }
+
   test("hidden arrows take no room away from the labels", async ({ page }) => {
     await page.goto(LONG_TABS, { waitUntil: "networkidle" });
     const strip = page.getByRole("tablist", { name: "Workspace" });

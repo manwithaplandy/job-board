@@ -44,7 +44,7 @@ export const HARNESS_VIEWS: Record<string, readonly string[]> = {
   // A pressed card reads its posting from the harness: answered, missing (the pane's Retry), or held (its loading state).
   "/ui-gallery/board": ["", "?mixed=1", "?detail=missing", "?detail=fail-once", "?hold=1", "?saved=error"],
   "/ui-gallery/board/detail": ["", "?state=loading", "?state=error", "?noapply=1", "?unreviewed=1"],
-  "/ui-gallery/profile-forms": ["hub", "account", "resume", "billing", "details", "personalization", "job", "filters", "advanced"].map((form) => `?form=${form}`),
+  "/ui-gallery/profile-forms": ["onboarding", "hub", "account", "resume", "billing", "details", "personalization", "job", "filters", "advanced"].map((form) => `?form=${form}`),
   "/ui-gallery/secondary": ["analytics", "tenants", "invites", "classification"].map((view) => `?view=${view}`),
   "/ui-gallery/workspaces": [
     ...["shortlist", "applications", "documents", "looking-for", "companies", "agent"].map((page) => `?page=${page}`),

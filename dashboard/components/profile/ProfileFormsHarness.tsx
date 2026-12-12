@@ -1,6 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { OnboardingForm } from "@/components/OnboardingForm";
+import { onboardingShell } from "@/components/onboardingShell";
+import { EntryShell } from "@/components/ui/SystemStates";
+import { hasErrors, validateOnboarding } from "@/lib/onboarding";
+import { parsePreferredLocations } from "@/lib/preferredLocations";
 import { useGalleryAnswers, useResumeExtractStandIn } from "@/app/ui-gallery/GallerySeal";
 import { EMPTY_EXCLUSIONS } from "@/lib/rolefit/companyExclusions";
 import type { ORModel } from "@/lib/openrouter";
@@ -22,7 +27,7 @@ import "./profile-layout.css";
 // The production settings forms with fixed data and a stubbed save action that writes what it
 // received into the page, for tests/theme/profile-forms.spec.ts (a browser spec: a first edit
 // thrown away by the shell's dirty tracking is invisible to jsdom).
-export type ProfileFormName = "hub" | "account" | "resume" | "billing" | "details" | "personalization" | "job" | "filters" | "advanced";
+export type ProfileFormName = "onboarding" | "hub" | "account" | "resume" | "billing" | "details" | "personalization" | "job" | "filters" | "advanced";
 
 const profile = {
   user_id: "u", resume_text: "Experienced engineer", resume_file_path: null, instructions: "", model_stage1: null,
@@ -76,6 +81,28 @@ export function ProfileFormsHarness({ form, slow = false, fail = false }: { form
     setPosted((all) => [...all, { confirm: [String(data.get("confirm"))] }]);
     return fail ? { error: "Type DELETE (or your email) to confirm." } : null;
   };
+  // An existing account cannot see this form without losing its profile. Use the same
+  // validation as the real action, but only record the submitted fields in this tab.
+  if (form === "onboarding") {
+    return (
+      <EntryShell {...onboardingShell}>
+        <OnboardingForm
+          locationOptions={[{ location: "London", count: 4 }, { location: "Remote", count: 2 }]}
+          action={async (_, data) => {
+            await action({ status: "idle" }, data);
+            if (fail) return { errors: { form: "Changes were not saved. Please try again." } };
+            const errors = validateOnboarding({
+              invited: true, hasProfile: false,
+              resumeText: String(data.get("resume_text") ?? ""),
+              preferredLocations: parsePreferredLocations(String(data.get("preferred_locations") ?? "")),
+            });
+            return hasErrors(errors) ? { errors } : null;
+          }}
+        />
+        <output hidden data-testid="posted">{JSON.stringify(posted)}</output>
+      </EntryShell>
+    );
+  }
   return (
     <div className="profile-page">
       {form === "hub" && <ProfileHub readiness={{

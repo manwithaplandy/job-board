@@ -509,3 +509,28 @@ for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
     }
   });
 }
+
+test("onboarding validates and submits the reviewed résumé and locations inside the gallery", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() !== "GET" || new globalThis.URL(r.url()).pathname.startsWith("/api/")) requests.push(r.url());
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(URL("onboarding"), { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: "Set up your board" })).toBeVisible();
+  const submit = save(page, "Build my board");
+  await submit.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Pick at least one location" })).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles({ name: "test.pdf", mimeType: "application/pdf", buffer: Buffer.from("fixture") });
+  const resume = field(page, /Résumé text/);
+  await expect(resume).toHaveValue(/Ada Lovelace/);
+  await typeInto(page, resume, "Reviewed text");
+  await page.getByRole("combobox", { name: /Locations to include/ }).click();
+  await page.getByRole("option", { name: /London/ }).click();
+  await submit.click();
+  await expect.poll(async () => (await posted(page)).at(-1)?.resume_text).toEqual(["Reviewed text"]);
+  expect(JSON.parse((await posted(page)).at(-1)!.preferred_locations[0])).toEqual(["London"]);
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect(requests).toEqual([]);
+});

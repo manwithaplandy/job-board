@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { requireUserId } from "@/lib/auth";
 import { cachedWithFallback } from "@/lib/cachedWithFallback";
 import { getProfile, getDistinctLocations } from "@/lib/queries";
+import { onboardingShell } from "@/components/onboardingShell";
 import { OnboardingForm } from "@/components/OnboardingForm";
 import { completeOnboarding } from "@/app/actions/onboarding";
 import { EntryShell } from "@/components/ui/SystemStates";
@@ -22,11 +23,7 @@ export default async function OnboardingPage() {
     { revalidate: 600, tags: ["catalog-distinct-locations"] },
   )();
   return (
-    <EntryShell
-      wide
-      title="Set up your board"
-      description="Add your résumé and the locations you want to search. We’ll start reviewing matching jobs on the next cycle."
-    >
+    <EntryShell {...onboardingShell}>
       <OnboardingForm action={completeOnboarding} locationOptions={locations} />
     </EntryShell>
   );

@@ -10,17 +10,25 @@ import { REFUSED, fetchBeforeHarness, harnessFetch, mountHarnessFetch, requestOf
  * what holds when one was missed.
  *
  * - fetch: while a gallery page is mounted, every request through window.fetch that is not a GET or a HEAD is
- *   refused in the browser and recorded, never sent (a server action is a POST with a Next-Action header). A
- *   harness that answers some paths itself (the agent's three route handlers, ./agent/AgentHarnessStubs.tsx) sits
- *   on top of this, so its answers still reach the page.
+ *   refused in the browser and recorded, never sent (a server action is a POST with a Next-Action header). So is
+ *   every request to one of the app's route handlers (/api/**), a GET included: a GET handler answers with the
+ *   visitor's own data, read with their credentials, and can record what it served, so the gallery showing it
+ *   would be the gallery showing production (Task M fix round 2, A1). What is left goes on: a page the gallery
+ *   navigates to, a framework asset, /_next/**, a GET to another origin. A harness that answers some paths itself
+ *   (the agent's three route handlers, ./agent/AgentHarnessStubs.tsx; useGalleryAnswers below) sits on top of
+ *   this, so its answers still reach the page.
  * - beacons: navigator.sendBeacon is refused and recorded the same way, unless a harness answers it itself.
  * - forms: a form that would post natively (the account menu's Sign out posts to /auth/signout) is stopped at
  *   the window and recorded. A form React submits (an action function, or an onSubmit that prevents the default)
  *   is already prevented by the time the event gets here and is left alone: what it calls goes through fetch.
  *
  * What was refused is in [data-testid=gallery-blocked] (JSON) and in the console ("The gallery refused POST …"),
- * so a spec can tell a control that reached the seal (a missing stub) from one its harness answered. tests/theme/gallery.spec.ts presses every control of every
- * gallery page and state and fails on either a request that left the page or a refusal recorded here.
+ * so a spec can tell a control that reached the seal (a missing stub) from one its harness answered.
+ * tests/theme/gallery.spec.ts presses every control of every gallery page and state and fails on either a request
+ * that left the page for the app's server code or a refusal recorded here.
+ *
+ * What this does not see: a request that is not made with fetch or sendBeacon (an image, XMLHttpRequest, an
+ * EventSource). No gallery page makes one to the app's server; the sweep watches the network for any that would.
  */
 
 /** A harness's own answer to a beacon: true when it took it (and recorded it), so the seal sends and refuses nothing. */
@@ -36,7 +44,7 @@ export function mountBeaconStub(stub: BeaconStub): () => void {
   };
 }
 
-/** A write a harness answers itself: the request, as its component made it. */
+/** A request a harness answers itself, as its component made it. */
 export type GalleryRequest = { url: URL; method: string; body: BodyInit | null | undefined };
 
 type Answerer = { current: (request: GalleryRequest) => Response | Promise<Response> | null };
@@ -45,10 +53,10 @@ const answerers: Answerer[] = [];
 let unmountAnswers: (() => void) | null = null;
 
 /**
- * A harness's own answers to the writes its components make with fetch, while the harness is mounted: `answer`
- * returns the response for a same-origin request it stands in for (recording it for the spec), or null, and then the
- * request meets the seal like any other. For a component whose request is its own fetch call, not a prop the
- * harness could replace (the board's filter save, the billing buttons).
+ * A harness's own answers to the requests its components make with fetch, reads and writes alike, while the
+ * harness is mounted: `answer` returns the response for a same-origin request it stands in for (recording it for
+ * the spec), or null, and then the request meets the seal like any other. For a component whose request is its own
+ * fetch call, not a prop the harness could replace (the board's filters and postings, the billing buttons).
  *
  * A page can mount several (the profile forms' harness answers the Stripe routes and the résumé extract): a request
  * is offered to each, the last mounted first, and the seal takes what none answers. They share one fetch, because
@@ -103,6 +111,18 @@ export function useResumeExtractStandIn(record?: (fields: string[][]) => void, f
     record?.(body instanceof FormData ? [...body.entries()].map(([field, value]) => (value instanceof File ? [field, value.name, value.type, String(value.size)] : [field, value])) : []);
     return fail ? Response.json({ error: "could not read that file" }, { status: 422 }) : Response.json({ markdown: GALLERY_EXTRACTED_RESUME });
   });
+}
+
+/**
+ * The root layout's generation provider (components/generation/GenerationToastProvider.tsx) polls
+ * GET /api/generations while a generation it was told of is pending: its own fetch, on every page. A gallery page
+ * whose stand-in "starts" a generation (the shortlist's and the companies page's Generate buttons) sets that poll
+ * going, and it asked the real route with the visitor's credentials (Task M fix round 2, A1: found by the sweep once
+ * the seal refused reads of route handlers). A page that can start one calls this: the poll is answered in the
+ * browser as the route answers when nothing is running, which is true of the gallery.
+ */
+export function useGenerationsStandIn(): void {
+  useGalleryAnswers(({ url, method }) => (method === "GET" && url.pathname === "/api/generations" ? Response.json({ generations: [] }) : null));
 }
 
 export function GallerySeal({ children }: { children: ReactNode }) {

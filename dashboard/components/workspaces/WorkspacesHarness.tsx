@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { VStack } from "@astryxdesign/core/VStack";
 import { CompaniesView } from "@/components/companies/CompaniesView";
 import { AgentHarnessStubs } from "@/app/ui-gallery/agent/AgentHarnessStubs";
-import { useGalleryAnswers } from "@/app/ui-gallery/GallerySeal";
+import { useGalleryAnswers, useGenerationsStandIn } from "@/app/ui-gallery/GallerySeal";
 import { AgentPageView } from "@/components/agent/AgentPageView";
 import { InviteActionsContext, type InviteActions } from "@/components/rolefit/InviteModal";
 import { AppHeader } from "@/components/shell/AppHeader";
@@ -43,6 +43,12 @@ function UploadStandIn({ record, fail, slow }: { record: (posted: Posted) => voi
       return fail ? Response.json({ error: "internal" }, { status: 500 }) : Response.json({});
     })();
   });
+  return null;
+}
+
+/** The generation poll a started generation sets going (see useGenerationsStandIn), answered while a workspace page is drawn. */
+function GenerationsStandIn() {
+  useGenerationsStandIn();
   return null;
 }
 
@@ -278,6 +284,8 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
         header={<AppHeader current={page === "companies" ? "companies" : page} email="ada@example.com" isAdmin={false} />}
         {...(page === "agent" ? { height: "fill" as const, className: "agent-page-frame" } : null)}
       >
+        {/* Not on the agent page: its harness's own fetch answers that page, and the two do not stack. */}
+        {page === "agent" ? null : <GenerationsStandIn />}
         {body}
       </AppShell>
       </InviteActionsContext>

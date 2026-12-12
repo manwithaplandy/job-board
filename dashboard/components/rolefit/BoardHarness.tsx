@@ -1,18 +1,18 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { mountBeaconStub, useGalleryAnswers } from "@/app/ui-gallery/GallerySeal";
 import type { JobRow } from "@/lib/types";
-import { DEFAULT_FILTERS } from "@/lib/rolefit/filter";
+import { DEFAULT_FILTERS, type BoardFilterState } from "@/lib/rolefit/filter";
 import { RolefitBoard } from "./RolefitBoard";
 
 // The production board (the public one: it is what a signed-out visitor sees) with fixed rows,
 // for tests/theme/board.spec.ts (a browser spec: card selection, the filter menus, the pay
 // slider, the virtualized list's measured rows and real typing in the search are browser
 // behaviour jsdom does not reproduce). The rows carry review fields the public query leaves
-// empty, so the fit badge, the Match filter and the review panel are drawn too. The detail fetch
-// (/api/jobs/[id]) has no server here, so the detail pane shows its retry state. The filter save
-// is answered here (useFilterSaveStub).
+// empty, so the fit badge, the Match filter and the review panel are drawn too. Everything the
+// board asks a route handler for (the saved filters, a posting's detail, the filter save) is
+// answered here, from the fixture (useBoardStandIns).
 
 const COMPANIES = ["Acme Systems", "Globex", "Initech", "Umbrella Health", "Hooli", "Stark Industries", "Wayne Labs", "Soylent"];
 const CATEGORIES = ["engineering", "design", "product", "data"];
@@ -78,22 +78,78 @@ const MIXED_JOBS: JobRow[] = HARNESS_JOBS.map((row, i) =>
   i % 3 === 1 ? { ...row, role_category: "Developer platform, build systems and internal tooling engineering" } : row);
 
 type Posted = { name: "saveFilters" | "beacon"; args: unknown[] };
+type Read = { name: "readFilters" | "readDetail"; args: unknown[] };
 
 const FILTERS_PATH = "/api/board-filters";
+const DETAIL_PREFIX = "/api/jobs/";
+
+/** What the harness board is served with, and what its read of the visitor's saved filters is answered with. */
+const FIXTURE_FILTERS: BoardFilterState = { ...DEFAULT_FILTERS, cats: [], locs: [], sources: [], industries: [], sizes: [], countries: [] };
+
+/** How a posting's detail read is answered: the fixture's posting; a 404 for every id; or one failure, then the posting. */
+export type BoardHarnessDetail = "ready" | "missing" | "fail-once";
+
+/** Dispatched on window, it lets go of the detail read that `hold` is holding. */
+export const BOARD_HARNESS_RELEASE = "board-harness:release";
+
+/** What GET /api/jobs/<id> answers for a fixture row: the fields the board's list payload does not carry. */
+function posting(row: JobRow) {
+  return {
+    description: `About the role\n\n${row.title} at ${row.company_name}. You will own the build platform.`,
+    url: row.url ?? null,
+  };
+}
+
+export interface BoardHarnessOptions {
+  /** The answer to the board's read of the saved filters: JSON text, or "error" for a route that failed. Default: the fixture's. */
+  saved?: string;
+  detail?: BoardHarnessDetail;
+  /** Holds the first detail read until BOARD_HARNESS_RELEASE, so a spec can look at the loading state. */
+  hold?: boolean;
+}
 
 /**
- * The board saves the visitor's filters: a debounced POST to /api/board-filters when they change, and a beacon to
- * the same path for a change not yet saved when the page goes (RolefitBoard.tsx). In the gallery a signed-in
- * visitor's own saved filters would be overwritten by whatever they tried here, so while the harness is mounted
- * both are answered in the browser, as the route answers a save, and recorded into [data-testid=posted] for the
- * spec (main #89: nothing is saved on load or on leaving an untouched board; one change is saved once). The read
- * of the saved filters is a GET and is left alone. Anything else that is not a GET meets the gallery's seal.
+ * Everything the board asks its route handlers for is answered here, in the browser, while the harness is mounted
+ * (RolefitBoard.tsx makes each call with its own fetch, so there is no prop to replace):
+ *
+ * - the read of the visitor's saved filters (GET /api/board-filters, sent with their credentials). Left to the
+ *   server, a signed-in reviewer's own saved filters decided what the gallery showed. It is answered with the
+ *   fixture's filters, or with `saved`.
+ * - a posting's detail (GET /api/jobs/<id>), read when a row is selected. For a real job that handler loads the
+ *   payload and records its use. It is answered with the fixture's posting for the row, as `detail` says.
+ * - the filter save: a debounced POST to /api/board-filters when the filters change, and a beacon to the same path
+ *   for a change not yet saved when the page goes. A signed-in visitor's saved filters would be overwritten by
+ *   whatever they tried here. Both are answered as the route answers a save (main #89: nothing is saved on load or
+ *   on leaving an untouched board; one change is saved once).
+ *
+ * The saves are recorded in [data-testid=posted] and the reads in [data-testid=read], for the spec. Any other
+ * request to a route handler, of any method, meets the gallery's seal (Task M fix round 2, A1).
  */
-function useFilterSaveStub(record: (posted: Posted) => void) {
+function useBoardStandIns(jobs: readonly JobRow[], { saved, detail = "ready", hold = false }: BoardHarnessOptions, record: (posted: Posted) => void, read: (r: Read) => void) {
+  const detailReads = useRef(0);
   useGalleryAnswers(({ url, method, body }) => {
-    if (method !== "POST" || url.pathname !== FILTERS_PATH) return null;
-    record({ name: "saveFilters", args: [typeof body === "string" ? body : null] });
-    return Response.json({});
+    if (url.pathname === FILTERS_PATH && method === "POST") {
+      record({ name: "saveFilters", args: [typeof body === "string" ? body : null] });
+      return Response.json({});
+    }
+    if (url.pathname === FILTERS_PATH && method === "GET") {
+      read({ name: "readFilters", args: [] });
+      if (saved === "error") return Response.json({ error: "boom" }, { status: 500 });
+      return Response.json(savedAnswer(saved));
+    }
+    if (method === "GET" && url.pathname.startsWith(DETAIL_PREFIX) && !url.pathname.slice(DETAIL_PREFIX.length).includes("/")) {
+      const id = safeDecode(url.pathname.slice(DETAIL_PREFIX.length));
+      if (id === "") return null;
+      const nth = (detailReads.current += 1);
+      read({ name: "readDetail", args: [id] });
+      return (async () => {
+        if (hold && nth === 1) await new Promise<void>((release) => window.addEventListener(BOARD_HARNESS_RELEASE, () => release(), { once: true }));
+        if (detail === "fail-once" && nth === 1) return Response.json({ error: "internal" }, { status: 500 });
+        const row = detail === "missing" ? undefined : jobs.find((job) => job.id === id);
+        return row ? Response.json(posting(row)) : Response.json({ error: "not found" }, { status: 404 });
+      })();
+    }
+    return null;
   });
   useLayoutEffect(
     () =>
@@ -106,18 +162,37 @@ function useFilterSaveStub(record: (posted: Posted) => void) {
   );
 }
 
-export function BoardHarness({ mixed = false }: { mixed?: boolean } = {}) {
+/** `saved` as the JSON it holds; the fixture's filters when none was given or the text is not JSON. */
+function savedAnswer(saved: string | undefined): unknown {
+  if (saved === undefined) return FIXTURE_FILTERS;
+  try {
+    const parsed: unknown = JSON.parse(saved);
+    return parsed;
+  } catch {
+    return FIXTURE_FILTERS;
+  }
+}
+
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return "";
+  }
+}
+
+export function BoardHarness({ mixed = false, saved, detail, hold }: { mixed?: boolean } & BoardHarnessOptions = {}) {
   const [posted, setPosted] = useState<Posted[]>([]);
+  const [reads, setReads] = useState<Read[]>([]);
   const record = useCallback((p: Posted) => setPosted((all) => [...all, p]), []);
-  useFilterSaveStub(record);
+  const read = useCallback((r: Read) => setReads((all) => [...all, r]), []);
+  const jobs = mixed ? MIXED_JOBS : HARNESS_JOBS;
+  useBoardStandIns(jobs, { saved, detail, hold }, record, read);
   return (
     <>
-      <RolefitBoard
-        jobs={mixed ? MIXED_JOBS : HARNESS_JOBS}
-        nowIso="2026-07-30T00:00:00.000Z"
-        initialFilters={{ ...DEFAULT_FILTERS, cats: [], locs: [], sources: [], industries: [], sizes: [], countries: [] }}
-      />
+      <RolefitBoard jobs={jobs} nowIso="2026-07-30T00:00:00.000Z" initialFilters={FIXTURE_FILTERS} />
       <div hidden data-testid="posted">{JSON.stringify(posted)}</div>
+      <div hidden data-testid="read">{JSON.stringify(reads)}</div>
     </>
   );
 }

@@ -8,7 +8,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: 
 
 import { AgentHarnessStubs, harnessFetch, mountHarnessFetch } from "./agent/AgentHarnessStubs";
 import { ResumeUploadField } from "@/components/rolefit/ResumeUploadField";
-import { GALLERY_EXTRACTED_RESUME, GallerySeal, mountBeaconStub, useGalleryAnswers, useResumeExtractStandIn } from "./GallerySeal";
+import { GALLERY_EXTRACTED_RESUME, GallerySeal, mountBeaconStub, useGalleryAnswers, useGenerationsStandIn, useResumeExtractStandIn } from "./GallerySeal";
+import { parseGenerationJobList } from "@/lib/generationJobCodec";
 
 const network = vi.fn(async () => new Response("from the network"));
 const beacon = vi.fn(() => true);
@@ -54,13 +55,37 @@ describe("GallerySeal", () => {
     expect(warned()).toEqual(["The gallery refused POST /ui-gallery/states/workspaces-empty (a server action)"]);
   });
 
-  test("a GET and a HEAD go through to the network", async () => {
+  // Task M fix round 2, A1: a read of a route handler is a request to production too (GET /api/board-filters reads
+  // the visitor's own saved filters with their credentials; GET /api/jobs/<id> records a payload's use). What no
+  // stand-in answers is refused whatever its method.
+  test("a read of /api/** that no stand-in answers is refused, recorded and said aloud, whatever its method", async () => {
     render(<GallerySeal>page</GallerySeal>);
-    expect(await (await fetch("/api/jobs/1")).text()).toBe("from the network");
-    await fetch("/api/jobs/1", { method: "HEAD" });
-    await fetch("/api/jobs/1", { method: "get" });
-    expect(network).toHaveBeenCalledTimes(3);
+    await expect(fetch("/api/jobs/1")).rejects.toThrow("The gallery refused GET /api/jobs/1");
+    await expect(fetch("/api/jobs/1", { method: "HEAD" })).rejects.toThrow("The gallery refused HEAD /api/jobs/1");
+    await expect(fetch("/api/board-filters", { method: "get", credentials: "same-origin" })).rejects.toThrow("The gallery refused GET /api/board-filters");
+    await expect(fetch(new Request(new URL("/api/generations?x=1", window.location.href)))).rejects.toThrow("The gallery refused GET /api/generations");
+    await expect(fetch("/api")).rejects.toThrow("The gallery refused GET /api");
+    expect(network).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(blocked().map((b) => `${b.method} ${new URL(b.url).pathname}`)).toEqual([
+      "GET /api/jobs/1", "HEAD /api/jobs/1", "GET /api/board-filters", "GET /api/generations", "GET /api",
+    ]));
+    expect(warned()).toEqual([
+      "The gallery refused GET /api/jobs/1", "The gallery refused HEAD /api/jobs/1", "The gallery refused GET /api/board-filters",
+      "The gallery refused GET /api/generations", "The gallery refused GET /api",
+    ]);
+  });
+
+  test("a GET that is not for a route handler goes through: a gallery page, a framework asset, /_next/**, a path that only starts like /api, another origin", async () => {
+    render(<GallerySeal>page</GallerySeal>);
+    expect(await (await fetch("/ui-gallery/board?_rsc=abc", { headers: { RSC: "1" } })).text()).toBe("from the network");
+    await fetch("/_next/static/chunks/app.js");
+    await fetch("/_next/image?url=%2Fapi%2Fx&w=64&q=75");
+    await fetch("/favicon.ico", { method: "HEAD" });
+    await fetch("/apiary");
+    await fetch("https://elsewhere.example/api/jobs/1");
+    expect(network).toHaveBeenCalledTimes(6);
     expect(blocked()).toEqual([]);
+    expect(warned()).toEqual([]);
   });
 
   test("a beacon is refused (false, as a beacon the browser could not queue) unless a harness answers it", async () => {
@@ -172,8 +197,10 @@ describe("the seal sits under a harness's own answers, whichever mounted first",
     const sealed = harnessFetch(network as unknown as typeof fetch, null, (b) => refused.push(`${b.method} ${new URL(b.url).pathname}`));
     await expect(sealed("/api/agent", { method: "POST" })).rejects.toThrow("The gallery refused POST /api/agent");
     await expect(sealed("/api/review/request", { method: "POST" })).rejects.toThrow("The gallery refused");
-    expect(await (await sealed("/api/review/request")).text()).toBe("from the network");
-    expect(refused).toEqual(["POST /api/agent", "POST /api/review/request"]);
+    // Fix round 2, A1: nor is the read of one passed on.
+    await expect(sealed("/api/review/request")).rejects.toThrow("The gallery refused GET /api/review/request");
+    expect(await (await sealed("/ui-gallery/agent")).text()).toBe("from the network");
+    expect(refused).toEqual(["POST /api/agent", "POST /api/review/request", "GET /api/review/request"]);
   });
 });
 
@@ -220,8 +247,9 @@ describe("the résumé field on a gallery page", () => {
   test("the stand-in answers that one route: any other write still meets the seal", async () => {
     render(<GallerySeal><Field standIn /></GallerySeal>);
     await expect(fetch("/api/resume/other", { method: "POST" })).rejects.toThrow("The gallery refused POST /api/resume/other");
-    expect((await fetch("/api/resume/extract")).ok, "a GET is not the stand-in's").toBe(true);
-    expect(network).toHaveBeenCalledTimes(1);
+    // A GET is not the stand-in's, and since fix round 2 (A1) a read of a route handler is nobody's to pass on.
+    await expect(fetch("/api/resume/extract")).rejects.toThrow("The gallery refused GET /api/resume/extract");
+    expect(network).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
   });
 
@@ -279,5 +307,43 @@ describe("two stand-ins on one page", () => {
     await expect(fetch("/api/one", { method: "POST" })).rejects.toThrow("The gallery refused POST /api/one");
     seal.unmount();
     expect(window.fetch).toBe(network);
+  });
+});
+
+// Task M fix round 2, A1. The root layout's generation provider polls GET /api/generations while a generation it was
+// told of is pending. A gallery page whose stand-in "starts" one (the shortlist's Generate buttons) sets that poll
+// going; with the seal refusing reads of route handlers, the sweep found it on three workspace pages.
+describe("the generation poll on a gallery page", () => {
+  function Page({ standIn }: { standIn: boolean }) {
+    return standIn ? <WithStandIn /> : null;
+  }
+  function WithStandIn() {
+    useGenerationsStandIn();
+    return null;
+  }
+
+  test("with the stand-in the poll is answered in the browser: nothing is running, and nothing reaches the seal or the network", async () => {
+    render(<GallerySeal><Page standIn /></GallerySeal>);
+    const res = await fetch("/api/generations", { cache: "no-store", redirect: "manual" });
+    expect(res.ok).toBe(true);
+    const body: unknown = await res.json();
+    expect(body).toEqual({ generations: [] });
+    expect(parseGenerationJobList(body)).toEqual([]);
+    expect(network).not.toHaveBeenCalled();
+    expect(blocked()).toEqual([]);
+    expect(warned()).toEqual([]);
+  });
+
+  test("it answers that read only: a write to the same path, and any other read, still meet the seal", async () => {
+    render(<GallerySeal><Page standIn /></GallerySeal>);
+    await expect(fetch("/api/generations", { method: "POST" })).rejects.toThrow("The gallery refused POST /api/generations");
+    await expect(fetch("/api/generations/1")).rejects.toThrow("The gallery refused GET /api/generations/1");
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  test("with no stand-in the seal refuses the poll", async () => {
+    render(<GallerySeal><Page standIn={false} /></GallerySeal>);
+    await expect(fetch("/api/generations")).rejects.toThrow("The gallery refused GET /api/generations");
+    expect(network).not.toHaveBeenCalled();
   });
 });

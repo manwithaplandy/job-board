@@ -195,8 +195,11 @@ test.describe("the state pages call stand-ins, never the server", () => {
     expect(refused, "nothing reached the seal").toEqual([]);
   });
 
-  test("the seal itself: a write no stand-in answers is refused in the browser and said aloud, a read goes through", async ({ page }) => {
+  test("the seal itself: a write no stand-in answers, and a read of a route handler, is refused in the browser and said aloud; a read of a page goes through", async ({ page }) => {
     const writes = watchWrites(page);
+    // Fix round 2, A1: nor does a request for a route handler leave the page, whatever its method.
+    const handlers: string[] = [];
+    page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/api/")) handlers.push(`${r.method()} ${new URL(r.url()).pathname}`); });
     const refused = watchRefusals(page);
     await page.goto("/ui-gallery/states/billing-current", { waitUntil: "networkidle" });
     const outcome = await page.evaluate(async () => {
@@ -209,12 +212,16 @@ test.describe("the state pages call stand-ins, never the server", () => {
       document.body.appendChild(form);
       form.requestSubmit();
       const get = await fetch("/ui-gallery").then((r) => r.status);
-      return { post, action, beacon, get };
+      const read = await fetch("/api/jobs/harness-1").then(() => "sent", (error: Error) => error.message);
+      const filters = await fetch("/api/board-filters", { credentials: "same-origin" }).then(() => "sent", (error: Error) => error.message);
+      return { post, action, beacon, get, read, filters };
     });
     expect(outcome.post).toContain("The gallery refused POST /api/board-filters");
     expect(outcome.action).toContain("The gallery refused POST /ui-gallery/states/billing-current");
     expect(outcome.beacon).toBe(false);
     expect(outcome.get).toBe(200);
+    expect(outcome.read).toContain("The gallery refused GET /api/jobs/harness-1");
+    expect(outcome.filters).toContain("The gallery refused GET /api/board-filters");
     await page.waitForLoadState("networkidle");
     expect(new URL(page.url()).pathname, "the form did not navigate").toBe("/ui-gallery/states/billing-current");
     expect(refused).toEqual([
@@ -222,15 +229,90 @@ test.describe("the state pages call stand-ins, never the server", () => {
       "The gallery refused POST /ui-gallery/states/billing-current (a server action)",
       "The gallery refused POST /api/board-filters (a beacon)",
       "The gallery refused POST /auth/signout (a form)",
+      "The gallery refused GET /api/jobs/harness-1",
+      "The gallery refused GET /api/board-filters",
     ]);
     // A state page stands on the agent harness's stubs as well, whose fetch is the one on top: it refused the two
     // fetches (the same refusal, the same words), and the seal under it the beacon and the form.
     expect((await record(page, "agent-harness-blocked")).map((b) => `${b.method} ${new URL(String(b.url)).pathname}${b.serverAction ? " action" : ""}`)).toEqual([
       "POST /api/board-filters",
       "POST /ui-gallery/states/billing-current action",
+      "GET /api/jobs/harness-1",
+      "GET /api/board-filters",
     ]);
     expect((await record(page, "gallery-blocked")).map((b) => `${b.method} ${new URL(String(b.url)).pathname}`)).toEqual(["POST /api/board-filters", "POST /auth/signout"]);
     expect(writes, "requests that are not a GET").toEqual([]);
+    expect(handlers, "requests for a route handler").toEqual([]);
+  });
+});
+
+// Task M fix round 2, A2 (and the sweep's half of A1): the sweep is held to what it claims. Each page here is made by
+// the test (the route is answered with a document of its own), so the sweep is the only thing under test.
+test.describe("the sweep itself", () => {
+  const html = (body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>sweep</title></head><body>${body}</body></html>`;
+  /** Answers /zz-sweep/page with `body`, and counts the GETs a pressed control sends to /zz-sweep/clicked. */
+  async function serve(page: Page, body: string) {
+    const clicks: string[] = [];
+    await page.route("**/zz-sweep/page", (route) => route.fulfill({ status: 200, contentType: "text/html", body: html(body) }));
+    await page.route("**/zz-sweep/clicked**", (route) => {
+      clicks.push(new URL(route.request().url()).search);
+      return route.fulfill({ status: 204, body: "" });
+    });
+    return clicks;
+  }
+  // Draws <button>NAME</button> again, as a new element, whenever the one on the page is picked as the sweep's
+  // target: a rerender that lands between the sweep finding a control and its press arriving. `times` is how often.
+  const replacing = (name: string, times: number) => `
+    <main id="root"></main>
+    <script>
+      let left = ${times};
+      const draw = () => {
+        const button = document.createElement("button");
+        button.textContent = ${JSON.stringify(name)};
+        button.onclick = () => fetch("/zz-sweep/clicked?${name}");
+        document.getElementById("root").replaceChildren(button);
+      };
+      draw();
+      new MutationObserver((records) => {
+        if (left > 0 && records.some((r) => r.target.hasAttribute && r.target.hasAttribute("data-seal-target"))) { left -= 1; draw(); }
+      }).observe(document.getElementById("root"), { attributes: true, subtree: true, attributeFilter: ["data-seal-target"] });
+    </script>`;
+
+  test("two plain buttons: each is pressed once, the presses arrive, and nothing is reported", async ({ page }) => {
+    const clicks = await serve(page, `<button onclick="fetch('/zz-sweep/clicked?a')">First</button><button onclick="fetch('/zz-sweep/clicked?b')">Second</button>`);
+    const result = await sweep(page, "/zz-sweep/page");
+    expect(result.pressed).toEqual(["button|First|0", "button|Second|0"]);
+    expect(clicks).toEqual(["?a", "?b"]);
+    expect({ writes: result.writes, refused: result.refused, capped: result.capped, repeated: result.repeated }).toEqual({ writes: [], refused: [], capped: false, repeated: [] });
+  });
+
+  test("a button replaced on every render: the sweep fails with the page and the control's role and name, and counts no press", async ({ page }) => {
+    const clicks = await serve(page, replacing("Replaced", Number.MAX_SAFE_INTEGER));
+    await expect(sweep(page, "/zz-sweep/page")).rejects.toThrow(/^\/zz-sweep\/page: button "Replaced" \(number 1 of that name\) could not be pressed: it was found 3 times and was gone each time the press arrived \(0 pressed so far\)$/);
+    expect(clicks, "no press ever arrived").toEqual([]);
+  });
+
+  test("a button replaced once as the press is on its way: it is found again and pressed, and the one press that arrived is the one counted", async ({ page }) => {
+    const clicks = await serve(page, replacing("Once", 1));
+    const result = await sweep(page, "/zz-sweep/page");
+    expect(clicks).toEqual(["?Once"]);
+    expect(result.pressed).toEqual(["button|Once|0"]);
+    expect(result.capped).toBe(false);
+  });
+
+  test("a page whose controls cannot be read is not a page with no controls: the sweep fails with the page", async ({ page }) => {
+    // The sweep's own reading of the page uses Element.closest; the page breaks it.
+    const clicks = await serve(page, `<button onclick="fetch('/zz-sweep/clicked?a')">First</button><script>Element.prototype.closest = () => { throw new Error("closest is broken"); };</script>`);
+    await expect(sweep(page, "/zz-sweep/page")).rejects.toThrow(/^\/zz-sweep\/page: the page's controls could not be read \(3 tries, 0 pressed so far\): .*closest is broken/s);
+    expect(clicks).toEqual([]);
+  });
+
+  test("a read of a route handler that leaves the page is reported like a write, with the control that sent it; a GET for anything else is not", async ({ page, baseURL }) => {
+    await serve(page, `<button onclick="fetch('/api/zz-sweep/read')">Read</button><button onclick="fetch('/zz-sweep/clicked?asset')">Asset</button>`);
+    await page.route("**/api/zz-sweep/read", (route) => route.fulfill({ status: 200, json: {} }));
+    const result = await sweep(page, "/zz-sweep/page");
+    expect(result.pressed).toEqual(["button|Read|0", "button|Asset|0"]);
+    expect(result.writes).toEqual([`GET ${baseURL}/api/zz-sweep/read, after pressing button|Read|0`]);
   });
 });
 
@@ -263,7 +345,7 @@ test.describe("every control of every gallery page and state is pressed, and non
   });
 
   for (const path of [...stateRoutes(), ...harnessPages()]) {
-    test(`${path}: no press and no submit sends a request that is not a GET`, async ({ page }) => {
+    test(`${path}: no press and no submit sends a request to the app's server code`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
       const result = await sweep(page, path);
       expect(result.writes, `requests that left the page (pressed: ${result.pressed.length}, forms: ${result.submitted})`).toEqual([]);

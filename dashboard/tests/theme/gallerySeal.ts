@@ -41,7 +41,8 @@ export function harnessRoutes(): string[] {
 export const HARNESS_VIEWS: Record<string, readonly string[]> = {
   "/ui-gallery": [""],
   "/ui-gallery/theme-proof": [""],
-  "/ui-gallery/board": ["", "?mixed=1"],
+  // A pressed card reads its posting from the harness: answered, missing (the pane's Retry), or held (its loading state).
+  "/ui-gallery/board": ["", "?mixed=1", "?detail=missing", "?detail=fail-once", "?hold=1", "?saved=error"],
   "/ui-gallery/board/detail": ["", "?state=loading", "?state=error", "?noapply=1", "?unreviewed=1"],
   "/ui-gallery/profile-forms": ["hub", "account", "resume", "billing", "details", "personalization", "job", "filters", "advanced"].map((form) => `?form=${form}`),
   "/ui-gallery/secondary": ["analytics", "tenants", "invites", "classification"].map((view) => `?view=${view}`),
@@ -89,6 +90,8 @@ const MAX_PRESSES = 160;
  * the sweep ran out of presses, and the page's other controls with it. The names left over are returned, not dropped.
  */
 export const MAX_SAME_NAME = 40;
+/** How often a control is found and missed, or a page read in vain, before the sweep fails. */
+export const MAX_TRIES = 3;
 
 /**
  * Loads `path`, types into every text field, chooses a file for every file input, presses every enabled control once (twice at most: a control that is
@@ -96,19 +99,25 @@ export const MAX_SAME_NAME = 40;
  * navigate away. Controls inside a layer a press opened (a menu, a dialog) are found on the next pass, like any
  * other. If a press navigates, the page is loaded again and the sweep goes on with what is left.
  *
- * Returns every request that left the page with a method other than GET or HEAD, and every refusal the gallery's
+ * Returns every request that left the page for the app's own server code: one with a method other than GET or HEAD
+ * (a server action is a POST), and one to a route handler (/api/**) whatever its method, since a GET handler answers
+ * with the visitor's own data and can record what it served (Task M fix round 2, A1). And every refusal the gallery's
  * seal made that is not an expected one: a control whose harness has no stand-in for what it calls.
+ *
+ * A press is counted once it was dispatched, never before (fix round 2, A2). A control that is gone by the time the
+ * press arrives (a rerender replaced it) is looked for again; one that is gone MAX_TRIES times in a row fails the
+ * sweep, by throwing, with the page and the control's role and name. So does a page whose controls cannot be read.
  */
 export async function sweep(page: Page, path: string): Promise<Sweep> {
-  const writes: string[] = [];
+  const left: Array<{ method: string; url: string; after: string }> = [];
   const refused: string[] = [];
   const pressed: string[] = [];
-  page.on("request", (request) => {
-    if (request.method() !== "GET" && request.method() !== "HEAD") writes.push(`${request.method()} ${request.url()}, after pressing ${pressed.at(-1) ?? "nothing"}`);
-  });
+  // The control a press is being sent to, or was last sent to: what a request or a refusal is put down to.
+  let last = "nothing";
+  page.on("request", (request) => left.push({ method: request.method(), url: request.url(), after: last }));
   page.on("console", (message) => {
     const text = message.text();
-    if (text.startsWith(REFUSED) && !EXPECTED_REFUSALS.some((expected) => expected.test(text))) refused.push(`${text}, after pressing ${pressed.at(-1) ?? "nothing"}`);
+    if (text.startsWith(REFUSED) && !EXPECTED_REFUSALS.some((expected) => expected.test(text))) refused.push(`${text}, after pressing ${last}`);
   });
   page.on("dialog", (dialog) => void dialog.dismiss().catch(() => {}));
   page.on("popup", (popup) => void popup.close().catch(() => {}));
@@ -143,43 +152,60 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   };
   await load();
 
+  const origin = new URL(page.url()).origin;
   const presses = new Map<string, number>();
   const sameName = new Map<string, number>();
   const repeated = new Set<string>();
+  // How often in a row a control was found and then could not be pressed, or the page could not be read.
+  const missed = new Map<string, number>();
+  let unread = 0;
   let refills = 0;
   let capped = true;
   for (let i = 0; i < MAX_PRESSES; i++) {
     const done = [...presses].filter(([, times]) => times >= 2).map(([key]) => key);
     const once = [...presses].filter(([, times]) => times === 1).map(([key]) => key);
     const full = [...sameName].filter(([, times]) => times >= MAX_SAME_NAME).map(([base]) => base);
-    const found = await page.evaluate(({ selector, done, once, full }) => {
-      const seen = new Map<string, number>();
-      const left: string[] = [];
-      for (const el of document.querySelectorAll<HTMLElement>(selector)) {
-        if (el.closest("a[href]") || el.closest("[hidden], [inert], [aria-hidden=true]")) continue;
-        if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
-        const box = el.getBoundingClientRect();
-        if (box.width === 0 || box.height === 0 || getComputedStyle(el).visibility !== "visible") continue;
-        const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-        const base = `${el.getAttribute("role") ?? el.tagName.toLowerCase()}|${name}`;
-        const nth = seen.get(base) ?? 0;
-        seen.set(base, nth + 1);
-        const key = `${base}|${nth}`;
-        if (done.includes(key)) continue;
-        // A control already pressed once is pressed again only if it is a new element (drawn again since).
-        if (once.includes(key) && el.dataset.sealPressed === "1") continue;
-        // Pressed often enough under this role and name: what is left of it is reported, not pressed.
-        if (full.includes(base)) {
-          if (!left.includes(base)) left.push(base);
-          continue;
+    let found: { key: string | null; base: string | null; left: string[] };
+    try {
+      found = await page.evaluate(({ selector, done, once, full }) => {
+        const seen = new Map<string, number>();
+        const left: string[] = [];
+        for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+          if (el.closest("a[href]") || el.closest("[hidden], [inert], [aria-hidden=true]")) continue;
+          if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
+          const box = el.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0 || getComputedStyle(el).visibility !== "visible") continue;
+          const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+          const base = `${el.getAttribute("role") ?? el.tagName.toLowerCase()}|${name}`;
+          const nth = seen.get(base) ?? 0;
+          seen.set(base, nth + 1);
+          const key = `${base}|${nth}`;
+          if (done.includes(key)) continue;
+          // A control already pressed once is pressed again only if it is a new element (drawn again since).
+          if (once.includes(key) && el.dataset.sealPressed === "1") continue;
+          // Pressed often enough under this role and name: what is left of it is reported, not pressed.
+          if (full.includes(base)) {
+            if (!left.includes(base)) left.push(base);
+            continue;
+          }
+          for (const old of document.querySelectorAll("[data-seal-target]")) old.removeAttribute("data-seal-target");
+          el.dataset.sealTarget = "1";
+          return { key, base, left };
         }
-        for (const old of document.querySelectorAll("[data-seal-target]")) old.removeAttribute("data-seal-target");
-        el.dataset.sealTarget = "1";
-        el.dataset.sealPressed = "1";
-        return { key, base, left };
+        return { key: null, base: null, left };
+      }, { selector: INTERACTIVE, done, once, full });
+      unread = 0;
+    } catch (error) {
+      // A press that navigated takes the document away while it is read: load the page again and go on. A page that
+      // is still here and cannot be read is not a page with no controls.
+      if (!here()) {
+        await load();
+        continue;
       }
-      return { key: null, base: null, left };
-    }, { selector: INTERACTIVE, done, once, full }).catch(() => ({ key: null, base: null, left: [] as string[] }));
+      if (++unread >= MAX_TRIES) throw new Error(`${path}: the page's controls could not be read (${MAX_TRIES} tries, ${pressed.length} pressed so far): ${error instanceof Error ? error.message : String(error)}`);
+      await page.waitForLoadState("domcontentloaded").catch(() => {});
+      continue;
+    }
     for (const base of found.left) repeated.add(base);
     const key = found.key;
     if (key === null) {
@@ -192,13 +218,39 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
       capped = false;
       break;
     }
+    // A real press where the control can take one (it takes well under 100ms); a control under another layer (a
+    // toast over it, a pane off screen) is clicked in the page. Either way the press counts only once it was
+    // dispatched to the element that was found: one a rerender replaced in the meantime takes neither, and is
+    // looked for again.
+    const target = page.locator("[data-seal-target]");
+    const before = last;
+    last = key;
+    const landed =
+      (await target.click({ timeout: 350 }).then(() => true, () => false)) ||
+      (await page
+        .evaluate(() => {
+          const el = document.querySelector<HTMLElement>("[data-seal-target]");
+          if (!el || !el.isConnected) return false;
+          el.click();
+          return true;
+        })
+        .catch(() => false));
+    if (!landed) {
+      last = before;
+      const tries = (missed.get(key) ?? 0) + 1;
+      missed.set(key, tries);
+      if (tries >= MAX_TRIES) {
+        const [role, name, nth] = key.split("|");
+        throw new Error(`${path}: ${role} "${name}" (number ${Number(nth) + 1} of that name) could not be pressed: it was found ${MAX_TRIES} times and was gone each time the press arrived (${pressed.length} pressed so far)`);
+      }
+      if (!here()) await load();
+      continue;
+    }
+    missed.delete(key);
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-seal-target]")?.setAttribute("data-seal-pressed", "1")).catch(() => {});
     presses.set(key, (presses.get(key) ?? 0) + 1);
     if (found.base !== null) sameName.set(found.base, (sameName.get(found.base) ?? 0) + 1);
     pressed.push(key);
-    const target = page.locator("[data-seal-target]");
-    // A real press where the control can take one (it takes well under 100ms); a control under another layer (a
-    // toast over it, a pane off screen) is clicked in the page.
-    await target.click({ timeout: 350 }).catch(() => target.evaluate((el: HTMLElement) => el.click()).catch(() => {}));
     await page.clock.fastForward(500).catch(() => {});
     if (!here()) await load();
   }
@@ -221,5 +273,12 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   await page.waitForLoadState("networkidle").catch(() => {});
   // Leaving is when a beacon goes.
   await page.goto("about:blank");
+  const writes = left
+    .filter(({ method, url }) => {
+      if (method !== "GET" && method !== "HEAD") return true;
+      const to = new URL(url);
+      return to.origin === origin && (to.pathname === "/api" || to.pathname.startsWith("/api/"));
+    })
+    .map(({ method, url, after }) => `${method} ${url}, after pressing ${after}`);
   return { pressed, submitted, writes, refused, capped, repeated: [...repeated].sort() };
 }

@@ -21,7 +21,8 @@ import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/wor
  *   the turn's end reads back a workspace the page did not have: the reply that opens the workspace pane
  *   (Task M fix round 1, D2: the transcript has to follow both). On unmount (a client-side
  *   navigation out of the harness) the native fetch is put back. Any other non-GET request made through fetch
- *   (a server action is a POST with a Next-Action header) is refused and recorded, never sent.
+ *   (a server action is a POST with a Next-Action header), and any other request to a route handler (/api/**)
+ *   whatever its method, is refused and recorded, never sent.
  * - the agent host (components/agent/agentHost.tsx): every server action the agent page calls and every
  *   navigation it makes on its own, as gallery-local stand-ins. A conversation opens at
  *   /ui-gallery/agent?state=…&t=…; a navigation anywhere else is recorded and not made.
@@ -140,10 +141,19 @@ async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | 
   return streamedReply(cutoff, grows);
 }
 
+/** A request for one of this app's route handlers (/api/**), whatever it asks: a read of one is still production's. */
+export function isRouteHandlerRequest(url: URL): boolean {
+  return url.origin === window.location.origin && (url.pathname === "/api" || url.pathname.startsWith("/api/"));
+}
+
 /**
- * The fetch the harness installs: the three stubbed paths answered here, other non-GETs refused, GETs passed on.
- * With no `answers` nothing is stubbed: that is the seal every gallery page stands on (../GallerySeal.tsx), which
- * refuses and records every request that could change something.
+ * The fetch the harness installs: the three stubbed paths answered here, and everything else that could reach the
+ * app's own server code refused. That is every request that is not a GET or a HEAD (a server action is a POST), and
+ * every request to a route handler (/api/**) whatever its method: a GET handler answers with the visitor's own data,
+ * read with their credentials, and can record what it served (Task M fix round 2, A1: the gallery board read the
+ * visitor's saved filters and asked for a job's detail). What is left goes on: a page the gallery navigates to,
+ * a framework asset, /_next/**, another origin's GET.
+ * With no `answers` nothing is stubbed: that is the seal every gallery page stands on (../GallerySeal.tsx).
  */
 export function harnessFetch(real: typeof fetch, answers: Answer | null, block: (b: Blocked) => void): typeof fetch {
   return async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -151,11 +161,12 @@ export function harnessFetch(real: typeof fetch, answers: Answer | null, block: 
     const sameOrigin = url.origin === window.location.origin;
     const stubbed = answers && sameOrigin ? STUBBED_PATHS.find((p) => p === url.pathname) : undefined;
     if (answers && stubbed) return answer(stubbed, init, answers);
-    if (method !== "GET" && method !== "HEAD") {
+    const writes = method !== "GET" && method !== "HEAD";
+    if (writes || isRouteHandlerRequest(url)) {
       block({ kind: "request", method, url: url.href, serverAction: headers.has("next-action") });
       // Said aloud as well: the record above is lost if the page navigates, and a developer should see it.
       console.warn(`${REFUSED} ${method} ${url.pathname}${headers.has("next-action") ? " (a server action)" : ""}`);
-      throw new TypeError(`${REFUSED} ${method} ${url.pathname}: the gallery never writes.`);
+      throw new TypeError(`${REFUSED} ${method} ${url.pathname}: ${writes ? "the gallery never writes" : "the gallery asks the app's server for nothing, and no stand-in answers this"}.`);
     }
     return real(input, init);
   };

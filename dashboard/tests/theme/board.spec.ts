@@ -20,13 +20,30 @@ const checkedCards = (page: Page) => page.locator('[data-job-card] input[type="c
 const roleCount = (page: Page) => page.getByRole("status").filter({ hasText: / of \d+ roles$/ }).filter({ visible: true });
 const count = async (page: Page) => Number((await roleCount(page).textContent())!.split(" of ")[0]);
 
+/**
+ * The board harness's address. The harness answers everything the board asks a route handler for, in the browser
+ * (Task M fix round 2, A1: the gallery asks production for nothing, so there is no request for a test to intercept,
+ * and one that left the page would be a failure). `saved` is the answer to the board's read of the visitor's saved
+ * filters; `detail` is how a posting's detail read is answered ("missing": a 404, as these tests were written on).
+ */
+type BoardAnswers = { saved?: { status: number; json: unknown }; detail?: "ready" | "missing" | "fail-once"; hold?: boolean; mixed?: boolean };
+function boardURL({ saved = { status: 200, json: {} }, detail = "missing", hold = false, mixed = false }: BoardAnswers = {}) {
+  const query = new URLSearchParams();
+  if (mixed) query.set("mixed", "1");
+  query.set("saved", saved.status === 200 ? JSON.stringify(saved.json) : "error");
+  query.set("detail", detail);
+  if (hold) query.set("hold", "1");
+  return `${BOARD}?${query.toString()}`;
+}
+/** What the harness was asked to read, in order: [data-testid=read]. */
+const readsOf = async (page: Page): Promise<Array<{ name: "readFilters" | "readDetail"; args: unknown[] }>> => JSON.parse((await page.getByTestId("read").textContent()) ?? "[]");
+const detailReads = async (page: Page) => (await readsOf(page)).filter((r) => r.name === "readDetail").length;
+
 async function open(page: Page, viewport = { width: 1440, height: 900 }, savedFilters: { status: number; json: unknown } = { status: 200, json: {} }) {
   await page.setViewportSize(viewport);
-  // The detail fetch and the filter save have no server here: answer them so nothing waits. `savedFilters` is the
-  // answer to the board's read of the visitor's saved filters (none saved, unless a test says otherwise).
-  await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
-  await page.route("**/api/board-filters", (route) => route.fulfill(route.request().method() === "GET" ? savedFilters : { status: 200, json: {} }));
-  await page.goto(BOARD, { waitUntil: "networkidle" });
+  // `savedFilters` is the answer to the board's read of the visitor's saved filters (none saved, unless a test
+  // says otherwise); a posting's detail read answers 404.
+  await page.goto(boardURL({ saved: savedFilters }), { waitUntil: "networkidle" });
   await expect(card(page, "Senior Product Engineer 1")).toBeVisible();
 }
 
@@ -737,25 +754,16 @@ test.describe("the detail pane on the board", () => {
 
   test("the role's posting is read when it opens: loading, then a failure with Retry, then the description; focus is never on <body>", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
-    let calls = 0;
-    let release: () => void = () => {};
-    const held = new Promise<void>((done) => { release = done; });
-    await page.route("**/api/jobs/*", async (route) => {
-      calls += 1;
-      if (calls === 1) {
-        await held;
-        return route.fulfill({ status: 500, json: {} });
-      }
-      return route.fulfill({ status: 200, json: { description: `${JOB_DESCRIPTION_START}\n\nYou will own the build platform.`, url: "https://jobs.example.com/harness/2" } });
-    });
-    await page.goto(BOARD, { waitUntil: "networkidle" });
+    // The harness holds the first detail read until it is let go, fails it, and answers every later one with the
+    // fixture's posting (its description starts JOB_DESCRIPTION_START and says "You will own the build platform.").
+    const release = () => page.evaluate(() => { window.dispatchEvent(new Event("board-harness:release")); });
+    await page.goto(boardURL({ detail: "fail-once", hold: true }), { waitUntil: "networkidle" });
     await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
     await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
     // The summary shows at once; the read is announced as loading.
     await expect(page.getByRole("status", { name: LOADING })).toBeVisible();
     await expect(descriptionToggle(page)).toHaveCount(0);
-    release();
+    await release();
     await expect(page.getByRole("alert").filter({ hasText: LOAD_FAILED })).toBeVisible();
     await expect(page.getByRole("status", { name: LOADING })).toHaveCount(0);
     const retry = page.getByRole("button", { name: "Retry", exact: true });
@@ -765,7 +773,7 @@ test.describe("the detail pane on the board", () => {
     // Retry goes with the failure it sat in: focus is returned to the pane, not left on <body>.
     await expect(descriptionToggle(page)).toBeVisible();
     await expect(page.getByRole("alert").filter({ hasText: LOAD_FAILED })).toHaveCount(0);
-    expect(calls).toBe(2);
+    expect(await detailReads(page)).toBe(2);
     await expect.poll(() => focusIsOnBody(page)).toBe(false);
     await descriptionToggle(page).click();
     await expect(descriptionToggle(page)).toHaveAttribute("aria-expanded", "true");
@@ -777,7 +785,7 @@ test.describe("the detail pane on the board", () => {
     await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
     await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
     await expect(descriptionToggle(page)).toBeVisible();
-    expect(calls).toBe(3);
+    expect(await detailReads(page)).toBe(3);
   });
 
   test("at 390px, a role opens in the single pane and Back returns to the list with focus on a real element", { tag: "@size" }, async ({ page }) => {
@@ -1116,9 +1124,7 @@ test.describe("the list with rows of two heights", () => {
   for (const viewport of [{ width: 1440, height: 900 }, PHONE]) {
     test(`at ${viewport.width}px, no card overlaps another or leaves a gap, down and back up twice, and the scroll height holds`, async ({ page }) => {
       await page.setViewportSize(viewport);
-      await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
-      await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
-      await page.goto(`${BOARD}?mixed=1`, { waitUntil: "networkidle" });
+      await page.goto(boardURL({ mixed: true }), { waitUntil: "networkidle" });
       await expect(card(page, "Senior Product Engineer 1")).toBeVisible();
       // The list pane scrolls above 760px; at 760px and below the document does.
       const listScrolls = await page.locator(".board-list-pane").evaluate((el) => el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible");
@@ -1196,9 +1202,7 @@ test.describe("the board's one main fill is Sign up", () => {
   });
   test("with no role open and with one open", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.route("**/api/jobs/*", (route) => route.fulfill({ status: 404, json: {} }));
-    await page.route("**/api/board-filters", (route) => route.fulfill({ status: 200, json: {} }));
-    await page.goto(BOARD, { waitUntil: "networkidle" });
+    await page.goto(boardURL(), { waitUntil: "networkidle" });
     await expect(page.getByRole("link", { name: "Sign up" })).toHaveAttribute("href", "/signup");
     await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
     expect(await fillsOnPage(page)).toEqual(["Sign up"]);
@@ -1279,6 +1283,35 @@ function watchWrites(page: Page): string[] {
   });
   return writes;
 }
+
+// Task M fix round 2, A1. The gallery board asked production for two things: the visitor's saved filters (GET
+// /api/board-filters, with their credentials, so a signed-in reviewer's own filters decided what the gallery showed)
+// and a selected posting's detail (GET /api/jobs/<id>). Both are answered by the harness now, from the fixture, and
+// no request for a route handler leaves the page.
+test("the gallery board asks the app's server for nothing: the saved filters and a posting's detail are answered by the harness", async ({ page }) => {
+  const handlers: string[] = [];
+  const refused: string[] = [];
+  page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/api/")) handlers.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+  page.on("console", (m) => { if (m.text().startsWith("The gallery refused")) refused.push(m.text()); });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The page as the gallery links to it: no query, so every answer is the harness's default.
+  await page.goto(BOARD, { waitUntil: "networkidle" });
+  await expect(card(page, "Senior Product Engineer 1")).toBeVisible();
+  expect(handlers, "requests for a route handler on load").toEqual([]);
+  expect(await readsOf(page)).toEqual([{ name: "readFilters", args: [] }]);
+  await expect(page.getByRole("radio", { name: "All", exact: true })).toBeChecked();
+  expect(await count(page)).toBe(TOTAL);
+
+  await card(page, "Build Tools Lead 2").getByText("Build Tools Lead 2", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Build Tools Lead 2", level: 1 })).toBeVisible();
+  await expect(descriptionToggle(page)).toBeVisible();
+  await descriptionToggle(page).click();
+  await expect(page.getByText("Build Tools Lead 2 at Globex. You will own the build platform.")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: LOAD_FAILED })).toHaveCount(0);
+  expect(await readsOf(page)).toEqual([{ name: "readFilters", args: [] }, { name: "readDetail", args: ["harness-2"] }]);
+  expect(handlers, "requests for a route handler after opening a role").toEqual([]);
+  expect(refused, "nothing reached the seal").toEqual([]);
+});
 
 test("the board posts nothing on load, and a changed filter is saved once", async ({ page }) => {
   const writes = watchWrites(page);

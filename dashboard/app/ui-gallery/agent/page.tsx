@@ -21,6 +21,7 @@ const ACTIVITY: ActivityItem[] = [
 // one of the gallery's agent-page-* states or a harness-only one (agentPageFixtureStates.ts); ?fail=1 makes a send,
 // an upload and a workspace reload fail, for the error paths; ?cutoff=1 cuts a sent turn off at its output limit;
 // ?grows=1 makes a sent turn's reply long, arriving a paragraph at a time, and the turn's end bring a workspace.
+// ?grows=workspace adds a tab in the middle of a longer stream.
 //
 // THIS IS A SERVER COMPONENT, composed exactly as app/page.tsx is: AppShell, the header, the test-data badge
 // and the page's props are built on the server, and AgentPageView, AgentChat and StartConversation are the client
@@ -62,7 +63,13 @@ export default async function AgentHarnessPage({
       state={state}
       fail={fail === "1"}
       cutoff={cutoff === "1"}
-      grows={grows === "1" ? agentPageProps("agent-page-workspace-one").workspace : undefined}
+      grows={
+        grows === "1"
+          ? { when: "finish", load: agentPageProps("agent-page-workspace-one").workspace }
+          : grows === "workspace"
+            ? { when: "workspace", load: agentPageProps("agent-page-workspace-tabs").workspace }
+            : undefined
+      }
       workspace={page.workspace}
     >
       <AppShell height="fill" className="agent-page-frame" header={<AppHeader current="agent" email="sam@example.com" isAdmin showAccount={false} />}>

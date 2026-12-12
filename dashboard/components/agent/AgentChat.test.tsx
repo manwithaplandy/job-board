@@ -1939,20 +1939,75 @@ describe("Task M fix round 1, D2: at the bottom, the transcript follows whatever
     expect(short(box), "after it closed").toBe(0);
   });
 
-  test("below 900px the transcript is part of the page until a workspace opens: as a scroll box it opens at its bottom, whatever was read before", () => {
+  test("at the bottom: a transcript with no range follows the reply when it becomes scrollable again", () => {
     const { el, box } = open();
-    // The reader scrolled up in an earlier workspace's transcript.
+    box.client = box.scroll;
+    box.top = 0;
+    fireEvent.scroll(el);
+    act(() => resized?.());
+    box.scroll += 400;
+    box.client = 420;
+    act(() => resized?.());
+    expect(short(box)).toBe(0);
+  });
+
+  test.each([true, false])("scrolled up: hiding and showing the workspace restores the reader's place (scroll event on collapse: %s)", (reportsScroll) => {
+    const { el, box } = open();
     box.top = 300;
     fireEvent.scroll(el);
-    // The workspace closes: the transcript is part of the page, as tall as its content, with nothing to scroll.
-    // (A browser may or may not report a scroll for the position this resets; none is fired here.)
+    // Below 900px the transcript becomes part of the page. A browser can report the reset to zero as a scroll.
+    box.client = box.scroll;
+    box.top = 0;
+    if (reportsScroll) fireEvent.scroll(el);
+    act(() => resized?.());
+    box.scroll += 400;
+    box.client = box.scroll;
+    act(() => resized?.());
+    box.client = 420;
+    act(() => resized?.());
+    expect(box.top, "the last scroll position before the workspace was hidden").toBe(300);
+    box.scroll += 180;
+    act(() => resized?.());
+    expect(box.top, "the next chunk still leaves the reader there").toBe(300);
+  });
+
+  test("the same message is at the top when an earlier one rewraps while there is no scroll range", () => {
+    const { el, box } = open();
+    const question = el.querySelector('[data-message-id="u1"]')!;
+    const answer = el.querySelector('[data-message-id="a1"]')!;
+    let answerTop = 250;
+    vi.spyOn(question, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, -box.top, 300, answerTop - 16));
+    vi.spyOn(answer, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, answerTop - box.top, 300, 1000));
+    box.top = 300;
+    fireEvent.scroll(el);
     box.client = box.scroll;
     box.top = 0;
     act(() => resized?.());
-    // A reply's workspace opens: the transcript is a scroll box again, shorter than its content.
+    // The pane can first report a zero-height viewport, before the workspace layout takes effect.
+    box.client = 0;
+    act(() => resized?.());
+    fireEvent.scroll(el);
+    answerTop = 510;
     box.client = 420;
     act(() => resized?.());
-    expect(short(box), "at the bottom: the reply that brought the workspace is the last thing in it").toBe(0);
+    expect(answer.getBoundingClientRect().top, "still 50px into the answer").toBe(-50);
+  });
+
+  test("a reader who scrolls up while the working row is provisional stays there when the reply arrives", async () => {
+    const { el, box } = open();
+    let reply!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => { reply = resolve; }));
+    box.top = 500;
+    fireEvent.scroll(el);
+    fireEvent.change(composer(), { target: { value: "Which would you choose?" } });
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(el.querySelector('[data-message-id="provisional"]')).not.toBeNull());
+    expect(short(box), "sending a new question brings it into view").toBe(0);
+    box.top -= 300;
+    fireEvent.scroll(el);
+    reply(streamReply("Acme fits best."));
+    await screen.findByText("Acme fits best.", { selector: IN_TRANSCRIPT });
+    expect(box.top, "the assistant replacing the working row leaves the reader in place").toBe(1100);
   });
 
   test("scrolled up: a growing reply, a narrower column and a shorter box all leave the reading position", () => {

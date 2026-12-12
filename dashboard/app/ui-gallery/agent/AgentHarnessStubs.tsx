@@ -7,6 +7,7 @@ import type { WorkspaceLoad } from "@/app/actions/agent";
 import { AgentHostProvider, type AgentHost } from "@/components/agent/agentHost";
 import { LIVE_DOCUMENT, LIVE_DOCUMENT_VERSIONS } from "@/components/agent/workspace/liveDocumentFixture";
 import { OUTPUT_LIMIT_CODE } from "@/lib/agent/config";
+import type { Op } from "@/lib/agent/workspace/ops";
 import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 
 /**
@@ -19,8 +20,8 @@ import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/wor
  *   poll finds nothing running. With `fail`, a send gets a 500, an upload is refused and a workspace action fails.
  *   With `cutoff`, a reply stops after three words with the route's output-limit code (a turn cut off at its
  *   output limit, main #87). With `grows`, a reply is long and arrives a paragraph at a time, and the reload at
- *   the turn's end reads back a workspace the page did not have: the reply that opens the workspace pane
- *   (Task M fix round 1, D2: the transcript has to follow both). On unmount (a client-side
+ *   the turn's end reads back a workspace the page did not have. With grows=workspace, an edit halfway through
+ *   the reply triggers that reload while the reply is still coming in. On unmount (a client-side
  *   navigation out of the harness) the native fetch is put back. Any other non-GET request made through fetch
  *   (a server action is a POST with a Next-Action header), and any other request to a route handler (/api/**)
  *   whatever its method, is refused and recorded, never sent.
@@ -60,21 +61,47 @@ const GROWING_PARAGRAPH =
 // Between paragraphs: long enough for a frame to be painted after each, short enough for a spec to sit through.
 const PARAGRAPH_MS = 120;
 
-function streamedReply(cutoff = false, grows = false): Response {
+type Growth = "finish" | "workspace";
+
+// The new focus tab in the workspace returned by the harness's reload.
+const ADD_FOCUS_TAB = {
+  op: "add_tab", tabId: "focus", label: "Acme in focus",
+  elements: [{ id: "focus-acme", type: "JobSpotlight", jobId: "greenhouse:acme:1001" }],
+} satisfies Op;
+
+function streamedReply(cutoff = false, grows?: Growth): Response {
   const stream = new ReadableStream<UIMessageChunk>({
     async start(controller) {
       const id = `harness-${Date.now()}`;
+      // Time for the reader to scroll while the provisional working row is still in place.
+      if (grows === "workspace") await sleep(1_200);
       controller.enqueue({ type: "start", messageId: id });
       controller.enqueue({ type: "start-step" });
       controller.enqueue({ type: "text-start", id: "t1" });
       if (grows) {
+        let textId = "t1";
         for (let i = 1; i <= GROWING_PARAGRAPHS; i++) {
-          await sleep(PARAGRAPH_MS);
-          controller.enqueue({ type: "text-delta", id: "t1", delta: `${i === 1 ? "" : "\n\n"}Point ${i} of ${GROWING_PARAGRAPHS}: ${GROWING_PARAGRAPH}` });
+          await sleep(grows === "workspace" ? 350 : PARAGRAPH_MS);
+          if (grows === "workspace" && i === 8) {
+            controller.enqueue({ type: "text-end", id: textId });
+            controller.enqueue({ type: "tool-input-available", toolName: "edit_workspace", toolCallId: id, input: { ops: [ADD_FOCUS_TAB] } });
+            controller.enqueue({
+              type: "tool-output-available", toolCallId: id,
+              output: {
+                outcome: "valid", surfaceId: "00000000-0000-4000-8000-0000000000e1", rev: 3, index: "",
+                receipt: { text: `Added tab ${ADD_FOCUS_TAB.label}`, tabId: ADD_FOCUS_TAB.tabId, elementIds: ADD_FOCUS_TAB.elements.map((element) => element.id) },
+              },
+            });
+            controller.enqueue({ type: "finish-step" });
+            controller.enqueue({ type: "start-step" });
+            textId = "t2";
+            controller.enqueue({ type: "text-start", id: textId });
+          }
+          controller.enqueue({ type: "text-delta", id: textId, delta: `${i === 1 ? "" : "\n\n"}Point ${i} of ${GROWING_PARAGRAPHS}: ${GROWING_PARAGRAPH}` });
         }
         await sleep(PARAGRAPH_MS);
-        controller.enqueue({ type: "text-delta", id: "t1", delta: `\n\n${GROWING_LAST_LINE}` });
-        controller.enqueue({ type: "text-end", id: "t1" });
+        controller.enqueue({ type: "text-delta", id: textId, delta: `\n\n${GROWING_LAST_LINE}` });
+        controller.enqueue({ type: "text-end", id: textId });
         controller.enqueue({ type: "finish-step" });
         controller.enqueue({ type: "finish" });
         controller.close();
@@ -122,9 +149,9 @@ export function requestOf(input: RequestInfo | URL, init: RequestInit | undefine
   return { url: new URL(href, window.location.href), method, headers };
 }
 
-type Answer = { fail: boolean; cutoff?: boolean; grows?: boolean; record: (p: Posted) => void };
+type Answer = { fail: boolean; cutoff?: boolean; grows?: Growth; record: (p: Posted) => void };
 
-async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | undefined, { fail, cutoff = false, grows = false, record }: Answer): Promise<Response> {
+async function answer(path: (typeof STUBBED_PATHS)[number], init: RequestInit | undefined, { fail, cutoff = false, grows, record }: Answer): Promise<Response> {
   if (path === "/api/review/request") return Response.json({ status: null });
   if (path === "/api/agent/upload") {
     const body = await bodyOf(init);
@@ -239,7 +266,7 @@ export function AgentHarnessStubs({
    * A sent turn's reply is long and arrives a paragraph at a time, and once a turn was sent a reload reads back this
    * workspace instead of the state's own: the reply that opens the workspace pane.
    */
-  grows?: WorkspaceLoad;
+  grows?: { when: Growth; load: WorkspaceLoad };
   /** The state's workspace and memo rows, as the page was given them: what a reload reads back. */
   workspace?: WorkspaceLoad;
   /** Where a conversation opens, when not in the agent harness (a state page opens it on itself). */
@@ -260,7 +287,7 @@ export function AgentHarnessStubs({
       if (p.url === "/api/agent") sent.current += 1;
       setPosted((all) => [...all, p]);
     };
-    const installed = harnessFetch(fetchBeforeHarness(), { fail, cutoff, grows: grows !== undefined, record }, (b) => setBlocked((all) => [...all, b]));
+    const installed = harnessFetch(fetchBeforeHarness(), { fail, cutoff, grows: grows?.when, record }, (b) => setBlocked((all) => [...all, b]));
     return mountHarnessFetch(installed);
   }, [fail, cutoff, grows]);
 
@@ -293,7 +320,7 @@ export function AgentHarnessStubs({
       loadWorkspace: async (threadId) => {
         log("loadWorkspace", threadId);
         if (fail) return null;
-        if (grows !== undefined && sent.current > 0) return grows;
+        if (grows !== undefined && sent.current > 0) return grows.load;
         return workspace ?? { workspace: null, memo: null };
       },
       saveLiveDocument: async (threadId, input) => {

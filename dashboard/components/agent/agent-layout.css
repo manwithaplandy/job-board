@@ -175,6 +175,9 @@
 .agent-empty { display: grid; align-content: start; gap: var(--spacing-4); min-width: 0; }
 /* The transcript's own scroll box keeps its tab stop's ring inside the box. */
 .agent-transcript { min-width: 0; }
+/* Astryx's inner flex column otherwise shrinks to the viewport while its children overflow it.
+   Let it grow with the messages so ResizeObserver sees the reply arriving. */
+.agent-transcript > div { flex: 1 0 auto; }
 /* Below 900px with no workspace the transcript is part of the page (the old rule): no inner padding and the old
    12px between messages, so the composer sits no further down than the old page put it for spacing's sake
    (fix round 1, B10: Astryx's list padding and 16px gaps alone added 44px at 390). */

@@ -552,6 +552,22 @@ function useFocusRescue(gone: boolean, target: () => HTMLElement | null) {
 /** How near the transcript's bottom still counts as at the bottom (a fractional scroll position, a rounding). */
 const BOTTOM_SLACK_PX = 4;
 
+/** Message rows are stacked in order. Find the first visible one without measuring the whole history on each scroll. */
+function readingPosition(log: HTMLElement) {
+  const rows = log.firstElementChild?.children;
+  if (!rows?.length) return null;
+  const top = log.getBoundingClientRect().top;
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (rows[mid].getBoundingClientRect().bottom <= top) low = mid + 1;
+    else high = mid;
+  }
+  const row = rows[low];
+  return row ? { row, offset: row.getBoundingClientRect().top - top } : null;
+}
+
 // The provisional reply that holds the working row before the first part arrives.
 const PROVISIONAL_ID = "provisional";
 
@@ -1258,18 +1274,19 @@ export function AgentChat({
   // One state for both effects below: `atBottom` is the reader's intent, not a measurement. It is left only by a
   // scroll that moves up and does not land at the bottom, the same rule as Astryx's follow lock (fix round 3, B4:
   // while a composer grew line by line the browser reported a scroll that moved down but stopped short; judged by
-  // position alone the reader looked as if they had left). Reaching the bottom counts at once, and a transcript
-  // with nothing to scroll is at its bottom.
+  // position alone the reader looked as if they had left). A box with no range tells us nothing about intent.
   const follow = useRef({ atBottom: true, lastTop: 0 });
-  // A new message (the reader's own, or the reply to it) brings the transcript to its bottom, wherever it was.
-  const messageCount = messages.length;
+  // Bring a new question into view. The first part of its reply replaces the provisional working row and changes
+  // the message count, but the reader may already have scrolled up while waiting for it.
+  const hasTranscript = messages.length > 0;
+  const lastQuestion = lastUserText?.id;
   useEffect(() => {
     const el = transcriptRef.current;
-    if (!el || messageCount === 0) return;
+    if (!el || !hasTranscript) return;
     el.scrollTop = el.scrollHeight;
     follow.current.atBottom = true;
     follow.current.lastTop = el.scrollTop;
-  }, [messageCount]);
+  }, [hasTranscript, lastQuestion]);
 
   // Both boxes are watched: the transcript's own (its height changes when a notice arrives or the composer grows,
   // fix round 1, B2; its width when the workspace opens) and its content's (Astryx's ChatMessageList draws one inner
@@ -1278,29 +1295,50 @@ export function AgentChat({
   // in a narrower column, left the reader short of the bottom with the last lines under the composer. A
   // ResizeObserver reports after layout and before paint, so no frame is painted short. (This transcript is a bare
   // ChatMessageList: Astryx's ChatLayout and its stream-scroll spring are not mounted, fix round 4, A4.)
-  const hasTranscript = messageCount > 0;
   useEffect(() => {
     const el = transcriptRef.current;
     if (!el || !hasTranscript || typeof ResizeObserver === "undefined") return;
     const state = follow.current;
-    const room = () => el.scrollHeight - el.clientHeight;
-    const atBottomNow = () => room() - el.scrollTop <= BOTTOM_SLACK_PX;
-    state.atBottom = atBottomNow();
-    state.lastTop = el.scrollTop;
+    let reading: ReturnType<typeof readingPosition> = null;
+    let width = el.clientWidth;
+    let suspended = false;
+    // The workspace can pass through a zero-height layout as the page becomes a pair of panes.
+    // Its scrollHeight is already positive, but the transcript still has no viewport to restore.
+    const range = () => el.clientHeight === 0 ? 0 : el.scrollHeight - el.clientHeight;
     const onScroll = () => {
+      const room = range();
+      // Hiding the workspace below 900px makes the transcript part of the page. The browser can report the
+      // forced scroll to zero before or after the resize. Keep the last position until the range returns.
+      if (room <= 0 || suspended) return;
       const top = el.scrollTop;
-      if (atBottomNow()) state.atBottom = true;
+      if (top === state.lastTop) return;
+      if (room - top <= BOTTOM_SLACK_PX) state.atBottom = true;
       else if (top < state.lastTop) state.atBottom = false;
       state.lastTop = top;
+      reading = state.atBottom ? null : readingPosition(el);
     };
     const observer = new ResizeObserver(() => {
-      // Nothing to scroll (the transcript is part of the page below 900px with no workspace, or it is short): that
-      // is the bottom, so the transcript opens at its bottom when it next becomes a scroll box.
-      if (room() <= BOTTOM_SLACK_PX) state.atBottom = true;
-      // At the bottom before the change: at the bottom after it. Not a delta (fix round 3, B4): a composer that grows
-      // a line at a time resizes many times, and a delta that fell short once left the reader short ever after.
-      if (!state.atBottom) return;
-      el.scrollTop = room();
+      const room = range();
+      if (room <= 0) {
+        suspended = true;
+        return;
+      }
+      const restore = suspended || el.clientWidth !== width;
+      suspended = false;
+      width = el.clientWidth;
+      if (state.atBottom) {
+        el.scrollTop = room;
+      } else if (restore) {
+        // Earlier messages can rewrap beside the workspace. Restore the message and inset we were reading,
+        // falling back to the previous scroll position if the row has gone away.
+        if (reading && el.contains(reading.row)) {
+          const rect = reading.row.getBoundingClientRect();
+          const offset = rect.height + reading.offset > 0 ? reading.offset : 0;
+          el.scrollTop += rect.top - el.getBoundingClientRect().top - offset;
+        } else {
+          el.scrollTop = state.lastTop;
+        }
+      } else return;
       state.lastTop = el.scrollTop;
     });
     el.addEventListener("scroll", onScroll, { passive: true });

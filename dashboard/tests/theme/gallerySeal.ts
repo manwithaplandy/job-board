@@ -54,7 +54,7 @@ export const HARNESS_VIEWS: Record<string, readonly string[]> = {
     "?page=looking-for&empty=1",
     "?page=companies&empty=1",
   ],
-  "/ui-gallery/agent": [...AGENT_HARNESS_STATES.map((state) => `?state=${state}`), "?cutoff=1", "?grows=1"],
+  "/ui-gallery/agent": [...AGENT_HARNESS_STATES.map((state) => `?state=${state}`), "?cutoff=1", "?grows=1", "?grows=workspace"],
   "/ui-gallery/sandbox-harness": [""],
   "/ui-gallery/sandbox-harness/baseline-csp": [""],
   "/ui-gallery/surface-replay": [""],

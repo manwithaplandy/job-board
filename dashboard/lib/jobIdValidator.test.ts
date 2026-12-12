@@ -96,6 +96,8 @@ describe("job id validator", () => {
     ["javascript:a:b:c:alert(1)", "parentheses in the external id"],
     ["https://example.com/a:b:c", "a URL"],
     ["a:b", "two parts"],
+    ["greenhouse:acme:wd1:Careers:123", "only Workday has a three-part token"],
+    ["lever:acme:Montréal", "the original non-Workday character set stays in force"],
     ["../../etc/passwd:a:b", "a slash in the ats"],
     ["1; DROP TABLE jobs", "SQL"],
   ])("rejects %j: %s", (id) => {

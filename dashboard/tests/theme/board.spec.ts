@@ -1379,15 +1379,35 @@ test.describe("an untouched visit saves nothing, on load or on leaving", () => {
 // the encoded path is routed to app/api/jobs/[id] and the handler is given the id decoded. This build has no database
 // (DATABASE_URL points at a closed port), so a read that gets past the handler's id check fails inside the handler:
 // the handler's own answers are told from Next's 404 page by their type.
-test("GET /api/jobs/<encoded id>: an id with slashes, a colon and a percent sign reaches the handler; unencoded, it is another path", async ({ request }) => {
+test("GET /api/jobs/<encoded id>: an id with slashes, colons and a percent sign reaches the handler, a Workday id of five parts included; unencoded, it is another path", async ({ request }) => {
   const WORKDAY = "workday:acme:/job/San-Francisco/Senior-Engineer_R-123";
   const PERCENT = "workday:acme:/job/100%25-Remote/Engineer_R-1";
-  for (const id of [WORKDAY, PERCENT, "greenhouse:acme:123"]) {
+  // Task M fix round 2, C1: the ids the Workday adapter writes. Its token is tenant:datacenter:site, so the id has
+  // five colon-separated parts; the handler's id check allowed three and answered every Workday posting with its 404.
+  const FIVE = [
+    "workday:northwind:wd12:Careers:/job/Austin-TX/Senior-Platform-Engineer_JR002767",
+    "workday:northwind:wd103:External_Career_Site:/job/Remote---United-States/Staff-Engineer--Build-Systems_R-0045812-1",
+    "workday:contoso:wd3:Contoso:/job/Montréal-Québec/Développeur-Logiciel_JR-77",
+  ];
+  const THREE = "greenhouse:acme:123";
+  const plain = await request.get(`/api/jobs/${encodeURIComponent(THREE)}`);
+  const plainBody = await plain.text();
+  expect(plain.status(), "a three-part id is answered by the handler past its id check").not.toBe(404);
+  for (const id of [WORKDAY, PERCENT, THREE, ...FIVE]) {
     const res = await request.get(`/api/jobs/${encodeURIComponent(id)}`);
     const type = res.headers()["content-type"] ?? "";
     expect(type, `${id}: not Next's 404 page`).not.toContain("text/html");
     // Past the id check and into the read, which has no database here (500); with one it is the posting (200).
     expect([200, 500], `${id}: answered by the handler after its id check (was ${res.status()})`).toContain(res.status());
+    // Whatever this build answers for a three-part id (there is no database behind it), every id gets the same.
+    expect(res.status(), `${id}: the same status as a three-part id`).toBe(plain.status());
+    expect(await res.text(), `${id}: the same body as a three-part id`).toBe(plainBody);
+  }
+  // A token of two parts or of four is no id: the handler's own 404.
+  for (const id of ["workday:northwind:wd12:/job/Austin/Engineer_JR1", "workday:northwind:wd12:Careers:Extra:/job/Austin/Engineer_JR1"]) {
+    const res = await request.get(`/api/jobs/${encodeURIComponent(id)}`);
+    expect(res.status(), id).toBe(404);
+    expect(await res.json(), id).toEqual({ error: "not found" });
   }
   // The handler's own 404, as JSON: it was reached, was given the decoded id, and refused it.
   const refused = await request.get(`/api/jobs/${encodeURIComponent("not an id/at all")}`);

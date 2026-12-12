@@ -126,6 +126,25 @@ describe("get_job", () => {
     expect(await getJob(ctx(), { jobId: JOB })).toEqual({ status: "not_available", reason: "unknown_job" });
   });
 
+  // Task M fix round 2, C1: a Workday id has five parts (its token is tenant:datacenter:site). The id check allowed
+  // three, so the agent could read no Workday posting: it answered unknown_job before asking the database.
+  test("get_job and get_review ask the database for a Workday id with its three-part token, bound whole as a parameter", async () => {
+    const workday = "workday:northwind:wd103:External_Career_Site:/job/Remote---United-States/Staff-Engineer_JR002767";
+    db.respond = () => [jobRow({ id: workday })];
+    queries.getJobReviewDetail.mockResolvedValue(detail("About the role"));
+    const c = ctx();
+    expect(await getJob(c, { jobId: workday })).toMatchObject({ jobId: workday, title: "Engineer", description: expect.stringContaining("About the role") });
+    expect(db.calls[0]?.values).toEqual([USER, workday]);
+    expect(db.calls[0]?.text).not.toContain(workday);
+    expect(queries.getJobReviewDetail).toHaveBeenCalledWith(workday, USER);
+    expect(Object.keys(c.gathered.jobs)).toEqual([workday]);
+
+    db.calls.length = 0;
+    await getReview(ctx(), { jobId: workday });
+    expect(db.calls[0]?.values).toContain(workday);
+    expect(db.calls[0]?.text).not.toContain(workday);
+  });
+
   test("get_job on a job with no review for this user is not_reviewed", async () => {
     db.respond = () => [jobRow({ reviewed: false })];
     expect(await getJob(ctx(), { jobId: JOB })).toEqual({ status: "not_available", reason: "not_reviewed" });

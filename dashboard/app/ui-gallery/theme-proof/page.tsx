@@ -165,7 +165,7 @@ export default function ThemeProofPage() {
             <div data-proof="number-plain"><NumberInput label="Minimum fit" value={fit} onChange={(v) => setFit(v)} min={0} max={100} isIntegerOnly width={200} /></div>
             <div data-proof="date-input"><DateInput label="Next step on" format="system_date" value={date} onChange={(v) => setDate(v)} hasClear width={240} /></div>
             {/* Toggles that are on, as on the companies page: Include pressed is the soft highlight with a check; Exclude pressed is the destructive fill. */}
-            <HStack gap={2} data-proof="toggles">
+            <HStack gap={2} wrap="wrap" data-proof="toggles">
               <Button variant="secondary" label="Include" aria-pressed="true" data-proof="toggle-include-on" />
               <Button variant="destructive" label="Exclude" aria-pressed="true" data-proof="toggle-exclude-on" />
               <Button variant="secondary" label="Include" aria-pressed="false" data-proof="toggle-include-off" />

@@ -1183,6 +1183,19 @@ for (const mode of MODES) {
       await context.addCookies([{ name: "rolefit-theme", value: mode.scheme, url: baseURL! }]);
     });
 
+    test("toggle examples wrap without shrinking below 44px", { tag: "@size" }, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      const buttons = page.locator('[data-proof="toggles"]').getByRole("button");
+      await expect(buttons).toHaveCount(7);
+      for (const button of await buttons.all()) {
+        const box = await button.boundingBox();
+        expect(box!.width).toBeGreaterThanOrEqual(44);
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+      }
+    });
+
     test("the date field's calendar opens by key; its controls are 44px, inside the viewport at 390, and a day is chosen by key", async ({ page }) => {
       // Under a coarse pointer the field opens the browser's own date picker; this is the fine-pointer calendar.
       test.skip(isTouch(), "the calendar is Astryx's only under a fine pointer");

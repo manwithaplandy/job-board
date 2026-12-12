@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
 import type { WorkspaceLoad } from "@/app/actions/agent";
 import { AgentHostProvider, type AgentHost } from "@/components/agent/agentHost";
+import { LIVE_DOCUMENT, LIVE_DOCUMENT_VERSIONS } from "@/components/agent/workspace/liveDocumentFixture";
 import { OUTPUT_LIMIT_CODE } from "@/lib/agent/config";
 import { WorkspaceActionsContext, type WorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 
@@ -305,7 +306,7 @@ export function AgentHarnessStubs({
       },
       listLiveDocumentVersions: async (threadId, documentId) => {
         log("listLiveDocumentVersions", threadId, documentId);
-        return [];
+        return !fail && state === "agent-page-live-document" && documentId === LIVE_DOCUMENT.documentId ? LIVE_DOCUMENT_VERSIONS : [];
       },
       restoreLiveDocumentVersion: async (threadId, documentId, targetSurfaceId) => {
         log("restoreLiveDocumentVersion", threadId, documentId, targetSurfaceId);

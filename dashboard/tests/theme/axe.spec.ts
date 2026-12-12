@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { harnessPages, stateRoutes } from "./gallerySeal";
+import { LIVE_DOCUMENT_PATH, openRevisionPreview } from "./liveDocument";
 
 // Task M fix round 1, D8. axe-core over every gallery page: each /ui-gallery/states/[state] page the build
 // prerendered and every view of every harness page (the lists gallery.spec.ts sweeps for writes), at 390 and 1440
@@ -13,8 +14,8 @@ import { harnessPages, stateRoutes } from "./gallerySeal";
 // added to keep out.
 //
 // What it does not read: the inside of a sandboxed code view (an iframe axe cannot enter from the page; the
-// render-smoke suite runs axe inside those frames), and anything a press opens (a menu, a dialog): the page is read
-// as it loads.
+// render-smoke suite runs axe inside those frames). Each page is read as it loads. The live document is also
+// read with its long revision expanded, since the nested scroll region only exists after two presses.
 
 const AXE_SOURCE = readFileSync(createRequire(join(process.cwd(), "package.json")).resolve("axe-core/axe.min.js"), "utf8");
 const WIDTHS = [1440, 390] as const;
@@ -84,10 +85,17 @@ test.describe("axe: no serious or critical finding on any gallery page", () => {
           const response = await page.goto(path, { waitUntil: "networkidle" });
           expect(response?.status(), `${path} answers`).toBe(200);
           await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-theme")), { message: "the page took the mode" }).toBe(mode);
-          await settled(page);
-          for (const f of await findings(page)) {
-            if (KNOWN.some((k) => k.rule === f.rule && k.page.test(path) && k.target.test(f.target))) continue;
-            found.push(`${mode} ${width}: ${f.impact} ${f.rule} at ${f.target}: ${f.detail}`);
+          const check = async (state: string) => {
+            await settled(page);
+            for (const f of await findings(page)) {
+              if (KNOWN.some((k) => k.rule === f.rule && k.page.test(path) && k.target.test(f.target))) continue;
+              found.push(`${mode} ${width} ${state}: ${f.impact} ${f.rule} at ${f.target}: ${f.detail}`);
+            }
+          };
+          await check("on load");
+          if (path === LIVE_DOCUMENT_PATH) {
+            await openRevisionPreview(page);
+            await check("expanded revision");
           }
         }
       }

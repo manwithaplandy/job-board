@@ -272,7 +272,7 @@ describe("which pane shows first below 1100px", () => {
     expect(container.querySelector('[data-agent="dock"]')?.contains(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }))).toBe(true);
   });
 
-  test.each(["agent-page-pane-workspace", "agent-page-ask-pending", "agent-page-code-chart", "agent-page-code-kit", "agent-page-workspace-long-tabs"] as const)(
+  test.each(["agent-page-pane-workspace", "agent-page-ask-pending", "agent-page-code-chart", "agent-page-code-kit", "agent-page-workspace-long-tabs", "agent-page-live-document"] as const)(
     "%s starts on the workspace pane: the chat is the only inert element",
     (state) => {
       const { container } = render(<AgentPageFixture state={state} />);

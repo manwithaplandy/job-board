@@ -682,7 +682,11 @@ export function LiveDocumentView({
                           )}
                         </HStack>
                       </HStack>
-                      {expanded && <pre className="live-doc__version-preview">{v.content}</pre>}
+                      {expanded && (
+                        <pre className="live-doc__version-preview" role="region" aria-label={`${v.title}, version ${v.docRev} preview`} tabIndex={0}>
+                          {v.content}
+                        </pre>
+                      )}
                     </div>
                   );
                 })

@@ -3,6 +3,7 @@ import { AGENT_HARNESS_STATES, APPROVAL_TITLE, LONG_TOKEN } from "../../componen
 import { KIT_POINTS } from "../../lib/agent/surfaces/v3/galleryDocuments";
 import { KIT_CSS } from "../../lib/agent/surfaces/v3/kit";
 import { palette } from "../../themes/sunny/palette";
+import { openRevisionPreview } from "./liveDocument";
 import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // The agent page (Astryx plan Task 10): the production components with fixed threads, messages and workspaces at
@@ -118,7 +119,7 @@ const expectOnlyFrameCspNoise = async (page: Page, seen: { unknownWebrtc: number
 
 // The states each layout check runs on: the empty page, every message kind and renderer (long), a reply streaming,
 // an approval waiting, a failed turn, and the workspace shown first below 1100px.
-const LAYOUT_STATES = ["agent-page-empty", "agent-page-conversation", "agent-page-long", "agent-page-streaming", "agent-page-approval", "agent-page-failed", "agent-page-pane-workspace", "agent-page-workspace-tabs"] as const;
+const LAYOUT_STATES = ["agent-page-empty", "agent-page-conversation", "agent-page-long", "agent-page-streaming", "agent-page-approval", "agent-page-failed", "agent-page-pane-workspace", "agent-page-workspace-tabs", "agent-page-live-document"] as const;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The harness is a SERVER component composed as app/page.tsx is: each state loads cold, in a production build.
@@ -646,6 +647,7 @@ test.describe("harness states", () => {
 
 /** The states that have a workspace, so a pane switch below 1100px. */
 const WORKSPACE_STATES = [
+  "agent-page-live-document",
   "agent-page-steps-done",
   "agent-page-steps-open",
   "agent-page-ask-pending",
@@ -1495,6 +1497,37 @@ test.describe("a scroll region takes Tab, is named, shows the theme's ring and s
   }
 
   for (const mode of ["light", "dark"] as const) {
+    for (const width of [1440, 390]) {
+      test(`agent-page-live-document at ${width}, ${mode}: inline code uses the theme font, and the expanded revision takes Tab and scrolls`, async ({ page }) => {
+        await setMode(page, mode);
+        await page.setViewportSize({ width, height: 900 });
+        await open(page, "agent-page-live-document");
+        const code = page.getByTestId("live-doc-paper").getByText("buildctl", { exact: true });
+        const font = await code.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { family: style.fontFamily, token: style.getPropertyValue("--font-family-code").trim() };
+        });
+        expect(font.token).not.toBe("");
+        expect(font.family, "inline code").toBe(font.token);
+        const preview = await openRevisionPreview(page);
+        await page.keyboard.press("Tab");
+        await expect(page.getByRole("button", { name: "Restore", exact: true })).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(preview).toBeFocused();
+        const m = mode === "light" ? 0 : 1;
+        expect(await themeRing(preview)).toEqual({ style: "solid", width: 2, colour: rgb(palette.focus[m]) });
+        await expect(preview).toHaveCSS("outline-offset", "3px");
+        await page.keyboard.press("ArrowDown");
+        await expect.poll(() => preview.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        expect(await smallControls(page)).toEqual([]);
+        expect(await offPaletteColours(page, m)).toEqual([]);
+        const reading = await unreadableText(page);
+        expect(reading.read).toBeGreaterThan(10);
+        expect(reading.failures).toEqual([]);
+        expect(reading.unassessed).toEqual([]);
+      });
+    }
+
     test(`at 390, ${mode}: a generated document's page in the prep blocks`, async ({ page, context, baseURL }) => {
       await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
       await page.emulateMedia({ colorScheme: mode });

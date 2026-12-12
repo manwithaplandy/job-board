@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { LONG_CONTENT } from "../../components/rolefit/VisualBoardState";
 import { HARNESS_VIEWS, MAX_SAME_NAME, harnessPages, harnessRoutes, stateRoutes, sweep } from "./gallerySeal";
+import { LIVE_DOCUMENT_PATH } from "./liveDocument";
 import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // Task 12: the gallery pages on Astryx. Each page answers, has one main landmark and sends no request that changes
@@ -345,13 +346,28 @@ test.describe("every control of every gallery page and state is pressed, and non
   });
 
   for (const path of [...stateRoutes(), ...harnessPages()]) {
-    test(`${path}: no press and no submit sends a request to the app's server code`, async ({ page }) => {
-      await page.setViewportSize({ width: 1440, height: 900 });
-      const result = await sweep(page, path);
-      expect(result.writes, `requests that left the page (pressed: ${result.pressed.length}, forms: ${result.submitted})`).toEqual([]);
-      expect(result.refused, "controls with no stand-in: the seal had to refuse what they asked for").toEqual([]);
-      expect(result.capped, `the sweep ran out of presses (${result.pressed.length}) with controls left`).toBe(false);
-      expect(result.repeated, `names pressed ${MAX_SAME_NAME} times with controls of that name still unpressed`).toEqual(MAKES_MORE_OF_ITSELF[path] ?? []);
-    });
+    const cases = path === LIVE_DOCUMENT_PATH
+      ? (["light", "dark"] as const).flatMap((mode) => [1440, 390].map((width) => ({ width, mode })))
+      : [{ width: 1440, mode: undefined }];
+    for (const { width, mode } of cases) {
+      const view = mode ? ` at ${width}, ${mode}` : "";
+      test(`${path}${view}: no press and no submit sends a request to the app's server code`, async ({ page, context, baseURL }) => {
+        if (mode) {
+          await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+          await page.emulateMedia({ colorScheme: mode });
+        }
+        await page.setViewportSize({ width, height: 900 });
+        const result = await sweep(page, path);
+        expect(result.writes, `requests that left the page (pressed: ${result.pressed.length}, forms: ${result.submitted})`).toEqual([]);
+        expect(result.refused, "controls with no stand-in: the seal had to refuse what they asked for").toEqual([]);
+        expect(result.capped, `the sweep ran out of presses (${result.pressed.length}) with controls left`).toBe(false);
+        expect(result.repeated, `names pressed ${MAX_SAME_NAME} times with controls of that name still unpressed`).toEqual(MAKES_MORE_OF_ITSELF[path] ?? []);
+        if (path === LIVE_DOCUMENT_PATH) {
+          expect(result.pressed).toContain("radio|History|0");
+          expect(result.pressed).toContain("button|Preview|1");
+          expect(result.pressed).toContain("button|Hide preview|0");
+        }
+      });
+    }
   }
 });

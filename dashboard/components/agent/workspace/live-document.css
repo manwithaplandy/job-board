@@ -156,7 +156,7 @@
   padding: 0 var(--spacing-1);
   border-radius: var(--radius-element);
   background: var(--color-background-muted);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-family-code);
 }
 
 .live-doc__mark {
@@ -293,6 +293,11 @@
   background: var(--color-background-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.live-doc__version-preview:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
 }
 
 .live-doc__error {

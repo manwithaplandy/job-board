@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { parse, type Root } from "postcss";
 import { describe, expect, test } from "vitest";
 import { palette } from "@/themes/sunny/palette";
 
@@ -14,6 +15,35 @@ const FILES = {
   "the built theme": readFileSync(path.join(ROOT, "themes/sunny/built/sunnyTheme.css"), "utf8"),
   "Astryx's stylesheet": readFileSync(path.join(ROOT, "node_modules/@astryxdesign/core/dist/astryx.css"), "utf8"),
 };
+
+function customProperties(sheet: Root): Set<string> {
+  const names = new Set<string>();
+  sheet.walkDecls(/^--/, (decl) => { names.add(decl.prop); });
+  return names;
+}
+
+test("every var() in the migrated stylesheets names a theme, Astryx or local property, even with a fallback", () => {
+  const theme = new Set(Object.values(FILES).flatMap((css) => [...customProperties(parse(css))]));
+  // The legacy ui.css still uses the old :root palette and will be removed with it.
+  const files = globSync("{app,components,lib}/**/*.css", { cwd: ROOT, exclude: ["app/__fixtures__/**", "components/ui/ui.css"] });
+  expect(files).toContain("components/agent/workspace/live-document.css");
+  const missing: string[] = [];
+  for (const file of files) {
+    const sheet = parse(readFileSync(path.join(ROOT, file), "utf8"), { from: file });
+    const local = customProperties(sheet);
+    // The slider sets its geometry inline.
+    if (file === "components/ui/range-slider.css") {
+      expect(readFileSync(path.join(ROOT, "components/ui/RangeSlider.tsx"), "utf8")).toMatch(/"--range-half-gap"\s*:/);
+      local.add("--range-half-gap");
+    }
+    sheet.walkDecls((decl) => {
+      for (const [, name] of decl.value.matchAll(/\bvar\(\s*(--[\w-]+)/g)) {
+        if (!theme.has(name) && !local.has(name)) missing.push(`${file}:${decl.source?.start?.line} ${name}`);
+      }
+    });
+  }
+  expect(missing).toEqual([]);
+});
 
 /**
  * Declarations that may hold colours from outside the palette, each with its reason. Matched against the whole

@@ -10,13 +10,14 @@ import type { GatheredData } from "@/lib/agent/gathered";
 import type { HostWorkspace } from "@/lib/agent/workspace/host";
 import type { EditWorkspaceOutput } from "@/lib/agent/workspace/editOutput";
 import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
-import { assembleStoredWorkspace } from "@/lib/agent/workspace/assemble";
+import { assembleStoredWorkspace, type StoredWorkspaceParts } from "@/lib/agent/workspace/assemble";
 import { metricIndexOf, workspaceMetricSpecs } from "@/lib/agent/workspace/native";
 import { RECEIPT_ADDED_TAB } from "@/lib/agent/workspace/receipt";
 import type { BlockRows } from "./blocks/types";
 import type { AgentChatFixture } from "./AgentChat";
 import { APPROVAL_TITLE, ASK_PENDING_TEXT, CODE_CHART_STAGES, LONG_TAB_LABELS, LONG_TOKEN, type AgentHarnessState, type AgentPageFixtureState } from "./agentPageFixtureStates";
 import { TREE_FIXTURE_PAYLOAD } from "./tree/agentTreeFixtureData";
+import { LIVE_DOCUMENT, LIVE_DOCUMENT_VERSIONS } from "./workspace/liveDocumentFixture";
 import type { ThreadSummary } from "./ThreadList";
 import { FIXTURE_GATHERED, JOBS_FIXTURE_PAYLOAD, JOBS_FIXTURE_ROWS, PREP_FIXTURE_GATHERED, PREP_FIXTURE_ROWS } from "./blocks/agentBlocksFixtureData";
 import { sandboxChain } from "./sandboxChain";
@@ -569,10 +570,11 @@ function storedWorkspace(state: StoredState): HostWorkspace {
   return assembleWorkspace(AGENT_PAGE_FIXTURE_PAYLOADS[state], VIEWS_OF[state] ?? {});
 }
 
-function assembleWorkspace(payload: WorkspacePayload, views: Record<string, HostSurface>): HostWorkspace {
+function assembleWorkspace(payload: WorkspacePayload, views: Record<string, HostSurface>, document?: StoredWorkspaceParts["document"]): HostWorkspace {
   return assembleStoredWorkspace({
     head: { id: WORKSPACE_HEAD, threadId: THREAD, createdAt: "2026-11-25T12:00:00.000Z", payload },
     view: (_type, surfaceId) => (Object.hasOwn(views, surfaceId) ? { surface: views[surfaceId] } : null),
+    document,
     gathered: liveData(payload),
     rows: LIVE_ROWS,
     codeViewsEnabled: true,
@@ -581,6 +583,14 @@ function assembleWorkspace(payload: WorkspacePayload, views: Record<string, Host
 
 /** The workspace load a state's chat starts with: its stored workspace or its chains projected, and a memo for the memo card. */
 export function agentPageFixtureWorkspace(state: AgentHarnessState): WorkspaceLoad {
+  if (state === "agent-page-live-document") {
+    const [current, earlier] = LIVE_DOCUMENT_VERSIONS;
+    const { documentId, title, docRev, updatedBy, docKind } = LIVE_DOCUMENT;
+    const element = { id: documentId, type: "LiveDocument", title, surfaceId: current.surfaceId, docRev, openCommentCount: 0, updatedBy, docKind } as const;
+    const payload: WorkspacePayload = { variant: 1, version: 3, rev: 2, focusTabId: "resume", tabs: [{ id: "resume", label: title, elements: [element] }] };
+    const workspace = assembleWorkspace(payload, {}, (id) => id === current.surfaceId ? { document: LIVE_DOCUMENT, earlierIds: [earlier.surfaceId] } : null);
+    return { workspace, memo: null };
+  }
   if (state === "agent-page-long") return { workspace: assembleWorkspace(LONG_PAYLOAD, LONG_VIEWS), memo: CHAT_CARDS_MEMO };
   return {
     workspace: isStoredState(state) ? storedWorkspace(state) : projectLegacyWorkspace(CHAINS_OF[state] ?? [], { codeViewsEnabled: true }),
@@ -710,12 +720,20 @@ const APPROVAL: UIMessage[] = [
 ];
 
 const HARNESS_MESSAGES: Partial<Record<AgentHarnessState, UIMessage[]>> = {
+  "agent-page-live-document": [
+    user("u1", "Can I see my résumé before the last edit?"),
+    assistant("a1", [
+      lookup("c1", "read_live_document"),
+      { type: "text", text: "Open History to compare your latest résumé with the first draft." },
+    ]),
+  ],
   "agent-page-long": LONG,
   "agent-page-streaming": STREAMING,
   "agent-page-approval": APPROVAL,
 };
 
 const HARNESS_CHAT_FIXTURE: Partial<Record<AgentHarnessState, AgentChatFixture>> = {
+  "agent-page-live-document": { pane: "workspace" },
   "agent-page-streaming": { working: { elapsedMs: 4_000 } },
   "agent-page-approval": { approval: { id: APPROVAL_ID, descriptor: APPROVAL_DESCRIPTOR } },
 };

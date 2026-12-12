@@ -262,6 +262,14 @@ describe("LiveDocumentView", () => {
     await waitFor(() => {
       expect(screen.getByText("Initial draft")).toBeTruthy();
     });
+    const previews = screen.getAllByRole("button", { name: "Preview" });
+    expect(previews).toHaveLength(2);
+    fireEvent.click(previews[1]);
+    const preview = screen.getByRole("region", { name: "Staff Backend Résumé, version 1 preview" });
+    expect(preview.tabIndex).toBe(0);
+    expect(preview.textContent).toBe("# Alex Rivera\n\nOriginal draft.");
+    fireEvent.click(screen.getByRole("button", { name: "Hide preview" }));
+    expect(preview.isConnected).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Restore" }));
     await waitFor(() => {
       expect(restoreLiveDocumentVersion).toHaveBeenCalledWith(THREAD_ID, "staff-resume", SURFACE_V1);

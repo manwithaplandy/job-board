@@ -15,6 +15,8 @@ import type { addNoteAction, setNextStepAction, setStageAction } from "@/app/act
  * component keeps importing it. Nothing else in the app provides this.
  */
 export interface WorkspaceActions {
+  /** Search and industry navigation would replace the gallery's own ?page=companies query. */
+  replaceCompanyFilters?: (href: string, options: { scroll: false }) => void;
   setShortlistState: typeof setShortlistStateAction;
   refreshSuggested: typeof refreshSuggestedAction;
   setStage: typeof setStageAction;

@@ -112,6 +112,11 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   const left: Array<{ method: string; url: string; after: string }> = [];
   const refused: string[] = [];
   const pressed: string[] = [];
+  // A click can remove its target or navigate before Playwright regains control. Keep the
+  // receipt in the test process. Neither a completed pointer sequence nor a call to click()
+  // proves a click event reached the element (a disabled button silently ignores click()).
+  let received = -1;
+  await page.exposeFunction("__galleryPressed", (attempt: number) => { received = attempt; });
   // The control a press is being sent to, or was last sent to: what a request or a refusal is put down to.
   let last = "nothing";
   page.on("request", (request) => left.push({ method: request.method(), url: request.url(), after: last }));
@@ -157,7 +162,14 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   const sameName = new Map<string, number>();
   const repeated = new Set<string>();
   // How often in a row a control was found and then could not be pressed, or the page could not be read.
-  const missed = new Map<string, number>();
+  let retry: string | null = null;
+  let misses = 0;
+  const miss = (key: string) => {
+    retry = key;
+    if (++misses < MAX_TRIES) return;
+    const [role, name, nth] = key.split("|");
+    throw new Error(`${path}: ${role} "${name}" (number ${Number(nth) + 1} of that name) could not be pressed after ${MAX_TRIES} attempts (${pressed.length} pressed so far)`);
+  };
   let unread = 0;
   let refills = 0;
   let capped = true;
@@ -165,9 +177,9 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
     const done = [...presses].filter(([, times]) => times >= 2).map(([key]) => key);
     const once = [...presses].filter(([, times]) => times === 1).map(([key]) => key);
     const full = [...sameName].filter(([, times]) => times >= MAX_SAME_NAME).map(([base]) => base);
-    let found: { key: string | null; base: string | null; left: string[] };
+    let found: { key: string | null; base: string | null; left: string[]; toast?: boolean };
     try {
-      found = await page.evaluate(({ selector, done, once, full }) => {
+      found = await page.evaluate(({ selector, done, once, full, retry, attempt }) => {
         const seen = new Map<string, number>();
         const left: string[] = [];
         for (const el of document.querySelectorAll<HTMLElement>(selector)) {
@@ -180,7 +192,7 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
           const nth = seen.get(base) ?? 0;
           seen.set(base, nth + 1);
           const key = `${base}|${nth}`;
-          if (done.includes(key)) continue;
+          if (done.includes(key) || (retry !== null && key !== retry)) continue;
           // A control already pressed once is pressed again only if it is a new element (drawn again since).
           if (once.includes(key) && el.dataset.sealPressed === "1") continue;
           // Pressed often enough under this role and name: what is left of it is reported, not pressed.
@@ -189,11 +201,15 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
             continue;
           }
           for (const old of document.querySelectorAll("[data-seal-target]")) old.removeAttribute("data-seal-target");
+          el.addEventListener("click", () => {
+            const host = window as Window & { __galleryPressed?: (n: number) => void };
+            host.__galleryPressed?.(attempt);
+          }, { capture: true, once: true });
           el.dataset.sealTarget = "1";
-          return { key, base, left };
+          return { key, base, left, toast: !!el.closest("[data-toast-id]") };
         }
         return { key: null, base: null, left };
-      }, { selector: INTERACTIVE, done, once, full });
+      }, { selector: INTERACTIVE, done, once, full, retry, attempt: i });
       unread = 0;
     } catch (error) {
       // A press that navigated takes the document away while it is read: load the page again and go on. A page that
@@ -213,6 +229,12 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
         await load();
         continue;
       }
+      if (retry !== null) {
+        // The missing control may return on the next render. Do not silently end the sweep.
+        miss(retry);
+        await page.clock.fastForward(100);
+        continue;
+      }
       // A field a press emptied (a sent message's composer) is filled again, which can enable a control.
       if (refills++ < 5 && (await fill())) continue;
       capped = false;
@@ -225,28 +247,22 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
     const target = page.locator("[data-seal-target]");
     const before = last;
     last = key;
-    const landed =
-      (await target.click({ timeout: 350 }).then(() => true, () => false)) ||
-      (await page
-        .evaluate(() => {
-          const el = document.querySelector<HTMLElement>("[data-seal-target]");
-          if (!el || !el.isConnected) return false;
-          el.click();
-          return true;
-        })
-        .catch(() => false));
-    if (!landed) {
+    // An expiring toast can spend its remaining lifetime moving. Dispatch its click directly
+    // before it vanishes. Its control has to acknowledge the same click as every other control.
+    if (!found.toast) await target.click({ timeout: 350 }).catch(() => {});
+    if (received !== i) {
+      await page.evaluate(() => {
+        document.querySelector<HTMLElement>("[data-seal-target]")?.click();
+      }).catch(() => {});
+    }
+    if (received !== i) {
       last = before;
-      const tries = (missed.get(key) ?? 0) + 1;
-      missed.set(key, tries);
-      if (tries >= MAX_TRIES) {
-        const [role, name, nth] = key.split("|");
-        throw new Error(`${path}: ${role} "${name}" (number ${Number(nth) + 1} of that name) could not be pressed: it was found ${MAX_TRIES} times and was gone each time the press arrived (${pressed.length} pressed so far)`);
-      }
+      miss(key);
       if (!here()) await load();
       continue;
     }
-    missed.delete(key);
+    retry = null;
+    misses = 0;
     await page.evaluate(() => document.querySelector<HTMLElement>("[data-seal-target]")?.setAttribute("data-seal-pressed", "1")).catch(() => {});
     presses.set(key, (presses.get(key) ?? 0) + 1);
     if (found.base !== null) sameName.set(found.base, (sameName.get(found.base) ?? 0) + 1);

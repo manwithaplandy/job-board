@@ -12,6 +12,7 @@ import { INDUSTRY_LABELS } from "@/lib/companyMeta";
 import { CompanyCard } from "@/components/companies/CompanyCard";
 import { CreditBanner } from "@/components/companies/CreditBanner";
 import { EmptyState } from "@/components/ui/SystemStates";
+import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { useRestoreFocus } from "@/components/workspaces/useRestoreFocus";
 import "./companies-layout.css";
 
@@ -53,6 +54,7 @@ export function CompanyList({
   query: string;
 }) {
   const router = useRouter();
+  const replaceFilters = useWorkspaceActions().replaceCompanyFilters ?? router.replace;
   const [pending, startTransition] = useTransition();
   const [text, setText] = useState(query);
   // An Include or Exclude in the Included or Excluded tab takes the card out of the list:
@@ -66,10 +68,10 @@ export function CompanyList({
     if (text === query) return; // already in sync with the URL
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      startTransition(() => router.replace(buildHref(activeBucket, industry, text), { scroll: false }));
+      startTransition(() => replaceFilters(buildHref(activeBucket, industry, text), { scroll: false }));
     }, 300);
     return () => { if (timer.current) clearTimeout(timer.current); };
-  }, [text, query, activeBucket, industry, router]);
+  }, [text, query, activeBucket, industry, replaceFilters]);
 
   const q = query.trim();
   const truncated = companies.length >= 200; // hit the LIMIT — there may be more
@@ -81,7 +83,7 @@ export function CompanyList({
   ];
 
   const onIndustry = (next: string) =>
-    startTransition(() => router.replace(buildHref(activeBucket, next, text), { scroll: false }));
+    startTransition(() => replaceFilters(buildHref(activeBucket, next, text), { scroll: false }));
 
   const filtered = Boolean(q) || Boolean(industry);
 

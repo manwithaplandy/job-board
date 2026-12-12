@@ -196,6 +196,40 @@ test.describe("the state pages call stand-ins, never the server", () => {
     expect(refused, "nothing reached the seal").toEqual([]);
   });
 
+  test("the companies harness records filter navigation without switching to a different gallery page", async ({ page }) => {
+    const path = "/ui-gallery/workspaces?page=companies";
+    await page.goto(path, { waitUntil: "networkidle" });
+    await page.getByRole("textbox", { name: "Search by company name" }).pressSequentially("Acme");
+    const filters = async () => (await record(page, "posted")).filter((item) => item.name === "replaceCompanyFilters").map((item) => item.args);
+    await expect.poll(filters).toEqual([["?bucket=all&q=Acme"]]);
+    await page.getByRole("combobox", { name: "Filter by industry" }).click();
+    await page.getByRole("option", { name: "Fintech & Finance" }).click();
+    await expect.poll(filters).toEqual([["?bucket=all&q=Acme"], ["?bucket=all&industry=fintech_finance&q=Acme"]]);
+    await expect(page).toHaveURL(path);
+  });
+
+  test("unanswered native GET forms and fetches are both recorded on a page with stand-ins", async ({ page }) => {
+    const sent: string[] = [];
+    await page.route("**/api/unanswered-probe*", async (route) => {
+      sent.push(route.request().method());
+      await route.fulfill({ status: 204 });
+    });
+    await page.goto("/ui-gallery/board", { waitUntil: "networkidle" });
+    const prevented = await page.evaluate(async () => {
+      const form = document.body.appendChild(document.createElement("form"));
+      form.action = "/api/unanswered-probe";
+      let submitted: SubmitEvent | undefined;
+      form.addEventListener("submit", (event) => { submitted = event; });
+      form.requestSubmit();
+      await fetch(form.action).catch(() => {});
+      return submitted?.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
+    await expect.poll(async () => (await record(page, "gallery-blocked")).map((b) => [b.method, new URL(String(b.url)).pathname]))
+      .toEqual([["GET", "/api/unanswered-probe"], ["GET", "/api/unanswered-probe"]]);
+    expect(sent).toEqual([]);
+  });
+
   test("the seal itself: a write no stand-in answers, and a read of a route handler, is refused in the browser and said aloud; a read of a page goes through", async ({ page }) => {
     const writes = watchWrites(page);
     // Fix round 2, A1: nor does a request for a route handler leave the page, whatever its method.
@@ -287,11 +321,39 @@ test.describe("the sweep itself", () => {
     expect({ writes: result.writes, refused: result.refused, capped: result.capped, repeated: result.repeated }).toEqual({ writes: [], refused: [], capped: false, repeated: [] });
   });
 
+  test("an animated notification can be dismissed before it expires", async ({ page }) => {
+    const clicks = await serve(page, `<style>@keyframes exit { to { transform: translateY(80px) } }</style>
+      <div data-toast-id="1" style="animation: exit 1s infinite">
+        <button onclick="fetch('/zz-sweep/clicked?dismiss')">Dismiss</button>
+      </div>
+      <script>
+        const toast = document.querySelector("[data-toast-id]");
+        new MutationObserver(() => setTimeout(() => toast.remove(), 175)).observe(toast, {
+          attributes: true, subtree: true, attributeFilter: ["data-seal-target"]
+        });
+      </script>`);
+    const result = await sweep(page, "/zz-sweep/page");
+    expect(result.pressed).toEqual(["button|Dismiss|0"]);
+    expect(clicks).toEqual(["?dismiss"]);
+  });
+
   test("a button replaced on every render: the sweep fails with the page and the control's role and name, and counts no press", async ({ page }) => {
     const clicks = await serve(page, replacing("Replaced", Number.MAX_SAFE_INTEGER));
-    await expect(sweep(page, "/zz-sweep/page")).rejects.toThrow(/^\/zz-sweep\/page: button "Replaced" \(number 1 of that name\) could not be pressed: it was found 3 times and was gone each time the press arrived \(0 pressed so far\)$/);
+    await expect(sweep(page, "/zz-sweep/page")).rejects.toThrow(/^\/zz-sweep\/page: button "Replaced" \(number 1 of that name\) could not be pressed after 3 attempts \(0 pressed so far\)$/);
     expect(clicks, "no press ever arrived").toEqual([]);
   });
+
+  for (const change of ["button.disabled = true", "button.remove()", "button.style.pointerEvents = 'none'; button.click = () => {}"]) {
+    test(`a missed press cannot disappear from the result when ${change}`, async ({ page }) => {
+      const clicks = await serve(page, `<button onclick="fetch('/zz-sweep/clicked?a')">Verify</button>
+        <script>
+          const button = document.querySelector("button");
+          new MutationObserver(() => { ${change} }).observe(button, { attributeFilter: ["data-seal-target"] });
+        </script>`);
+      await expect(sweep(page, "/zz-sweep/page")).rejects.toThrow(/^\/zz-sweep\/page: button "Verify".*could not be pressed.*0 pressed so far/);
+      expect(clicks).toEqual([]);
+    });
+  }
 
   test("a button replaced once as the press is on its way: it is found again and pressed, and the one press that arrived is the one counted", async ({ page }) => {
     const clicks = await serve(page, replacing("Once", 1));

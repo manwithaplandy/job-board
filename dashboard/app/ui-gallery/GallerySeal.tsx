@@ -1,7 +1,7 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { REFUSED, fetchBeforeHarness, harnessFetch, mountHarnessFetch, requestOf, type Blocked } from "./agent/AgentHarnessStubs";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { REFUSED, fetchBeforeHarness, harnessFetch, isRouteHandlerRequest, mountHarnessFetch, requestOf, type Blocked } from "./agent/AgentHarnessStubs";
 
 /**
  * The seal every page under /ui-gallery stands on (layout.tsx). The gallery draws production components with
@@ -18,8 +18,8 @@ import { REFUSED, fetchBeforeHarness, harnessFetch, mountHarnessFetch, requestOf
  *   (the agent's three route handlers, ./agent/AgentHarnessStubs.tsx; useGalleryAnswers below) sits on top of
  *   this, so its answers still reach the page.
  * - beacons: navigator.sendBeacon is refused and recorded the same way, unless a harness answers it itself.
- * - forms: a form that would post natively (the account menu's Sign out posts to /auth/signout) is stopped at
- *   the window and recorded. A form React submits (an action function, or an onSubmit that prevents the default)
+ * - forms: a native post or a native GET to a route handler is stopped at the window and recorded.
+ *   A form React submits (an action function, or an onSubmit that prevents the default)
  *   is already prevented by the time the event gets here and is left alone: what it calls goes through fetch.
  *
  * What was refused is in [data-testid=gallery-blocked] (JSON) and in the console ("The gallery refused POST …"),
@@ -51,6 +51,7 @@ type Answerer = { current: (request: GalleryRequest) => Response | Promise<Respo
 /** The stand-ins mounted now, in the order they mounted, behind one fetch (`unmountAnswers` takes it down). */
 const answerers: Answerer[] = [];
 let unmountAnswers: (() => void) | null = null;
+const RecordRefusal = createContext<(b: Blocked) => void>(() => {});
 
 /**
  * A harness's own answers to the requests its components make with fetch, reads and writes alike, while the
@@ -64,6 +65,7 @@ let unmountAnswers: (() => void) | null = null;
  * seal and the earlier stand-ins were never asked (Task M fix round 1).
  */
 export function useGalleryAnswers(answer: (request: GalleryRequest) => Response | Promise<Response> | null): void {
+  const block = useContext(RecordRefusal);
   const latest = useRef(answer);
   useLayoutEffect(() => {
     latest.current = answer;
@@ -71,7 +73,7 @@ export function useGalleryAnswers(answer: (request: GalleryRequest) => Response 
   useLayoutEffect(() => {
     answerers.push(latest);
     if (answerers.length === 1) {
-      const sealed = harnessFetch(fetchBeforeHarness(), null, () => {});
+      const sealed = harnessFetch(fetchBeforeHarness(), null, block);
       unmountAnswers = mountHarnessFetch(async (input, init) => {
         const { url, method } = requestOf(input, init);
         if (url.origin === window.location.origin) {
@@ -91,7 +93,7 @@ export function useGalleryAnswers(answer: (request: GalleryRequest) => Response 
         unmountAnswers = null;
       }
     };
-  }, []);
+  }, [block]);
 }
 
 /** What the résumé extract stand-in answers with: the text a gallery page's résumé field is given. */
@@ -127,17 +129,17 @@ export function useGenerationsStandIn(): void {
 
 export function GallerySeal({ children }: { children: ReactNode }) {
   const [blocked, setBlocked] = useState<Blocked[]>([]);
+  const block = useCallback((b: Blocked) => setBlocked((all) => [...all, b]), []);
 
   useLayoutEffect(() => {
-    const block = (b: Blocked) => setBlocked((all) => [...all, b]);
     const unmountFetch = mountHarnessFetch(harnessFetch(fetchBeforeHarness(), null, block), true);
     const onSubmit = (event: SubmitEvent) => {
       const form = event.target;
       if (event.defaultPrevented || !(form instanceof HTMLFormElement)) return;
       const method = (event.submitter?.getAttribute("formmethod") ?? form.method).toUpperCase();
-      if (method === "GET") return;
+      const url = new URL(event.submitter?.getAttribute("formaction") ?? form.action, document.baseURI);
+      if (method === "GET" && !isRouteHandlerRequest(url)) return;
       event.preventDefault();
-      const url = new URL(event.submitter?.getAttribute("formaction") ?? form.action, window.location.href);
       block({ kind: "request", method, url: url.href });
       console.warn(`${REFUSED} ${method} ${url.pathname} (a form)`);
     };
@@ -162,14 +164,14 @@ export function GallerySeal({ children }: { children: ReactNode }) {
       else delete (navigator as { sendBeacon?: unknown }).sendBeacon;
       unmountFetch();
     };
-  }, []);
+  }, [block]);
 
   return (
-    <>
+    <RecordRefusal value={block}>
       {children}
       <output data-testid="gallery-blocked" hidden>
         {JSON.stringify(blocked)}
       </output>
-    </>
+    </RecordRefusal>
   );
 }

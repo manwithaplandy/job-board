@@ -77,6 +77,12 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
   const resumeVersions = initial.resumeVersions;
   const activity = initial.activity;
   const [companies, setCompanies] = useState<CompanyBrowseRow[]>(empty ? EMPTY_COMPANIES : COMPANIES);
+  const [filters, setFilters] = useState({ industry: "", query: "" });
+  const replaceCompanyFilters = useCallback((href: string) => {
+    record({ name: "replaceCompanyFilters", args: [href] });
+    const params = new URLSearchParams(href);
+    setFilters({ industry: params.get("industry") ?? "", query: params.get("q") ?? "" });
+  }, [record]);
   const tick = useRef(0);
   const stamp = () => `2026-11-${String(20 + ++tick.current).padStart(2, "0")}T12:00:00.000Z`;
 
@@ -100,6 +106,7 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
   }));
 
   const actions: WorkspaceActions = {
+    replaceCompanyFilters,
     setShortlistState: (jobId, state, reasonCode, reasonText) =>
       stub("setShortlistState", [jobId, state, ...(reasonCode === undefined ? [] : [reasonCode, reasonText])], undefined, () => {
         setShortlist((rows) => rows.map((r) => (r.jobId === jobId ? { ...r, state, setBy: "user", reasonCode: reasonCode ?? null, reasonText: reasonText ?? null } : r)));
@@ -267,8 +274,8 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
             counts={empty ? { all: 0, included: 0, excluded: 0 } : { all: 214, included: 12, excluded: 31 }}
             state={{ halted_no_credits: !empty, resume_requested_at: null, backlog: 1200 }}
             activeBucket="all"
-            industry=""
-            query=""
+            industry={filters.industry}
+            query={filters.query}
             override={override}
             refresh={refreshDiscovery}
             canRefresh={!empty}

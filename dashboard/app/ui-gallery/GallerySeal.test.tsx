@@ -106,7 +106,23 @@ describe("GallerySeal", () => {
     expect(beacon).not.toHaveBeenCalled();
   });
 
-  test("a form that would post natively is stopped and recorded; a GET form, and a form its own handler prevented, are left alone", async () => {
+  test("a native GET is stopped for a route handler, including a submitter's override", async () => {
+    render(
+      <GallerySeal>
+        <form data-testid="api" action="/api/board-filters" />
+        <form data-testid="page" action="/shortlist" method="post">
+          <button type="submit" formAction="/api/jobs/probe" formMethod="get">Read job</button>
+        </form>
+      </GallerySeal>,
+    );
+    expect(fireEvent.submit(screen.getByTestId("api"))).toBe(false);
+    const submitter = screen.getByText("Read job");
+    const event = new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter });
+    expect(fireEvent(screen.getByTestId("page"), event)).toBe(false);
+    expect(blocked().map((b) => [b.method, new URL(b.url).pathname])).toEqual([["GET", "/api/board-filters"], ["GET", "/api/jobs/probe"]]);
+  });
+
+  test("a form that would post natively is stopped and recorded; a GET for a page, and a form its own handler prevented, are left alone", async () => {
     render(
       <GallerySeal>
         <form data-testid="signout" method="post" action="/auth/signout" />
@@ -284,6 +300,7 @@ describe("two stand-ins on one page", () => {
     await expect(fetch("/api/three", { method: "POST" })).rejects.toThrow("The gallery refused POST /api/three");
     expect(network).not.toHaveBeenCalled();
     expect(warned()).toEqual(["The gallery refused POST /api/three"]);
+    await vi.waitFor(() => expect(blocked().map((b) => [b.method, new URL(b.url).pathname])).toEqual([["POST", "/api/three"]]));
   });
 
   test("when two would answer the same request, the one mounted last does", async () => {

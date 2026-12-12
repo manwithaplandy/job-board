@@ -49,7 +49,8 @@ const JOB: JobRow = {
   description: [
     "About the role",
     "You will own the build and test platform used by four hundred engineers: remote execution, caching, the CI fleet and the tools on top of it.",
-    "A-very-long-unbroken-token-that-must-wrap-inside-the-pane-rather-than-overflow-it-at-any-width-0123456789-abcdefghijklmnopqrstuvwxyz",
+    // Some postings include tracking URLs with no natural line breaks inside the identifier.
+    `https://jobs.example.org/apply?ref=${"0123456789abcdef".repeat(10)}`,
   ].join("\n\n"),
 };
 

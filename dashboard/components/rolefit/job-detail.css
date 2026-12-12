@@ -91,8 +91,8 @@
   padding-block-start: var(--spacing-5);
   border-block-start: 1px solid var(--color-border);
 }
-/* Text kept as written: the job description. */
-.job-detail__prose { white-space: pre-wrap; }
+/* Keep paragraph breaks. Long URLs must also wrap when the stack sizes this start-aligned item. */
+.job-detail__prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* A requirement's mark: met (check, success) or not (warning), on its tint. */
 .job-detail__mark {

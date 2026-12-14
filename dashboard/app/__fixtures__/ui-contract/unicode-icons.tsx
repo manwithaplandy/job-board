@@ -1,3 +1,5 @@
+import { Button } from "@astryxdesign/core/Button";
+
 export function UnicodeIconsFixture() {
-  return <span aria-label="Next">→</span>;
+  return <Button label="Next →" />;
 }

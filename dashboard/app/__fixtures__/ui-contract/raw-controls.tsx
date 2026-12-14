@@ -1,3 +1,3 @@
 export function RawControlsFixture() {
-  return <button>Save</button>;
+  return <button data-ui-contract-composite="a local override">Save</button>;
 }

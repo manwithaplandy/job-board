@@ -127,7 +127,7 @@ export function ProfileFormsHarness({ form, slow = false, fail = false }: { form
       {form === "job" && <JobPreferencesForm profile={profile} locations={[{ location: "London", count: 4 }, { location: "Paris", count: 2 }, { location: "Berlin", count: 1 }]} action={action} />}
       {form === "filters" && <CompanyFiltersForm profile={profile} action={action} />}
       {form === "advanced" && <AdvancedAiForm profile={profile} models={models} isPro action={action} />}
-      <pre data-testid="posted" aria-label="What the save action received">{JSON.stringify(posted)}</pre>
+      <output hidden data-testid="posted">{JSON.stringify(posted)}</output>
     </div>
   );
 }

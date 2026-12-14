@@ -475,6 +475,7 @@ test.describe("the résumé form's file field", () => {
   });
 
   test("a failed résumé save retries with the chosen PDF until the user removes it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${URL("resume")}&fail=1`, { waitUntil: "networkidle" });
     const upload = page.getByLabel("Upload PDF");
     await upload.setInputFiles({ name: "cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 a test file") });
@@ -487,6 +488,7 @@ test.describe("the résumé form's file field", () => {
     const uploads = async () => (await posted(page)).flatMap((entry) => entry.resume_pdf ?? []);
     await expect.poll(uploads).toHaveLength(2);
     expect(await uploads()).toEqual(["cv.pdf", "cv.pdf"]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
     await page.getByRole("button", { name: /review extracted text/i }).click();
     const editor = field(page, "Reviewed résumé text");
@@ -498,7 +500,28 @@ test.describe("the résumé form's file field", () => {
     await expect(editor).toHaveValue("Kept text");
     await submit.click();
     await expect.poll(async () => (await posted(page)).at(-1)).toEqual({ resume_pdf: [""], resume_text: ["Kept text"] });
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Changes were not saved" })).toHaveCount(0);
+    await expect(submit).toBeDisabled();
   });
+
+  for (const form of ["onboarding", "resume"] as const) {
+    test(`${form}: the PDF filename fits the card on a phone @size`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(URL(form), { waitUntil: "networkidle" });
+      const name = "Staff_Software_Engineering_Manager_Product_Platform_Resume_December_2026.pdf";
+      await page.getByLabel("Upload PDF").setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from("fixture") });
+      const filename = page.getByText(name, { exact: true });
+      await expect(filename).toBeVisible();
+      const fits = await filename.evaluate((el) => {
+        const text = document.createRange();
+        text.selectNodeContents(el);
+        const bounds = el.parentElement!.getBoundingClientRect();
+        return [...text.getClientRects()].every((line) => line.left >= bounds.left - 1 && line.right <= bounds.right + 1);
+      });
+      expect(fits).toBe(true);
+    });
+  }
 });
 
 test.describe("the profile overview's readiness line", () => {

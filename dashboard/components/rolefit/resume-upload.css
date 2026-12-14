@@ -12,6 +12,10 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.resume-upload__filename {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
 .resume-upload__pill {
   display: inline-flex;
   align-items: center;

@@ -193,8 +193,10 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
     const baseline = savedValuesRef.current ?? initialValuesRef.current;
     return baseline ? baseline.getAll(name).filter((value): value is string => typeof value === "string") : [];
   }, []);
-  const [state, formAction, pending] = useActionState(async (previous: SectionSaveState, formData: FormData) => {
+  const [dismissedError, setDismissedError] = useState(false);
+  const [result, formAction, pending] = useActionState(async (previous: SectionSaveState, formData: FormData) => {
     const next = await action(previous, formData);
+    setDismissedError(false);
     if (next.status === "success") {
       const form = formRef.current;
       if (form) {
@@ -218,6 +220,8 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
     }
     return next;
   }, INITIAL_SECTION_SAVE_STATE);
+  // A failed submission describes the abandoned draft, not the restored values.
+  const state = dismissedError && result.status === "error" ? INITIAL_SECTION_SAVE_STATE : result;
   const fieldErrors = state.status === "error" ? state.fieldErrors : {};
   const registerField = useCallback((name: string, id: string) => {
     setFieldIds((current) => {
@@ -290,6 +294,7 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
     if (baseline) restoreSubmittedValues(form, baseline);
     else form.reset();
     onReset?.(new FormData(form));
+    setDismissedError(true);
     pristineRef.current = serializeForm(form);
     setDirty(false);
     setResetVersion((version) => version + 1);

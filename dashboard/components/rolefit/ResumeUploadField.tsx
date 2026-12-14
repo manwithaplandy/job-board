@@ -91,7 +91,7 @@ export function ResumeUploadField({ onExtracted, hasUnsavedText = false }: Resum
         {/* The file posts from this input, visually hidden but focusable; the pill after it is its label. */}
         <input ref={inputRef} id={inputId} className="resume-upload__input" data-ui-contract-composite="resume PDF file input (visually hidden; the Upload PDF label is its pill)" type="file" name="resume_pdf" accept="application/pdf" onChange={(event) => selectFile(event.currentTarget.files?.[0])} />
         <label htmlFor={inputId} className="resume-upload__pill"><Icon icon={Upload} size="sm" />Upload PDF</label>
-        <Text type="supporting" color="secondary">{filename ?? "No file chosen"}</Text>
+        <Text type="supporting" color="secondary" className="resume-upload__filename">{filename ?? "No file chosen"}</Text>
         {filename && <Button type="button" size="sm" variant="ghost" label="Remove PDF" onClick={removeFile} />}
       </HStack>
       <HStack role="status" aria-live="polite" minHeight={20} align="center">

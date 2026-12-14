@@ -398,10 +398,12 @@ export type PromoteResumeResult = { ok: true; changed: boolean } | { ok: false; 
 export async function saveLiveDocumentAsProfileResumeAction(
   threadId: string,
   documentId: string,
+  expectedDocRev: number,
 ): Promise<PromoteResumeResult> {
   const userId = await requireUserId();
   await assertNotDeleted(userId);
-  if (typeof threadId !== "string" || !UUID_RE.test(threadId) || typeof documentId !== "string") {
+  if (typeof threadId !== "string" || !UUID_RE.test(threadId) || typeof documentId !== "string" || !documentId ||
+      !Number.isSafeInteger(expectedDocRev) || expectedDocRev < 1) {
     return { ok: false, message: "That live document could not be found." };
   }
   if (!(await getThread(userId, threadId))) {
@@ -409,6 +411,9 @@ export async function saveLiveDocumentAsProfileResumeAction(
   }
   const read = await readLiveDocumentForThread(userId, threadId, documentId);
   if (!read.ok) return { ok: false, message: read.message };
+  if (read.document.docKind !== "resume" || read.document.documentId !== documentId || read.document.docRev !== expectedDocRev) {
+    return { ok: false, message: "The résumé changed. Review the latest version before replacing your profile résumé." };
+  }
   try {
     const out = await setResumeFromText(userId, read.document.content);
     for (const path of ["/documents", "/profile", "/profile/resume", "/"]) revalidatePath(path);

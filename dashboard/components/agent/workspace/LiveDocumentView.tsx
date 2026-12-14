@@ -210,12 +210,11 @@ export function LiveDocumentView({
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
 
   // Direct editor state, tracked against the revision it was seeded from (no setState-in-effect).
-  const [syncedDocKey, setSyncedDocKey] = useState(() => (doc ? `${doc.documentId}:${doc.docRev}` : ""));
+  const [draftBase, setDraftBase] = useState(doc);
   const [draftTitle, setDraftTitle] = useState(doc?.title ?? element.title);
   const [draftContent, setDraftContent] = useState(doc?.content ?? "");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [explicitConflict, setExplicitConflict] = useState<LiveDocumentPayload | null>(null);
 
   // Selection-to-comment state
   const paperRef = useRef<HTMLDivElement>(null);
@@ -240,25 +239,34 @@ export function LiveDocumentView({
 
   // Toolbar action states
   const [copied, setCopied] = useState(false);
-  const [confirmPromote, setConfirmPromote] = useState(false);
+  const [promotionKey, setPromotionKey] = useState<string | null>(null);
   const [promoting, setPromoting] = useState(false);
 
-  const currentDocKey = doc ? `${doc.documentId}:${doc.docRev}` : "";
-  const isDirty = doc !== null && (draftTitle !== doc.title || draftContent !== doc.content);
-  const syncedDocId = syncedDocKey.split(":")[0] ?? "";
-  const docSwitched = doc !== null && doc.documentId !== syncedDocId;
+  const resetDraft = (source: LiveDocumentPayload) => {
+    setDraftBase(source);
+    setDraftTitle(source.title);
+    setDraftContent(source.content);
+    setSaveError(null);
+  };
 
-  // Adjust editor buffers during render when a newer revision arrives and the user is not mid-edit.
-  if (doc && currentDocKey !== syncedDocKey && (docSwitched || !isDirty || mode !== "edit")) {
-    setSyncedDocKey(currentDocKey);
-    setDraftTitle(doc.title);
-    setDraftContent(doc.content);
-    setExplicitConflict(null);
+  // Compare the draft with its original text, never with a newly arrived
+  // revision. Review and History show saved content without losing the draft.
+  const isDirty = draftBase !== null && (draftTitle !== draftBase.title || draftContent !== draftBase.content);
+  let conflictDoc: LiveDocumentPayload | null = null;
+  if (doc && (doc.documentId !== draftBase?.documentId || doc.docRev !== draftBase.docRev)) {
+    if (doc.documentId !== draftBase?.documentId || !isDirty || (doc.title === draftTitle && doc.content === draftContent)) {
+      resetDraft(doc);
+    } else if (doc.title === draftBase.title && doc.content === draftBase.content) {
+      // A comment alone advances the revision without changing either editable field.
+      setDraftBase(doc);
+    } else {
+      conflictDoc = doc;
+    }
   }
 
-  const conflictDoc =
-    explicitConflict ??
-    (doc && mode === "edit" && isDirty && currentDocKey !== syncedDocKey ? doc : null);
+  const canPromote = doc?.docKind === "resume" && !!threadId && !isDirty && !saving && !restoringId;
+  const currentDocKey = doc ? `${doc.documentId}:${doc.docRev}` : null;
+  if (promotionKey && (!canPromote || currentDocKey !== promotionKey)) setPromotionKey(null);
 
   useEffect(() => {
     if (!copied) return;
@@ -284,10 +292,6 @@ export function LiveDocumentView({
   const switchMode = (next: DocMode) => {
     setMode(next);
     setSelectedQuote(null);
-    if (next === "edit" && doc && !isDirty) {
-      setDraftTitle(doc.title);
-      setDraftContent(doc.content);
-    }
     if (next === "history") void loadHistory();
   };
 
@@ -312,8 +316,8 @@ export function LiveDocumentView({
     setSelectedQuote(null);
   };
 
-  const saveDirectEdit = async (opts?: { force?: boolean; askReview?: boolean }) => {
-    if (!threadId || !doc || saving) return;
+  const saveDirectEdit = async (opts?: { overwrite?: boolean; askReview?: boolean }) => {
+    if (!threadId || !doc || !draftBase || saving || restoringId || (conflictDoc && !opts?.overwrite)) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -321,22 +325,19 @@ export function LiveDocumentView({
         documentId: doc.documentId,
         title: draftTitle,
         content: draftContent,
-        ...(opts?.force ? {} : { expectedDocRev: doc.docRev }),
+        // Even an explicit overwrite is limited to the revision in the warning.
+        expectedDocRev: opts?.overwrite && conflictDoc ? conflictDoc.docRev : draftBase.docRev,
       });
       if (!res.ok) {
         if (res.reason === "conflict") {
-          setExplicitConflict(res.currentDocument);
-          setSaveError(`Updated to v${res.currentDocRev} while you were editing.`);
+          setOptimisticDoc(res.currentDocument);
         } else {
           setSaveError(res.message);
         }
         return;
       }
       setOptimisticDoc(res.document);
-      setSyncedDocKey(`${res.document.documentId}:${res.document.docRev}`);
-      setDraftTitle(res.document.title);
-      setDraftContent(res.document.content);
-      setExplicitConflict(null);
+      resetDraft(res.document);
       appToast.info("Saved changes to live document.");
       await onRefreshWorkspace?.();
       if (opts?.askReview && onSteer) {
@@ -443,7 +444,7 @@ export function LiveDocumentView({
   };
 
   const restoreVersion = async (targetSurfaceId: string) => {
-    if (!threadId || !doc || restoringId) return;
+    if (!threadId || !doc || restoringId || isDirty || saving) return;
     setRestoringId(targetSurfaceId);
     try {
       const res = await host.restoreLiveDocumentVersion(threadId, doc.documentId, targetSurfaceId);
@@ -452,9 +453,7 @@ export function LiveDocumentView({
         return;
       }
       setOptimisticDoc(res.document);
-      setSyncedDocKey(`${res.document.documentId}:${res.document.docRev}`);
-      setDraftTitle(res.document.title);
-      setDraftContent(res.document.content);
+      resetDraft(res.document);
       setMode("review");
       appToast.info(`Restored version as v${res.document.docRev}.`);
       await onRefreshWorkspace?.();
@@ -487,15 +486,15 @@ export function LiveDocumentView({
   };
 
   const promoteToProfileResume = async () => {
-    if (!threadId || !doc || promoting) return;
+    if (!threadId || !doc || promoting || !canPromote || promotionKey !== currentDocKey) return;
     setPromoting(true);
     try {
-      const res = await host.saveLiveDocumentAsProfileResume(threadId, doc.documentId);
+      const res = await host.saveLiveDocumentAsProfileResume(threadId, doc.documentId, doc.docRev);
+      setPromotionKey(null);
       if (!res.ok) {
         appToast.error(res.message);
         return;
       }
-      setConfirmPromote(false);
       appToast.info(res.changed ? "Saved as your profile résumé (previous version archived)." : "Your profile résumé already matches this version.");
     } catch {
       appToast.error("Could not update your profile résumé.");
@@ -578,7 +577,8 @@ export function LiveDocumentView({
                     variant="secondary"
                     size="sm"
                     label="Use as profile résumé"
-                    onClick={() => setConfirmPromote((v) => !v)}
+                    isDisabled={!canPromote || promoting}
+                    onClick={() => setPromotionKey(promotionKey ? null : currentDocKey)}
                   />
                 )}
                 {mode !== "history" && (
@@ -595,7 +595,7 @@ export function LiveDocumentView({
           </div>
 
           {/* Inline confirm strip for promoting to profile résumé */}
-          {confirmPromote && (
+          {promotionKey && (
             <div className="live-doc__banner" role="region" aria-label="Confirm profile résumé replacement">
               <Text as="p" type="supporting" className="live-doc__banner-text">
                 Replace your Rolefit profile résumé with this live document? Your current résumé will be kept in version history.
@@ -609,7 +609,7 @@ export function LiveDocumentView({
                   isDisabled={promoting}
                   onClick={() => void promoteToProfileResume()}
                 />
-                <Button variant="ghost" size="sm" label="Cancel" isDisabled={promoting} onClick={() => setConfirmPromote(false)} />
+                <Button variant="ghost" size="sm" label="Cancel" isDisabled={promoting} onClick={() => setPromotionKey(null)} />
               </HStack>
             </div>
           )}
@@ -676,7 +676,7 @@ export function LiveDocumentView({
                               label="Restore"
                               icon={<Icon icon={RotateCcw} size="sm" />}
                               isLoading={restoringId === v.surfaceId}
-                              isDisabled={restoringId !== null}
+                              isDisabled={restoringId !== null || isDirty || saving}
                               onClick={() => void restoreVersion(v.surfaceId)}
                             />
                           )}
@@ -798,21 +798,15 @@ export function LiveDocumentView({
                           variant="secondary"
                           size="sm"
                           label="Load latest"
-                          onClick={() => {
-                            setOptimisticDoc(conflictDoc);
-                            setSyncedDocKey(`${conflictDoc.documentId}:${conflictDoc.docRev}`);
-                            setDraftTitle(conflictDoc.title);
-                            setDraftContent(conflictDoc.content);
-                            setExplicitConflict(null);
-                            setSaveError(null);
-                          }}
+                          isDisabled={saving}
+                          onClick={() => resetDraft(doc)}
                         />
                         <Button
                           variant="primary"
                           size="sm"
                           label="Save my version anyway"
                           isLoading={saving}
-                          onClick={() => void saveDirectEdit({ force: true })}
+                          onClick={() => void saveDirectEdit({ overwrite: true })}
                         />
                       </HStack>
                     </div>
@@ -822,7 +816,7 @@ export function LiveDocumentView({
                     label="Document title"
                     value={draftTitle}
                     onChange={setDraftTitle}
-                    isDisabled={!canPersist || saving}
+                    isDisabled={!canPersist || saving || !!restoringId}
                   />
 
                   <TextArea
@@ -830,7 +824,7 @@ export function LiveDocumentView({
                     value={draftContent}
                     onChange={setDraftContent}
                     rows={20}
-                    isDisabled={!canPersist || saving}
+                    isDisabled={!canPersist || saving || !!restoringId}
                     description="Use # for your name, ## for sections, ### for roles, and - for bullet points. Press Cmd/Ctrl+S to save."
                   />
 
@@ -850,12 +844,7 @@ export function LiveDocumentView({
                         size="sm"
                         label="Discard"
                         isDisabled={!isDirty || saving}
-                        onClick={() => {
-                          setDraftTitle(doc.title);
-                          setDraftContent(doc.content);
-                          setSaveError(null);
-                          setExplicitConflict(null);
-                        }}
+                        onClick={() => resetDraft(doc)}
                       />
                       <Button
                         variant="primary"
@@ -863,7 +852,7 @@ export function LiveDocumentView({
                         label="Save"
                         icon={<Icon icon={Save} size="sm" />}
                         isLoading={saving}
-                        isDisabled={!canPersist || !isDirty || saving}
+                        isDisabled={!canPersist || !isDirty || saving || !!conflictDoc || !!restoringId}
                         onClick={() => void saveDirectEdit()}
                       />
                       {onSteer && (
@@ -872,7 +861,7 @@ export function LiveDocumentView({
                           size="sm"
                           label="Save & ask assistant"
                           icon={<Icon icon={Sparkles} size="sm" />}
-                          isDisabled={!canPersist || saving || agentBusy}
+                          isDisabled={!canPersist || saving || agentBusy || !!conflictDoc || !!restoringId}
                           onClick={() => void saveDirectEdit({ askReview: true })}
                         />
                       )}

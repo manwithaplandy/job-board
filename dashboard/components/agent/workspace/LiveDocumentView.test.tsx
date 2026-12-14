@@ -214,6 +214,95 @@ describe("LiveDocumentView", () => {
     expect(onSteer).toHaveBeenCalledWith(expect.stringContaining("documentId: staff-resume"));
   });
 
+  test("a workspace refresh never rebases a draft over newer text or loses it when reviewing changes", async () => {
+    const v1 = sampleDoc();
+    const v2 = sampleDoc({ docRev: 2, content: "Assistant revision" });
+    const v3 = sampleDoc({ docRev: 3, content: "A newer revision" });
+    const saveLiveDocument = vi.fn(async () => ({
+      ok: false as const, reason: "conflict" as const, currentDocRev: 3, currentDocument: v3,
+    }));
+    const host = makeHost({ saveLiveDocument });
+    const onSteer = vi.fn();
+    const view = (doc: LiveDocumentPayload) => (
+      <AgentHostProvider host={host}>
+        <LiveDocumentView threadId={THREAD_ID} element={makeElement(doc)} onSteer={onSteer} />
+      </AgentHostProvider>
+    );
+    const { rerender } = render(view(v1));
+    const edit = () => fireEvent.click(screen.getByRole("radio", { name: "Edit" }));
+    const editor = () => screen.getByLabelText("Document content (Markdown)") as HTMLTextAreaElement;
+    const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    edit();
+    fireEvent.change(editor(), { target: { value: "My draft" } });
+    rerender(view(v2));
+    expect(button("Save").getAttribute("aria-disabled")).toBe("true");
+    expect(button("Save & ask assistant").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.keyDown(editor(), { ctrlKey: true, key: "s" });
+    fireEvent.keyDown(editor(), { metaKey: true, key: "s" });
+    expect(saveLiveDocument).not.toHaveBeenCalled();
+    expect(onSteer).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "Review" }));
+    expect(screen.getByText("Assistant revision")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "History" }));
+    await waitFor(() => expect(host.listLiveDocumentVersions).toHaveBeenCalled());
+    edit();
+    expect(editor().value).toBe("My draft");
+    fireEvent.click(button("Save my version anyway"));
+    expect(saveLiveDocument).toHaveBeenCalledWith(THREAD_ID, expect.objectContaining({ content: "My draft", expectedDocRev: 2 }));
+    await screen.findByText(/document moved to v3/);
+    expect(editor().value).toBe("My draft");
+    fireEvent.click(button("Load latest"));
+    expect(editor().value).toBe(v3.content);
+    expect(screen.queryByText("Unsaved edits")).toBeNull();
+  });
+
+  test("clean editors follow new revisions, and comment-only updates keep the draft", () => {
+    const host = makeHost();
+    const view = (doc: LiveDocumentPayload) => (
+      <AgentHostProvider host={host}>
+        <LiveDocumentView threadId={THREAD_ID} element={makeElement(doc)} />
+      </AgentHostProvider>
+    );
+    const { rerender } = render(view(sampleDoc()));
+    fireEvent.click(screen.getByRole("radio", { name: "Edit" }));
+    const v2 = sampleDoc({ docRev: 2, title: "Updated title" });
+    rerender(view(v2));
+    const title = screen.getByLabelText("Document title") as HTMLInputElement;
+    expect(title.value).toBe(v2.title);
+    expect(screen.queryByText("Unsaved edits")).toBeNull();
+    fireEvent.change(title, { target: { value: "Local title" } });
+    rerender(view({ ...v2, docRev: 3, comments: [] }));
+    expect(title.value).toBe("Local title");
+    expect(screen.queryByText(/document moved/)).toBeNull();
+    expect(screen.getByText("Unsaved edits")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(title.value).toBe(v2.title);
+  });
+
+  test("a résumé replacement needs a clean draft and fresh confirmation of the displayed revision", () => {
+    const host = makeHost();
+    const view = (doc: LiveDocumentPayload) => (
+      <AgentHostProvider host={host}>
+        <LiveDocumentView threadId={THREAD_ID} element={makeElement(doc)} />
+      </AgentHostProvider>
+    );
+    const { rerender } = render(view(sampleDoc()));
+    const promote = () => screen.getByRole("button", { name: "Use as profile résumé" }) as HTMLButtonElement;
+    fireEvent.click(promote());
+    expect(screen.getByText("Confirm replacement")).toBeTruthy();
+    rerender(view(sampleDoc({ docRev: 2, content: "Assistant revision" })));
+    expect(screen.queryByText("Confirm replacement")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Edit" }));
+    fireEvent.click(promote());
+    fireEvent.change(screen.getByLabelText("Document title"), { target: { value: "Local title" } });
+    expect(promote().getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByText("Confirm replacement")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(promote().getAttribute("aria-disabled")).not.toBe("true");
+    expect(screen.queryByText("Confirm replacement")).toBeNull();
+    expect(host.saveLiveDocumentAsProfileResume).not.toHaveBeenCalled();
+  });
+
   test("loads history and restores an earlier revision, and confirms profile résumé promotion", async () => {
     const docV2 = sampleDoc({ docRev: 2, content: "# Alex Rivera\n\nUpdated text." });
     const listLiveDocumentVersions = vi.fn(async () => [
@@ -254,7 +343,7 @@ describe("LiveDocumentView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use as profile résumé" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm replacement" }));
     await waitFor(() => {
-      expect(saveLiveDocumentAsProfileResume).toHaveBeenCalledWith(THREAD_ID, "staff-resume");
+      expect(saveLiveDocumentAsProfileResume).toHaveBeenCalledWith(THREAD_ID, "staff-resume", 2);
     });
 
     // Switch to History and restore v1

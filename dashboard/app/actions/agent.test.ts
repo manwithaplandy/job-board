@@ -52,6 +52,12 @@ vi.mock("@/lib/agent/surfaces/host", async (orig) => ({
 const ws = vi.hoisted(() => ({ loadThreadWorkspace: vi.fn(), getMemo: vi.fn() }));
 vi.mock("@/lib/agent/workspace/host", () => ({ loadThreadWorkspace: ws.loadThreadWorkspace }));
 vi.mock("@/lib/workspaces/memo", () => ({ getMemo: ws.getMemo }));
+const resume = vi.hoisted(() => ({ readLiveDocumentForThread: vi.fn(), setResumeFromText: vi.fn() }));
+vi.mock("@/lib/agent/workspace/liveDocumentStore", () => ({ readLiveDocumentForThread: resume.readLiveDocumentForThread }));
+vi.mock("@/lib/workspaces/resumeVersions", async (orig) => ({
+  ...(await orig<typeof import("@/lib/workspaces/resumeVersions")>()),
+  setResumeFromText: resume.setResumeFromText,
+}));
 vi.mock("@/lib/agent/actions/approvalCard", () => ({ describePendingApproval: host.describePendingApproval }));
 const store = vi.hoisted(() => ({ getSurface: vi.fn(), markSurfaceFailed: vi.fn(), describeIntent: vi.fn() }));
 // ownsVariant3Surface (PR 6, moved to store.ts from this module) is the store's own rule,
@@ -80,6 +86,7 @@ import {
   newThread,
   renameThreadAction,
   reportSurfaceFailure,
+  saveLiveDocumentAsProfileResumeAction,
   setDefaultVariantAction,
   setThreadVariantAction,
   undoAgentAction,
@@ -99,6 +106,32 @@ beforeEach(() => {
   m.assertNotDeleted.mockResolvedValue(undefined);
   gates.plan = { tier: "pro" };
   gates.variant3 = true;
+});
+
+describe("replacing the profile résumé from the workspace", () => {
+  const current = { documentId: "staff-resume", docRev: 2, docKind: "resume", content: "Reviewed text" };
+
+  test.each([
+    { ...current, docRev: 3 },
+    { ...current, docKind: "cover_letter" },
+    { ...current, documentId: "different-resume" },
+  ])("refuses a different document, revision or kind (%o)", async (document) => {
+    variants.getThread.mockResolvedValueOnce({ id: THREAD });
+    resume.readLiveDocumentForThread.mockResolvedValueOnce({ ok: true, document });
+    const out = await saveLiveDocumentAsProfileResumeAction(THREAD, "staff-resume", 2);
+    expect(out.ok).toBe(false);
+    expect(resume.setResumeFromText).not.toHaveBeenCalled();
+    expect(m.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  test("uses the reviewed revision's stored text", async () => {
+    variants.getThread.mockResolvedValueOnce({ id: THREAD });
+    resume.readLiveDocumentForThread.mockResolvedValueOnce({ ok: true, document: current });
+    resume.setResumeFromText.mockResolvedValueOnce({ changed: true });
+    expect(await saveLiveDocumentAsProfileResumeAction(THREAD, "staff-resume", 2)).toEqual({ ok: true, changed: true });
+    expect(resume.setResumeFromText).toHaveBeenCalledWith(USER, current.content);
+    expect(m.revalidatePath).toHaveBeenCalledWith("/profile/resume");
+  });
 });
 
 test("renaming one of the caller's threads is ok and revalidates the page", async () => {

@@ -116,6 +116,21 @@ describe("ResumeUploadField", () => {
     expect(screen.getByText("second.pdf")).toBeTruthy();
   });
 
+  test("removing a PDF cancels extraction and ignores a late response", async () => {
+    const pending = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const onExtracted = vi.fn();
+    const { container } = render(<ResumeUploadField onExtracted={onExtracted} />);
+    pick(container, pdf());
+    fireEvent.click(screen.getByRole("button", { name: "Remove PDF" }));
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+    await act(async () => pending.resolve(Response.json({ markdown: "Discarded text" })));
+    expect(onExtracted).not.toHaveBeenCalled();
+    expect(screen.getByText("No file chosen")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove PDF" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
   test("also protects edits made while the file was being read", async () => {
     const pending = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(pending.promise);

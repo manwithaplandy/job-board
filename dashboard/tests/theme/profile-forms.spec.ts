@@ -465,9 +465,39 @@ test.describe("the résumé form's file field", () => {
     await page.goto(`${URL("resume")}&fail=1`, { waitUntil: "networkidle" });
     await page.getByLabel("Upload PDF").setInputFiles({ name: "cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 a test file") });
     await expect(page.getByText(/Couldn't read that file/)).toBeVisible();
+    // When the PDF was the only edit, removing it leaves nothing to save.
+    await expect(save(page, "Save résumé")).toBeEnabled();
+    await page.getByRole("button", { name: "Remove PDF" }).press("Enter");
+    await expect(save(page, "Save résumé")).toBeDisabled();
     await expect(page.getByTestId("gallery-blocked")).toHaveText("[]");
     expect(seen.left, "requests that left the page").toEqual([]);
     expect(seen.refused, "nothing reached the seal").toEqual([]);
+  });
+
+  test("a failed résumé save retries with the chosen PDF until the user removes it", async ({ page }) => {
+    await page.goto(`${URL("resume")}&fail=1`, { waitUntil: "networkidle" });
+    const upload = page.getByLabel("Upload PDF");
+    await upload.setInputFiles({ name: "cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 a test file") });
+    await expect(page.getByText(/Couldn't read that file/)).toBeVisible();
+    const submit = save(page, "Save résumé");
+    await submit.click();
+    await expect(page.getByRole("alert").filter({ hasText: "Changes were not saved" })).toBeVisible();
+    await expect(page.getByText("cv.pdf", { exact: true })).toBeVisible();
+    await submit.click();
+    const uploads = async () => (await posted(page)).flatMap((entry) => entry.resume_pdf ?? []);
+    await expect.poll(uploads).toHaveLength(2);
+    expect(await uploads()).toEqual(["cv.pdf", "cv.pdf"]);
+
+    await page.getByRole("button", { name: /review extracted text/i }).click();
+    const editor = field(page, "Reviewed résumé text");
+    await typeInto(page, editor, "Kept text");
+    await page.getByRole("button", { name: "Remove PDF" }).click();
+    await expect(upload).toBeFocused();
+    await expect(upload).toHaveValue("");
+    await expect(page.getByText("No file chosen")).toBeVisible();
+    await expect(editor).toHaveValue("Kept text");
+    await submit.click();
+    await expect.poll(async () => (await posted(page)).at(-1)).toEqual({ resume_pdf: [""], resume_text: ["Kept text"] });
   });
 });
 
@@ -521,16 +551,19 @@ test("onboarding validates and submits the reviewed résumé and locations insid
   await page.goto(URL("onboarding"), { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: "Set up your board" })).toBeVisible();
   const submit = save(page, "Build my board");
-  await submit.click();
-  await expect(page.getByRole("alert").filter({ hasText: "Pick at least one location" })).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles({ name: "test.pdf", mimeType: "application/pdf", buffer: Buffer.from("fixture") });
   const resume = field(page, /Résumé text/);
   await expect(resume).toHaveValue(/Ada Lovelace/);
   await typeInto(page, resume, "Reviewed text");
+  await submit.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Pick at least one location" })).toBeVisible();
+  await expect(page.getByText("test.pdf", { exact: true })).toBeVisible();
+  await expect(resume).toHaveValue("Reviewed text");
   await page.getByRole("combobox", { name: /Locations to include/ }).click();
   await page.getByRole("option", { name: /London/ }).click();
   await submit.click();
-  await expect.poll(async () => (await posted(page)).at(-1)?.resume_text).toEqual(["Reviewed text"]);
+  await expect.poll(async () => (await posted(page)).flatMap((entry) => entry.resume_pdf ?? [])).toHaveLength(2);
+  expect((await posted(page)).at(-1)).toMatchObject({ resume_pdf: ["test.pdf"], resume_text: ["Reviewed text"] });
   expect(JSON.parse((await posted(page)).at(-1)!.preferred_locations[0])).toEqual(["London"]);
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

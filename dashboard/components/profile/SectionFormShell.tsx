@@ -301,6 +301,9 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
         ref={formRef}
         action={formAction}
         noValidate
+        // An error result still triggers React's form reset. Keep uncontrolled inputs
+        // (including the PDF) for retry. Cancel restores the saved baseline above.
+        onReset={(event) => { if (state.status === "error") event.preventDefault(); }}
         // The save button is announced as unavailable rather than natively disabled (so focus
         // stays on it), so Enter in a field must not save an unchanged or saving form.
         onInput={() => updateDirtyRef.current()}

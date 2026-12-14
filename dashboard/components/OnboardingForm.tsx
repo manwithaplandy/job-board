@@ -26,8 +26,10 @@ export function OnboardingForm({
   // Astryx's TextArea is controlled, so an extracted PDF is handed to it through state.
   const [resumeText, setResumeText] = useState("");
 
+  // Success navigates away. While we're here, keep the actual PDF for retries:
+  // React resets uncontrolled inputs even when the action returns validation errors.
   return (
-    <form action={formAction}>
+    <form action={formAction} onReset={(event) => event.preventDefault()}>
       <VStack gap={6}>
         <VStack gap={2}>
           <Text as="div" type="label" weight="bold">Résumé</Text>

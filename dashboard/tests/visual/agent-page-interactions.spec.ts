@@ -362,42 +362,47 @@ for (const viewport of VIEWPORTS) {
 
     // Final review C1 (spec 10 S10.1): a text-only conversation has no pane, and the reload a window
     // focus runs never opens one, while it is in flight or after it answers.
-    test(`a window blur and focus on a text-only conversation never opens the workspace pane w${viewport.width}`, async ({ page }) => {
-      const calls = await guardServer(page);
-      await page.goto(routePath("agent-page-conversation"), { waitUntil: "networkidle" });
-      await expect(page.locator('[data-agent="conversation"]')).toBeVisible();
-      await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
-      // Every value the open mark takes and every pane node mounted, even for one commit.
-      await page.evaluate(() => {
-        const seen: string[] = [];
-        (window as unknown as { __paneSeen: string[] }).__paneSeen = seen;
-        const root = document.querySelector('[data-agent="conversation"]')!;
-        new MutationObserver((records) => {
-          for (const r of records) {
-            if (r.type === "attributes") seen.push(`data-workspace-open=${root.getAttribute("data-workspace-open")}`);
-            for (const n of r.addedNodes) {
-              if (n instanceof HTMLElement && (n.matches('aside[data-agent="workspace"], [data-agent="pane-switch"]') || n.querySelector('aside[data-agent="workspace"], [data-agent="pane-switch"]'))) seen.push("pane node");
+    for (const [result, url] of [
+      ["successful", routePath("agent-page-conversation")],
+      ["failed", "/ui-gallery/agent?state=agent-page-conversation&fail=1"],
+    ]) {
+      test(`a window blur and focus on a text-only conversation never opens the workspace pane on a ${result} reload w${viewport.width}`, async ({ page }) => {
+        const calls = await guardServer(page);
+        await page.goto(url, { waitUntil: "networkidle" });
+        await expect(page.locator('[data-agent="conversation"]')).toBeVisible();
+        await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
+        // Every value the open mark takes and every pane node mounted, even for one commit.
+        await page.evaluate(() => {
+          const seen: string[] = [];
+          (window as unknown as { __paneSeen: string[] }).__paneSeen = seen;
+          const root = document.querySelector('[data-agent="conversation"]')!;
+          new MutationObserver((records) => {
+            for (const r of records) {
+              if (r.type === "attributes") seen.push(`data-workspace-open=${root.getAttribute("data-workspace-open")}`);
+              for (const n of r.addedNodes) {
+                if (n instanceof HTMLElement && (n.matches('aside[data-agent="workspace"], [data-agent="pane-switch"]') || n.querySelector('aside[data-agent="workspace"], [data-agent="pane-switch"]'))) seen.push("pane node");
+              }
             }
-          }
-        }).observe(root, { attributes: true, attributeFilter: ["data-workspace-open"], childList: true, subtree: true });
+          }).observe(root, { attributes: true, attributeFilter: ["data-workspace-open"], childList: true, subtree: true });
+        });
+        const reloads = async () => {
+          const host: { call: string }[] = JSON.parse(await page.getByTestId("agent-harness-host").innerText());
+          return host.filter(({ call }) => call === "loadWorkspace").length;
+        };
+        const before = await reloads();
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event("blur"));
+          window.dispatchEvent(new Event("focus"));
+        });
+        await expect.poll(reloads).toBeGreaterThan(before);
+        await page.waitForTimeout(300);
+        expect(await page.evaluate(() => (window as unknown as { __paneSeen: string[] }).__paneSeen), "the pane never opened").toEqual([]);
+        await expect(page.locator('[data-agent="conversation"]')).not.toHaveAttribute("data-workspace-open");
+        await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
+        await expect(page.locator('[data-agent="pane-switch"]')).toHaveCount(0);
+        await expect(page.getByText("The workspace could not be loaded.")).toHaveCount(0);
+        expect(calls, "the reload stayed in the gallery").toEqual([]);
       });
-      const reloads = async () => {
-        const host: { call: string }[] = JSON.parse(await page.getByTestId("agent-harness-host").innerText());
-        return host.filter(({ call }) => call === "loadWorkspace").length;
-      };
-      const before = await reloads();
-      await page.evaluate(() => {
-        window.dispatchEvent(new Event("blur"));
-        window.dispatchEvent(new Event("focus"));
-      });
-      await expect.poll(reloads).toBeGreaterThan(before);
-      await page.waitForTimeout(300);
-      expect(await page.evaluate(() => (window as unknown as { __paneSeen: string[] }).__paneSeen), "the pane never opened").toEqual([]);
-      await expect(page.locator('[data-agent="conversation"]')).not.toHaveAttribute("data-workspace-open");
-      await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
-      await expect(page.locator('[data-agent="pane-switch"]')).toHaveCount(0);
-      await expect(page.getByText("The workspace could not be loaded.")).toHaveCount(0);
-      expect(calls, "the reload stayed in the gallery").toEqual([]);
-    });
+    }
   });
 }

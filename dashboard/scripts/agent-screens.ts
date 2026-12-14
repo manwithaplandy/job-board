@@ -67,7 +67,11 @@ async function layoutProblems(page: Page): Promise<string[]> {
     if (document.documentElement.scrollWidth > window.innerWidth) {
       problems.push(`page scrolls sideways: scrollWidth ${document.documentElement.scrollWidth} > innerWidth ${window.innerWidth}`);
     }
-    // Anything visible that pokes out past the viewport's right edge.
+    // Check the scrollport itself. Its tabs may run past either edge while
+    // scrolling, but only when the strip actually contains that overflow.
+    const strip = document.querySelector('.agent-ws-tabs [role="tablist"]');
+    const scrollable = strip && strip.scrollWidth > strip.clientWidth && /^(auto|scroll)$/.test(getComputedStyle(strip).overflowX);
+    const parked = "[data-agent=panes] > [inert]";
     for (const el of document.querySelectorAll("body *")) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
@@ -75,7 +79,8 @@ async function layoutProblems(page: Page): Promise<string[]> {
       if (style.visibility === "hidden" || style.display === "none" || style.position === "fixed") continue;
       // A narrow workspace intentionally parks its inactive pane just outside
       // the swipe viewport. The document and visible pane must still fit.
-      if (el.closest(".sr-only, [aria-hidden='true'], [data-agent=panes] > [inert]")) continue;
+      if (el.closest(`.sr-only, [aria-hidden='true'], ${parked}`)) continue;
+      if (scrollable && el !== strip && strip.contains(el)) continue;
       if (r.right > vw + 1 || r.left < -1) {
         problems.push(`element past the viewport: <${el.tagName.toLowerCase()} class="${el.getAttribute("class") ?? ""}"> ${Math.round(r.left)}..${Math.round(r.right)} of ${vw}`);
         break;
@@ -83,7 +88,7 @@ async function layoutProblems(page: Page): Promise<string[]> {
     }
     const box = (name: string, selector: string): Box | null => {
       const el = document.querySelector(selector);
-      if (!el) return null;
+      if (!el || el.closest(parked)) return null;
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return null;
       return { name, x: r.left, y: r.top, w: r.width, h: r.height };

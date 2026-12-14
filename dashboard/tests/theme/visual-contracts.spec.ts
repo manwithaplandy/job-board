@@ -8,11 +8,15 @@ test("the runtime gate measures the Astryx controls that receive the click", asy
       .hit, label { display: block; width: 60px; height: 44px }
       input { width: 1px; height: 1px; padding: 0; border: 0 }
       svg { width: 16px; height: 16px }
+      .astryx-slider-thumb { display: block; position: relative; width: 20px; height: 20px }
+      .astryx-slider-thumb::before { content: ""; position: absolute; inset: -12px }
     </style>
     <div class="astryx-text-input hit"><input aria-label="Name"></div>
     <div class="astryx-file-input hit"><input type="file"></div>
     <input id="upload" type="file"><label for="upload">Attach</label>
     <div class="astryx-selectable-card hit"><input type="checkbox"></div>
+    <span class="astryx-slider-thumb" role="slider"></span>
+    <span class="hit" role="option">Sort</span>
     <label><input type="radio">Select</label>
     <a href="#main" data-testid="skip-to-content" style="position:absolute;clip-path:inset(50%);width:1px;height:1px">Skip</a>
     <article data-reading><p><a href="/terms">Terms</a></p></article>
@@ -36,6 +40,11 @@ for (const [name, control] of [
   ["file input with a small label", '<input id="file" type="file"><label for="file">Go</label>'],
   ["standalone checkbox", '<input type="checkbox">'],
   ["switch", '<span role="switch">Go</span>'],
+  ["listbox option", '<span role="option">Go</span>'],
+  ["non-native combobox", '<span role="combobox" tabindex="0">Go</span>'],
+  ["non-native link", '<span role="link" tabindex="0">Go</span>'],
+  ["slider thumb", '<span class="astryx-slider-thumb" role="slider">Go</span>'],
+  ["slider with a decorative pseudo-element", '<style>.astryx-slider-thumb::before { content: ""; position: absolute; inset: -20px; pointer-events: none }</style><span class="astryx-slider-thumb" role="slider">Go</span>'],
   ["visible skip link", '<a data-testid="skip-to-content" href="/">Go</a>'],
 ]) {
   test(`the runtime gate catches an undersized ${name}`, async ({ page }) => {

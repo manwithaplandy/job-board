@@ -120,7 +120,8 @@ function sweep({ paint, scope = "body" }: { paint?: Paint; scope?: string }): Re
     };
     const score = el.matches("[data-job-card] .job-card__fit") ? scale[Number(el.textContent)] : undefined;
     const isScore = score && score.fill === style.backgroundColor && score.ink === style.color;
-    if (text) {
+    // SVG glyphs use the shape's fill, checked with the other SVG paint below.
+    if (text && !(el instanceof SVGElement)) {
       const ink = inkOf(text);
       const property = ink === text.color ? "color" : "-webkit-text-fill-color";
       if (!isScore || ink !== score.ink) check(shows === "placeholder" ? `::placeholder ${property}` : shows ? `${property} (value)` : property, ink);
@@ -219,9 +220,11 @@ function sweep({ paint, scope = "body" }: { paint?: Paint; scope?: string }): Re
     if (rect.width <= 1 || rect.height <= 1 || !el.checkVisibility({ checkOpacity: true })) continue;
     const tooltip = el.closest(".astryx-tooltip, [role='tooltip']");
     const label = `${describe(el)}${shows ? ` ${shows}` : ""}${tooltip ? "[tooltip]" : ""}`;
-    const inkValue = inkOf(text);
+    const svgText = el instanceof SVGTextContentElement;
+    const inkValue = svgText ? style.fill : inkOf(text);
     const ink = rgb(inkValue);
     if (!ink) { failures.add(`${label}: colour ${inkValue} not read`); continue; }
+    if (svgText) ink[3] *= Number(style.fillOpacity);
     if (shows === "placeholder") ink[3] *= Number(text.opacity || 1);
     const result = composite(el, ink);
     if (typeof result === "string") { unassessed.add(`${label}: ${result}`); continue; }

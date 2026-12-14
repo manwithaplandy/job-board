@@ -1694,6 +1694,20 @@ for (const mode of MODES) {
       expect(sweep.fields, "both inputs and the readable textarea were assessed").toBe(3);
     });
 
+    test("reading: SVG axis labels use their fill and fill-opacity, independent of CSS color", async ({ page }) => {
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      await inject(page, `<svg width="250" height="100" style="background: white; color: black">
+        <text x="0" y="20" fill="white"><tspan>Invisible tick</tspan></text>
+        <text x="0" y="45" fill="black" fill-opacity=".2">Faint tick</text>
+        <text x="0" y="70" fill="black" style="color: white">Readable tick</text>
+      </svg>`);
+      const sweep = await unreadableText(page, "[data-sweep-fixture]");
+      expect(sweep.read).toBe(3);
+      expect(sweep.failures).toHaveLength(2);
+      expect(sweep.failures).toContainEqual(expect.stringContaining("Invisible tick"));
+      expect(sweep.failures).toContainEqual(expect.stringContaining("Faint tick"));
+    });
+
     test("reading: opacity fades a group once, after an opaque fill covers an image inside the group", async ({ page }) => {
       await page.goto(PROOF, { waitUntil: "networkidle" });
       // Black ink on white over black at .5 is black on 50% grey (5.28:1). Two .5 groups give 2.02:1.

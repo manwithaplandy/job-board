@@ -552,6 +552,11 @@ function useFocusRescue(gone: boolean, target: () => HTMLElement | null) {
 /** How near the transcript's bottom still counts as at the bottom (a fractional scroll position, a rounding). */
 const BOTTOM_SLACK_PX = 4;
 
+function scrollPageToBottom() {
+  const page = document.documentElement;
+  if (page.scrollHeight > page.clientHeight) window.scrollTo({ top: page.scrollHeight });
+}
+
 /** Message rows are stacked in order. Find the first visible one without measuring the whole history on each scroll. */
 function readingPosition(log: HTMLElement) {
   const rows = log.firstElementChild?.children;
@@ -1283,7 +1288,17 @@ export function AgentChat({
   // scroll that moves up and does not land at the bottom, the same rule as Astryx's follow lock (fix round 3, B4:
   // while a composer grew line by line the browser reported a scroll that moved down but stopped short; judged by
   // position alone the reader looked as if they had left). A box with no range tells us nothing about intent.
-  const follow = useRef({ atBottom: true, lastTop: 0 });
+  const lastQuestion = lastUserText?.id;
+  const follow = useRef({ atBottom: true, lastTop: 0, lastQuestion, followPage: false });
+  // End scrolls to the bottom as it was at keydown. Keep native scrolling, but follow
+  // new lines even if they arrive before that scroll lands. Controls inside the log
+  // (including tables and text fields) keep their own keyboard behaviour.
+  const onTranscriptKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!busy || event.target !== event.currentTarget || event.key !== "End" || event.defaultPrevented) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    follow.current.atBottom = true;
+    follow.current.followPage = event.currentTarget.scrollHeight <= event.currentTarget.clientHeight;
+  };
   // Bring a new question into view. The first part of its reply replaces the provisional working row and changes
   // the message count, but the reader may already have scrolled up while waiting for it.
   const hasTranscript = messages.length > 0;
@@ -1297,16 +1312,21 @@ export function AgentChat({
       rootRef.current?.querySelector<HTMLTextAreaElement>('[data-agent="composer"] textarea')?.focus({ preventScroll: true });
     }
   }, [hasTranscript]);
-  const lastQuestion = lastUserText?.id;
   useEffect(() => {
     const el = transcriptRef.current;
     if (!el || !hasTranscript) return;
+    const state = follow.current;
+    // Loading saved history must not move the whole page. A new send does bring the
+    // question into view even when the transcript has no scroll box of its own.
+    state.followPage = lastQuestion !== state.lastQuestion && el.scrollHeight <= el.clientHeight;
+    state.lastQuestion = lastQuestion;
+    if (state.followPage) scrollPageToBottom();
     el.scrollTop = el.scrollHeight;
-    follow.current.atBottom = true;
-    follow.current.lastTop = el.scrollTop;
+    state.atBottom = true;
+    state.lastTop = el.scrollTop;
   }, [hasTranscript, lastQuestion]);
 
-  // Both boxes are watched: the transcript's own (its height changes when a notice arrives or the composer grows,
+  // Watch the transcript's box (its height changes when a notice arrives or the composer grows,
   // fix round 1, B2; its width when the workspace opens) and its content's (Astryx's ChatMessageList draws one inner
   // element, whose height is the conversation's: it grows with every streamed word and with every reflow). Before D2
   // only the transcript's own height was watched, so a reply that grew after its message was created, or re-wrapped
@@ -1321,6 +1341,7 @@ export function AgentChat({
     let width = el.clientWidth;
     let suspended = false;
     let pageTop = window.scrollY;
+    const page = document.documentElement;
     // The workspace can pass through a zero-height layout as the page becomes a pair of panes.
     // Its scrollHeight is already positive, but the transcript still has no viewport to restore.
     const range = () => el.clientHeight === 0 ? 0 : el.scrollHeight - el.clientHeight;
@@ -1336,8 +1357,9 @@ export function AgentChat({
       const previous = pageTop;
       pageTop = window.scrollY;
       if (!el.clientHeight || range() > 0) return;
-      const page = document.documentElement;
-      remember(pageTop, previous, page.scrollHeight - page.clientHeight);
+      const room = page.scrollHeight - page.clientHeight;
+      remember(pageTop, previous, room);
+      if (room > 0 && room - pageTop <= BOTTOM_SLACK_PX) state.followPage = true;
     };
     const onScroll = () => {
       const room = range();
@@ -1352,8 +1374,15 @@ export function AgentChat({
       const room = range();
       if (room <= 0) {
         suspended = true;
+        if (el.clientHeight && state.atBottom && state.followPage) {
+          scrollPageToBottom();
+          pageTop = window.scrollY;
+        }
         return;
       }
+      // Hide returns focus to Show workspace. Leave the page there unless the
+      // reader scrolls back to the bottom or sends another question.
+      state.followPage = false;
       const restore = suspended || el.clientWidth !== width;
       suspended = false;
       width = el.clientWidth;
@@ -1377,6 +1406,8 @@ export function AgentChat({
     observer.observe(el);
     const content = el.firstElementChild;
     if (content) observer.observe(content);
+    // In document flow a taller composer moves the bottom without resizing the transcript.
+    if (dockRef.current) observer.observe(dockRef.current);
     return () => {
       el.removeEventListener("scroll", onScroll);
       window.removeEventListener("scroll", onPageScroll);
@@ -1604,7 +1635,7 @@ export function AgentChat({
         <section ref={chatRef} className="agent-chat" data-agent={PANE_HOOK.chat} aria-label="Conversation" inert={panesEnabled && pane === "workspace"}>
           {messages.length > 0 && (
             // Not live (aria-live is turned off above): the reply announcer reads a finished reply once.
-            <ChatMessageList ref={transcriptRef} className="agent-transcript" data-agent="transcript" align="top" isStreaming={busy}>
+            <ChatMessageList ref={transcriptRef} className="agent-transcript" data-agent="transcript" align="top" isStreaming={busy} onKeyDown={onTranscriptKeyDown}>
               {messages.map((m, i) => (
                 <MessageView
                   key={m.id}

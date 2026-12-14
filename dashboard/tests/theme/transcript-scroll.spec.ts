@@ -5,9 +5,16 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 
-async function start(page: Page, state = "agent-page-conversation") {
-  await page.goto(`/ui-gallery/agent?state=${state}&grows=workspace`, { waitUntil: "networkidle" });
+async function openTranscript(page: Page, state: string) {
+  await page.goto(`/ui-gallery/agent?state=${state}`, { waitUntil: "networkidle" });
   const log = page.getByRole("log");
+  // AgentChat turns off the live region on mount. Filling the server-rendered box can lose the draft.
+  await expect(log).toHaveAttribute("aria-live", "off");
+  return log;
+}
+
+async function start(page: Page, state = "agent-page-conversation") {
+  const log = await openTranscript(page, `${state}&grows=workspace`);
   const box = page.getByRole("textbox", { name: "Message" });
   // Give the reader more than 300px to revisit even before the first part of the reply arrives.
   await box.fill(Array.from({ length: 30 }, (_, i) => `Compare choice ${i + 1}.`).join("\n"));
@@ -30,6 +37,7 @@ async function position(log: Locator) {
     if (!first || first.getBoundingClientRect().top >= top + el.clientHeight) throw new Error("No message in the transcript viewport");
     return {
       top: el.scrollTop, range: el.scrollHeight - el.clientHeight, pageTop: window.scrollY,
+      pageRange: document.documentElement.scrollHeight - document.documentElement.clientHeight,
       message: first.getAttribute("data-message-id"), offset: Math.round(first.getBoundingClientRect().top - top),
     };
   });
@@ -54,26 +62,27 @@ async function swipeDown(page: Page, log: Locator) {
 
 async function scrollUp(page: Page, log: Locator, input: "wheel" | "PageUp" | "touch") {
   const before = await position(log);
-  const scroll = await log.evaluateHandle((el) => {
-    const result = { done: false };
-    const scroller = el.scrollHeight > el.clientHeight ? el : document;
-    scroller.addEventListener("scrollend", () => { result.done = true; }, { once: true });
-    return result;
-  });
   if (input === "wheel") {
     if (before.range === 0) await page.mouse.move(phone.width / 2, phone.height / 2);
     else await log.hover();
     await page.mouse.wheel(0, -300);
   } else if (input === "PageUp") {
-    await log.focus();
+    // Focusing a page-height log can start a scroll of its own.
+    await log.evaluate((el) => el.focus({ preventScroll: true }));
     await expect(log).toBeFocused();
     await page.keyboard.press("PageUp");
   } else {
     await swipeDown(page, log);
   }
-  await expect.poll(() => scroll.evaluate((s) => s.done)).toBe(true);
-  const reading = await position(log);
+  // Mobile WebKit fires a document scrollend for every frame of Page Up. Wait for
+  // the position to actually change and then hold across two measurements.
   const key = before.range === 0 ? "pageTop" : "top";
+  let reading = before;
+  await expect.poll(async () => {
+    const previous = reading[key];
+    reading = await position(log);
+    return reading[key] < before[key] && reading[key] === previous;
+  }, { intervals: [50, 100] }).toBe(true);
   expect(before[key] - reading[key], "the input actually scrolled up").toBeGreaterThan(200);
   expect(reading[key], "the reader stopped part-way up the transcript").toBeGreaterThan(0);
   return reading;
@@ -156,7 +165,89 @@ for (const input of ["wheel", "PageUp", "touch"] as const) {
 test.describe("the narrow pane switch", () => {
   test.use({ viewport: phone, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
 
-  for (const input of ["wheel", "touch"] as const) {
+  test("the page leaves history alone, then follows a long send, the reply and a growing draft", async ({ page }) => {
+    const log = await openTranscript(page, "agent-page-conversation");
+    const history = await position(log);
+    expect(history.pageRange).toBeGreaterThan(0);
+    expect(history.pageTop).toBe(0);
+    const box = page.getByRole("textbox", { name: "Message" });
+    await box.fill(Array.from({ length: 16 }, (_, i) => `Candidate ${i + 1} for the next role`).join("\n"));
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await box.press("Enter");
+    await expect(log).toHaveAttribute("aria-busy", "true");
+    const sent = await position(log);
+    expect(sent.range).toBe(0);
+    expect(sent.pageRange - sent.pageTop, "the working row and composer are in view").toBeLessThanOrEqual(4);
+    await expect(log).not.toHaveAttribute("aria-busy", "true");
+    await expect(log.getByText(/Acme fits you best\./)).toBeInViewport({ ratio: 1 });
+    await expect(box).toBeInViewport({ ratio: 1 });
+    const answered = await position(log);
+    await page.keyboard.type("one");
+    for (const line of ["two", "three", "four", "five", "six", "seven"]) {
+      await page.keyboard.press("Shift+Enter");
+      await page.keyboard.type(line);
+    }
+    const draft = await position(log);
+    expect(draft.pageRange).toBeGreaterThan(answered.pageRange);
+    expect(draft.pageRange - draft.pageTop, "the composer grew below the log").toBeLessThanOrEqual(4);
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
+  });
+
+  test("returning to the page bottom resumes following before the first workspace opens", async ({ page }) => {
+    const log = await start(page);
+    await paragraph(page, 1);
+    const first = await position(log);
+    expect(first.pageRange - first.pageTop, "the first paragraph is followed").toBeLessThanOrEqual(4);
+    await page.evaluate(() => window.scrollBy(0, -300));
+    await paragraph(page, 3);
+    expect((await position(log)).pageTop, "the page stays where the reader stopped").toBe(first.pageTop - 300);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const back = await position(log);
+    await paragraph(page, 6);
+    const later = await position(log);
+    expect(later.range).toBe(0);
+    expect(later.pageRange).toBeGreaterThan(back.pageRange);
+    expect(later.pageRange - later.pageTop, "the page follows the growing answer").toBeLessThanOrEqual(4);
+    await paragraph(page, 9);
+    const opened = await position(log);
+    expect(opened.range).toBeGreaterThan(0);
+    expect(opened.range - opened.top, "the transcript takes over").toBeLessThanOrEqual(4);
+  });
+
+  test("Hide keeps Show workspace in view until the reader returns to the page bottom", async ({ page }) => {
+    const log = await start(page, "agent-page-workspace-one");
+    await paragraph(page, 1);
+    await page.getByRole("radio", { name: /^Workspace/ }).tap();
+    await page.getByRole("button", { name: "Hide", exact: true }).tap();
+    await paragraph(page, 5);
+    await expect(page.getByRole("button", { name: "Show workspace" })).toBeInViewport();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const back = await position(log);
+    await finish(log);
+    const end = await position(log);
+    expect(end.range).toBe(0);
+    expect(end.pageRange).toBeGreaterThan(back.pageRange);
+    expect(end.pageRange - end.pageTop, "the page follows while the workspace is hidden").toBeLessThanOrEqual(4);
+  });
+
+  test("End on the transcript follows a reply that grows during the keyboard scroll", async ({ page }) => {
+    const log = await start(page);
+    await paragraph(page, 8);
+    await log.focus();
+    await page.keyboard.press("PageUp");
+    await paragraph(page, 10);
+    const reading = await position(log);
+    expect(reading.range - reading.top).toBeGreaterThan(200);
+    // Each paragraph arrives 350ms after the last. Start End late enough for the next
+    // paragraph to move the bottom while the browser is still scrolling to the old one.
+    await page.waitForTimeout(190);
+    await page.keyboard.press("End");
+    await finish(log);
+    const end = await position(log);
+    expect(end.range - end.top).toBeLessThanOrEqual(4);
+  });
+
+  for (const input of ["wheel", "touch", "PageUp"] as const) {
     test(`a document scroll by ${input} holds the reader's place when the first workspace opens`, async ({ page }) => {
       const log = await start(page);
       await paragraph(page, 2);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { useCallback, useRef, useState, type InputEvent, type KeyboardEvent, type Ref } from "react";
 import { useMirroredState } from "./useMirroredState";
 
 /**
@@ -76,15 +76,6 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
   const attach = useCallback((node: HTMLInputElement | null) => {
     inputRef.current = node;
   }, []);
-  useEffect(() => {
-    const input = inputRef.current;
-    if (!input) return;
-    const note = () => {
-      setDraft(input.value);
-    };
-    input.addEventListener("input", note);
-    return () => input.removeEventListener("input", note);
-  }, [setDraft]);
 
   /** Puts the field's text back to what was typed (the field rewrote it on blur), without committing it. */
   const showTyped = useCallback((typed: string) => {
@@ -161,6 +152,9 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
       ref: attach as Ref<HTMLInputElement>,
       value,
       hasClear: true as const,
+      // Batch the estimate with Astryx's own React change handler. A native
+      // input listener can re-render the old controlled value between keys.
+      onInput: (event: InputEvent<HTMLInputElement>) => setDraft(event.currentTarget.value),
       onChange: (next: number | null) => {
         // On clear or a valid commit, fall back to the field's new value. Keep a refused draft
         // even if Astryx rewrites it (e.g. "1e3" to 1000), so both preview and press reject it.

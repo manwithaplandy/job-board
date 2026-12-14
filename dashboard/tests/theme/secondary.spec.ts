@@ -593,6 +593,23 @@ test.describe("the invites page's forms", () => {
 });
 
 test.describe("the classification console", () => {
+  test("the cap, live estimate and first Launch press agree during sequential typing @size", async ({ page }) => {
+    await open(page, "classification");
+    await page.getByRole("checkbox", { name: /web search/i }).check();
+    const cap = page.getByRole("spinbutton", { name: "Company cap" });
+    await typeText(page, cap, "2000");
+    await expect(cap).toBeFocused();
+    await expect(cap).toHaveValue("2000");
+    await expect(page.getByTestId("classification-estimate")).toHaveText("$2.00");
+    await expect(page.getByText("for 2,000 companies", { exact: true })).toBeVisible();
+    const launch = page.getByRole("button", { name: "Launch classification" });
+    if (isTouch()) await launch.tap();
+    else await launch.click();
+    await expect.poll(() => named(page, "launchClassificationJob")).toEqual([
+      expect.objectContaining({ args: [expect.objectContaining({ cap: 2000, useSerp: true })] }),
+    ]);
+  });
+
   test("Launch: a typed cap, the web search option and a mode are what the stub receives; once with a double press", async ({ page }) => {
     await open(page, "classification", "&slow=1");
     await typeInto(page, page.getByRole("spinbutton", { name: "Company cap" }), "250");

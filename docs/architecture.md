@@ -348,20 +348,22 @@ service).
   (`tools/lifecycle_test_selection.json`) via
   `python tools/lifecycle_test_db.py --postgres-major 17 -- python tools/run_lifecycle_acceptance.py`,
   which starts a disposable Postgres container. The full pytest suite is not run in CI.
-- **Dashboard:** ~230 vitest files (`npm test`), a DB-backed "owned" set
+- **Dashboard:** Vitest (`npm test`), a DB-backed "owned" set
   (`vitest.owned.config.ts`), UI contract tests, and Playwright visual tests
   (`test:visual:public`, `test:visual:authenticated`).
-- **`.github/workflows/ci.yml`** (push/PR to `main`, no secrets): `metrics-reader` job
-  (fixture-only `supabase_metrics` core, CLI and MCP tests); `python` job (Postgres 16
-  and 17 matrix: ruff, allowlisted pytest, owned dashboard tests); `dashboard` job
-  (typecheck, lint, vitest, build); `public-visual` job (macOS, Playwright);
-  `sandbox-enforcement` job (the sandbox's real-browser suite) and `render-smoke` job
-  (the render smoke, its own job with a 60 minute timeout), both in the pinned
-  Playwright container.
+- **`.github/workflows/ci.yml`** runs on pushes and pull requests to `main`.
+  The dashboard job checks types, lint, Vitest and the production build.
+  Public visual, Sandbox enforcement and Render smoke use the pinned Playwright
+  Linux container. The last two exercise real browsers and the local canary.
+  The PostgreSQL 16 and 17 matrix checks the allowlisted pytest and owned
+  dashboard flows. Other jobs cover the offline metrics reader and MCP tests,
+  secret scanning, migrations and pipeline changes.
 - **`.github/workflows/authenticated-visual.yml`**: on a successful Vercel Preview
   deployment, runs authenticated visual tests against the preview URL (secrets:
   `VISUAL_AUTH_*`, `VISUAL_ONBOARDING_*`, `VERCEL_AUTOMATION_BYPASS_SECRET`).
-- No branch protection or required-check config in the repo.
+- The GitHub ruleset for `main` requires **Public visual**, **Authenticated visual**,
+  **Migrations** and **Secret scan**. GitHub stores the ruleset separately from the
+  workflow files. A local authenticated pass does not post the required preview status.
 
 ### Running the live agent eval
 

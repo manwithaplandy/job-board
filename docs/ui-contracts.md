@@ -1,56 +1,123 @@
-# UI cohesion contracts
+# Dashboard UI contracts
 
-The dashboard UI uses one authenticated shell, one internal SVG icon set, shared
-action/form primitives, semantic light/dark tokens, and a 44px minimum interaction
-target. Analytics and Admin are the only route families using the documented
-`rf-secondary-density--compact` surface contract; compact visual rows remain inside
-44px targets or desktop overflow containers.
+Run the commands on this page from `dashboard/`. Use the [design reference](superpowers/specs/2026-12-07-astryx-sunny-side-design.md)
+and the [Astryx integration notes](superpowers/plans/2026-12-07-astryx-sunny-side-proof.md)
+for the reasoning behind each component choice. The public `/ui-gallery` shows the
+components together. Its fixtures use local data and stubbed actions.
+
+## Theme and layout
+
+- Edit `themes/sunny/palette.ts` for light and dark colour pairs. Sunny side uses
+  warm white, plum interactions and a marigold primary fill. Keep marigold out of
+  text, outlines and icons. Aubergine uses dark plum surfaces and lilac accents.
+  Keep the numeric fit scale in `lib/rolefit/fit.ts`.
+- Edit `themes/sunny/sunnyTheme.ts` for type, spacing, radius, tokens and component
+  overrides. Body and headings use Outfit. Fix shared control sizes here so
+  every page and pointer type gets the same 44 by 44 CSS pixel minimum.
+- `app/globals.css` loads the Astryx reset, library styles, generated theme and
+  shared layout sheets in that order. Keep component-specific layout CSS next
+  to its component and reference theme properties. Unlayered CSS takes
+  precedence over Astryx's layered defaults.
+- The root layout places the small script from `lib/theme.ts` in the head. It
+  reads the `rolefit-theme` cookie in the browser before paint, falling back to
+  the system scheme. This keeps public entry and gallery pages static.
+  `app/providers.tsx` supplies the theme and navigation adapters. Selecting a
+  mode needs no server refresh. A page restored from browser history rereads
+  the choice. In-app links use Next navigation with prefetch disabled.
+- Authenticated pages use the shared Astryx app shell, which supplies the main
+  landmark. The signed-in home is the agent at `/`. The public board is at
+  `/board`. Use the entry shell for authentication and onboarding.
+- Use Astryx controls, `Link` for navigation and `Button href` for a link
+  presented as an action. Use the shared form components for submissions.
+  Astryx controlled fields submit their value under `htmlName`. Pass
+  `MENU_MAX_HEIGHT` from `components/ui/menuSize.ts` to `DropdownMenu` as
+  `menuMaxHeight` so the popup and its contents agree on the height of ten rows.
+  Use `useAppToast` for notifications.
+
+After changing theme source or upgrading Astryx, run the following checks and
+commit the regenerated files under `themes/sunny/built/` together with the source.
+A package upgrade can change the generated CSS even when the palette is unchanged.
+Keep the CLI, core and neutral theme versions aligned.
+
+```sh
+npm run astryx -- doctor
+npm run theme:build
+npm run theme:check
+npm run test:ui-contract
+npm run test:theme
+```
+
+### Icons
+
+Pass a Lucide component from `lucide-react` to Astryx `Icon`. Give each
+`IconButton` an accessible `label`. Use the following mapping when updating
+examples that still refer to the retired names.
+
+| Previous name | Lucide component |
+| --- | --- |
+| `alert-triangle`, `warning` | `TriangleAlert` |
+| `arrow-left`, `arrow-right` | `ArrowLeft`, `ArrowRight` |
+| `check`, `check-circle` | `Check`, `CircleCheck` |
+| `chevron-down`, `chevron-right`, `chevron-up` | `ChevronDown`, `ChevronRight`, `ChevronUp` |
+| `close`, `edit`, `refresh` | `X`, `Pencil`, `RefreshCw` |
+| `copy`, `download`, `upload` | `Copy`, `Download`, `Upload` |
+| `git-branch`, `layers`, `panel-right` | `GitBranch`, `Layers`, `PanelRight` |
+| `menu`, `plus`, `search`, `sliders` | `Menu`, `Plus`, `Search`, `SlidersHorizontal` |
+| `sparkle`, `sparkles`, `star` | `Sparkle`, `Sparkles`, `Star` |
 
 ## Source guardrails
 
-Run `npm run test:ui-contract` from `dashboard/`. The scanner rejects browser-default
-controls, Unicode control glyphs, unapproved inline geometry, raw theme values,
-undersized targets, overflow-prone route containers, missing authenticated shells,
-non-system SVG icons, raw actions, and undocumented compact density. Its intentionally
-bad fixtures live in `app/__fixtures__/ui-contract`; every rule must continue to reject
-its matching fixture.
+`lib/uiContract.ts` checks application, component and theme source. Run
+`npm run test:ui-contract` to check both the source and the route inventory.
+Each rule has an intentionally invalid example under
+`app/__fixtures__/ui-contract`. When changing a rule, check that its example
+still fails with that exact code and add a nearby valid case.
 
-Exceptions are scoped to the smallest component or render function, never an entire file,
-directory, or pattern. The TypeScript AST audit still checks unrelated and newly added
-components that share an exception's file. Raw controls are limited to exact shared
-composite classes or an explicitly marked semantic composite wrapper. Numeric inline
-geometry is limited to named, established board/data-visualization composites.
-`JobDetail`'s exact `data-fit-score-ring` SVG and SVG descendants of an exact
-`data-ui-visual="data-viz"` wrapper are the only non-control SVG exceptions.
-`FunnelSection`'s process-flow arrow is prose, not a control. Any new exception requires
-a code-review rationale and a purpose-built fixture proving the rule still rejects code
-outside the narrow scope.
+| Code | What to check |
+| --- | --- |
+| `legacy-ui` | Retired classes, custom properties and primitive imports stay out of all three roots. |
+| `raw-control` | Use an Astryx control. Hidden form values and the labelled native file pickers have narrowly scoped handling. |
+| `unapproved-action` | Render actions through the shared link or button API. |
+| `unicode-control-icon` | Give an icon action a Lucide icon and a text alternative. |
+| `unapproved-svg-icon` | Source SVG belongs in the fit-score ring or a marked data visualization. |
+| `inline-geometry` | Prefer layout props. The finite list of exceptions names the function requiring computed geometry. |
+| `raw-theme-value` | Colour literals belong in the palette, the fit scale, `lib/rolefit/resumePdf.ts` or `lib/inviteEmail.ts`. |
+| `undersized-target` | Keep interactive controls at least 44px high, including compact views. |
+| `overflow-risk` | Keep wide data inside its own scrolling region so the page fits a phone. |
+| `missing-shared-shell` | Use the shared shell for authenticated routes. |
+| `undocumented-compact-density` | Reserve compact sizing for Analytics and Admin under `app/` or `components/`. |
+
+The unit suite also checks server/client module boundaries, the hex colour
+allowlist and generated styles. The browser theme tests check both modes,
+including contrast, keyboard navigation, touch targets, form behaviour and
+gallery isolation. The reading check includes avatar initials and fit-score
+text. On touch devices it measures the date field’s visible overlay. They run without screenshot comparisons.
 
 ## Screenshot regression suite
 
-Playwright's canonical inventory is `tests/visual/routes.ts`; the spec runs every entry
-at 1440x1000 and 390x844 in light and dark. Auth-independent fixture routes provide
-deterministic coverage for selected, filtered-empty, loading, error/retry, empty,
-data-visualization, disabled, focus, and destructive states. Board stories (the public
-board's four states) render the production `JobDetail`/`JobList`
-components with representative typed data, and analytics uses the production chart
-component, so production-surface changes affect their baselines. These stories complement
-rather than replace real authenticated route screenshots. A filesystem contract requires
-every real page (including `/reset-password/update`) in the manifest. Before every comparison the spec checks document overflow,
-browser-default styling, both dimensions of the 44px target, shell count, and exact SVG
-provenance. Committed comparisons use a 0.5% maximum differing-pixel ratio and a 0.2
-per-pixel threshold; dynamic regions must use an explicit, reviewed mask instead of a
-broader global tolerance. Baselines in `tests/visual/__screenshots__` are committed.
-Traces, diff output, and HTML reports are disposable and ignored through `.gitignore`.
+`tests/visual/routes.ts` lists every page. Public fixtures exercise the same
+components as production, including the board's detail pane and job list.
+Test drivers declare their covering spec and do not produce screenshots.
+The matrix covers 1440×1000 and 390×844 in both modes. The agent workspace
+checks in `tests/visual/agent-page-widths.spec.ts` also cover widths of 375,
+768, 1024, 1280, 1440 and 2000px. They check pane placement, chart text,
+tab focus and scroll behaviour. Narrow views include element captures for
+sandbox content that might otherwise fall below the viewport.
 
-The agent page has seven fixture states (`/ui-gallery/states/agent-page-*`: empty,
-conversation, surface, failed, blocks, layout, code) that render the production page
-layout and chat with fixed data. They run in the shared matrix above. Three of them
-(conversation, surface, failed) also run at 1024, 1280 and 2000 wide in
-`tests/visual/agent-page-widths.spec.ts`, which adds a check that the conversation list,
-toolbar, transcript, composer and surface column never overlap; its baselines are named
-`<route id>-w<width>-<theme>.png`. Both specs share the runtime checks in
-`tests/visual/runtime-contracts.ts`.
+Before masking live data, `tests/visual/runtime-contracts.ts` checks document
+width, browser-default styling, target sizes and SVG provenance. Each spec
+then checks its layout. Measure the visible field, selectable card or file
+picker label for its native input, and measure embedded actions independently.
+Links in marked reading and consent copy and Markdown paragraphs keep their
+text height. Use `data-reading` on a legal article or a link within a sentence
+and `data-consent` for the sign-up text. A focused skip link must meet the
+same size requirement as the other controls.
+
+The comparison threshold is 0.2 per pixel with a maximum differing pixel ratio
+of 0.5%. Declare any changing region in the reviewed route inventory. Commit
+baselines under `tests/visual/__screenshots__` and keep traces, reports and
+authentication state local.
+
 The canonical screenshot baseline platform is the pinned Playwright Linux container
 (`mcr.microsoft.com/playwright:v<version>-noble` on `ubuntu-24.04`, where `<version>` is the
 exact `@playwright/test` pin in `dashboard/package.json`). Both public and authenticated CI
@@ -59,7 +126,7 @@ rasterizer. Upgrading Playwright means bumping the pin and the image tag togethe
 regenerating every baseline. `playwright.config.ts` refuses `--update-snapshots` on any
 platform other than Linux.
 
-Commands:
+Use the individual public checks locally or supply the test identities for the full matrix.
 
 ```bash
 VISUAL_BASE_URL="https://your-preview.vercel.app" \

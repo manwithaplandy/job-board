@@ -138,13 +138,24 @@ function inspect(pages: string[], fixtures?: Record<string, string>) {
   // A const object can still gain properties. Resolve writes by symbol before
   // checking any spreads, including writes made later inside another function.
   const changed = new Set<ts.Symbol>();
+  function markWritten(expr: ts.Expression) {
+    if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isNonNullExpression(expr)) {
+      markWritten(expr.expression);
+      return;
+    }
+    if (!ts.isIdentifier(expr)) return;
+    const symbol = symbols().getSymbolAtLocation(expr);
+    if (!symbol || changed.has(symbol)) return;
+    changed.add(symbol);
+    const value = constant(symbol.valueDeclaration);
+    if (value) markWritten(value);
+  }
   function recordWrites(node: ts.Node) {
     const left = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
       node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? node.left : undefined;
     const object = left && (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) ? left.expression :
       ts.isCallExpression(node) && node.expression.getText() === "Object.assign" ? node.arguments[0] : undefined;
-    const symbol = object && symbols().getSymbolAtLocation(object);
-    if (symbol) changed.add(symbol);
+    if (object) markWritten(object);
     ts.forEachChild(node, recordWrites);
   }
   for (const file of files.values()) recordWrites(file);
@@ -311,6 +322,8 @@ describe("server boundary controls", () => {
     expect(fixture('let props = {}; if (enabled) props = { onFocus: fn }; const view = <nav {...props}/>;'))
       .toEqual(["unresolved spread"]);
     expect(fixture('const props = {}; props.onFocus = fn; const view = <nav {...props}/>;')).toEqual(["unresolved spread"]);
+    expect(fixture('const props = {}; const edit = props; edit.onClick = fn; const view = <nav {...props}/>;')).toEqual(["unresolved spread"]);
+    expect(fixture('const props = {}; (props as Props).onClick = fn; const view = <nav {...props}/>;')).toEqual(["unresolved spread"]);
     expect(fixture('const props = {}; Object.assign(props, handlers); const view = <nav {...props}/>;')).toEqual(["unresolved spread"]);
   });
 

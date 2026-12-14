@@ -460,7 +460,6 @@ export function DocumentsPage({
         {generated.length === 0 ? (
           <EmptyLine>No tailored résumés or cover letters yet. Generate one from a job on your shortlist, or ask the agent.</EmptyLine>
         ) : (
-          // Not a ul: the theme reads a link inside an li as running text (20px). A role keeps the list.
           <VStack role="list" gap={3} aria-label="Generated documents">
             {generated.map((g) => (
               <GeneratedRow key={`${g.job.jobId}:${g.preparedAt}`} g={g} />

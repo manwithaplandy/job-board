@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { list, parse } from "postcss";
+import { list, parse, type Rule } from "postcss";
 import { VISUAL_ROUTES } from "@/tests/visual/routes";
 
 export type UiContractCode =
@@ -108,6 +108,17 @@ type Prop = ts.JsxAttribute | ts.PropertyAssignment | ts.ShorthandPropertyAssign
 type Props = Map<string, (Prop | undefined)[]>;
 const attributes = new WeakMap<ts.JsxOpeningLikeElement, Props>();
 
+// The falsy left operand of && contributes no properties or nonempty value.
+function alternatives(expr: ts.Expression): [ts.Expression, ts.Expression?] | undefined {
+  if (ts.isConditionalExpression(expr)) return [expr.whenTrue, expr.whenFalse];
+  if (!ts.isBinaryExpression(expr)) return;
+  switch (expr.operatorToken.kind) {
+    case ts.SyntaxKind.AmpersandAmpersandToken: return [expr.right];
+    case ts.SyntaxKind.BarBarToken:
+    case ts.SyntaxKind.QuestionQuestionToken: return [expr.left, expr.right];
+  }
+}
+
 // JSX applies props left to right. Keep the possibilities for each key, not
 // every combination of props. A branch with no assignment keeps the old value.
 function attributesOf(node: ts.JsxOpeningLikeElement) {
@@ -118,17 +129,13 @@ function attributesOf(node: ts.JsxOpeningLikeElement) {
     const expr = resolve(value);
     if (seen.has(expr)) return;
     seen.add(expr);
+    const branches = alternatives(expr);
     if (ts.isObjectLiteralExpression(expr)) {
       add(expr.properties, props);
-    } else if (ts.isConditionalExpression(expr) ||
-      (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)) {
+    } else if (branches) {
       const other = new Map(props);
-      if (ts.isConditionalExpression(expr)) {
-        spread(expr.whenTrue, props);
-        spread(expr.whenFalse, other);
-      } else {
-        spread(expr.right, props);
-      }
+      spread(branches[0], props);
+      if (branches[1]) spread(branches[1], other);
       for (const key of new Set([...props.keys(), ...other.keys()])) {
         const options = [...(props.get(key) ?? [undefined]), ...(other.get(key) ?? [undefined])];
         props.set(key, [...new Set(options)]);
@@ -186,10 +193,11 @@ function literal(node: ts.JsxOpeningLikeElement, name: string) {
 function mayEqual(value: ts.Expression | undefined, expected: string, seen = new Set<ts.Expression>()): boolean {
   if (!value) return false;
   const expr = resolve(value);
-  if (ts.isConditionalExpression(expr)) {
+  const branches = alternatives(expr);
+  if (branches) {
     if (seen.has(expr)) return false;
     seen.add(expr);
-    return mayEqual(expr.whenTrue, expected, seen) || mayEqual(expr.whenFalse, expected, seen);
+    return branches.some((branch) => mayEqual(branch, expected, seen));
   }
   return ts.isStringLiteralLike(expr) && expr.text === expected;
 }
@@ -402,17 +410,23 @@ function auditCode(file: string, source: string, fixture: boolean, report: Repor
   }
 }
 
-function interactiveSelector(selector: string): boolean {
+function interactiveSelector(rule: Rule, selector: string): boolean {
   // Only the subject of a selector sets the target's height. A button's icon
   // (button > svg) and its pseudo-elements may be much smaller than the target.
   const compact = selector.replace(/\[[^\]]*\]/g, (attribute) => attribute.replace(/\s/g, ""));
   const target = list.space(compact.replace(/([>+~])/g, " $1 ")).at(-1) ?? "";
   if (target.includes("::")) return false;
   const subject = target.replace(/:(?:not|has)\([^()]*\)/g, "");
+  if (subject.includes("&")) {
+    let parent = rule.parent;
+    while (parent?.type === "atrule") parent = parent.parent;
+    if (parent?.type === "rule" && parent.selectors.some((part) => interactiveSelector(parent, part))) return true;
+  }
   return /(?:^|[,(]\s*)(?:a|button|input|select|textarea|summary|label)(?:$|[\s.#[:),])/i.test(subject) ||
     /\[role\s*=\s*["']?(?:button|menuitem(?:radio|checkbox)?|link|tab|checkbox|switch|radio|option|combobox|slider)["']?\s*\]/i.test(subject) ||
     /:(?:hover|focus|active)\b/.test(subject) ||
-    /[.#_-](?:button|btn|cta|action|link|trigger|control|menu-item|nav-item|tab|checkbox|switch|radio|selector|(?:text|date|number|file)-input|text-area|selectable-card|slider-thumb)(?:$|[.#:_),[-])/i.test(subject);
+    /\.astryx-(?:date-input(?:-toggle)?|number-input(?:-stepper)?|file-input|selectable-card|slider-thumb)(?![\w-])/.test(subject) ||
+    /[.#_-](?:button|btn|cta|action|link|trigger|control|menu-item|nav-item|tab|checkbox|switch|radio|selector|text-input|text-area)(?:$|[.#:_),[-])/i.test(subject);
 }
 
 function auditCss(file: string, source: string, report: Report) {
@@ -438,7 +452,7 @@ function auditCss(file: string, source: string, report: Report) {
       if (owner !== rule) return;
       const value = /^(\d+(?:\.\d+)?|\.\d+)px$/i.exec(decl.value);
       const px = value ? Number(value[1]) : decl.value === "0" ? 0 : NaN;
-      if (px < 44 && /^(?:min-)?(?:height|block-size)$/i.test(decl.prop) && rule.selectors.some(interactiveSelector)) {
+      if (px < 44 && /^(?:min-)?(?:height|block-size)$/i.test(decl.prop) && rule.selectors.some((selector) => interactiveSelector(rule, selector))) {
         report("undersized-target", decl.source!.start!.offset, "Interactive targets need at least 44px of height.");
       }
       if (px > 390 && /^(?:min-)?width$/i.test(decl.prop) && !annotated) {

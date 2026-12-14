@@ -46,6 +46,8 @@ describe("Astryx source contracts", () => {
     '<a {...{ role: "button" }} />',
     '<a role={isAction ? "button" : "link"} />',
     '<a {...(enabled && { role: "button" })} />',
+    '<a {...(enabled && {role: "button"} || {})} />',
+    '<a role={enabled && "button"} />',
     '<a {...(enabled ? { role: "link" } : { role: "button" })} />',
     '<a role="button" {...(enabled && { role: "link" })} />',
     'const props = { role: "button" } as const; const link = <a {...props} />',
@@ -60,6 +62,7 @@ describe("Astryx source contracts", () => {
 
   test("an unconditional prop after either branch of a spread takes precedence", () => {
     expect(codes('<a {...(enabled && {role: "button"})} role="link" />')).toEqual([]);
+    expect(codes('<a {...(props ?? {role: "button"})} role="link" />')).toEqual([]);
     expect(codes('<Table density="compact" {...(small ? {density: "regular"} : {density: "large"})} />')).toEqual([]);
   });
 
@@ -109,6 +112,7 @@ describe("Astryx source contracts", () => {
     'import { default as Route } from "next/link"; const go = <Route href="/" onClick={navigate} />',
     'import NextLink from "next/link"; const go = <NextLink {...{ href: "/", className: "cta" }} />',
     'import NextLink from "next/link"; const go = <NextLink {...(active && { className: "cta" })} />',
+    'import NextLink from "next/link"; const go = <NextLink {...(attrs ?? { className: "cta" })} />',
     'import NextLink from "next/link"; const go = <NextLink {...(active ? { onClick: navigate } : {})} />',
   ])("rejects an action bypass through %s", (source) => {
     expect(codes(source)).toEqual(["unapproved-action"]);
@@ -181,6 +185,9 @@ describe("Astryx source contracts", () => {
     '.astryx-selectable-card { height: 24px }',
     '.astryx-slider-thumb { height: 24px }',
     'button { @media (width > 100px) { height: 24px } }',
+    'button { &.small { height: 24px } }',
+    '.astryx-number-input-stepper { height: 24px }',
+    '.wrapper, button { @media (width > 100px) { &.small { min-height: 24px } } }',
     'label[for] { min-height: 20px }',
     'span, input[type="text"] { height: 43.99px }',
     '.astryx-segmented-control-item { min-height: 30px }',
@@ -195,6 +202,8 @@ describe("Astryx source contracts", () => {
       button { height: 44px; line-height: 16px }
       button > svg, .cta::before { height: 16px }
       .legend-dot { height: 4px }
+      .astryx-file-input-icon, .astryx-date-input-toggle-icon { height: 16px }
+      .astryx-slider-thumb::before, .astryx-selectable-card-content { height: 16px }
       button { @media (width > 100px) { & > svg { height: 24px } } }
       input { min-height: var(--size-element-md) }
     `, "app/globals.css")).toEqual([]);
@@ -228,6 +237,8 @@ describe("Astryx source contracts", () => {
   test.each([
     '<Table density={small ? "compact" : "regular"} />',
     '<Table {...(small ? { density: "compact" } : {})} />',
+    '<Table {...(attrs || { density: "compact" })} />',
+    '<Table density={choice ?? "compact"} />',
     'const small = { density: "compact" }; const view = <Table {...{ ...enabled && small }} />',
     '<SizeProvider {...(dense ? { value: "md" } : { value: "sm" })} />',
     'const props = { density: "compact" }; const table = <Table {...props} />',

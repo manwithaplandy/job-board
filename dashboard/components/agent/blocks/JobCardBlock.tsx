@@ -3,7 +3,7 @@
 import { useId } from "react";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
-import { AgentText, JobActions, JobHeadline, Unavailable, own } from "./shared";
+import { AgentText, BlockCard, BlockNote, JobActions, JobHeadline, Unavailable, own } from "./shared";
 import { POSTING_GONE } from "@/components/agent/native/liveStates";
 import type { BlockRows, OnIntent } from "./types";
 
@@ -19,17 +19,19 @@ export function JobCardBlock({ block, gathered, rows, onIntent }: { block: JobCa
   const job = own(gathered.jobs, block.jobId);
   if (!job) {
     return (
-      <article className="rf-block rf-block-job">
-        {rows.missingJobs?.includes(block.jobId) ? <p className="rf-block__unavailable">{POSTING_GONE}</p> : <Unavailable />}
+      <article className="agent-block-wrap">
+        <BlockCard>{rows.missingJobs?.includes(block.jobId) ? <BlockNote>{POSTING_GONE}</BlockNote> : <Unavailable />}</BlockCard>
       </article>
     );
   }
   const review = own(gathered.reviews, block.jobId);
   return (
-    <article className="rf-block rf-block-job" aria-labelledby={titleId}>
-      <JobHeadline job={job} review={review} titleId={titleId} />
-      {block.note && <AgentText text={block.note} />}
-      <JobActions jobId={block.jobId} title={job.title} onIntent={onIntent} prepare closed={job.closed} />
+    <article className="agent-block-wrap" aria-labelledby={titleId}>
+      <BlockCard>
+        <JobHeadline job={job} review={review} titleId={titleId} />
+        {block.note && <AgentText text={block.note} />}
+        <JobActions jobId={block.jobId} title={job.title} onIntent={onIntent} prepare closed={job.closed} />
+      </BlockCard>
     </article>
   );
 }

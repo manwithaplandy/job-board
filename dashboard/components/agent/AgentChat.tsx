@@ -1,22 +1,19 @@
 "use client";
 
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
-import { toast } from "sonner";
 import { createIdGenerator, DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
-import {
-  confirmIntentAction,
-  describeApprovalAction,
-  executeIntentAction,
-  newThread,
-  renameThreadAction,
-  type WorkspaceLoad,
-} from "@/app/actions/agent";
+import type { WorkspaceLoad } from "@/app/actions/agent";
+import { useAgentHost } from "./agentHost";
 import { useGenerationTracker } from "@/components/generation/GenerationToastProvider";
 import { Alert } from "@/components/ui/SystemStates";
-import { Button } from "@/components/ui/Button";
+import { useAppToast } from "@/components/ui/useAppToast";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import { Button } from "@astryxdesign/core/Button";
+import { ChatMessage, ChatMessageBubble, ChatMessageList } from "@astryxdesign/core/Chat";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
 import { AGENT_LIMITS, OUTPUT_LIMIT_CODE } from "@/lib/agent/config";
 import { CONFIRMATIONS_UNAVAILABLE } from "@/lib/agent/approvalSecret";
 import { compareMessage } from "@/lib/agent/actions/compareText";
@@ -44,13 +41,14 @@ import { ExpandedStatus, type ExpandedOutcome } from "./ExpandedStatus";
 import { AgentShellContext } from "./AgentPageView";
 import { diffWorkspace } from "./workspace/diff";
 import { PaneSwitch } from "./workspace/PaneSwitch";
-import { usePanes, type Pane } from "./workspace/usePanes";
+import { PANE_HOOK, usePanes, type Pane } from "./workspace/usePanes";
 import { useIsSplitViewport } from "./workspace/useSplitViewport";
 import { shownJobIds } from "./workspace/shownJobs";
 import { useWorkspace } from "./workspace/useWorkspace";
 import { SHOW_WORKSPACE, WorkspacePane } from "./workspace/WorkspacePane";
 import { ReceiptAnnouncer, RECEIPT_SHOWED, RECEIPT_SHOWED_GONE, WorkspaceReceipt } from "./workspace/WorkspaceReceipt";
 import { acceptedEditReceipt } from "@/lib/agent/workspace/editOutput";
+import { acceptedLiveDocumentReceipt, isLiveDocumentMutationTool } from "@/lib/agent/workspace/liveDocumentOutput";
 
 // The agent chat (plan Tasks 0.14 and 1.20). The server owns history (D7): every request
 // carries only the thread id and either the new message's id, text and attached document
@@ -91,6 +89,47 @@ function metaOf(m: UIMessage): z.infer<typeof metadataSchema> | null {
 
 function textOf(m: UIMessage): string {
   return m.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+}
+
+/**
+ * A reply's text parts as one announcement (fix round 3, B2): each part on its own line, never glued end to end
+ * (text, a tool, more text reads as two sentences, not one run-on word).
+ */
+function spokenText(parts: UIMessage["parts"]): string {
+  return parts
+    .flatMap((p) => (p.type === "text" ? [p.text.trim()] : []))
+    .filter((t) => t !== "")
+    .join("\n");
+}
+
+/** How the page reads the end of a reply's stream (fix round 3, A2), the one place a turn's end is judged. */
+type StreamEnd = "completed" | "failed" | "cut";
+function streamEnd(e: { isAbort: boolean; isDisconnect: boolean; isError: boolean; finishReason?: string }): StreamEnd {
+  // A last step the model ended with "error" is a failed turn: the server stores it as failed (lib/agent/loop.ts),
+  // and the page shows it as it shows an error mid-stream.
+  if (e.isError || e.finishReason === "error") return "failed";
+  if (e.isAbort || e.isDisconnect || e.finishReason === "interrupted") return "cut";
+  return "completed";
+}
+
+/** How long a finished reply stays in the announcer (fix round 3, B3): React Aria's announcer interval. */
+export const ANNOUNCER_CLEAR_MS = 7_000;
+
+/**
+ * The end-of-turn bookkeeping, run once per turn however the turn ended (fix round 4, A2). The SDK reports a failed
+ * turn twice (onError, then onFinish) and the page fails a finish-only error from onFinish, so both callbacks call
+ * `end`; only the first call of a turn runs `bookkeeping`. `start` opens the next turn.
+ */
+export function turnEnder(bookkeeping: () => void): { start(): void; end(): void } {
+  let ended = false;
+  return {
+    start: () => void (ended = false),
+    end: () => {
+      if (ended) return;
+      ended = true;
+      bookkeeping();
+    },
+  };
 }
 
 /**
@@ -153,6 +192,7 @@ export function problemFromStreamError(errorText: string): string {
 const INTENT_DROPPED = "That action isn't available any more.";
 const INTENT_FAILED = "That action could not run. Try again.";
 const APPROVAL_INVALID = "This request can't be confirmed. Ask again.";
+/** An approval's answer did not go through; the card stays with its buttons usable. */
 
 // The route's own refusals, each answered before anything is stored (app/api/agent/route.ts).
 // Any other status (a 5xx) may come after the server stored the user message, so the
@@ -293,23 +333,29 @@ function presentedSurfaceId(part: ToolPart): string | null {
   return view.kind === "surface" ? view.surfaceId : null;
 }
 
-/** The receipt of an edit_workspace part whose output is an accepted edit (spec 10 S9.1), or null. */
+/** The receipt of an edit_workspace or live document tool part whose output succeeded, or null. */
 function editReceipt(part: ToolPart) {
-  if (getToolName(part) !== "edit_workspace" || part.state !== "output-available") return null;
-  return acceptedEditReceipt(part.output);
+  if (part.state !== "output-available") return null;
+  const name = getToolName(part);
+  if (name === "edit_workspace") return acceptedEditReceipt(part.output);
+  if (isLiveDocumentMutationTool(name)) return acceptedLiveDocumentReceipt(part.output);
+  return null;
 }
 
-/** A completed part that stored something the workspace shows: a view, or an accepted workspace edit. */
+/** A completed part that stored something the workspace shows: a view, an accepted workspace edit, or a live document update. */
 function storedForWorkspace(part: ToolPart): boolean {
   return presentedSurfaceId(part) !== null || editReceipt(part) !== null;
 }
 
-/** The last present or edit_workspace part of a message that is still being written, or null. */
+/** The last present, edit_workspace or live document part of a message that is still being written, or null. */
 function buildingPartOf(m: UIMessage | undefined): { toolName: string; input: unknown } | null {
   if (!m || m.role !== "assistant") return null;
   const part = toolPartsOf(m).findLast((p) => {
     const name = getToolName(p);
-    return (isPresentToolName(name) || name === "edit_workspace") && presentView(p).kind === "building";
+    return (
+      (isPresentToolName(name) || name === "edit_workspace" || name === "create_live_document" || name === "update_live_document") &&
+      presentView(p).kind === "building"
+    );
   });
   return part ? { toolName: getToolName(part), input: part.input } : null;
 }
@@ -329,7 +375,7 @@ function AskUserQuestions({ part }: { part: ToolPart }) {
   const input = askUserInputSchema.safeParse(part.input);
   if (!input.success) return null;
   return (
-    <ul className="rf-agent-message__questions">
+    <ul className="agent-message__questions" data-part="questions">
       {input.data.questions.map((q, i) => (
         <li key={i}>
           {q.label}
@@ -373,11 +419,11 @@ function MessageView({
       // The user's own words stay plain text; the assistant's are drawn as markdown.
       return message.role === "assistant"
         ? [<AgentMarkdown key={i} text={part.text} />]
-        : [<p key={i} className="rf-agent-message__text">{part.text}</p>];
+        : [<Text as="p" key={i} className="agent-message__text" data-part="text">{part.text}</Text>];
     }
     if (!isToolUIPart(part)) return [];
     const name = getToolName(part);
-    if (isPresentToolName(name) || name === "edit_workspace") {
+    if (isPresentToolName(name) || name === "edit_workspace" || isLiveDocumentMutationTool(name)) {
       const view = renderPresent(part);
       return view ? [<Fragment key={i}>{view}</Fragment>] : [];
     }
@@ -406,19 +452,34 @@ function MessageView({
   // it, read from the id prefix, so it shows after a reload too.
   if (message.role === "user" && isViewMessageId(message.id)) {
     return (
-      <li className="rf-agent-message rf-agent-message--user rf-agent-message--from-view" data-message-id={message.id}>
-        <span className="rf-agent-message__role">{who}</span>
-        <div className="rf-agent-message__bubble">{shown}</div>
-        <p className="rf-agent-message__from-view">{SENT_FROM_VIEW}</p>
-      </li>
+      <ChatMessage sender="user" className="agent-message" data-message-id={message.id} data-message-role="user" data-from-view="true">
+        <span className="sr-only" data-part="role">{who}</span>
+        <ChatMessageBubble
+          data-part="bubble"
+          metadata={
+            <Text as="p" type="supporting" color="secondary" data-part="from-view">
+              {SENT_FROM_VIEW}
+            </Text>
+          }
+        >
+          {shown}
+        </ChatMessageBubble>
+      </ChatMessage>
     );
   }
-  return (
-    <li className={`rf-agent-message rf-agent-message--${message.role}`} data-message-id={message.id}>
-      <span className="rf-agent-message__role">{who}</span>
+  // The user's words sit in a bubble; an assistant reply has none (spec 08 section 4.2): views
+  // sit inside it, and a box in a box reads as clutter.
+  return message.role === "user" ? (
+    <ChatMessage sender="user" className="agent-message" data-message-id={message.id} data-message-role="user">
+      <span className="sr-only" data-part="role">{who}</span>
+      <ChatMessageBubble>{shown}</ChatMessageBubble>
+    </ChatMessage>
+  ) : (
+    <ChatMessage sender="assistant" className="agent-message agent-message--assistant" data-message-id={message.id} data-message-role={message.role}>
+      <span className="sr-only" data-part="role">{who}</span>
       {row}
       {shown}
-    </li>
+    </ChatMessage>
   );
 }
 
@@ -428,16 +489,10 @@ function MessageView({
  */
 function TurnError({ title, text, onRetry }: { title?: string; text: string; onRetry: (() => void) | null }) {
   return (
-    <div className="rf-agent-turn-error" role="alert">
-      <div className="rf-agent-turn-error__copy">
-        {title && <p className="rf-agent-turn-error__title">{title}</p>}
-        <p className="rf-agent-turn-error__text">{text}</p>
-      </div>
-      {onRetry && (
-        <Button size="sm" variant="outline" onClick={onRetry}>
-          Retry
-        </Button>
-      )}
+    <div className="agent-turn-error" data-agent="turn-error">
+      <Alert tone="danger" title={title} action={onRetry ? <Button label="Retry" variant="secondary" onClick={onRetry} /> : undefined}>
+        {text}
+      </Alert>
     </div>
   );
 }
@@ -470,7 +525,54 @@ export type AgentChatFixture = {
   askFor?: { surfaceId: string; text: string };
   /** agent-page-workspace-tabs: these workspace tabs start marked, as an agent change to a tab not shown leaves them. */
   markedTabIds?: readonly string[];
+  /** agent-page-approval: the waiting approval's card, as describeApprovalAction would build it, so no server read is needed. */
+  approval?: { id: string; descriptor: ConfirmDescriptor };
 };
+
+/**
+ * When `gone` turns true (a control went away: a card answered, an alert dismissed, a pane hidden)
+ * and focus has fallen to the page with it, focus `target()`. Only on that removal transition:
+ * something ARRIVING (an alert, a card) never moves focus, wherever focus is (fix round 1, A7).
+ * Never on mount, and never takes focus from a real element the user is on.
+ */
+function useFocusRescue(gone: boolean, target: () => HTMLElement | null) {
+  const previous = useRef(gone);
+  useEffect(() => {
+    const was = previous.current;
+    previous.current = gone;
+    if (was || !gone) return;
+    const active = document.activeElement;
+    // Dropped: on the page, or on an element just removed, hidden or made inert (the browser moves
+    // focus off a hidden element only at its next frame, so it can still be the active element here).
+    const dropped = active === null || active === document.body || !active.isConnected || active.closest("[hidden], [inert]") !== null;
+    if (dropped) target()?.focus();
+  });
+}
+
+/** How near the transcript's bottom still counts as at the bottom (a fractional scroll position, a rounding). */
+const BOTTOM_SLACK_PX = 4;
+
+function scrollPageToBottom() {
+  const page = document.documentElement;
+  if (page.scrollHeight > page.clientHeight) window.scrollTo({ top: page.scrollHeight });
+}
+
+/** Message rows are stacked in order. Find the first visible one without measuring the whole history on each scroll. */
+function readingPosition(log: HTMLElement) {
+  const rows = log.firstElementChild?.children;
+  if (!rows?.length) return null;
+  // Before the first workspace opens on a phone, the log extends above the document viewport.
+  const top = Math.max(0, log.getBoundingClientRect().top);
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (rows[mid].getBoundingClientRect().bottom <= top) low = mid + 1;
+    else high = mid;
+  }
+  const row = rows[low];
+  return row ? { row, offset: row.getBoundingClientRect().top - top } : null;
+}
 
 // The provisional reply that holds the working row before the first part arrives.
 const PROVISIONAL_ID = "provisional";
@@ -505,7 +607,8 @@ export function AgentChat({
   /** Gallery and test seam only; see AgentChatFixture. */
   fixture?: AgentChatFixture;
 }) {
-  const router = useRouter();
+  const host = useAgentHost();
+  const appToast = useAppToast();
   const tracker = useGenerationTracker();
   const [draft, setDraft] = useState("");
   // The toolbar's title: an untitled thread takes its first message's title at once (the
@@ -516,12 +619,16 @@ export function AgentChat({
   // refusal took it back out and returned its text to the composer instead).
   const [problem, setProblem] = useState<{ text: string; retry: boolean } | null>(null);
   const [attached, setAttached] = useState<AttachedDocument[]>([]);
+  // A chosen file still uploading: Send and Enter wait for it (fix round 1, A5).
+  const [uploading, setUploading] = useState(false);
   // The workspace pane's state (spec 10 S11). The page keys AgentChat by thread id, which this
   // relies on: useWorkspace does not reset on a new thread id.
-  const ws = useWorkspace({ threadId, initial: workspace, initialMarkedTabIds: fixture?.markedTabIds });
+  const ws = useWorkspace({ threadId, initial: workspace, initialMarkedTabIds: fixture?.markedTabIds, load: host.loadWorkspace });
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
-  const [approvalCards, setApprovalCards] = useState<Record<string, PendingApproval>>({});
+  const [approvalCards, setApprovalCards] = useState<Record<string, PendingApproval>>(() =>
+    fixture?.approval ? { [fixture.approval.id]: { status: "ready", descriptor: fixture.approval.descriptor } } : {},
+  );
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
@@ -553,50 +660,119 @@ export function AgentChat({
   // How many sent messages a refusal took back out (nothing stored), for the question cards.
   const [takenBack, setTakenBack] = useState(0);
   const named = useRef(!autoTitle);
+  const refocusComposer = useRef(false);
   // PR 6 review, minor 9: a view message's way back to its frame, by message id, while its
   // request is in flight. A refusal or a network failure (nothing stored) calls it, so the
   // ask shows again as pending in its frame; any other end drops it.
   const viewRefused = useRef(new Map<string, () => void>());
   // One transport per mounted chat (the page keys AgentChat by thread id).
   const [{ transport, book }] = useState(() => chatTransport(threadId));
+  // The reply announcer's text (fix round 2, A1): set from a reply's own completion (onFinish below), cleared when the
+  // next turn starts. The replies already announced, so none is read twice.
+  // `seq` counts announcements (fix round 4, A3): the text is drawn keyed by it, so the same words announced again are
+  // a new node a screen reader reads, even when the emptying at the turn's start was batched away with its end.
+  const [spoken, setSpoken] = useState({ text: "", seq: 0 });
+  const announced = spoken.text;
+  const setAnnounced = (text: string) =>
+    setSpoken((prev) => (text === "" ? (prev.text === "" ? prev : { text: "", seq: prev.seq }) : { text, seq: prev.seq + 1 }));
+  const announcedReplies = useRef(new Set<string>());
+  // An approval's answer continues the waiting reply, the last message, from the parts it already has (fix round 3,
+  // A1): the SDK streams the continuation into that same message, even when its start names another id. How many
+  // parts it had when the answer was sent, so only what the continuation added is announced.
+  const continuing = useRef<{ partsBefore: number } | null>(null);
+  // The approvals being answered (respondToApproval, below), and the one whose request is the running turn.
+  const answering = useRef(new Set<string>());
+  const [answeringIds, setAnsweringIds] = useState<ReadonlySet<string>>(() => new Set());
+  const approvalTurn = useRef<string | null>(null);
+  const releaseApproval = (approvalId: string) => {
+    if (!answering.current.delete(approvalId)) return;
+    setAnsweringIds(new Set(answering.current));
+  };
+  /** The running turn was an approval's answer: it ended (finished or failed), so its guard is released. */
+  const endApprovalTurn = () => {
+    const id = approvalTurn.current;
+    approvalTurn.current = null;
+    if (id !== null) releaseApproval(id);
+  };
+
+  // The end of a turn, once (fix round 4, A2): the count the turn-end reload reads, the views' ways back, the
+  // approval's guard. Made on first use, from a callback (never during render); everything it touches is a ref or a
+  // state setter, so one instance serves the chat.
+  const turnRef = useRef<ReturnType<typeof turnEnder> | null>(null);
+  const turn = () =>
+    (turnRef.current ??= turnEnder(() => {
+      setTurnsEnded((n) => n + 1);
+      viewRefused.current.clear();
+      endApprovalTurn();
+    }));
+
+  // A turn that failed: a refusal, a network failure, an error mid-stream, or a finish the model ended with "error"
+  // (fix round 3, A2). `streamError` is the stream's error text, the route's fixed reason code ("" when none).
+  // The rollback runs before the turn's end clears the views' ways back.
+  const failTurn = (streamError: string) => {
+    // A refusal or a network failure stored nothing; a 5xx or an error mid-stream may
+    // come after the server saved the message, so it stays.
+    const { rejected, sent } = book.take();
+    // No HTTP refusal: the turn failed mid-stream, and the stream's error text is the
+    // route's fixed reason code.
+    const r = rejected ?? { rollback: false, message: problemFromStreamError(streamError) };
+    if (sent && r.rollback && !sent.retry) {
+      if (messages.length === 1 && dockRef.current?.querySelector('[data-agent="composer"]')?.contains(document.activeElement)) {
+        refocusComposer.current = true;
+      }
+      setMessages((prev) => prev.filter((m) => m.id !== sent.id));
+      // A question card whose answers this was opens again (AskUserCard).
+      setTakenBack((n) => n + 1);
+      if (!sent.view) setDraft((d) => (d === "" ? sent.text : d));
+      // A view's ask never goes to the composer; it goes back to its frame's pending region.
+      else viewRefused.current.get(sent.id)?.();
+    }
+    // Kept: the reply that was streaming (if one arrived) failed. A refusal rolled back,
+    // so no reply is marked and earlier replies stay as they were.
+    if (!r.rollback) setPendingFailure({ afterUserId: sent?.id ?? null });
+    if ("notice" in r) {
+      setBlocking(r.notice);
+      setProblem(null);
+    } else {
+      // Retry resends a message; an approval's failure has none to resend.
+      // A failed Retry left the stored question in place, so it can be retried again.
+      setProblem({ text: r.message, retry: sent !== null && (sent.retry || !r.rollback) });
+    }
+    turn().end();
+  };
 
   const { messages, sendMessage, regenerate, setMessages, status, addToolApprovalResponse } = useChat<UIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
     generateId,
-    onFinish: () => {
-      setTurnsEnded((n) => n + 1);
-      viewRefused.current.clear();
+    onFinish: (event) => {
+      const { message } = event;
+      const base = continuing.current;
+      continuing.current = null;
+      const end = streamEnd(event);
+      // A finish the model ended with "error" carries no error of its own: the page fails the turn here, as it
+      // does for an error mid-stream (onError has already done so when there was one).
+      if (end === "failed" && !event.isError) failTurn("");
+      turn().end();
+      // The reply announcer reads this reply, once, only when the page shows it as a completed reply (fix round 2,
+      // A1; round 3, A2). The SDK calls onFinish after a failure too: a failed, aborted or interrupted turn
+      // announces nothing here (its alert or notice announces itself), so a refusal never reads out the reply before it.
+      if (end !== "completed" || message.role !== "assistant") return;
+      // An approval's continuation: only what it added to the waiting reply (fix round 3, A1).
+      const added = base !== null ? message.parts.slice(base.partsBefore) : message.parts;
+      const text = spokenText(added);
+      // Keyed by the reply, where the announced part starts and the text: an approval's continuation fills the waiting
+      // reply under the same id and is a new answer, even in the same words as an earlier one (fix round 4, A3); the
+      // same stretch of a reply is never read twice.
+      const key = `${message.id}\u0000${base?.partsBefore ?? 0}\u0000${text}`;
+      if (text === "" || announcedReplies.current.has(key)) return;
+      announcedReplies.current.add(key);
+      setAnnounced(text);
     },
     onError: (error) => {
-      setTurnsEnded((n) => n + 1);
-      // A refusal or a network failure stored nothing; a 5xx or an error mid-stream may
-      // come after the server saved the message, so it stays.
-      const { rejected, sent } = book.take();
-      // No HTTP refusal: the turn failed mid-stream, and the stream's error text is the
-      // route's fixed reason code.
-      const r = rejected ?? { rollback: false, message: problemFromStreamError(error instanceof Error ? error.message : "") };
-      if (sent && r.rollback && !sent.retry) {
-        setMessages((prev) => prev.filter((m) => m.id !== sent.id));
-        // A question card whose answers this was opens again (AskUserCard).
-        setTakenBack((n) => n + 1);
-        if (!sent.view) setDraft((d) => (d === "" ? sent.text : d));
-        // A view's ask never goes to the composer; it goes back to its frame's pending region.
-        else viewRefused.current.get(sent.id)?.();
-      }
-      viewRefused.current.clear();
-      // Kept: the reply that was streaming (if one arrived) failed. A refusal rolled back,
-      // so no reply is marked and earlier replies stay as they were.
-      if (!r.rollback) setPendingFailure({ afterUserId: sent?.id ?? null });
-      if ("notice" in r) {
-        setBlocking(r.notice);
-        setProblem(null);
-      } else {
-        // Retry resends a message; an approval's failure has none to resend.
-        // A failed Retry left the stored question in place, so it can be retried again.
-        setProblem({ text: r.message, retry: sent !== null && (sent.retry || !r.rollback) });
-      }
+      // An approval's request failed: its guard is released (the SDK calls onFinish after this too).
+      failTurn(error instanceof Error ? error.message : "");
     },
   });
 
@@ -611,6 +787,7 @@ export function AgentChat({
     setTurnStartedAt(at);
     setNow(at);
     covering.current = null;
+    turn().start();
     ws.startTurn();
   };
   const busy = status === "submitted" || status === "streaming";
@@ -657,13 +834,15 @@ export function AgentChat({
   };
 
   const send = (text: string) => {
+    refocusComposer.current = messages.length === 0
+      && Boolean(rootRef.current?.querySelector('[data-agent="composer"]')?.contains(document.activeElement));
     setProblem(null);
     setDraft("");
     startTurn();
     if (!named.current) {
       named.current = true;
       setShownTitle(titleFromFirstMessage(text));
-      void renameThreadAction(threadId, titleFromFirstMessage(text)).catch(() => {});
+      void host.renameThread(threadId, titleFromFirstMessage(text)).catch(() => {});
     }
     const documentIds = attached.map((d) => d.id);
     setAttached([]);
@@ -704,31 +883,45 @@ export function AgentChat({
   // On mount, once: the first message handed over by the empty page (StartConversation),
   // or ?compare=a,b as one structured message, after which the query is cleared so a
   // reload does not send it again.
+  //
+  // The send waits one microtask and is cancelled by the effect's cleanup. In development React
+  // StrictMode mounts, runs this effect, runs its cleanup and runs it again, and useChat stops its
+  // chat in that cleanup: a send made inside the first run was aborted, and the one-shot guard
+  // below kept the second run from sending again, so the first message was lost (Task 10 fix round
+  // 3, B5). Deferred, the first run's send is cancelled before it starts and the second run's goes
+  // through; with a single mount (production) it runs right after the effect, once, as before.
   const compared = useRef(false);
   useEffect(() => {
-    if (compared.current) return;
-    compared.current = true;
-    const first = takeFirstMessage(threadId);
-    if (first && notice === null && !compare) {
-      // The composer is empty and nothing is attached on mount, so this is send() without
-      // its state resets.
-      named.current = true;
-      const firstTitle = titleFromFirstMessage(first.text);
-      void renameThreadAction(threadId, firstTitle).then(() => setShownTitle(firstTitle), () => {});
-      void sendMessage({ text: first.text }, first.documentIds.length > 0 ? { body: { documentIds: first.documentIds } } : undefined);
-      return;
-    }
-    if (!compare) return;
-    if (notice === null) {
-      // The composer is empty and nothing is attached on mount, so this is send() without
-      // its state resets.
-      const text = compareMessage(compare[0], compare[1]);
-      named.current = true;
-      const compareTitle = titleFromFirstMessage(text);
-      void renameThreadAction(threadId, compareTitle).then(() => setShownTitle(compareTitle), () => {});
-      void sendMessage({ text });
-    }
-    router.replace(`/?t=${encodeURIComponent(threadId)}`);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || compared.current) return;
+      compared.current = true;
+      const first = takeFirstMessage(threadId);
+      if (first && notice === null && !compare) {
+        // The composer is empty and nothing is attached on mount, so this is send() without
+        // its state resets.
+        refocusComposer.current = true;
+        named.current = true;
+        const firstTitle = titleFromFirstMessage(first.text);
+        void host.renameThread(threadId, firstTitle).then(() => setShownTitle(firstTitle), () => {});
+        void sendMessage({ text: first.text }, first.documentIds.length > 0 ? { body: { documentIds: first.documentIds } } : undefined);
+        return;
+      }
+      if (!compare) return;
+      if (notice === null) {
+        // The composer is empty and nothing is attached on mount, so this is send() without
+        // its state resets.
+        const text = compareMessage(compare[0], compare[1]);
+        named.current = true;
+        const compareTitle = titleFromFirstMessage(text);
+        void host.renameThread(threadId, compareTitle).then(() => setShownTitle(compareTitle), () => {});
+        void sendMessage({ text });
+      }
+      host.replace(host.threadHref(threadId));
+    });
+    return () => {
+      cancelled = true;
+    };
     // Runs once per mounted chat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -786,7 +979,7 @@ export function AgentChat({
           memoChanged ||= proposeMemoOutputSchema.safeParse(part.output).success;
           continue;
         }
-        if (!isPresentToolName(getToolName(part)) && getToolName(part) !== "edit_workspace") continue;
+        if (!isPresentToolName(getToolName(part)) && getToolName(part) !== "edit_workspace" && !isLiveDocumentMutationTool(getToolName(part))) continue;
         seen.add(part.toolCallId);
         // An accepted edit is a new stored version, read like a present result's view; a refused
         // one stored nothing.
@@ -828,7 +1021,7 @@ export function AgentChat({
     void refreshWorkspace();
   }, [refreshWorkspace]);
   // A toast's View opens the page that shows the change (the shortlist, applications, ...).
-  const viewAt = useCallback((href: string | null): ToastView | null => (href === null ? null : { href, go: (h) => router.push(h) }), [router]);
+  const viewAt = useCallback((href: string | null): ToastView | null => (href === null ? null : { href, go: (h) => host.push(h) }), [host]);
   const toasted = useRef<Set<string> | null>(null);
   if (toasted.current === null) {
     toasted.current = new Set(initialMessages.flatMap((m) => toolPartsOf(m).map((p) => p.toolCallId)));
@@ -842,10 +1035,10 @@ export function AgentChat({
         if (!out.success) continue;
         seen.add(part.toolCallId);
         const tool = getToolName(part);
-        showUndoToast({ text: writeToastText(tool), actionId: out.data.actionId, onUndone, view: viewAt(writeViewHref(tool)) });
+        showUndoToast(appToast, { text: writeToastText(tool), actionId: out.data.actionId, undo: host.undo, onUndone, view: viewAt(writeViewHref(tool)) });
       }
     }
-  }, [messages, onUndone, viewAt]);
+  }, [messages, onUndone, viewAt, appToast, host.undo]);
 
   // A prep the agent started through its approval tool (start_application_prep,
   // refine_documents or generate_documents, after the user approved the card) tells the
@@ -883,7 +1076,7 @@ export function AgentChat({
       for (let attempt = 0; ; attempt++) {
         let result: PendingApproval;
         try {
-          result = await describeApprovalAction(threadId, waitingId);
+          result = await host.describeApproval(threadId, waitingId);
         } catch {
           result = { status: "invalid" };
         }
@@ -900,14 +1093,33 @@ export function AgentChat({
     return () => {
       cancelled = true;
     };
-  }, [approvalsEnabled, waitingId, approvalCards, threadId]);
+  }, [approvalsEnabled, waitingId, approvalCards, threadId, host]);
 
+  // One answer per approval, whichever button and however often it is pressed: a synchronous guard
+  // per approval id (fix round 1, A6), so a second waiting approval is neither held by nor released
+  // with the first. The SDK's addToolApprovalResponse only marks the waiting part answered; the
+  // request goes out in sendMessage, and its end (onFinish) or failure (onError) releases the guard
+  // (fix round 2, A3). A failed request shows the page's general failure alert, as it always has: the
+  // decision is not resent.
   const respondToApproval = async (approvalId: string, approved: boolean) => {
+    if (answering.current.has(approvalId)) return;
+    answering.current.add(approvalId);
+    setAnsweringIds(new Set(answering.current));
     setProblem(null);
-    await addToolApprovalResponse({ id: approvalId, approved });
+    try {
+      await addToolApprovalResponse({ id: approvalId, approved });
+    } catch {
+      // Marking the part locally does not fail in practice; if it ever did, nothing was sent.
+      releaseApproval(approvalId);
+      return;
+    }
     startTurn();
     const waitingReply = messages.at(-1);
-    if (waitingReply?.role === "assistant") clearFailed([waitingReply.id]);
+    if (waitingReply?.role === "assistant") {
+      clearFailed([waitingReply.id]);
+      continuing.current = { partsBefore: waitingReply.parts.length };
+    }
+    approvalTurn.current = approvalId;
     void sendMessage(undefined, { body: { approval: { approvalId, approved } } });
   };
 
@@ -923,8 +1135,8 @@ export function AgentChat({
     switch (outcome.kind) {
       case "done": {
         const view = intent && outcome.refused !== true ? viewAt(intentViewHref(intent)) : null;
-        if (outcome.actionId !== undefined) showUndoToast({ text: outcome.toast, actionId: outcome.actionId, onUndone, view });
-        else showViewToast({ text: outcome.toast, view });
+        if (outcome.actionId !== undefined) showUndoToast(appToast, { text: outcome.toast, actionId: outcome.actionId, undo: host.undo, onUndone, view });
+        else showViewToast(appToast, { text: outcome.toast, view });
         // The user acted in the workspace (shortlist, skip, stage change): read it again now the
         // write has returned, so every tab that shows the job agrees.
         void refreshWorkspace();
@@ -937,11 +1149,11 @@ export function AgentChat({
         send(outcome.text);
         return;
       case "navigate":
-        if (outcome.href.startsWith("/") && !outcome.href.startsWith("//")) router.push(outcome.href);
+        if (outcome.href.startsWith("/") && !outcome.href.startsWith("//")) host.push(outcome.href);
         else if (/^https?:\/\//i.test(outcome.href)) window.open(outcome.href, "_blank", "noopener,noreferrer");
         return;
       case "dropped":
-        toast(INTENT_DROPPED);
+        appToast.info(INTENT_DROPPED);
         // Nothing was written, but a view may show a press optimistically until the next live read.
         void refreshWorkspace();
         return;
@@ -951,7 +1163,7 @@ export function AgentChat({
   // Stable callbacks for the blocks (their effects depend on them); the latest handlers
   // are read through a ref.
   const handleFailure = () => {
-    toast(INTENT_FAILED);
+    appToast.error(INTENT_FAILED);
     // Whether the write landed is unknown: read again, which also ends any optimistic state.
     void refreshWorkspace();
   };
@@ -963,7 +1175,7 @@ export function AgentChat({
   // control drops its optimistic state at once, whatever the reload after it does.
   const onIntent = useCallback(
     (surfaceId: string, intent: ActionIntent, source: "host" | "frame" = "host"): Promise<boolean> =>
-      executeIntentAction(threadId, surfaceId, intent, source).then(
+      host.executeIntent(threadId, surfaceId, intent, source).then(
         (outcome) => {
           handlers.current.handleOutcome(outcome, intent);
           return outcome.kind !== "dropped" && !(outcome.kind === "done" && outcome.refused === true);
@@ -973,7 +1185,7 @@ export function AgentChat({
           return false;
         },
       ),
-    [threadId],
+    [threadId, host],
   );
   // A settled prep changes the rows a view reads, and a frame that fell back shows its blocks
   // from the stored row (R15): either way the workspace is read again.
@@ -1026,12 +1238,12 @@ export function AgentChat({
       if (target.source === "approval") {
         await respondToApproval(target.approvalId, true);
       } else {
-        const outcome = await confirmIntentAction(target.token);
+        const outcome = await host.confirmIntent(target.token);
         handleOutcome(outcome);
         notifyPrep(outcome);
       }
     } catch {
-      toast(INTENT_FAILED);
+      appToast.error(INTENT_FAILED);
     } finally {
       setConfirmBusy(false);
       setConfirm(null);
@@ -1050,16 +1262,181 @@ export function AgentChat({
     waitingId === null ? null : !approvalsEnabled || approvalCard?.status === "unavailable" ? CONFIRMATIONS_UNAVAILABLE : approvalCard?.status === "invalid" ? APPROVAL_INVALID : approvalCard?.status === "refused" ? approvalCard.reason : null;
 
   const [reactiveStates, setReactiveStates] = useState<Record<string, ReactiveSurfaceState>>({});
-  const transcriptRef = useRef<HTMLOListElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  // Keep the latest reply visible above the bottom-pinned composer inside the desktop scroll pane.
-  const messageCount = messages.length;
+  // Focus is never dropped to the page when an action takes away the control that had it: an
+  // answered approval card or a Retry goes with its alert (focus to the composer), Hide hides the
+  // pane it sits in (focus to Show workspace), and Show workspace goes once pressed (focus to the
+  // pane's tab, or its Hide).
+  const inRoot = (selector: string) => rootRef.current?.querySelector<HTMLElement>(selector) ?? null;
+  const focusComposer = () => inRoot('[data-agent="composer"] textarea');
+  useFocusRescue(shownConfirm === null, focusComposer);
+  useFocusRescue(problem === null && !interrupted, focusComposer);
+  // Hide takes the pane away (focus to Show workspace); Show workspace takes itself away (focus into the pane).
+  useFocusRescue(ws.hidden, () => inRoot(".agent-toolbar__show"));
+  useFocusRescue(!ws.hidden, () => inRoot('[data-agent="workspace"] [role="tab"][aria-selected="true"]') ?? inRoot('[data-agent="workspace"] .agent-ws-hide'));
+
+  // The transcript follows its own bottom (Task M fix round 1, D2). While the reader is at the bottom it stays there
+  // through everything that moves the bottom: a new message, a reply's text arriving after its message was created,
+  // the column narrowing when the workspace opens (the same text, more lines), the transcript becoming a scroll box
+  // of its own when a workspace opens below 900px, a notice or a taller composer taking room from it. A reader who
+  // scrolled up to an older message keeps their place through all of them.
+  //
+  // One state for both effects below: `atBottom` is the reader's intent, not a measurement. It is left only by a
+  // scroll that moves up and does not land at the bottom, the same rule as Astryx's follow lock (fix round 3, B4:
+  // while a composer grew line by line the browser reported a scroll that moved down but stopped short; judged by
+  // position alone the reader looked as if they had left). A box with no range tells us nothing about intent.
+  const lastQuestion = lastUserText?.id;
+  const follow = useRef({ atBottom: true, lastTop: 0, lastQuestion, followPage: false });
+  // End scrolls to the bottom as it was at keydown. Keep native scrolling, but follow
+  // new lines even if they arrive before that scroll lands. Controls inside the log
+  // (including tables and text fields) keep their own keyboard behaviour.
+  const onTranscriptKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!busy || event.target !== event.currentTarget || event.key !== "End" || event.defaultPrevented) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    follow.current.atBottom = true;
+    follow.current.followPage = event.currentTarget.scrollHeight <= event.currentTarget.clientHeight;
+  };
+  // Bring a new question into view. The first part of its reply replaces the provisional working row and changes
+  // the message count, but the reader may already have scrolled up while waiting for it.
+  const hasTranscript = messages.length > 0;
+  // A first send replaces the empty form with the dock (and a refusal can take it
+  // back). Restore a dropped keystroke target before paint, without moving the page,
+  // taking focus from another control, or focusing an automatic comparison.
+  useLayoutEffect(() => {
+    if (!refocusComposer.current) return;
+    refocusComposer.current = false;
+    if (!document.activeElement || document.activeElement === document.body) {
+      rootRef.current?.querySelector<HTMLTextAreaElement>('[data-agent="composer"] textarea')?.focus({ preventScroll: true });
+    }
+  }, [hasTranscript]);
   useEffect(() => {
     const el = transcriptRef.current;
-    if (!el || messageCount === 0) return;
+    if (!el || !hasTranscript) return;
+    const state = follow.current;
+    // Loading saved history must not move the whole page. A new send does bring the
+    // question into view even when the transcript has no scroll box of its own.
+    state.followPage = lastQuestion !== state.lastQuestion && el.scrollHeight <= el.clientHeight;
+    state.lastQuestion = lastQuestion;
+    if (state.followPage) scrollPageToBottom();
     el.scrollTop = el.scrollHeight;
-  }, [messageCount]);
+    state.atBottom = true;
+    state.lastTop = el.scrollTop;
+  }, [hasTranscript, lastQuestion]);
+
+  // Watch the transcript's box (its height changes when a notice arrives or the composer grows,
+  // fix round 1, B2; its width when the workspace opens) and its content's (Astryx's ChatMessageList draws one inner
+  // element, whose height is the conversation's: it grows with every streamed word and with every reflow). Before D2
+  // only the transcript's own height was watched, so a reply that grew after its message was created, or re-wrapped
+  // in a narrower column, left the reader short of the bottom with the last lines under the composer. A
+  // ResizeObserver reports after layout and before paint, so no frame is painted short. (This transcript is a bare
+  // ChatMessageList: Astryx's ChatLayout and its stream-scroll spring are not mounted, fix round 4, A4.)
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || !hasTranscript || typeof ResizeObserver === "undefined") return;
+    const state = follow.current;
+    let reading: ReturnType<typeof readingPosition> = null;
+    let width = el.clientWidth;
+    let suspended = false;
+    let pageTop = window.scrollY;
+    const page = document.documentElement;
+    // The workspace can pass through a zero-height layout as the page becomes a pair of panes.
+    // Its scrollHeight is already positive, but the transcript still has no viewport to restore.
+    const range = () => el.clientHeight === 0 ? 0 : el.scrollHeight - el.clientHeight;
+    const remember = (top: number, previous: number, room: number) => {
+      if (room <= 0 || top === previous) return;
+      if (room - top <= BOTTOM_SLACK_PX) state.atBottom = true;
+      else if (top < previous) state.atBottom = false;
+      reading = state.atBottom ? null : readingPosition(el);
+    };
+    // Below 900px the document can be the only scrollable viewport. Keep its scroll history
+    // separate: when the workspace opens the page snaps to zero and the log takes over.
+    const onPageScroll = () => {
+      const previous = pageTop;
+      pageTop = window.scrollY;
+      if (!el.clientHeight || range() > 0) return;
+      const room = page.scrollHeight - page.clientHeight;
+      remember(pageTop, previous, room);
+      if (room > 0 && room - pageTop <= BOTTOM_SLACK_PX) state.followPage = true;
+    };
+    const onScroll = () => {
+      const room = range();
+      // Hiding the workspace below 900px makes the transcript part of the page. The browser can report the
+      // forced scroll to zero before or after the resize. Keep the last position until the range returns.
+      if (room <= 0 || suspended) return;
+      const top = el.scrollTop;
+      remember(top, state.lastTop, room);
+      state.lastTop = top;
+    };
+    const observer = new ResizeObserver(() => {
+      const room = range();
+      if (room <= 0) {
+        suspended = true;
+        if (el.clientHeight && state.atBottom && state.followPage) {
+          scrollPageToBottom();
+          pageTop = window.scrollY;
+        }
+        return;
+      }
+      // Hide returns focus to Show workspace. Leave the page there unless the
+      // reader scrolls back to the bottom or sends another question.
+      state.followPage = false;
+      const restore = suspended || el.clientWidth !== width;
+      suspended = false;
+      width = el.clientWidth;
+      if (state.atBottom) {
+        el.scrollTop = room;
+      } else if (restore) {
+        // Earlier messages can rewrap beside the workspace. Restore the message and inset we were reading,
+        // falling back to the previous scroll position if the row has gone away.
+        if (reading && el.contains(reading.row)) {
+          const rect = reading.row.getBoundingClientRect();
+          const offset = rect.height + reading.offset > 0 ? reading.offset : 0;
+          el.scrollTop += rect.top - el.getBoundingClientRect().top - offset;
+        } else {
+          el.scrollTop = state.lastTop;
+        }
+      } else return;
+      state.lastTop = el.scrollTop;
+    });
+    el.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("scroll", onPageScroll, { passive: true });
+    observer.observe(el);
+    const content = el.firstElementChild;
+    if (content) observer.observe(content);
+    // In document flow a taller composer moves the bottom without resizing the transcript.
+    if (dockRef.current) observer.observe(dockRef.current);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      window.removeEventListener("scroll", onPageScroll);
+      observer.disconnect();
+    };
+  }, [hasTranscript]);
+
+  // The transcript is not a live region (fix round 1, B3). Astryx draws it as a polite log, which a
+  // screen reader that ignores aria-busy reads token by token, and which reads the person's own
+  // message back to them. Instead a finished reply is announced once, politely, when its own stream
+  // completes (onFinish, above; the announcer below the transcript); a failed one has its alert, announced once.
+  useLayoutEffect(() => {
+    transcriptRef.current?.setAttribute("aria-live", "off");
+  });
+  // Cleared when a turn starts, so the next reply is a change the status reads even when its text is the same.
+  // State adjusted during render; the reply itself is set from onFinish.
+  const [announcerBusy, setAnnouncerBusy] = useState(busy);
+  if (announcerBusy !== busy) {
+    setAnnouncerBusy(busy);
+    if (busy && announced !== "") setAnnounced("");
+  }
+  // Emptied a while after it was set (fix round 3, B3): it sits after the last reply, so a virtual cursor would read
+  // the reply twice. Emptying a polite region announces nothing; the reply stays in announcedReplies, so it is not
+  // set again.
+  useEffect(() => {
+    if (spoken.text === "") return;
+    const clear = setTimeout(() => setSpoken((prev) => (prev.seq === spoken.seq ? { text: "", seq: prev.seq } : prev)), ANNOUNCER_CLEAR_MS);
+    return () => clearTimeout(clear);
+  }, [spoken]);
 
   // The status line's outcome once a turn has ended. It shows only on the workspace pane below
   // 1100px, so a finished turn is a reply whatever it changed: the workspace is already in view.
@@ -1110,6 +1487,23 @@ export function AgentChat({
   const panesRef = useRef<HTMLDivElement>(null);
   const panesEnabled = !split && paneShown;
   const { pane, setPane } = usePanes({ enabled: panesEnabled, scrollerRef: panesRef, initial: fixture?.pane });
+  // Focus inside the pane that just became inert (a switch, a swipe, the browser's Back) would fall to the page:
+  // it goes to the switch's selected segment instead (fix round 2, A8). A layout effect, so the browser has not
+  // yet moved focus off the inert pane: only focus that was inside it moves; focus anywhere else stays.
+  const shownPane = useRef(pane);
+  useLayoutEffect(() => {
+    const left = shownPane.current;
+    shownPane.current = pane;
+    if (!panesEnabled || left === pane) return;
+    const gone = panesRef.current?.querySelector(`:scope > [data-agent="${PANE_HOOK[left]}"]`);
+    const active = document.activeElement;
+    const selected = rootRef.current?.querySelector<HTMLElement>('[data-agent="pane-switch"] [role="radio"][aria-checked="true"]');
+    if (!active || !selected) return;
+    // Focus already on the switch (fix round 3, B6): a swipe or the browser's Back changed the pane, and the focused
+    // segment is no longer the selected one. Focus follows the selection, as an arrow key would have moved it.
+    const onSwitch = active.closest('[data-agent="pane-switch"]') !== null;
+    if ((gone && gone.contains(active)) || (onSwitch && active !== selected)) selected.focus();
+  }, [pane, panesEnabled]);
   // A hidden workspace has no pane to show: back to the chat (and over the pane's history entry).
   useEffect(() => {
     if (!paneShown && pane === "workspace") setPane("chat");
@@ -1140,7 +1534,8 @@ export function AgentChat({
     setPane("workspace");
   };
   const renderPresent = (part: ToolPart): ReactNode => {
-    if (getToolName(part) === "edit_workspace") {
+    const toolName = getToolName(part);
+    if (toolName === "edit_workspace" || isLiveDocumentMutationTool(toolName)) {
       // An accepted edit's server-written receipt; Show while its tab is still there. A refused edit
       // shows nothing: the steps row reports it.
       const receipt = editReceipt(part);
@@ -1184,7 +1579,7 @@ export function AgentChat({
         proposalId={out.data.proposalId}
         memo={ws.memo}
         onOutcome={handleOutcome}
-        onFailed={() => toast(INTENT_FAILED)}
+        onFailed={() => appToast.error(INTENT_FAILED)}
         refresh={refreshWorkspace}
       />
     );
@@ -1201,11 +1596,13 @@ export function AgentChat({
       onSend={send}
       disabled={blocking !== null}
       busy={busy}
+      uploading={uploading}
       attachments={
         <AttachButton
           attached={attached}
           onAttach={(d) => setAttached((prev) => (prev.some((x) => x.id === d.id) ? prev : [...prev, d]))}
           onRemove={(id) => setAttached((prev) => prev.filter((d) => d.id !== id))}
+          onUploadingChange={setUploading}
           disabled={blocking !== null || busy}
         />
       }
@@ -1213,32 +1610,32 @@ export function AgentChat({
   );
 
   const confirmCard = shownConfirm && (
-    <ConfirmCard descriptor={shownConfirm.descriptor} onApprove={() => void approve(shownConfirm)} onDeny={() => deny(shownConfirm)} busy={confirmBusy} />
+    <ConfirmCard
+      descriptor={shownConfirm.descriptor}
+      onApprove={() => void approve(shownConfirm)}
+      onDeny={() => deny(shownConfirm)}
+      busy={confirmBusy || (shownConfirm.source === "approval" && answeringIds.has(shownConfirm.approvalId))}
+    />
   );
 
   return (
-    <div className="rf-agent-conversation" data-workspace-open={paneShown ? "true" : undefined} data-pane={paneShown ? pane : undefined}>
+    <div ref={rootRef} className="agent-conversation" data-agent="conversation" data-workspace-open={paneShown ? "true" : undefined} data-pane={paneShown ? pane : undefined}>
       {(shownTitle || (hasPane && ws.hidden)) && (
-        <div className="rf-agent-toolbar">
+        <div className="agent-toolbar" data-agent="toolbar">
           {shownTitle && (
-            <h2 className="rf-agent-toolbar__title" title={shownTitle}>
+            <Heading level={2} className="agent-toolbar__title" maxLines={1} hasTruncateTooltip>
               {shownTitle}
-            </h2>
+            </Heading>
           )}
-          {hasPane && ws.hidden && (
-            <Button variant="outline" size="sm" className="rf-agent-toolbar__show" onClick={() => setHidden(false)}>
-              {SHOW_WORKSPACE}
-            </Button>
-          )}
+          {hasPane && ws.hidden && <Button label={SHOW_WORKSPACE} variant="secondary" className="agent-toolbar__show" onClick={() => setHidden(false)} />}
         </div>
       )}
       {paneShown && <PaneSwitch pane={pane} onChange={setPane} workspaceMarked={workspaceMarked} />}
-      <div ref={panesRef} className="rf-agent-panes">
-        <section ref={chatRef} className="rf-agent-chat" aria-label="Conversation" inert={panesEnabled && pane === "workspace"}>
+      <div ref={panesRef} className="agent-panes" data-agent="panes">
+        <section ref={chatRef} className="agent-chat" data-agent={PANE_HOOK.chat} aria-label="Conversation" inert={panesEnabled && pane === "workspace"}>
           {messages.length > 0 && (
-            // aria-busy holds the live region's announcement while a reply streams, so a
-            // screen reader reads the finished reply once, not every token.
-            <ol ref={transcriptRef} className="rf-agent-transcript rf-scroll" aria-live="polite" aria-busy={busy}>
+            // Not live (aria-live is turned off above): the reply announcer reads a finished reply once.
+            <ChatMessageList ref={transcriptRef} className="agent-transcript" data-agent="transcript" align="top" isStreaming={busy} onKeyDown={onTranscriptKeyDown}>
               {messages.map((m, i) => (
                 <MessageView
                   key={m.id}
@@ -1257,10 +1654,10 @@ export function AgentChat({
                   steps={stepsFor({ id: PROVISIONAL_ID, role: "assistant", parts: [] }, true)}
                 />
               )}
-            </ol>
+            </ChatMessageList>
           )}
           {(Boolean(problem && !blocking) || Boolean(interrupted && !blocking) || reviewWatch > 0 || Boolean(blocking)) && (
-            <div className="rf-agent-chat__notices">
+            <div className="agent-notices" data-agent="notices">
               {/* One failure line, where the answer would have been: a failed send, or else a
                   stored reply that never finished. */}
               {problem && !blocking ? (
@@ -1273,6 +1670,9 @@ export function AgentChat({
               {blocking && <AgentNotice kind={blocking} />}
             </div>
           )}
+          <div className="sr-only" role="status" data-agent="reply-announcer">
+            {announced !== "" && <span key={spoken.seq}>{announced}</span>}
+          </div>
           {messages.length === 0 && (
             <>
               {approvalProblem && !shownConfirm && <Alert tone="warning">{approvalProblem}</Alert>}
@@ -1282,6 +1682,8 @@ export function AgentChat({
           )}
         </section>
         <WorkspacePane
+          threadId={threadId}
+          agentBusy={busy}
           state={ws}
           building={building}
           awaitingReload={awaitingReload}
@@ -1300,7 +1702,7 @@ export function AgentChat({
       {messages.length > 0 && (
         // The bottom of the conversation (spec 10 S10.2): a sibling of the panes, never inside
         // one, so it serves both and is never made inert with either.
-        <div ref={dockRef} className="rf-agent-dock">
+        <div ref={dockRef} className="agent-dock" data-agent="dock">
           <ReceiptAnnouncer text={announcement.text} seq={announcement.seq} />
           <ExpandedStatus
             active={paneShown && pane === "workspace"}
@@ -1326,9 +1728,11 @@ export function AgentChat({
  * message to it (firstMessage.ts) and opens it; its chat sends the message on mount.
  */
 export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
-  const router = useRouter();
+  const host = useAgentHost();
   const [draft, setDraft] = useState("");
   const [attached, setAttached] = useState<AttachedDocument[]>([]);
+  // A chosen file still uploading: Send and Enter wait for it (fix round 1, A5).
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const starting = useRef(false);
@@ -1339,10 +1743,10 @@ export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
     setBusy(true);
     setFailed(false);
     const documentIds = attached.map((d) => d.id);
-    void newThread().then(
+    void host.newThread().then(
       ({ id }) => {
         stashFirstMessage(id, { text, documentIds });
-        router.push(`/?t=${encodeURIComponent(id)}`);
+        host.push(host.threadHref(id));
       },
       () => {
         starting.current = false;
@@ -1358,20 +1762,23 @@ export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
       onSend={send}
       disabled={false}
       busy={busy}
+      uploading={uploading}
       attachments={
         <AttachButton
           attached={attached}
           onAttach={(d) => setAttached((prev) => (prev.some((x) => x.id === d.id) ? prev : [...prev, d]))}
           onRemove={(id) => setAttached((prev) => prev.filter((d) => d.id !== id))}
+          onUploadingChange={setUploading}
           disabled={busy}
         />
       }
     />
   );
   return (
-    <section className="rf-agent-chat" aria-label="New conversation">
-      {failed && <Alert tone="danger">A new conversation could not be started. Try again.</Alert>}
+    <section className="agent-chat" data-agent="chat" aria-label="New conversation">
       <EmptyState hasProfile={hasProfile} composer={composer} />
+      {/* The failure sits right under the composer whose Send failed; focus stays in the composer. */}
+      {failed && <InlineAlert>A new conversation could not be started. Try again.</InlineAlert>}
     </section>
   );
 }
@@ -1382,23 +1789,22 @@ export function StartConversation({ hasProfile }: { hasProfile: boolean }) {
  * the shortlist's Compare button, never during a server render.
  */
 export function CompareStarter({ compare }: { compare: readonly [string, string] }) {
-  const router = useRouter();
+  const host = useAgentHost();
   const started = useRef(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    void newThread().then(
-      ({ id }) =>
-        router.replace(`/?t=${encodeURIComponent(id)}&compare=${compare.map((j) => encodeURIComponent(j)).join(",")}`),
+    void host.newThread().then(
+      ({ id }) => host.replace(host.threadHref(id, compare)),
       () => setFailed(true),
     );
-  }, [compare, router]);
+  }, [compare, host]);
   return failed ? (
     <Alert tone="danger">A new conversation could not be started. Try again.</Alert>
   ) : (
-    <p className="rf-agent-chat__empty" role="status">
+    <Text as="p" color="secondary" role="status" className="agent-chat-empty">
       Starting a comparison.
-    </p>
+    </Text>
   );
 }

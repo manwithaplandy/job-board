@@ -1,0 +1,26 @@
+/* The variant 3 host (plan Task 2.6), Astryx tokens only. Components say what a prop can say (Card, HStack,
+   Button, Text); what is here is what no Astryx part offers: the imperative iframe's own box, and the ask text's
+   dashed "not sent yet" outline and wrapping. The dashed frame and the "Generated view" label that tell agent-written
+   UI apart from product chrome are the view frame's (ViewFrame); the frame's height is set from its resize messages,
+   capped at 1,200px, in SandboxFrame. The frame's fill is the page's surface token: the kit paints the same palette
+   surface inside the document (kitTokens.ts), so the two agree in both modes. */
+.sandbox-holder { min-width: 0; }
+.sandbox-frame { display: block; width: 100%; border: 0; border-radius: var(--radius-element); background: var(--color-background-surface); }
+.sandbox-fallback, .sandbox-requests, .sandbox-request { min-width: 0; }
+.sandbox-request__prompt, .sandbox-ask__reason { flex-basis: 100%; margin: 0; }
+.sandbox-request__proposed { flex-basis: 100%; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; font-size: var(--text-supporting-size); color: var(--color-text-secondary); }
+/* A view's pending ask (spec 08 S10.2): the text is shown in full in the user's bubble style with a dashed outline,
+   so it reads as "your message, not sent yet"; a long word wraps anywhere rather than widening the view. */
+.sandbox-ask__text {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  border: 1px dashed var(--color-border-emphasized);
+  border-radius: var(--radius-container);
+  border-end-end-radius: var(--spacing-1);
+  background: var(--color-accent-muted);
+  color: var(--color-text-primary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

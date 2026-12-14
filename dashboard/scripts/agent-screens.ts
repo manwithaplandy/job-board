@@ -33,8 +33,7 @@ const STATES = [
   "agent-page-chat-cards",
   "agent-page-workspace-long-tabs",
 ] as const;
-// Not a gallery state: the conversation fixture after a live send whose turn fails
-// (the route is stubbed with a model error), to show the error path as the user sees it.
+// A send through the sealed agent harness, with its failing reply enabled.
 const LIVE_FAILED = "agent-page-failed-live";
 const WIDTHS = [375, 768, 1024, 1280, 1440, 2000];
 const THEMES = ["dark", "light"] as const;
@@ -59,12 +58,6 @@ async function waitForServer(base: string, timeoutMs: number): Promise<void> {
   throw new Error(`server at ${base} did not answer within ${timeoutMs} ms`);
 }
 
-/** One UI message stream whose turn fails with the server's reason code, as /api/agent sends it. */
-function failedTurnBody(reason: string): string {
-  const chunks = [{ type: "start", messageId: "msg-failed" }, { type: "error", errorText: reason }];
-  return chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
-}
-
 type Box = { name: string; x: number; y: number; w: number; h: number };
 
 async function layoutProblems(page: Page): Promise<string[]> {
@@ -74,13 +67,20 @@ async function layoutProblems(page: Page): Promise<string[]> {
     if (document.documentElement.scrollWidth > window.innerWidth) {
       problems.push(`page scrolls sideways: scrollWidth ${document.documentElement.scrollWidth} > innerWidth ${window.innerWidth}`);
     }
-    // Anything visible that pokes out past the viewport's right edge.
+    // Check the scrollport itself. Its tabs may run past either edge while
+    // scrolling, but only when the strip actually contains that overflow.
+    const strip = document.querySelector('.agent-ws-tabs [role="tablist"]');
+    const scrollable = strip && strip.scrollWidth > strip.clientWidth && /^(auto|scroll)$/.test(getComputedStyle(strip).overflowX);
+    const parked = "[data-agent=panes] > [inert]";
     for (const el of document.querySelectorAll("body *")) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
       const style = getComputedStyle(el);
       if (style.visibility === "hidden" || style.display === "none" || style.position === "fixed") continue;
-      if (el.closest(".sr-only, [aria-hidden='true']")) continue;
+      // A narrow workspace intentionally parks its inactive pane just outside
+      // the swipe viewport. The document and visible pane must still fit.
+      if (el.closest(`.sr-only, [aria-hidden='true'], ${parked}`)) continue;
+      if (scrollable && el !== strip && strip.contains(el)) continue;
       if (r.right > vw + 1 || r.left < -1) {
         problems.push(`element past the viewport: <${el.tagName.toLowerCase()} class="${el.getAttribute("class") ?? ""}"> ${Math.round(r.left)}..${Math.round(r.right)} of ${vw}`);
         break;
@@ -88,17 +88,17 @@ async function layoutProblems(page: Page): Promise<string[]> {
     }
     const box = (name: string, selector: string): Box | null => {
       const el = document.querySelector(selector);
-      if (!el) return null;
+      if (!el || el.closest(parked)) return null;
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return null;
       return { name, x: r.left, y: r.top, w: r.width, h: r.height };
     };
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1;
     const boxes = [
-      box("conversation list", ".rf-agent-threads"),
-      box("toolbar", ".rf-agent-toolbar") ?? box("variant switcher", ".rf-agent-variants"),
-      box("transcript", ".rf-agent-transcript"),
-      box("composer", ".rf-agent-composer"),
+      box("conversation list", "nav[aria-label=\"Conversations\"]"),
+      box("toolbar", "[data-agent=\"toolbar\"]"),
+      box("transcript", "[data-agent=\"transcript\"]"),
+      box("composer", "[data-agent=\"composer\"]"),
     ].filter((b): b is Box => b !== null);
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
@@ -106,9 +106,9 @@ async function layoutProblems(page: Page): Promise<string[]> {
       }
     }
     // Each thread link stays inside the conversation list.
-    const list = box("conversation list", ".rf-agent-threads");
+    const list = box("conversation list", "nav[aria-label=\"Conversations\"]");
     if (list) {
-      for (const el of document.querySelectorAll(".rf-agent-threads a, .rf-agent-threads button")) {
+      for (const el of document.querySelectorAll("nav[aria-label=\"Conversations\"] a, nav[aria-label=\"Conversations\"] button")) {
         const r = el.getBoundingClientRect();
         if (r.width === 0) continue;
         if (r.right > list.x + list.w + 1 || r.left < list.x - 1) {
@@ -116,14 +116,20 @@ async function layoutProblems(page: Page): Promise<string[]> {
         }
       }
     }
+    // Measure the keyboard-only link in its revealed state, after the screenshot.
+    const skip = document.querySelector<HTMLAnchorElement>('a[data-testid="skip-to-content"]');
+    skip?.focus({ preventScroll: true });
+    if (!skip || document.activeElement !== skip || getComputedStyle(skip).clipPath !== "none") {
+      problems.push("Skip to content was not revealed on focus");
+    }
     // Interactive targets under 44 px (the visual suite's rule).
     const visible = (el: Element) => {
       const s = getComputedStyle(el);
       const r = el.getBoundingClientRect();
       return s.visibility !== "hidden" && s.display !== "none" && r.width > 0 && r.height > 0;
     };
-    for (const el of document.querySelectorAll("button,a[href],[role=radio],textarea,.rf-button")) {
-      if (!visible(el) || el.matches(".rf-file-upload__input")) continue;
+    for (const el of document.querySelectorAll("button,a[href],[role=radio],textarea,label.agent-attach__face")) {
+      if (!visible(el) || el.matches(".agent-attach__input")) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 44 || r.height < 44) problems.push(`target under 44px: <${el.tagName.toLowerCase()}> "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 30)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
@@ -152,27 +158,27 @@ async function main(): Promise<void> {
       for (const theme of THEMES) {
         for (const width of widths) {
           const context = await browser.newContext({ viewport: { width, height: HEIGHT }, colorScheme: theme });
-          await context.addInitScript((t) => {
-            localStorage.setItem("rolefit-theme", t);
-            document.documentElement.dataset.theme = t;
-          }, theme);
+          // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
+          await context.addCookies([{ name: "rolefit-theme", value: theme, url: base }]);
           const page = await context.newPage();
-          await page.route("**/api/agent", (route) =>
-            route.fulfill({ status: 200, headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" }, body: failedTurnBody("model_error:402") }),
-          );
-          await page.route("**/api/review/request**", (route) => route.fulfill({ status: 200, json: { status: null } }));
+          const requests: string[] = [];
+          await page.route("**/api/**", (route) => {
+            requests.push(new URL(route.request().url()).pathname);
+            return route.abort();
+          });
           for (const state of states) {
-            const gallery = state === LIVE_FAILED ? "agent-page-conversation" : state;
-            await page.goto(`${base}/ui-gallery/states/${gallery}`, { waitUntil: "networkidle" });
+            const route = state === LIVE_FAILED ? "agent?state=agent-page-conversation&fail=1" : `states/${state}`;
+            await page.goto(`${base}/ui-gallery/${route}`, { waitUntil: "networkidle" });
             if (state === LIVE_FAILED) {
-              await page.getByLabel(/^Message/).fill("Show me remote platform roles.");
+              await page.getByRole("textbox", { name: "Message" }).fill("Show me remote platform roles.");
               await page.getByRole("button", { name: "Send" }).click();
-              await page.waitForSelector(".rf-agent-turn-error, .rf-alert", { timeout: 10_000 });
+              await page.waitForSelector("[data-agent=\"turn-error\"]", { timeout: 10_000 });
             }
             await page.waitForTimeout(150);
-            const problems = await layoutProblems(page);
             const name = `${state}-${width}-${theme}`;
             await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
+            const problems = await layoutProblems(page);
+            for (const url of requests.splice(0)) problems.push(`unhandled gallery API call: ${url}`);
             for (const p of problems) failures.push(`${name}: ${p}`);
             console.log(`${problems.length === 0 ? "ok  " : "FAIL"} ${name}${problems.length ? `\n      ${problems.join("\n      ")}` : ""}`);
           }

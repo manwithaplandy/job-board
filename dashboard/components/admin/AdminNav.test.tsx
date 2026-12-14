@@ -19,7 +19,7 @@ describe("AdminNav", () => {
     );
   });
 
-  test("marks the active section with aria-current=page", () => {
+  test("marks the active section as current (and only it)", () => {
     render(<AdminNav active="tenants" />);
     expect(
       screen.getByRole("link", { name: "Tenants" }).getAttribute("aria-current"),
@@ -27,5 +27,12 @@ describe("AdminNav", () => {
     expect(
       screen.getByRole("link", { name: "Invites" }).getAttribute("aria-current"),
     ).toBeNull();
+  });
+
+  test("is a navigation landmark of links: no tablist and no tab roles (there are no panels to switch)", () => {
+    render(<AdminNav active="invites" />);
+    expect(screen.getByRole("navigation", { name: "Admin sections" })).toBeTruthy();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 });

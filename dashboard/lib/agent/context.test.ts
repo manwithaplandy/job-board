@@ -6,6 +6,7 @@ import {
   codeViewRules,
   EDIT_CODE_RULE,
   fixedRules,
+  LIVE_DOCUMENT_RULES,
   OMITTED_TEXT_RULE,
   scenarioRules,
   variantGrammar,
@@ -440,5 +441,16 @@ describe("buildInstructions: the code view rules (Task 3.7)", () => {
       const b = buildInstructions({ ...base, profile: { ...profile }, memoText: "Berlin", variant3Enabled });
       expect(b).toBe(a);
     }
+  });
+
+  test("live document collaboration rules appear in attended runs only", () => {
+    const attended = fixedRules({ frozen: false, unattended: false });
+    for (const r of LIVE_DOCUMENT_RULES) expect(attended).toContain(r);
+    const joined = LIVE_DOCUMENT_RULES.join("\n");
+    for (const name of ["create_live_document", "read_live_document", "update_live_document", "comment_live_document", "<live_document>"]) {
+      expect(joined).toContain(name);
+    }
+    const unattended = fixedRules({ frozen: false, unattended: true });
+    for (const r of LIVE_DOCUMENT_RULES) expect(unattended).not.toContain(r);
   });
 });

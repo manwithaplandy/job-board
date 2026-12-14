@@ -52,6 +52,12 @@ vi.mock("@/lib/agent/surfaces/host", async (orig) => ({
 const ws = vi.hoisted(() => ({ loadThreadWorkspace: vi.fn(), getMemo: vi.fn() }));
 vi.mock("@/lib/agent/workspace/host", () => ({ loadThreadWorkspace: ws.loadThreadWorkspace }));
 vi.mock("@/lib/workspaces/memo", () => ({ getMemo: ws.getMemo }));
+const resume = vi.hoisted(() => ({ readLiveDocumentForThread: vi.fn(), setResumeFromText: vi.fn() }));
+vi.mock("@/lib/agent/workspace/liveDocumentStore", () => ({ readLiveDocumentForThread: resume.readLiveDocumentForThread }));
+vi.mock("@/lib/workspaces/resumeVersions", async (orig) => ({
+  ...(await orig<typeof import("@/lib/workspaces/resumeVersions")>()),
+  setResumeFromText: resume.setResumeFromText,
+}));
 vi.mock("@/lib/agent/actions/approvalCard", () => ({ describePendingApproval: host.describePendingApproval }));
 const store = vi.hoisted(() => ({ getSurface: vi.fn(), markSurfaceFailed: vi.fn(), describeIntent: vi.fn() }));
 // ownsVariant3Surface (PR 6, moved to store.ts from this module) is the store's own rule,
@@ -80,6 +86,8 @@ import {
   newThread,
   renameThreadAction,
   reportSurfaceFailure,
+  saveLiveDocumentAction,
+  saveLiveDocumentAsProfileResumeAction,
   setDefaultVariantAction,
   setThreadVariantAction,
   undoAgentAction,
@@ -99,6 +107,55 @@ beforeEach(() => {
   m.assertNotDeleted.mockResolvedValue(undefined);
   gates.plan = { tier: "pro" };
   gates.variant3 = true;
+});
+
+describe("replacing the profile résumé from the workspace", () => {
+  const surfaceId = "33333333-3333-4333-8333-333333333331";
+  const current = { documentId: "staff-resume", docRev: 2, docKind: "resume", content: "Reviewed text" };
+
+  test("rejects the same slug and revision if the stored surface has been replaced", async () => {
+    variants.getThread.mockResolvedValueOnce({ id: THREAD });
+    resume.setResumeFromText.mockResolvedValue({ changed: true });
+    resume.readLiveDocumentForThread.mockResolvedValueOnce({
+      ok: true, surfaceId: "33333333-3333-4333-8333-333333333332", document: { ...current, content: "Unreviewed" },
+    });
+    const out = await saveLiveDocumentAsProfileResumeAction(THREAD, "staff-resume", 2, surfaceId);
+    expect(out).toMatchObject({ ok: false, message: expect.stringContaining("Review") });
+    expect(resume.setResumeFromText).not.toHaveBeenCalled();
+    expect(m.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  test("an old client cannot omit the surface when saving or promoting", async () => {
+    // @ts-expect-error Replay calls from before the surface precondition.
+    expect(await saveLiveDocumentAction(THREAD, { documentId: current.documentId, content: "Old", expectedDocRev: 2 }))
+      .toMatchObject({ ok: false, reason: "invalid" });
+    // @ts-expect-error As above, the server must check this even without TypeScript.
+    expect(await saveLiveDocumentAsProfileResumeAction(THREAD, current.documentId, 2)).toMatchObject({ ok: false });
+    expect(variants.getThread).not.toHaveBeenCalled();
+    expect(resume.setResumeFromText).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    { ...current, docRev: 3 },
+    { ...current, docKind: "cover_letter" },
+    { ...current, documentId: "different-resume" },
+  ])("refuses a different document, revision or kind (%o)", async (document) => {
+    variants.getThread.mockResolvedValueOnce({ id: THREAD });
+    resume.readLiveDocumentForThread.mockResolvedValueOnce({ ok: true, surfaceId, document });
+    const out = await saveLiveDocumentAsProfileResumeAction(THREAD, "staff-resume", 2, surfaceId);
+    expect(out.ok).toBe(false);
+    expect(resume.setResumeFromText).not.toHaveBeenCalled();
+    expect(m.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  test("uses the reviewed revision's stored text", async () => {
+    variants.getThread.mockResolvedValueOnce({ id: THREAD });
+    resume.readLiveDocumentForThread.mockResolvedValueOnce({ ok: true, surfaceId, document: current });
+    resume.setResumeFromText.mockResolvedValueOnce({ changed: true });
+    expect(await saveLiveDocumentAsProfileResumeAction(THREAD, "staff-resume", 2, surfaceId)).toEqual({ ok: true, changed: true });
+    expect(resume.setResumeFromText).toHaveBeenCalledWith(USER, current.content);
+    expect(m.revalidatePath).toHaveBeenCalledWith("/profile/resume");
+  });
 });
 
 test("renaming one of the caller's threads is ok and revalidates the page", async () => {

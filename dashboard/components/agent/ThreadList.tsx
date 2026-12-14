@@ -1,10 +1,13 @@
 "use client";
 
 import { useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
-import { newThread } from "@/app/actions/agent";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { useAgentHost } from "./agentHost";
+import { PanelRight, Plus } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 
 export type ThreadSummary = { id: string; title: string };
 
@@ -26,72 +29,70 @@ export function ThreadList({
   onToggleCollapse?: () => void;
   footer?: ReactNode;
 }) {
-  const router = useRouter();
+  const host = useAgentHost();
   const [pending, startTransition] = useTransition();
   const [failed, setFailed] = useState(false);
   const start = () =>
     startTransition(async () => {
       setFailed(false);
       try {
-        const { id } = await newThread();
-        router.push(`/?t=${encodeURIComponent(id)}`);
+        const { id } = await host.newThread();
+        host.push(host.threadHref(id));
       } catch {
         setFailed(true);
       }
     });
   return (
-    <nav
-      className="rf-agent-threads"
-      aria-label="Conversations"
-      data-collapsed={collapsed ? "true" : undefined}
-    >
-      <div className="rf-agent-threads__head">
-        <h1 className="rf-agent-threads__brand">Agent</h1>
+    <nav className="agent-threads" aria-label="Conversations" data-collapsed={collapsed ? "true" : undefined}>
+      <div className="agent-threads__head">
+        <Heading level={1} className="agent-threads__brand">Agent</Heading>
         {onToggleCollapse && (
           <Button
             variant="ghost"
-            size="sm"
-            className="rf-agent-threads__toggle"
+            isIconOnly
+            icon={<Icon icon={PanelRight} size="sm" />}
+            label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="agent-threads__toggle"
             aria-expanded={!collapsed}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             onClick={onToggleCollapse}
-          >
-            <Icon name="panel-right" size={16} />
-          </Button>
+          />
         )}
       </div>
+      {/* The rail (collapsed from 900px) keeps New conversation as its icon alone. */}
       <Button
+        variant="secondary"
+        label="New conversation"
+        aria-label={pending ? "Starting a conversation" : undefined}
+        icon={<Icon icon={Plus} size="sm" />}
+        isIconOnly={collapsed}
+        isLoading={pending}
         onClick={start}
-        loading={pending}
-        loadingLabel="Starting a conversation"
-        className="rf-agent-threads__new"
-        aria-label="New conversation"
-      >
-        <Icon name="plus" size={16} />
-        <span className="rf-agent-threads__new-label">New conversation</span>
-      </Button>
-      {failed && <p role="alert" className="rf-agent-threads__error">A new conversation could not be started. Try again.</p>}
-      {threads.length > 0 && <h2 className="rf-agent-threads__heading">Conversations</h2>}
+        className="agent-threads__new"
+      />
+      {failed && <InlineAlert>A new conversation could not be started. Try again.</InlineAlert>}
       {threads.length > 0 && (
-        <ul className="rf-agent-threads__list rf-scroll">
+        <Text as="h2" type="supporting" color="secondary" weight="semibold" className="agent-threads__heading">
+          Conversations
+        </Text>
+      )}
+      {threads.length > 0 && (
+        <ul className="agent-threads__list">
           {threads.map((t) => (
             <li key={t.id}>
-              <ButtonLink
-                href={`/?t=${encodeURIComponent(t.id)}`}
-                soft
-                variant="ghost"
-                className="rf-agent-threads__item"
-                aria-current={t.id === currentId ? "page" : undefined}
-                title={t.title}
-              >
-                {/* The title truncates inside the column (agent.css); the link keeps its full name. */}
-                <span className="rf-agent-threads__title">{t.title}</span>
-              </ButtonLink>
+              {/* The title is cut with an ellipsis inside the column; the link keeps its full name. Only a title
+                  that is cut is shown again, in full, and beside the list, not over the row above: the pointer
+                  resting on it gets the Text's own tooltip, keyboard focus the Button's. A tooltip on every row
+                  drew each title twice, and several at once as focus ran down the list (Task M fix round 1, D9). */}
+              <Button href={host.threadHref(t.id)} variant="ghost" label={t.title} className="agent-threads__item" aria-current={t.id === currentId ? "page" : undefined}>
+                <Text maxLines={1} hasTruncateTooltip="end" className="agent-threads__title">
+                  {t.title}
+                </Text>
+              </Button>
             </li>
           ))}
         </ul>
       )}
-      {footer && <div className="rf-agent-threads__footer">{footer}</div>}
+      {footer && <div className="agent-threads__footer">{footer}</div>}
     </nav>
   );
 }

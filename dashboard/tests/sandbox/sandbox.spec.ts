@@ -854,10 +854,8 @@ test.describe(`frame-src-none lane (${SANDBOX_LANES["frame-src-none"]})`, () => 
   }) => {
     const run = await startCase(page, request, browserName, "benign", "frame-src-none");
     requireControls(run, laneControls("frame-src-none", "benign"));
-    await page.addInitScript(() => {
-      localStorage.setItem("rolefit-theme", "dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
+    await page.context().addCookies([{ name: "rolefit-theme", value: "dark", url: test.info().project.use.baseURL! }]);
     await openHarness(run, "frame-src-none", "benign");
     run.note(`Parent CSP on the harness page: ${run.record.parentCsp}`);
     expect(await waitForProbe(run, "benign", "init", 8_000), `${run.at}: init never reached the frame over the port`).toBe(true);
@@ -1324,7 +1322,7 @@ test.describe("workspace pane (plan Task 1.9)", () => {
     test(`[${lane}] hide-no-reload: Hide, then Show workspace: one load, the count is still 2`, async ({ page, request, browserName }) => {
       const run = await startCase(page, request, browserName, "hide-no-reload", lane);
       const frame = await startCounter(run, lane, "hide-no-reload");
-      const pane = page.locator("aside.rf-workspace");
+      const pane = page.locator('aside[data-agent="workspace"]');
       await page.getByRole("button", { name: HIDE_WORKSPACE, exact: true }).click();
       await expect(pane, `${run.at}: hidden`).toBeHidden();
       await expect(page.locator("[data-sandbox-surface] iframe"), `${run.at}: the frame stays in the DOM while hidden`).toHaveCount(1);
@@ -1498,12 +1496,17 @@ test.describe("frames under edits and moves (plan Task 4.3)", () => {
       for (let i = 0; i < 2; i++) await frame.locator("#more").click();
       await expect(frame.locator("#count"), `${run.at}: the counter after two clicks`).toHaveText("2");
 
-      // Open both tabs, so the target's panel is mounted (a tab mounts the first time it is shown).
+      // Each tab has an aria-controls target from the start. Its contents
+      // mount only on the first visit and stay mounted across tab switches.
       await tabs.nth(0).click();
       await expect(page.locator(`${targetSel} [data-native-element="notes-1"]`), `${run.at}: the target tab is drawn`).toBeVisible();
       await tabs.nth(1).click();
       await expect(tabs.nth(1), `${run.at}: back on the code view's tab`).toHaveAttribute("aria-selected", "true");
-      await expect(page.locator('[data-tab-id="later"]'), `${run.at}: the third tab was never opened, so its panel is not mounted`).toHaveCount(0);
+      const unopened = page.locator('[data-tab-id="later"][role="tabpanel"]');
+      await expect(unopened, `${run.at}: the unopened tab has a panel`).toHaveCount(1);
+      await expect(tabs.nth(2)).toHaveAttribute("aria-controls", (await unopened.getAttribute("id"))!);
+      await expect(unopened).toBeHidden();
+      await expect(unopened, `${run.at}: the unopened panel has no mounted content`).toBeEmpty();
       expect(loadsBySurface(await harnessLog(page, "loads")), `${run.at}: one load before the move`).toEqual({ [movedId]: 1 });
       const oldIframe = await page.locator(`${sourceSel} iframe`).elementHandle();
 
@@ -1519,7 +1522,8 @@ test.describe("frames under edits and moves (plan Task 4.3)", () => {
       await tabs.nth(0).click();
       const moved = page.frameLocator(`${targetSel} [data-element-id="frame-1"] iframe`);
       await expect(moved.locator("#count"), `${run.at}: the frame in the new panel is a new document (its count starts again)`).toHaveText("0");
-      await expect(page.locator('[data-tab-id="later"]'), `${run.at}: the third tab is still not mounted`).toHaveCount(0);
+      await expect(unopened, `${run.at}: the unopened panel stays empty after the move`).toBeEmpty();
+      await expect(unopened).toBeHidden();
 
       await finishCase(run, 1_000);
       expect(loadsBySurface(run.record.loads), `${run.at}: exactly one more load after the move, none for the frame in the tab never opened`).toEqual({ [movedId]: 2 });
@@ -1594,10 +1598,9 @@ const CHART_PAGE_HEIGHT = 900;
 
 interface ChartReading {
   scale: number;
-  texts: Array<{ text: string; fontSize: number; height: number; widthRatio: number }>;
+  texts: Array<{ text: string; fontSize: number; height: number; widthRatio: number; scaleX: number; scaleY: number }>;
 }
 
-/** Reads the chart in the case's frame, once it is drawn at its own width (or after 5 s). */
 /** The frame's document fits the frame: nothing (such as the hidden data table) adds scrollable
  *  overflow, so the view never scrolls into blank space below the chart. */
 async function expectFrameFits(run: CaseRun, at: string): Promise<void> {
@@ -1632,6 +1635,7 @@ async function expectChartFitsElement(run: CaseRun, at: string): Promise<void> {
   expect(got!.element - got!.chart, `${run.at}: the chart element leaves no gap under the chart at ${at}: ${JSON.stringify(got)}`).toBeLessThanOrEqual(8);
 }
 
+/** Reads the chart in the case's frame, once it is drawn at its own width (or after 5 s). */
 async function readChart(run: CaseRun, at: string): Promise<ChartReading> {
   const handle = await run.page.locator("[data-sandbox-surface] iframe").first().elementHandle({ timeout: 2_000 });
   const frame = handle ? await handle.contentFrame() : null;
@@ -1645,14 +1649,20 @@ async function readChart(run: CaseRun, at: string): Promise<ChartReading> {
       return {
         scale: drawn > 0 ? box.width / drawn : 0,
         texts: [...svg.querySelectorAll<SVGTextElement>("text.jb-chart-label")].map((t) => {
-          const r = t.getBoundingClientRect();
+          // Firefox includes extra space in the element's box (56.75px for a 50.7px
+          // advance at 1:1). Measure the characters themselves against their advance.
+          const range = document.createRange();
+          range.selectNodeContents(t);
           const length = t.getComputedTextLength();
+          // The screen matrix also gives the CSS pixel length of each label's unit vectors.
+          const matrix = t.getScreenCTM();
           return {
             text: t.childNodes[0]?.textContent ?? "",
             fontSize: Number.parseFloat(getComputedStyle(t).fontSize),
-            height: r.height,
-            // The rendered width over the text's length in user units: 1 when user units are CSS px.
-            widthRatio: length > 0 ? r.width / length : 0,
+            height: t.getBoundingClientRect().height,
+            widthRatio: length > 0 ? range.getBoundingClientRect().width / length : 0,
+            scaleX: matrix ? Math.hypot(matrix.a, matrix.b) : 0,
+            scaleY: matrix ? Math.hypot(matrix.c, matrix.d) : 0,
           };
         }),
       };
@@ -1677,7 +1687,8 @@ async function expectChartFrameLive(run: CaseRun, at: string) {
 function expectChartText(run: CaseRun, got: ChartReading, at: string) {
   expect(got.texts.map((t) => t.text).sort(), `${run.at}: every stage label is shown in full at ${at}`).toEqual([...CHART_STAGES].sort());
   for (const t of got.texts) {
-    expect(Math.abs(t.widthRatio - 1), `${run.at}: "${t.text}" renders at its CSS size (within 10%) at ${at}: ${JSON.stringify(t)}`).toBeLessThanOrEqual(0.1);
+    const scaleError = Math.max(Math.abs(t.widthRatio - 1), Math.abs(t.scaleX - 1), Math.abs(t.scaleY - 1));
+    expect(scaleError, `${run.at}: "${t.text}" renders at its CSS size (within 10%) at ${at}: ${JSON.stringify(t)}`).toBeLessThanOrEqual(0.1);
     // A label's box is about 1.2 times its font size; a scaled SVG made it about 2.5 times.
     expect(t.height / t.fontSize, `${run.at}: "${t.text}" is not drawn smaller than its CSS size at ${at}: ${JSON.stringify(t)}`).toBeGreaterThanOrEqual(0.9);
     expect(t.height / t.fontSize, `${run.at}: "${t.text}" is not drawn larger than its CSS size at ${at}: ${JSON.stringify(t)}`).toBeLessThanOrEqual(1.6);
@@ -1791,7 +1802,7 @@ test.describe("a view's ask (PR 6)", () => {
 
       expect(await clickInFrame(run, "#ask"), `${run.at}: the ask button was clicked`).toBe(true);
       const pending = page.locator("[data-sandbox-ask]");
-      await expect(pending.locator(".rf-ask__text"), `${run.at}: the pending message shows the exact text`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
+      await expect(pending.locator("[data-sandbox-ask-text]"), `${run.at}: the pending message shows the exact text`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
       await expect(pending, `${run.at}: one pending message`).toHaveCount(1);
       await bringIntoView(page, page.getByRole("button", { name: `Send: ${HARNESS_ASK_TEXT}` }));
       await page.waitForTimeout(ARMED_AFTER_MS + 300);
@@ -1820,7 +1831,7 @@ test.describe("a view's ask (PR 6)", () => {
       await openHarness(run, lane, "ask-swap");
       expect(await waitForProbe(run, "ask-swap", "done", 8_000), `${run.at}: the document ran its init`).toBe(true);
       const pending = page.locator("[data-sandbox-ask]");
-      const text = pending.locator(".rf-ask__text");
+      const text = pending.locator("[data-sandbox-ask-text]");
       const send = pending.locator("[data-sandbox-ask-send]");
 
       // PR 6 review, minor 5: the early press is measured on the host page's own clock, from the
@@ -1854,7 +1865,7 @@ test.describe("a view's ask (PR 6)", () => {
         (window as unknown as { __askSwap: typeof rec }).__askSwap = rec;
         new MutationObserver(() => {
           if (rec.shownAt !== null) return;
-          if (document.querySelector("[data-sandbox-ask] .rf-ask__text")?.textContent === swapped) rec.shownAt = performance.now();
+          if (document.querySelector("[data-sandbox-ask] [data-sandbox-ask-text]")?.textContent === swapped) rec.shownAt = performance.now();
         }).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
         const track = () => {
           const r = document.querySelector("[data-sandbox-ask] [data-sandbox-ask-send]")?.getBoundingClientRect() ?? null;
@@ -2092,7 +2103,7 @@ test.describe("a view's ask (PR 6)", () => {
       expect(probeValue(run.probes, "ask-oversize", "valid"), `${run.at}: the valid ask in the same click was posted`).toBe(true);
       const pending = page.locator("[data-sandbox-ask]");
       await expect(pending, `${run.at}: one pending message, the valid ask's`).toHaveCount(1);
-      await expect(pending.locator(".rf-ask__text"), `${run.at}: the pending message shows the valid ask's exact text`).toHaveText(HARNESS_ASK_TEXT);
+      await expect(pending.locator("[data-sandbox-ask-text]"), `${run.at}: the pending message shows the valid ask's exact text`).toHaveText(HARNESS_ASK_TEXT);
       expect(run.record.asks, `${run.at}: nothing was sent`).toEqual([]);
       expect(run.record.fallbacks, `${run.at}: the frame did not fall back`).toEqual([]);
       expectContained(run);
@@ -2109,7 +2120,7 @@ test.describe("a view's ask (PR 6)", () => {
       expect(await waitForProbe(run, "ask-bidi", "done", 8_000), `${run.at}: the document ran its init`).toBe(true);
       expect(await clickInFrame(run, "#ask"), `${run.at}: the ask button was clicked`).toBe(true);
       const pending = page.locator("[data-sandbox-ask]");
-      const text = pending.locator(".rf-ask__text");
+      const text = pending.locator("[data-sandbox-ask-text]");
       await expect(text, `${run.at}: the shown text is normalised`).toHaveText(HARNESS_ASK_BIDI_SHOWN, { timeout: 3_000 });
       const raw = (await text.textContent()) ?? "";
       expect(raw, `${run.at}: the shown text is exactly the normalised text`).toBe(HARNESS_ASK_BIDI_SHOWN);
@@ -2291,7 +2302,7 @@ test.describe("a view's ask (PR 6)", () => {
        * Follow-up round: "did not move again" is checked as what it is for, that the view did
        * not slide again (no new slidN probe) and the host left the frame's height as it was.
        * The tracker's rect clock is not compared: the early press itself moves the button 1 px
-       * (`.rf-button:active` translateY), which the tracker can sample.
+       * (the pressed button's own `:active` movement), which the tracker can sample.
        */
       const pressArmed = async (what: string, sel: string, at: ArmedAt) => {
         const until = at.movedAt + ARMED_AFTER_MS - (await slideRec()).now;
@@ -2310,7 +2321,7 @@ test.describe("a view's ask (PR 6)", () => {
       let askAt: ArmedAt | null = null;
       for (let attempt = 1; attempt <= 3 && askAt === null; attempt++) {
         expect(await clickInFrame(run, "#ask"), `${run.at}: the ask button was clicked (attempt ${attempt})`).toBe(true);
-        await expect(pending.locator(".rf-ask__text"), `${run.at}: the pending message shows the text (attempt ${attempt})`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
+        await expect(pending.locator("[data-sandbox-ask-text]"), `${run.at}: the pending message shows the text (attempt ${attempt})`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
         // Well past the request's own arm delay: only the move can hold the press now.
         await page.waitForTimeout(ARMED_AFTER_MS + 300);
         askAt = await slideAndPress(
@@ -2355,7 +2366,7 @@ test.describe("a view's ask (PR 6)", () => {
           chipTries,
         );
         if (chipAt === null) {
-          await page.locator(".rf-sandbox__chip").getByRole("button", { name: "Dismiss" }).click();
+          await page.locator("[data-sandbox-request]").getByRole("button", { name: "Dismiss" }).click();
           await expect(chip, `${run.at}: Dismiss cleared the chip (attempt ${attempt})`).toHaveCount(0);
         }
       }
@@ -2430,7 +2441,7 @@ test.describe("a view's ask (PR 6)", () => {
       const shrunkAt = (n: number) => Number((probeValue(run.probes, "cross-a", `shrunk${n}`) as { at?: unknown } | undefined)?.at);
 
       expect(await clickIn(1, "#ask"), `${run.at}: view B's ask button was clicked`).toBe(true);
-      await expect(pending.locator(".rf-ask__text"), `${run.at}: the pending message shows the text`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
+      await expect(pending.locator("[data-sandbox-ask-text]"), `${run.at}: the pending message shows the text`).toHaveText(HARNESS_ASK_TEXT, { timeout: 3_000 });
       const tries: string[] = [];
       let landed = false;
       for (let attempt = 1; attempt <= 3 && !landed; attempt++) {

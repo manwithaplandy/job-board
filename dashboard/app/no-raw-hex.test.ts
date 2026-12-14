@@ -1,56 +1,54 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, test } from "vitest";
+import { auditProductionUi, auditSource, productionSourceFiles } from "@/lib/uiContract";
 
-const ROOT = path.resolve(__dirname, "..");            // dashboard/
-const SCAN = ["app", "components"].map((d) => path.join(ROOT, d));
-// Legit literal-color holders (see the dark-mode design):
-//  - globals.css DEFINES the token hex values;
-//  - components/theme/ intentionally hardcodes each theme's colors so a swatch
-//    can PREVIEW the opposite theme, and needs a concrete meta theme-color hex;
-//  - layout.tsx's <meta theme-color> default is a concrete hex.
-const ALLOW = new Set([
-  path.join(ROOT, "app/globals.css"),
-  path.join(ROOT, "app/layout.tsx"),
-]);
-const ALLOW_DIRS = [path.join(ROOT, "components/theme")];
-const HEX = /#[0-9a-fA-F]{3,8}\b/;
+const COLOUR_SOURCES = [
+  "themes/sunny/palette.ts",
+  "lib/rolefit/fit.ts",
+  "lib/rolefit/resumePdf.ts",
+  "lib/inviteEmail.ts",
+];
 
-// Blank out comments (preserving line numbers) so a comment that MENTIONS a hex
-// — a contrast-ratio note, a design rationale — does not trip the guard. We
-// police color VALUES in code, not prose.
-function stripComments(src: string): string {
-  const noBlock = src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
-  return noBlock
-    .split("\n")
-    .map((l) => l.replace(/\/\/.*$/, ""))
-    .join("\n");
-}
+describe("colour literals in hand-written source", () => {
+  test("the production scan reaches app, components, themes and lib and skips generated theme output and bad fixtures", () => {
+    const files = productionSourceFiles();
+    expect(files).toEqual(expect.arrayContaining([
+      ...COLOUR_SOURCES, "app/layout.tsx", "app/globals.css", "components/agent/Composer.tsx",
+      "components/agent/agent-layout.css", "themes/sunny/sunnyTheme.ts", "lib/theme.ts",
+    ]));
+    expect(files.filter((file) => /\/built\/|\/__fixtures__\/|\.test\./.test(file))).toEqual([]);
+  });
 
-function walk(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const p = path.join(dir, name);
-    if (statSync(p).isDirectory()) { if (name !== "node_modules" && name !== "__fixtures__") walk(p, out); }
-    else if (/\.(tsx?|css)$/.test(name) && !/\.test\.tsx?$/.test(name)) out.push(p);
-  }
-  return out;
-}
-const allowed = (file: string) =>
-  ALLOW.has(file) || ALLOW_DIRS.some((d) => file.startsWith(d + path.sep));
+  test.each(COLOUR_SOURCES)("permits the defined colour source %s only at its exact path", (file) => {
+    const colour = 'export const ink = "#abcd";';
+    expect(auditSource(file, colour, false)).toEqual([]);
+    expect(auditSource(file.replace(".ts", "-copy.ts"), colour, false).map(({ code }) => code)).toEqual(["raw-theme-value"]);
+  });
 
-describe("no raw hex in themed source", () => {
-  // Guards hex color LITERALS only (the /#hex/ regex). rgba() elevation shadows
-  // (~20 intentional inline shadow values) are deliberately allowed and NOT policed.
-  test("no raw hex color literal escapes a var(--token)", () => {
-    const offenders: string[] = [];
-    for (const base of SCAN) {
-      for (const file of walk(base)) {
-        if (allowed(file)) continue;
-        stripComments(readFileSync(file, "utf8")).split("\n").forEach((line, i) => {
-          if (HEX.test(line)) offenders.push(`${path.relative(ROOT, file)}:${i + 1}  ${line.trim()}`);
-        });
-      }
-    }
-    expect(offenders, `raw hex must use var(--token):\n${offenders.join("\n")}`).toEqual([]);
+  test.each([
+    ["app/globals.css", ".base { color: #123; }"],
+    ["app/layout.tsx", 'const meta = "#112233";'],
+    ["components/theme/Swatch.tsx", 'const fill = "#11111180";'],
+    ["themes/sunny/sunnyTheme.ts", 'const fill = "oklch(.5 0.1 30)";'],
+    ["lib/theme.ts", 'const bg = "rgb(5 10 15 / .2)";'],
+    ["components/layout.css", ".box { box-shadow: 0 0 2px rgba(1,2,3,0.2); }"],
+    ["components/chart.ts", 'const fill = "hsl(123 10% 15%)";'],
+    ["app/footer.tsx", 'const link = <a href="https://example.org" style={{color: "#123"}} />;'],
+  ])("rejects fixed colours in %s", (file, source) => {
+    const findings = auditSource(file, source, false).filter(({ code }) => code === "raw-theme-value");
+    expect(findings.map(({ line }) => line)).toEqual([1]);
+  });
+
+  test("comments and generated channel expressions do not introduce literal colours", () => {
+    const source = [
+      "// #abc and rgb(1,2,3) were removed",
+      "/* oklch(50% 0.2 34) */",
+      'const shade = "oklch(var(--fit-tint-l) var(--c) var(--h))";',
+      'const rgba = `rgba(${r}, ${g}, ${b}, ${alpha})`;',
+    ].join("\n");
+    expect(auditSource("lib/kitTokens.ts", source, false)).toEqual([]);
+  });
+
+  test("all shipped styles and code get their colours from the four sources", () => {
+    expect(auditProductionUi().filter(({ code }) => code === "raw-theme-value")).toEqual([]);
   });
 });

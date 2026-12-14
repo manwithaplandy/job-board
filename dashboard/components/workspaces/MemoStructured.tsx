@@ -1,4 +1,6 @@
-import { ButtonLink } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { VStack } from "@astryxdesign/core/VStack";
+import { FactList, RowActions } from "@/components/workspaces/WorkspaceParts";
 import type { CompanyExclusions } from "@/lib/rolefit/companyExclusions";
 
 function count(n: number, one: string, many: string): string | null {
@@ -18,27 +20,19 @@ export function MemoStructured({ locations, exclusions }: { locations: string[];
     count(exclusions.countries.length, "country", "countries"),
   ].filter((s): s is string => s !== null);
   return (
-    <div className="rf-ws-structured">
-      <dl className="rf-ws-row__brief">
-        <div>
-          <dt>Locations</dt>
-          <dd>{locations.length > 0 ? locations.join("; ") : "None chosen yet"}</dd>
-        </div>
-        <div>
-          <dt>Company filters</dt>
-          <dd>{excluded.length > 0 ? `${excluded.join(", ")} excluded` : "No company filters"}</dd>
-        </div>
-      </dl>
-      <div className="rf-ws-row__actions">
-        <ButtonLink href="/profile/job-preferences" variant="outline" size="sm">
-          Edit locations and company filters
-        </ButtonLink>
+    <VStack gap={3}>
+      <FactList
+        facts={[
+          { label: "Locations", value: locations.length > 0 ? locations.join("; ") : "None chosen yet" },
+          { label: "Company filters", value: excluded.length > 0 ? `${excluded.join(", ")} excluded` : "No company filters" },
+        ]}
+      />
+      <RowActions>
+        <Button variant="secondary" href="/profile/job-preferences" label="Edit locations and company filters" />
         {/* Companies left the primary nav (plan Task 1.23); this is its entry point
             until the phase 3 cutover moves include/exclude into the memo (spec 8.3). */}
-        <ButtonLink href="/companies" variant="outline" size="sm">
-          Manage companies
-        </ButtonLink>
-      </div>
-    </div>
+        <Button variant="secondary" href="/companies" label="Manage companies" />
+      </RowActions>
+    </VStack>
   );
 }

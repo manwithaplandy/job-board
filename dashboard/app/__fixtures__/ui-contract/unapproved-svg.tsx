@@ -1,3 +1,3 @@
 export function UnapprovedSvgFixture() {
-  return <svg aria-label="Custom icon" />;
+  return <span data-ui-visual="icon"><svg aria-label="Custom icon" /></span>;
 }

@@ -2,7 +2,7 @@
 import { discoveryVisible } from "@/lib/jobLifecycleState";
 
 import { parseJobDetailResponse } from "@/lib/jobPayloadNotice";
-import { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue, useSyncExternalStore } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useDeferredValue, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { JobRow } from "@/lib/types";
 import type { BoardFilterState } from "@/lib/rolefit/filter";
@@ -14,12 +14,27 @@ import { FilterBar } from "./FilterBar";
 import { JobList } from "./JobList";
 import { JobDetail } from "./JobDetail";
 import { DetailErrorBoundary } from "./DetailErrorBoundary";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 
 // The public board: what a signed-out visitor sees at / and /board. It lists open roles
 // with client-side search, facets and sort, and opens one role's posting beside the list.
 // A signed-in user's home is the agent page; nothing here reads or writes a user's data.
+
+/**
+ * Where a job's detail is read. The id is one path segment and must be escaped as one: a Workday id is
+ * `workday:{token}:{path}` (lib/jobIdValidator.ts) and its path holds slashes, so the bare id named another route
+ * and every Workday posting answered 404.
+ */
+export function jobDetailPath(id: string): string {
+  return `/api/jobs/${encodeURIComponent(id)}`;
+}
 
 // The lazy /api/jobs/[id] payload: the posting's description and apply link, which the
 // list payload leaves out.
@@ -93,23 +108,124 @@ export function RolefitBoard({
 
   // UI state
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Undefined until the deep link has been read. An expired or off-page id
+  // must not hide the list on a phone or request details for a missing row.
+  const [requestedId, setSelectedId] = useState<string | null>();
+  const selectedJob = useMemo(
+    () => requestedId ? jobs.find((j) => j.id === requestedId) ?? null : null,
+    [jobs, requestedId],
+  );
+  const selectedId = selectedJob?.id ?? null;
+  // The selection as the board's own keys last left it. `latestSelection` is the committed selection, moved ahead
+  // by each key press so two presses inside one render step twice; `keySelection` holds the selection a key press
+  // asked for until the selection effect has seen it, which is how that effect knows a change came from a key.
+  const latestSelection = useRef<string | null>(null);
+  const keySelection = useRef<{ id: string | null } | null>(null);
+  useLayoutEffect(() => {
+    latestSelection.current = selectedId;
+  }, [selectedId]);
 
   // Refs
   const detailRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // Outside-click closes open dropdown — port of reference componentDidMount doc listener
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (!(e.target as Element).closest("[data-menuroot]")) {
-        setOpenMenu((prev) => (prev !== null ? null : prev));
-      }
-    };
-    document.addEventListener("click", handler);
-    return () => document.removeEventListener("click", handler);
+  // Where stranded focus goes: the detail pane when it is on screen (above 760px, or with a
+  // role open on a phone); otherwise, on a phone's list-only view, the list itself.
+  const focusFallback = useCallback(() => {
+    (detailRef.current ?? listScrollRef.current)?.focus({ preventScroll: true });
   }, []);
+
+  // Shared focus-return: some actions unmount the control the visitor just activated (Clear
+  // filters, Back, a filter chip's remove) and React then drops focus to <body>, so the next
+  // Tab restarts at the top of the page. Return it to the (programmatically focusable) detail
+  // container, but ONLY when focus actually fell to <body>, so we never steal it from an
+  // input or menu the visitor is still using.
+  // "Stranded" means the element that held focus has just been removed or hidden. Focus that
+  // simply is not anywhere (a fresh load, or after a click on empty page) is left alone, so the
+  // first Tab press reaches "Skip to content" instead of leaving the document.
+  const lastFocusedRef = useRef<Element | null>(null);
+  useEffect(() => {
+    const note = (event: FocusEvent) => {
+      lastFocusedRef.current = event.target instanceof Element ? event.target : null;
+    };
+    // Focus the user let go of is forgotten (Task 8 review follow-up): a blur to nowhere (a click on empty page) from an
+    // element that is still on the page and still shown. Otherwise, when that element went later for a reason of its
+    // own (the list scrolled it out, a refresh), focus the user never had would be "returned".
+    // The check waits a frame: Chromium fires focusout synchronously while it removes the focused element, when the
+    // element is still connected and still has a box, so judged at once a removal would look like a blur to nowhere.
+    // A frame later a removed control is disconnected and a hidden one has no box: both stay remembered, and the
+    // stranded case still returns focus. A blur to nowhere leaves the element on the page with `<body>` active.
+    // A pointer press on something that takes no focus is the one blur that can be known at once: the browser blurs the
+    // focused element as that press's own default action, before any timer runs. The element is forgotten there and
+    // then, so its removal within the same frame (a refresh that lands right after the click, or a slow frame) is not
+    // mistaken for stranded focus, which the one-frame check below would do (Astra's re-review; it also made the
+    // spec fail under load). The mark lasts for that press only.
+    let frame = 0;
+    // Only the blur that is the press's own default action counts: a primary-button press that no handler cancelled, once
+    // its dispatch is over (`eventPhase` is NONE again). A focusout that arrives while the press is still being
+    // dispatched comes from a handler that removed the focused control, which is stranded focus, not a release.
+    let releasing: Element | null = null;
+    let releasePress: MouseEvent | null = null;
+    let releaseTimer = 0;
+    const press = (event: MouseEvent) => {
+      const target = event.target;
+      const takesFocus = target instanceof Element && target.closest("a[href], button, input, select, textarea, label, summary, [tabindex], [contenteditable]");
+      releasing = takesFocus || event.button !== 0 ? null : lastFocusedRef.current;
+      releasePress = releasing ? event : null;
+      window.clearTimeout(releaseTimer);
+      releaseTimer = window.setTimeout(() => { releasing = null; releasePress = null; }, 0);
+    };
+    const forget = (event: FocusEvent) => {
+      if (event.relatedTarget !== null) return;
+      const left = event.target;
+      if (!(left instanceof Element)) return;
+      if (releasing === left && releasePress && releasePress.eventPhase === Event.NONE && !releasePress.defaultPrevented) {
+        releasing = null;
+        releasePress = null;
+        if (lastFocusedRef.current === left) lastFocusedRef.current = null;
+        return;
+      }
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (lastFocusedRef.current !== left || document.activeElement !== document.body) return;
+        if (left.isConnected && left.getClientRects().length > 0) lastFocusedRef.current = null;
+      });
+    };
+    document.addEventListener("focusin", note);
+    document.addEventListener("focusout", forget);
+    document.addEventListener("mousedown", press, true);
+    return () => {
+      document.removeEventListener("focusin", note);
+      document.removeEventListener("focusout", forget);
+      document.removeEventListener("mousedown", press, true);
+      cancelAnimationFrame(frame);
+      window.clearTimeout(releaseTimer);
+    };
+  }, []);
+  const returnFocusIfStranded = useCallback(() => {
+    if (document.activeElement !== document.body) return;
+    const lost = lastFocusedRef.current;
+    if (!lost || (lost.isConnected && lost.getClientRects().length > 0)) return;
+    lastFocusedRef.current = null;
+    focusFallback();
+  }, [focusFallback]);
+  // Any control that removes or hides itself on press (Clear filters, Back, a filter chip's remove)
+  // strands focus, whether or not a state the effects below watch changed. Watch the page for the
+  // removal itself (Task 8 fix round 4: a no-match Clear filters left focus on <body> once the
+  // fallback no longer acted on every `<body>`).
+  useEffect(() => {
+    let frame = 0;
+    const observer = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(returnFocusIfStranded);
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled", "aria-hidden", "inert"] });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [returnFocusIfStranded]);
 
   const filterState: BoardFilterState = useMemo(
     () => ({ includeOlderLive, search: deferredSearch, cats, locs, sources, industries, sizes, countries, remote, minFit, payMin: deferredPayMin, payMax: deferredPayMax, payIncludeUndisclosed, sort }),
@@ -189,17 +305,12 @@ export function RolefitBoard({
     const job = new URLSearchParams(window.location.search).get("job");
     // The URL is only readable after mount; seeding in an initializer would diverge from SSR.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (job) setSelectedId(job);
+    setSelectedId(job);
   }, []);
-  const firstUrlMirror = useRef(true);
   useEffect(() => {
-    // Skip the mount pass so it can't erase a deep-linked ?job= before the seed applies;
-    // the seed's state change re-runs this with the resolved selection.
-    if (firstUrlMirror.current) {
-      firstUrlMirror.current = false;
-      return;
-    }
+    if (requestedId === undefined) return;
     const params = new URLSearchParams(window.location.search);
+    if (params.get("job") === selectedId) return;
     if (selectedId) params.set("job", selectedId);
     else params.delete("job");
     const qs = params.toString();
@@ -208,7 +319,7 @@ export function RolefitBoard({
       "",
       window.location.pathname + (qs ? `?${qs}` : "") + window.location.hash,
     );
-  }, [selectedId]);
+  }, [requestedId, selectedId]);
 
   const discoveryJobs = useMemo(() => jobs.filter(j =>
     (j.lifecycle && (j.lifecycle.feedEnabled || j.lifecycle.sourceEnabled)
@@ -233,8 +344,11 @@ export function RolefitBoard({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const el = e.target as HTMLElement | null;
+      // A job card is a SelectableCard: focus sits on its visually hidden checkbox. That is a
+      // card, not a field, so the board's keys work from it as they did from the old card button.
+      const onCard = el?.closest("[data-job-card]") != null && el.tagName === "INPUT";
       const typing =
-        el != null &&
+        el != null && !onCard &&
         (el.tagName === "INPUT" ||
           el.tagName === "TEXTAREA" ||
           el.tagName === "SELECT" ||
@@ -249,32 +363,35 @@ export function RolefitBoard({
         return;
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      // A FilterMenu owns its own Arrow/Home/End/Escape keys (open, roving focus, dismiss).
-      // When the keystroke starts inside one, stay out of its way — otherwise Arrow-to-open
-      // on a trigger ALSO fires board j/k nav on the same press, because this handler's
-      // `openMenu` closure is still the stale pre-open `null` (the menu opens on the state
-      // update this same event schedules). Read the DOM target, not the async state.
-      if (el?.closest("[data-menuroot]")) return;
+      // A menu, its trigger, a popover or dialog, a slider and a segmented control own their
+      // own Arrow/Home/End/Escape keys. When the keystroke starts inside one, stay out of its
+      // way — otherwise Arrow-to-open on a trigger ALSO fires board j/k nav on the same press,
+      // because this handler's `openMenu` closure is still the stale pre-open `null` (the menu
+      // opens on the state update this same event schedules). Read the DOM target, not state.
+      if (el?.closest('[role="menu"], [aria-haspopup], [role="dialog"], dialog, [role="slider"], [role="radiogroup"]')) return;
       // Suppress while a filter menu is open so its own keys and focus win.
       if (openMenu) return;
+      // A key that leaves the selection where it is (j on the last role) asks for nothing, so it cannot mark a
+      // later change, made some other way, as its own.
+      const selectByKey = (next: string | null) => {
+        if (next === latestSelection.current) return;
+        latestSelection.current = next;
+        keySelection.current = { id: next };
+        setSelectedId(next);
+      };
       if (e.key === "j" || e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedId((id) => stepSelection(visibleIds, id, 1));
+        selectByKey(stepSelection(visibleIds, latestSelection.current, 1));
       } else if (e.key === "k" || e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedId((id) => stepSelection(visibleIds, id, -1));
+        selectByKey(stepSelection(visibleIds, latestSelection.current, -1));
       } else if (e.key === "Escape") {
-        setSelectedId(null);
+        selectByKey(null);
       }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [visibleIds, openMenu]);
-
-  const selectedJob = useMemo(
-    () => jobs.find((j) => j.id === selectedId) ?? null,
-    [jobs, selectedId],
-  );
 
   // The description and apply link are not in the list payload — fetch them on job-open
   // and cache by id. JobDetail renders them as they arrive, so the lightweight detail view
@@ -290,7 +407,7 @@ export function RolefitBoard({
     if (detailInFlightRef.current.has(id)) return;
     detailInFlightRef.current.add(id);
     setDetails((prev) => ({ ...prev, [id]: { status: "loading" } }));
-    fetch(`/api/jobs/${id}`)
+    fetch(jobDetailPath(id))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((raw: unknown) => {
         const detail=parseJobDetailResponse(raw);
@@ -350,10 +467,13 @@ export function RolefitBoard({
     setCountries((prev) =>
       prev.includes(country) ? prev.filter((s) => s !== country) : [...prev, country],
     );
-  const toggleMenu = (name: string) =>
-    setOpenMenu((prev) => (prev === name ? null : name));
+  // Astryx reports each menu opening and closing; closing one that is no longer open is a no-op.
+  const handleMenuOpenChange = (name: string, isOpen: boolean) =>
+    setOpenMenu((prev) => (isOpen ? name : prev === name ? null : prev));
 
   const clearFilters = () => {
+    // The button that was pressed goes with the no-match state: focus moves to the search field, which stays.
+    searchRef.current?.focus({ preventScroll: true });
     setSearch("");
     setCats([]);
     setLocs([]);
@@ -398,12 +518,18 @@ export function RolefitBoard({
   useEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0;
     if (isNarrow && selectedId) window.scrollTo(0, 0);
+    // A selection the board's own keys made while nothing held focus (a fresh board, `j`) takes focus to the detail
+    // pane, as main does, so the next Tab starts in the role just opened and not at the page header. Only a key's
+    // selection does this: a deep link read on load, a press on a card and a passive update fall to the rule below.
+    const byKey = keySelection.current !== null && keySelection.current.id === selectedId;
+    keySelection.current = null;
+    if (byKey && document.activeElement === document.body) detailRef.current?.focus({ preventScroll: true });
     // A selection change remounts JobDetail (its DetailErrorBoundary key changes), and on
     // the narrow layout it unmounts the Back button, so focus can silently drop to <body>
     // and the next Tab restarts at the top of the page. Return it to the detail container,
-    // but only when focus actually fell to <body>, so it is never taken from a control the
-    // visitor is still using.
-    if (document.activeElement === document.body) detailRef.current?.focus({ preventScroll: true });
+    // but only when the control that held focus is the one that went, so it is never taken
+    // from a control the visitor is still using.
+    returnFocusIfStranded();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
@@ -430,38 +556,52 @@ export function RolefitBoard({
 
   // BOARD_SHELL_COMPOSITE_EXCEPTION: the board must own a viewport-height flex and
   // overflow boundary around its virtualized list/detail panes. It adopts the shared
-  // shell root/header contracts directly rather than nesting AppShell's content wrapper;
-  // the shell contract test keeps this intentional exception explicit.
+  // shell header directly rather than nesting AppShell's content wrapper; the shell
+  // contract test keeps this intentional exception explicit. The frame's geometry (the
+  // full-height column above 760px, the two panes, which one scrolls, the list's 400px)
+  // lives in board-layout.css.
   return (
-    <div
-      className="app-shell app-shell--board"
-      data-ui-contract-geometry="board viewport shell geometry"
-      style={{
-        height: isNarrow ? undefined : "100vh",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--bg-page)",
-        color: "var(--text-primary)",
-        overflow: isNarrow ? undefined : "hidden",
-      }}
-    >
+    <div className="board-frame" data-board-shell="" data-board-mode={isNarrow ? (selectedId ? "detail" : "list") : "split"}>
+      {/* Landmarks as on every other page (Astryx's AppShell gives them there): the skip link,
+          the header as the banner and everything after it as the one main landmark. */}
+      <Link href="#board-main" className="board-skip-link" onClick={(event) => {
+        event.preventDefault();
+        document.getElementById("board-main")?.focus();
+      }}>Skip to content</Link>
+      <header className="board-banner">
       <Header
         search={search}
         onSearch={setSearch}
         searchRef={searchRef}
         isNarrow={isNarrow}
       />
-      <div className="rf-lifecycle-controls">
-        <label className="rf-lifecycle-older" data-ui-contract-composite="Native labelled checkbox controls explicit older-live navigation"><input type="checkbox" checked={includeOlderLive} onChange={event => {
-          const enabled=event.target.checked; setIncludeOlderLive(enabled);
-          const url=new URL(window.location.href);
-          if (enabled) url.searchParams.set("older","1"); else url.searchParams.delete("older");
-          url.searchParams.delete("page"); router.push(url.pathname+url.search);
-        }} /> Include older live jobs</label>
+      </header>
+      <main id="board-main" tabIndex={-1} className="board-main">
+      {!selectedJob && <VisuallyHidden as="h1">Job board</VisuallyHidden>}
+      <HStack gap={4} vAlign="center" wrap="wrap" className="board-lifecycle">
+        <CheckboxInput
+          label="Include older live jobs"
+          value={includeOlderLive}
+          onChange={(enabled) => {
+            setIncludeOlderLive(enabled);
+            setSelectedId(null);
+            const url = new URL(window.location.href);
+            if (enabled) url.searchParams.set("older", "1"); else url.searchParams.delete("older");
+            url.searchParams.delete("job");
+            url.searchParams.delete("page");
+            router.push(url.pathname + url.search);
+          }}
+        />
         {discoveryTotal !== undefined && (
-          <span>{discoveryTotal} discovery jobs · Page {discoveryPage+1} {discoveryPage>0 && <ButtonLink variant="text-link" rel="nofollow" href={pageHref(discoveryPage-1)}>Previous page</ButtonLink>} {(discoveryPage+1)*500<discoveryTotal && <ButtonLink variant="text-link" rel="nofollow" href={pageHref(discoveryPage+1)}>Next page</ButtonLink>}</span>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Text type="supporting" color="secondary">
+              {discoveryTotal} discovery jobs · Page {discoveryPage + 1}
+            </Text>
+            {discoveryPage > 0 && <Link href={pageHref(discoveryPage - 1)} rel="nofollow" isStandalone type="supporting">Previous page</Link>}
+            {(discoveryPage + 1) * 500 < discoveryTotal && <Link href={pageHref(discoveryPage + 1)} rel="nofollow" isStandalone type="supporting">Next page</Link>}
+          </HStack>
         )}
-      </div>
+      </HStack>
       <FilterBar
         totalInView={discoveryJobs.length}
         facets={facets}
@@ -479,7 +619,7 @@ export function RolefitBoard({
         sort={sort}
         openMenu={openMenu}
         visibleCount={visible.length}
-        onToggleMenu={toggleMenu}
+        onMenuOpenChange={handleMenuOpenChange}
         onToggleCat={toggleCat}
         onToggleLoc={toggleLoc}
         onToggleSource={toggleSource}
@@ -494,12 +634,15 @@ export function RolefitBoard({
       />
 
       {/* Split pane — left: job list; right: detail */}
-      <div className="rf-board-workspace" data-mode={isNarrow ? (selectedId ? "detail" : "list") : "split"}>
+      <div className="board-workspace">
         {/* List pane */}
         {(!isNarrow || !selectedId) && (
           <div
             ref={listScrollRef}
-            className="rf-board-list-pane rf-scroll"
+            // Programmatically focusable (not in the Tab order): stranded focus lands here on a
+            // phone's list-only view.
+            tabIndex={-1}
+            className="board-list-pane"
           >
             <JobList
               nowIso={nowIso}
@@ -521,20 +664,19 @@ export function RolefitBoard({
             // Programmatically focusable (not in the Tab order) so the selection-change
             // effect can return focus here after a remount (see above).
             tabIndex={-1}
-            className="rf-board-detail-pane rf-scroll"
+            className="board-detail-pane"
           >
             {selectedJobWithDetail ? (
               <>
                 {isNarrow && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rf-board-mobile-back"
-                    onClick={() => setSelectedId(null)}
-                  >
-                    <Icon name="arrow-left" size={16} /> Back
-                  </Button>
+                  <div className="board-detail-pane__back">
+                    <Button
+                      variant="secondary"
+                      label="Back"
+                      icon={<Icon icon={ArrowLeft} />}
+                      onClick={() => setSelectedId(null)}
+                    />
+                  </div>
                 )}
                 <DetailErrorBoundary key={selectedJobWithDetail.id}>
                   <JobDetail
@@ -546,24 +688,14 @@ export function RolefitBoard({
                 </DetailErrorBoundary>
               </>
             ) : (
-              <div
-                data-ui-contract-geometry="empty detail centering geometry"
-                style={{
-                  height: "100%",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "var(--text-secondary)",
-                  fontSize: "14px",
-                  fontWeight: 600,
-                }}
-              >
-                Select a role
+              <div className="board-detail-pane__placeholder">
+                <Text weight="semibold" color="secondary">Select a role</Text>
               </div>
             )}
           </div>
         )}
       </div>
+      </main>
     </div>
   );
 }

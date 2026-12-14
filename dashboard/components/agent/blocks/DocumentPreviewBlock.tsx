@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { Announce, StableLabel } from "@/components/rolefit/detailControls";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import { badgeVariant } from "../tones";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { safeHttpUrl } from "@/lib/rolefit/applyUrl";
@@ -10,7 +15,7 @@ import { downloadCoverLetterPdf, downloadResumePdf } from "@/lib/rolefit/documen
 import { composeResumeText } from "@/lib/rolefit/resumeText";
 import type { TailoredResume } from "@/lib/rolefit/resumeSchema";
 import { packageFields } from "./packageFields";
-import { BlockFrame, Unavailable, own } from "./shared";
+import { BlockActions, BlockFrame, BlockNote, Unavailable, own } from "./shared";
 import type { BlockRows, OnIntent } from "./types";
 import { POSTING_CLOSED } from "@/components/agent/native/liveStates";
 
@@ -31,30 +36,55 @@ export function applyLabel(ats: string | null): string {
   return name ? `Apply on ${name}` : "Apply on the company site";
 }
 
+const COPY_LABELS = ["Copy", "Copied"] as const;
+
 /** How long the Copy button reads "Copied" before it resets. */
 export const COPIED_RESET_MS = 2_000;
 
-function ResumePreview({ resume }: { resume: TailoredResume }) {
+/** Stored document text: line breaks kept, long words wrapped. */
+function DocText({ children }: { children: string }) {
   return (
-    <div className="rf-block-doc__page">
-      <p className="rf-block-doc__name">{resume.name}</p>
-      {resume.headline && <p className="rf-block-doc__headline">{resume.headline}</p>}
-      {resume.contact && <p className="rf-block-doc__muted">{resume.contact}</p>}
-      {resume.summary && <p className="rf-block-doc__text">{resume.summary}</p>}
-      {resume.skills.length > 0 && <p className="rf-block-doc__text">{resume.skills.join(" · ")}</p>}
+    <Text as="p" type="supporting" className="agent-block-text">
+      {children}
+    </Text>
+  );
+}
+
+/**
+ * The document's page scrolls inside itself past its height, so it is a named region the keyboard can reach and
+ * scroll (the way the documents page's text regions are), with the theme's focus ring (blocks-layout.css).
+ */
+const pageRegion = (label: string) => ({ className: "agent-block-page", role: "region", "aria-label": label, tabIndex: 0 }) as const;
+
+function ResumePreview({ resume, label }: { resume: TailoredResume; label: string }) {
+  return (
+    <div {...pageRegion(label)}>
+      <Text as="p" weight="bold" className="agent-block-wrap">
+        {resume.name}
+      </Text>
+      {resume.headline && (
+        <Text as="p" color="secondary" weight="semibold" className="agent-block-wrap">
+          {resume.headline}
+        </Text>
+      )}
+      {resume.contact && <BlockNote>{resume.contact}</BlockNote>}
+      {resume.summary && <DocText>{resume.summary}</DocText>}
+      {resume.skills.length > 0 && <DocText>{resume.skills.join(" · ")}</DocText>}
       {resume.experience.map((e, i) => (
-        <div key={i} className="rf-block-doc__role">
-          <p className="rf-block-doc__role-title">{`${e.role} · ${e.company}`}</p>
-          {e.dates && <p className="rf-block-doc__muted">{e.dates}</p>}
-          <ul className="rf-block-doc__bullets">
+        <VStack key={i} gap={1}>
+          <Text as="p" type="supporting" weight="semibold" className="agent-block-wrap">{`${e.role} · ${e.company}`}</Text>
+          {e.dates && <BlockNote>{e.dates}</BlockNote>}
+          <ul className="agent-block-bullets">
             {e.bullets.map((b, k) => (
-              <li key={k}>{b}</li>
+              <li key={k}>
+                <Text type="supporting" className="agent-block-wrap">{b}</Text>
+              </li>
             ))}
           </ul>
-        </div>
+        </VStack>
       ))}
-      {resume.education.length > 0 && <p className="rf-block-doc__text">{resume.education.join(" · ")}</p>}
-      {resume.certifications.length > 0 && <p className="rf-block-doc__text">{resume.certifications.join(" · ")}</p>}
+      {resume.education.length > 0 && <DocText>{resume.education.join(" · ")}</DocText>}
+      {resume.certifications.length > 0 && <DocText>{resume.certifications.join(" · ")}</DocText>}
     </div>
   );
 }
@@ -74,9 +104,10 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
   }, [copy]);
   const job = own(gathered.jobs, block.jobId);
   const title = block.doc === "resume" ? "Tailored résumé" : "Cover letter";
+  const copyLabel = copy === "copied" ? "Copied" : "Copy";
   if (!job) {
     return (
-      <BlockFrame title={title} className="rf-block-doc">
+      <BlockFrame title={title}>
         <Unavailable />
       </BlockFrame>
     );
@@ -102,50 +133,44 @@ export function DocumentPreviewBlock({ block, gathered, rows, onIntent }: { bloc
   };
 
   return (
-    <BlockFrame title={`${title} for ${job.title} at ${job.company}`} className="rf-block-doc">
-      {job.closed && <Badge tone="warning">{POSTING_CLOSED}</Badge>}
-      {text === null ? (
-        <p className="rf-block__unavailable">
-          {block.doc === "resume" ? "No tailored résumé for this job yet." : "No cover letter for this job yet."}
-        </p>
-      ) : block.doc === "resume" && fields.resume ? (
-        <ResumePreview resume={fields.resume} />
-      ) : (
-        <div className="rf-block-doc__page">
-          <p className="rf-block-doc__text">{text}</p>
+    <BlockFrame title={`${title} for ${job.title} at ${job.company}`}>
+      {job.closed && (
+        <div>
+          <Badge variant={badgeVariant("warning")} label={POSTING_CLOSED} />
         </div>
       )}
-      <div className="rf-block__actions">
+      {text === null ? (
+        <BlockNote>{block.doc === "resume" ? "No tailored résumé for this job yet." : "No cover letter for this job yet."}</BlockNote>
+      ) : block.doc === "resume" && fields.resume ? (
+        <ResumePreview resume={fields.resume} label={`${title} text`} />
+      ) : (
+        <div {...pageRegion(`${title} text`)}>
+          <DocText>{text}</DocText>
+        </div>
+      )}
+      <BlockActions>
         {text !== null && (
           <>
-            <Button variant="outline" size="sm" onClick={() => void download()}>
-              Download PDF
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void copyText()}>
-              {copy === "copied" ? "Copied" : "Copy"}
+            <Button variant="secondary" label="Download PDF" onClick={() => void download()} />
+            <Button variant="secondary" label={copyLabel} onClick={() => void copyText()}>
+              <StableLabel shown={copyLabel} all={COPY_LABELS} />
             </Button>
           </>
         )}
         {!job.closed && applyHref && (
-          <ButtonLink href={applyHref} size="sm" target="_blank" rel="noopener noreferrer">
-            {applyLabel(view?.ats ?? null)}
-          </ButtonLink>
+          <Button variant="secondary" label={applyLabel(view?.ats ?? null)} href={applyHref} target="_blank" rel="noopener noreferrer" />
         )}
         {view?.status === "applied" ? (
-          <Badge tone="success">Applied</Badge>
+          <Badge variant={badgeVariant("success")} label="Applied" />
         ) : (
           view &&
           !job.closed && (
-            <Button variant="ghost" size="sm" onClick={() => onIntent({ name: "application.set_stage", jobId: block.jobId, stage: "applied" })}>
-              Mark applied
-            </Button>
+            <Button variant="ghost" label="Mark applied" onClick={() => onIntent({ name: "application.set_stage", jobId: block.jobId, stage: "applied" })} />
           )
         )}
-      </div>
-      <span className="sr-only" role="status" aria-live="polite">
-        {copy === "copied" ? "Copied to the clipboard." : ""}
-      </span>
-      {copy === "failed" && <p className="rf-block-prep__note">Copying didn&apos;t work here. Select the text instead.</p>}
+      </BlockActions>
+      <Announce>{copy === "copied" ? "Copied to the clipboard." : ""}</Announce>
+      {copy === "failed" && <InlineAlert>Copying didn&apos;t work here. Select the text instead.</InlineAlert>}
     </BlockFrame>
   );
 }

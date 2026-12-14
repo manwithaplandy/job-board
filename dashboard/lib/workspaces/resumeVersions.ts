@@ -160,6 +160,18 @@ export async function restoreResumeVersion(userId: string, version: number): Pro
   });
 }
 
+/**
+ * Replaces the user's profile résumé with edited text (e.g. promoted from a live document),
+ * keeping the displaced résumé safely archived as a new resume_versions row.
+ */
+export async function setResumeFromText(userId: string, rawText: string): Promise<{ changed: boolean; displacedVersion: number | null }> {
+  const text = checkText(rawText);
+  return withUserMutation(userId, async (tx) => {
+    const { changed, displaced } = await replaceResumeTx(tx, userId, text, "upload", null);
+    return { changed, displacedVersion: displaced };
+  });
+}
+
 async function versionTextTx(tx: TransactionSql, userId: string, version: number): Promise<string | null> {
   const rows = await tx`SELECT resume_text FROM resume_versions WHERE user_id = ${userId}::uuid AND version = ${version}`;
   return parseOrNull(z.object({ resume_text: z.string() }), rows[0])?.resume_text ?? null;

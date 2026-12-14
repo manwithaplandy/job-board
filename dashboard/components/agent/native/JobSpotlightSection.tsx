@@ -1,10 +1,12 @@
 "use client";
 
+import { Text } from "@astryxdesign/core/Text";
 import { JobActions, JobHeadline, Unavailable, own } from "@/components/agent/blocks/shared";
 import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSection } from "@/lib/agent/surfaces/native/schema";
 import { POSTING_CLOSED, POSTING_GONE } from "./liveStates";
+import { NativeEmpty, NativeSection } from "./NativeParts";
 
 type JobSpotlight = Extract<ReactiveSection, { type: "JobSpotlight" }>;
 
@@ -22,26 +24,35 @@ export function JobSpotlightSection({
   const job = own(gathered.jobs, section.jobId);
   if (rows.missingJobs?.includes(section.jobId)) {
     return (
-      <section className="rf-native-section" aria-label="Job spotlight">
-        <p className="rf-native-empty">{POSTING_GONE}</p>
-      </section>
+      <NativeSection label="Job spotlight">
+        <NativeEmpty>{POSTING_GONE}</NativeEmpty>
+      </NativeSection>
     );
   }
   if (!job) {
     return (
-      <section className="rf-native-section" aria-label="Job spotlight">
+      <NativeSection label="Job spotlight">
         <Unavailable />
-      </section>
+      </NativeSection>
     );
   }
   const review = own(gathered.reviews, section.jobId);
   return (
-    <section className="rf-native-section rf-native-spotlight" aria-label={`${job.title} at ${job.company}`}>
+    <NativeSection label={`${job.title} at ${job.company}`}>
       <JobHeadline job={job} review={review} />
-      {job.closed && <p className="rf-native-empty">{POSTING_CLOSED}</p>}
-      {section.pitch && <p className="rf-native-spotlight__pitch">{section.pitch}</p>}
-      {section.watchout && <p className="rf-native-spotlight__watchout">{section.watchout}</p>}
+      {job.closed && <NativeEmpty>{POSTING_CLOSED}</NativeEmpty>}
+      {section.pitch && (
+        <Text as="p" className="native-plain-text">
+          {section.pitch}
+        </Text>
+      )}
+      {/* The watch-out reads in the warning tone, as before. */}
+      {section.watchout && (
+        <Text as="p" type="supporting" className="native-plain-text native-watchout">
+          {section.watchout}
+        </Text>
+      )}
       <JobActions jobId={section.jobId} title={job.title} onIntent={onIntent} prepare closed={job.closed} />
-    </section>
+    </NativeSection>
   );
 }

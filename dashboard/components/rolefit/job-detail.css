@@ -1,0 +1,137 @@
+/* The board's detail side (JobDetail and its review panel): the layout Astryx's layout
+   components cannot express (Astryx plan, Task 7; listed under "Surviving CSS" in
+   docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. The
+   breakpoint is the old board.css one (760px: the board's single pane), in CSS so the server's
+   first paint is right at every width. */
+
+/* 1. The pane's column: centred, at most 880px, and nothing in it wider than the pane. */
+.job-detail {
+  max-width: 880px;
+  margin-inline: auto;
+  padding: 30px 36px 70px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job-detail > * { min-width: 0; }
+.job-detail__title { flex: 1; min-width: 0; }
+
+/* The header: the company disc, the title with its facts, and the fit ring, in a row while the three fit. Where the
+   pane's column is too narrow for that (under 30rem: the disc and the ring take 174px of it, and the title was left
+   114px at a 320px window, breaking inside words), the disc and the ring share the first row, one at each end, and
+   the title and company take a full row of their own under them (Task M fix round 1, D6). The pane's column is the
+   query's container, so the header follows the room it has, on the board, in the detail harness and in a gallery
+   frame alike, and not the window. */
+.job-detail { container: job-detail / inline-size; }
+@container job-detail (max-width: 30rem) {
+  .job-detail__header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "logo ring" "title title";
+    align-items: center;
+    row-gap: var(--spacing-3);
+  }
+  .job-detail__logo { grid-area: logo; }
+  .job-detail__ring { grid-area: ring; justify-self: end; }
+  .job-detail__title { grid-area: title; }
+}
+
+/* The company disc: the company's logo colour (inline, from its name) with the logo ink. */
+.job-detail__logo {
+  flex: 0 0 54px;
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  color: var(--logo-ink);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* The fit ring (an SVG drawn from the score) with the number and "FIT" over its centre. */
+.job-detail__ring {
+  flex: 0 0 auto;
+  position: relative;
+  width: 88px;
+  height: 88px;
+}
+.job-detail__ring-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.job-detail__ring-score {
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.job-detail__ring-caption {
+  margin-block-start: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  color: var(--color-text-secondary);
+}
+
+/* Keyboard focus on anything in the pane that is not a control (a scroll region the browser
+   makes focusable). The theme's ring, not the browser's (1px auto blue). One rule for every
+   such region in the pane. */
+.job-detail :where(div, p, span, section, article, pre):focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* A section under a hairline (About, the full description). */
+.job-detail__rule {
+  padding-block-start: var(--spacing-5);
+  border-block-start: 1px solid var(--color-border);
+}
+/* Keep paragraph breaks. Long URLs must also wrap when the stack sizes this start-aligned item. */
+.job-detail__prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* A requirement's mark: met (check, success) or not (warning), on its tint. */
+.job-detail__mark {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+}
+.job-detail__mark[data-tone="success"] { background: var(--color-success-muted); color: var(--color-icon-success); }
+.job-detail__mark[data-tone="warning"] { background: var(--color-warning-muted); color: var(--color-icon-warning); }
+
+/* Status wording that carries a tone as well as its words and icon. */
+.job-detail__tone[data-tone="error"] { color: var(--color-text-error); }
+.job-detail__tone[data-tone="warning"] { color: var(--color-text-warning); }
+.job-detail__tone[data-tone="success"] { color: var(--color-text-success); }
+.job-detail__caps { text-transform: uppercase; letter-spacing: 0.03em; }
+
+/* The review's sub-scores: label, bar, percentage on one row. */
+.job-detail__subscore-label { flex: 0 0 128px; }
+.job-detail__subscore-bar { flex: 1; min-width: 0; }
+.job-detail__subscore-value { flex: 0 0 40px; text-align: end; font-variant-numeric: tabular-nums; }
+/* Red flags and skill gaps share a row and wrap below 2 × 230px. */
+.job-detail__flags > * { flex: 1 1 230px; min-width: 0; }
+
+/* 2. The review panel: nothing in it wider than the pane; the category note sits at the end of
+      its header row. */
+.review-panel { overflow: hidden; min-width: 0; max-width: 100%; }
+.review-panel__end { margin-inline-start: auto; }
+
+/* 3. The single pane (760px and below): the column fills the pane and the header wraps (the
+      ring drops under the title). */
+@media (max-width: 760px) {
+  .job-detail { width: 100%; padding: var(--spacing-5) var(--spacing-4) 48px; }
+  .job-detail__header { flex-wrap: wrap; }
+}
+
+/* A button label sized to its longest words (detailControls.tsx: StableLabel). */
+.stable-label { display: inline-grid; }
+.stable-label > * { grid-area: 1 / 1; }
+.stable-label__ghost { visibility: hidden; }

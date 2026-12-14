@@ -82,22 +82,27 @@ describe("JobPreferencesForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove London" }));
     fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
 
-    const error = await screen.findByText("Pick at least one location.", { selector: ".field-error" });
+    await screen.findAllByText("Pick at least one location.");
     const combobox = screen.getByRole("combobox");
     const summaryLink = screen.getByRole("link", { name: "Pick at least one location." });
     await waitFor(() => expect(document.activeElement).toBe(combobox));
     expect(summaryLink.getAttribute("href")).toBe(`#${combobox.id}`);
     expect(combobox.getAttribute("aria-invalid")).toBe("true");
-    expect(combobox.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
-    expect(error.id).not.toBe("");
+    // The field's own message (not the summary link) describes the combobox.
+    const described = (combobox.getAttribute("aria-describedby") ?? "").split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    expect(described).toContain("Pick at least one location.");
   });
 
   test("updates interpretation preview from live values and keeps save/reset baselines synchronized", async () => {
     mocks.saveJobPreferences.mockResolvedValue({ status: "success", savedAt: "2026-07-10T12:00:00Z" });
     render(<JobPreferencesForm profile={profile} locations={[{ location: "London", count: 12 }, { location: "Paris", count: 7 }]} />);
     fireEvent.focus(screen.getByRole("combobox"));
-    fireEvent.mouseDown(screen.getByRole("option", { name: /Paris/ }));
-    expect(screen.getByText(/London, Paris/)).toBeTruthy();
+    // The picker's list fills in a tick after focus (Astryx Typeahead).
+    const paris = await screen.findByRole("option", { name: /Paris/ });
+    fireEvent.mouseDown(paris);
+    fireEvent.click(paris);
+    expect(await screen.findByText(/London, Paris/)).toBeTruthy();
     const guidance = screen.getByLabelText("Companies and industries", { selector: "textarea" });
     fireEvent.change(guidance, { target: { value: "Prefer climate companies" } });
     expect(screen.getByText(/Current company guidance: Prefer climate companies/)).toBeTruthy();

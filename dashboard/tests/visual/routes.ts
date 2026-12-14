@@ -50,6 +50,26 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   // requests to a local canary, driven only by tests/sandbox/sandbox.spec.ts.
   { id: "agent-sandbox-harness", path: "/ui-gallery/sandbox-harness", access: "public", family: "agent", state: "sandbox-harness", shell: "none", source: "app/ui-gallery/sandbox-harness/page.tsx", harness: "tests/sandbox/sandbox.spec.ts" },
   { id: "agent-sandbox-harness-baseline-csp", path: "/ui-gallery/sandbox-harness/baseline-csp", access: "public", family: "agent", state: "sandbox-harness-baseline-csp", shell: "none", source: "app/ui-gallery/sandbox-harness/baseline-csp/page.tsx", harness: "tests/sandbox/sandbox.spec.ts" },
+  // The Astryx theme proof page (Astryx plan Task 1): one of every control, read for computed
+  // styles in both modes by tests/theme/theme-contract.spec.ts. Include it in the public baseline matrix.
+  { id: "theme-proof", path: "/ui-gallery/theme-proof", access: "public", family: "system-states", state: "theme-proof", shell: "none", source: "app/ui-gallery/theme-proof/page.tsx" },
+  // The production profile settings forms with fixed data and a stubbed save action (Astryx plan Task 5),
+  // driven by tests/theme/profile-forms.spec.ts: the first edit to each kind of field is kept, saved and reset.
+  { id: "profile-forms-harness", path: "/ui-gallery/profile-forms", access: "public", family: "profile", state: "forms-harness", shell: "none", source: "app/ui-gallery/profile-forms/page.tsx", harness: "tests/theme/profile-forms.spec.ts" },
+  // The production board (the public one) with fixed rows (Astryx plan Task 6), driven by
+  // tests/theme/board.spec.ts: card selection, the filter menus, the pay slider, the virtualized list, typing.
+  { id: "board-harness", path: "/ui-gallery/board", access: "public", family: "board", state: "harness", shell: "board", source: "app/ui-gallery/board/page.tsx", harness: "tests/theme/board.spec.ts" },
+  // The production job detail with fixed data (Astryx plan Task 7), driven by tests/theme/board.spec.ts:
+  // the detail read's ready, loading and failed states, wrapping, 44px controls.
+  { id: "board-detail-harness", path: "/ui-gallery/board/detail", access: "public", family: "board", state: "detail-harness", shell: "none", source: "app/ui-gallery/board/detail/page.tsx", harness: "tests/theme/board.spec.ts" },
+  // The production workspace and companies pages' bodies in the app shell, with fixed sample data and stubbed
+  // actions (Astryx plan Task 8), driven by tests/theme/workspaces.spec.ts: each row action, the memo's typing,
+  // status changes, failure and Undo, no overflow at 390px, every control 44px, every chip 4.5:1.
+  { id: "workspaces-harness", path: "/ui-gallery/workspaces", access: "public", family: "workspaces", state: "harness", shell: "none", source: "app/ui-gallery/workspaces/page.tsx", harness: "tests/theme/workspaces.spec.ts" },
+  // The agent page's harness (Astryx plan Task 10): the real page tree from a server component with stubbed routes,
+  // driven by its browser spec (every state, both modes, 320 to 1440, focus after each action, long content).
+  { id: "agent-harness", path: "/ui-gallery/agent", access: "public", family: "agent", state: "harness", shell: "none", source: "app/ui-gallery/agent/page.tsx", harness: "tests/theme/agent.spec.ts" },
+  { id: "secondary-harness", path: "/ui-gallery/secondary", access: "public", family: "analytics", state: "harness", shell: "none", source: "app/ui-gallery/secondary/page.tsx", harness: "tests/theme/secondary.spec.ts" },
   // The render smoke's replay page (plan Task 2.11): one recorded or hand-written agent
   // surface by name, rendered only when the server sets SURFACE_REPLAY=1.
   { id: "agent-surface-replay", path: "/ui-gallery/surface-replay", access: "public", family: "agent", state: "surface-replay", shell: "none", source: "app/ui-gallery/surface-replay/page.tsx", harness: "tests/sandbox/render-smoke.spec.ts" },
@@ -62,21 +82,21 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   { id: "companies-default", path: "/companies", access: "authenticated", family: "companies", state: "default", shell: "app", source: "app/companies/page.tsx",
     // The credit banner follows the shared discovery pipeline; the 200-card corpus list
     // (tens of thousands of px) and its count line change as companies are classified.
-    live: { hide: [".rf-credit-banner", ".rf-company-toolbar ~ *"], mask: [".rf-company-tabs"] } },
+    live: { hide: ["[data-company-credit]", "[data-company-toolbar] ~ *"], mask: ["[data-company-tabs]"] } },
   { id: "analytics-default", path: "/analytics", access: "authenticated", family: "analytics", state: "default", shell: "app", source: "app/analytics/page.tsx",
     // KPI deltas and the summary sentence appear/wrap with the data; every section below
     // the section nav is live aggregates (covered by the analytics data-viz fixture).
-    live: { hide: [".rf-analytics-kpi div:has(> .rf-kpi-delta__value)", ".rf-analytics-summary", ".rf-analytics-nav ~ *"], mask: [".rf-analytics-kpi__value"] } },
+    live: { hide: [".analytics-kpi-delta", ".analytics-summary", ".analytics-nav ~ *"], mask: [".analytics-kpi-value"] } },
   // Workspace pages (plan Tasks 1.5 to 1.11) render the user's own rows from the
   // production database below a fixed page header; the gallery fixtures cover the bodies.
   { id: "shortlist-default", path: "/shortlist", access: "authenticated", family: "workspaces", state: "default", shell: "app", source: "app/shortlist/page.tsx",
-    live: { hide: [".rf-workspace-live"], mask: [] } },
+    live: { hide: ["[data-workspace-live]"], mask: [] } },
   { id: "applications-default", path: "/applications", access: "authenticated", family: "workspaces", state: "applications", shell: "app", source: "app/applications/page.tsx",
-    live: { hide: [".rf-workspace-live"], mask: [] } },
+    live: { hide: ["[data-workspace-live]"], mask: [] } },
   { id: "looking-for-default", path: "/looking-for", access: "authenticated", family: "workspaces", state: "looking-for", shell: "app", source: "app/looking-for/page.tsx",
-    live: { hide: [".rf-workspace-live"], mask: [] } },
+    live: { hide: ["[data-workspace-live]"], mask: [] } },
   { id: "documents-default", path: "/documents", access: "authenticated", family: "workspaces", state: "documents", shell: "app", source: "app/documents/page.tsx",
-    live: { hide: [".rf-workspace-live"], mask: [] } },
+    live: { hide: ["[data-workspace-live]"], mask: [] } },
   { id: "feedback-default", path: "/feedback", access: "authenticated", family: "feedback", state: "default", shell: "app", source: "app/feedback/page.tsx" },
   { id: "billing-default", path: "/billing", access: "authenticated", family: "billing", state: "default", shell: "app", source: "app/billing/page.tsx" },
   { id: "profile-hub", path: "/profile", access: "authenticated", family: "profile", state: "default", shell: "app", source: "app/profile/layout.tsx" },
@@ -91,6 +111,9 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   { id: "admin-classification", path: "/admin/classification", access: "authenticated", family: "admin", state: "classification", shell: "app", source: "app/admin/classification/page.tsx", adminOnly: true },
   { id: "onboarding", path: "/onboarding", access: "authenticated", family: "onboarding", state: "default", shell: "entry", source: "app/onboarding/page.tsx", authState: "onboarding" },
   ...["selected", "filter-empty", "loading", "error-retry"].map((state) => fixture("board", state)),
+  // Long content (Astryx plan Task 12, Review Focus 3): a job card and detail with a long title, a long company and a long
+  // primary label, so a pill-shaped control that does not wrap or truncate shows up at 390px. The path is the bare state name.
+  { id: "board-long-content-fixture", path: "/ui-gallery/states/long-content", access: "public", family: "board", state: "long-content", shell: "none", fixtureFor: "board" },
   fixture("companies", "empty"), fixture("analytics", "data-viz"), fixture("billing", "current"),
   fixture("profile", "error"), fixture("profile", "disabled"), fixture("profile", "destructive"),
   fixture("admin", "empty"), fixture("agent", "empty"), fixture("agent", "budget"), fixture("agent", "disabled"),

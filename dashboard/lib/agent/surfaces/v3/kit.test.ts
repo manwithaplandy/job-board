@@ -1,46 +1,133 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { KIT_CSS, KIT_JS } from "@/lib/agent/surfaces/v3/kit";
-import { KIT_TOKENS, KIT_TOKEN_NAMES } from "@/lib/agent/surfaces/v3/kitTokens";
+import {
+  KIT_LITERAL_TOKENS,
+  KIT_TOKENS,
+  KIT_TOKEN_DERIVED,
+  KIT_TOKEN_NAMES,
+  KIT_TOKEN_SOURCES,
+  withAlpha,
+} from "@/lib/agent/surfaces/v3/kitTokens";
 import { parseThemeTokens } from "@/lib/agent/surfaces/v3/themeTokens";
 import { buildSandboxDocument, checkV3Static } from "@/lib/agent/surfaces/v3/document";
 import { ASK_INVISIBLE_SOURCE, ASK_TEXT_MAX } from "@/lib/agent/surfaces/v3/bridge";
+import { contrast } from "@/lib/theme/contrast";
+import { palette } from "@/themes/sunny/palette";
 
 /** The kit's own cap: it is not counted against the model's 60,000 bytes (spec 08 S9, spec 09 S5.3 utility CSS + ui runtime). */
 const KIT_BYTES_BUDGET = 140_000;
 
-const GLOBALS_CSS = readFileSync(join(__dirname, "../../../../app/globals.css"), "utf8");
+/**
+ * The 55 token names stored, model-written views were generated against (the task brief says 56; the list had 55
+ * before this task). The kit's contract: a name never goes, only its value may change. A snapshot, not read from the module under test.
+ */
+const KIT_TOKEN_NAMES_BEFORE_THE_RESKIN = [
+  "--font-size-small", "--font-size-caption", "--font-size-help", "--font-size-control", "--font-size-body",
+  "--space-1", "--space-2", "--space-3", "--space-4", "--space-5", "--space-6", "--space-8",
+  "--radius-badge", "--radius-control", "--radius-card", "--target-size", "--control-height",
+  "--bg-page", "--bg-surface", "--bg-muted", "--border", "--border-strong",
+  "--text-primary", "--text-secondary", "--text-muted",
+  "--accent", "--accent-hover", "--accent-solid", "--accent-solid-hover", "--accent-bg", "--text-on-accent",
+  "--success", "--success-bg", "--warning", "--warning-bg", "--danger", "--danger-bg",
+  "--focus-ring", "--focus-halo",
+  "--chart-stage", "--chart-good", "--chart-bad", "--chart-amber", "--chart-muted", "--chart-violet",
+  "--accent-border", "--success-border", "--warning-border", "--danger-border",
+  "--font-size-heading", "--elevation-card", "--shadow-popover", "--motion-fast", "--ease-standard",
+  "--control-height-compact",
+];
 
 function varsUsed(text: string): string[] {
   return [...new Set([...text.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((m) => m[1]))];
 }
 
+/** The kit's two token blocks, cut out of KIT_CSS, so what is left is the rules alone. */
+function withoutTokenBlocks(css: string): string {
+  return css.replace(/:root(?:\[data-theme="dark"\])? \{[^}]*\}/g, "");
+}
+
 describe("variant 3 kit tokens", () => {
-  test("every kit token equals its value in app/globals.css, light and dark", () => {
-    const app = parseThemeTokens(GLOBALS_CSS);
-    expect(app).not.toBeNull();
-    for (const n of KIT_TOKEN_NAMES) {
-      expect({ token: n, value: KIT_TOKENS.light[n] }).toEqual({ token: n, value: app!.light[n] });
-      // A token the dark block does not restate keeps its light value.
-      expect({ token: n, value: KIT_TOKENS.dark[n] }).toEqual({ token: n, value: app!.dark[n] ?? app!.light[n] });
+  test("the kit's token names are exactly the 55 that stored views were written against", () => {
+    expect(KIT_TOKEN_NAMES_BEFORE_THE_RESKIN).toHaveLength(55);
+    expect([...KIT_TOKEN_NAMES].sort()).toEqual([...KIT_TOKEN_NAMES_BEFORE_THE_RESKIN].sort());
+    expect(Object.keys(KIT_TOKENS.light).sort()).toEqual([...KIT_TOKEN_NAMES_BEFORE_THE_RESKIN].sort());
+    expect(Object.keys(KIT_TOKENS.dark).sort()).toEqual([...KIT_TOKEN_NAMES_BEFORE_THE_RESKIN].sort());
+  });
+
+  test("every token name has exactly one origin: a palette source, a palette-derived value, or the marked literal block", () => {
+    const origins = (n: string) => [n in KIT_TOKEN_SOURCES, n in KIT_TOKEN_DERIVED, n in KIT_LITERAL_TOKENS].filter(Boolean).length;
+    for (const n of KIT_TOKEN_NAMES) expect({ token: n, origins: origins(n) }).toEqual({ token: n, origins: 1 });
+    // And nothing in a table that is not a kit token.
+    const names: readonly string[] = KIT_TOKEN_NAMES;
+    for (const n of [...Object.keys(KIT_TOKEN_SOURCES), ...Object.keys(KIT_TOKEN_DERIVED), ...Object.keys(KIT_LITERAL_TOKENS)]) {
+      expect({ token: n, listed: names.includes(n) }).toEqual({ token: n, listed: true });
     }
   });
 
-  // PR 5 Task 5.1 (spec 08 S9.1): the tokens a rich view needs, checked by the parity test above.
-  test("the kit carries the S9.1 tokens, light and dark, equal to app/globals.css", () => {
-    const app = parseThemeTokens(GLOBALS_CSS)!;
-    const added = [
-      "--accent-border", "--success-border", "--warning-border", "--danger-border", "--font-size-heading",
-      "--elevation-card", "--shadow-popover", "--motion-fast", "--ease-standard", "--control-height-compact",
-    ];
-    const names: readonly string[] = KIT_TOKEN_NAMES;
-    const kit = parseThemeTokens(KIT_CSS)!;
-    for (const n of added) {
-      expect({ token: n, listed: names.includes(n) }).toEqual({ token: n, listed: true });
-      expect({ token: n, light: kit.light[n] }).toEqual({ token: n, light: app.light[n] });
-      expect({ token: n, dark: kit.dark[n] }).toEqual({ token: n, dark: app.dark[n] ?? app.light[n] });
+  test("a sourced token's light value is palette[source][0] and its dark value palette[source][1]", () => {
+    const entries = Object.entries(KIT_TOKEN_SOURCES);
+    expect(entries.length).toBeGreaterThan(30);
+    for (const [name, source] of entries) {
+      const n = name as keyof typeof KIT_TOKENS.light;
+      expect({ token: name, light: KIT_TOKENS.light[n] }).toEqual({ token: name, light: palette[source][0] });
+      expect({ token: name, dark: KIT_TOKENS.dark[n] }).toEqual({ token: name, dark: palette[source][1] });
     }
+  });
+
+  test("the sources the plan names: --accent is the link colour, the primary fill is main on onMain, the surface is the frame's fill", () => {
+    expect(KIT_TOKEN_SOURCES["--accent"]).toBe("link");
+    expect(KIT_TOKEN_SOURCES["--accent-solid"]).toBe("main");
+    expect(KIT_TOKEN_SOURCES["--accent-solid-hover"]).toBe("mainHover");
+    expect(KIT_TOKEN_SOURCES["--text-on-accent"]).toBe("onMain");
+    expect(KIT_TOKEN_SOURCES["--bg-surface"]).toBe("surface");
+    expect(KIT_TOKEN_SOURCES["--focus-ring"]).toBe("focus");
+    // The chart tokens are the categorical data colours, the same pairing the app's own charts use
+    // (components/analytics/chartColors.ts).
+    expect(KIT_TOKEN_SOURCES).toMatchObject({
+      "--chart-stage": "data4", "--chart-good": "data2", "--chart-bad": "data5", "--chart-amber": "data3", "--chart-muted": "data6", "--chart-violet": "data1",
+    });
+    // The Aubergine surface, not the old blue-grey literal that the frame's dark fill used to be.
+    expect(KIT_TOKENS.dark["--bg-surface"]).toBe(palette.surface[1]);
+    expect(KIT_TOKENS.light["--bg-surface"]).toBe(palette.surface[0]);
+  });
+
+  /** A #rrggbb colour's channels, read here and not through the module under test. */
+  const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(",");
+
+  test("a derived token is exactly a palette colour at its alpha, light and dark; the literal block holds no colour", () => {
+    const [halo, shadow] = [palette.focus, palette.onMain];
+    expect(KIT_TOKENS.light["--focus-halo"]).toBe(`rgba(${channels(halo[0])},0.18)`);
+    expect(KIT_TOKENS.dark["--focus-halo"]).toBe(`rgba(${channels(halo[1])},0.3)`);
+    expect(KIT_TOKENS.light["--shadow-popover"]).toBe(`0 2px 4px rgba(${channels(shadow[0])},0.08), 0 8px 24px rgba(${channels(shadow[0])},0.16)`);
+    expect(KIT_TOKENS.dark["--shadow-popover"]).toBe(`0 2px 4px rgba(${channels(shadow[1])},0.3), 0 8px 24px rgba(${channels(shadow[1])},0.42)`);
+    expect(Object.keys(KIT_TOKEN_DERIVED).sort()).toEqual(["--focus-halo", "--shadow-popover"]);
+    for (const [name, value] of Object.entries(KIT_LITERAL_TOKENS)) {
+      expect({ token: name, colour: /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i.test(value) }).toEqual({ token: name, colour: false });
+    }
+  });
+
+  test("the alpha derivation fails loudly on anything but #rrggbb", () => {
+    expect(withAlpha("#6b3f86", 0.5)).toBe("rgba(107,63,134,0.5)");
+    for (const bad of ["#abc", "#6b3f8680", "rgba(1,2,3,1)", "6b3f86", "#6b3f8g", "", "#6B3F86 "]) {
+      expect(() => withAlpha(bad, 0.5), bad).toThrow(/#rrggbb/);
+    }
+    // A palette source the derivation reads is itself six-digit hex.
+    for (const spec of Object.values(KIT_TOKEN_DERIVED)) for (const mode of [0, 1] as const) expect(palette[spec.source][mode]).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
+  test("KIT_CSS declares exactly these values, light and dark", () => {
+    const kit = parseThemeTokens(KIT_CSS);
+    expect(kit).not.toBeNull();
+    for (const n of KIT_TOKEN_NAMES) {
+      expect({ token: n, light: kit!.light[n] }).toEqual({ token: n, light: KIT_TOKENS.light[n] });
+      expect({ token: n, dark: kit!.dark[n] }).toEqual({ token: n, dark: KIT_TOKENS.dark[n] });
+    }
+  });
+
+  test("outside the two token blocks the kit's CSS holds no colour of its own, and the old frame fill is gone", () => {
+    const rest = withoutTokenBlocks(KIT_CSS);
+    expect(rest.length).toBeGreaterThan(5_000);
+    expect(rest).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i);
+    expect(KIT_CSS.toLowerCase()).not.toContain("#1a1f2a");
   });
 
   test("KIT_CSS defines every token the kit uses for light and dark", () => {
@@ -50,6 +137,31 @@ describe("variant 3 kit tokens", () => {
     expect(used.length).toBeGreaterThan(10);
     for (const n of [...used, ...KIT_TOKEN_NAMES]) {
       expect({ token: n, light: n in kit!.light, dark: n in kit!.dark }).toEqual({ token: n, light: true, dark: true });
+    }
+  });
+
+  // The floors the palette was chosen to meet, held for the pairs the kit draws (WCAG: 4.5 for text, 3 for a
+  // control's boundary, a mark, or a focus ring).
+  test("the kit's own pairs meet the contrast floors in both modes", () => {
+    for (const [mode, t] of [["light", KIT_TOKENS.light], ["dark", KIT_TOKENS.dark]] as const) {
+      const text: Array<[string, string, string]> = [
+        ["--text-primary", "--bg-surface", "body text"], ["--text-secondary", "--bg-surface", "secondary text"],
+        ["--text-muted", "--bg-surface", "muted text"], ["--text-secondary", "--bg-muted", "secondary on muted"],
+        ["--text-primary", "--bg-muted", "primary on muted"], ["--accent", "--bg-surface", "link text"],
+        ["--accent", "--accent-bg", "accent chip"], ["--success", "--success-bg", "success chip"],
+        ["--warning", "--warning-bg", "warning chip"], ["--danger", "--danger-bg", "danger chip"],
+        ["--text-secondary", "--bg-surface", "a placeholder on the field's fill"], ["--text-secondary", "--bg-muted", "a placeholder on a tint"],
+        ["--text-primary", "--accent-bg", "a selected option's label"],
+        ["--text-on-accent", "--accent-solid", "primary button"], ["--text-on-accent", "--accent-solid-hover", "primary button hovered"],
+      ];
+      for (const [fg, bg, what] of text) expect({ mode, what, ratio: contrast(t[fg as keyof typeof t], t[bg as keyof typeof t]) >= 4.5 }).toEqual({ mode, what, ratio: true });
+      const marks: Array<[string, string, string]> = [
+        ["--border-strong", "--bg-surface", "a field's boundary"], ["--focus-ring", "--bg-surface", "the focus ring"],
+        ["--focus-ring", "--bg-muted", "the focus ring on a tint"], ["--focus-ring", "--accent-bg", "a selected option's border on its own fill"],
+        ["--chart-stage", "--bg-surface", "a chart mark"], ["--chart-good", "--bg-surface", "a chart mark"], ["--chart-bad", "--bg-surface", "a chart mark"],
+        ["--chart-amber", "--bg-surface", "a chart mark"], ["--chart-violet", "--bg-surface", "a chart mark"], ["--chart-muted", "--bg-surface", "a chart axis"],
+      ];
+      for (const [fg, bg, what] of marks) expect({ mode, what: `${what} ${fg}`, ratio: contrast(t[fg as keyof typeof t], t[bg as keyof typeof t]) >= 3 }).toEqual({ mode, what: `${what} ${fg}`, ratio: true });
     }
   });
 
@@ -261,5 +373,186 @@ describe("variant 3 kit script", () => {
       expect({ setup, before: code.indexOf(setup) > 0 && code.indexOf(setup) < hostAt }).toEqual({ setup, before: true });
     }
     expect(code).toMatch(/var host = \{[\s\S]*?ask: ask,/);
+  });
+});
+
+// Task 11 (the Sunny side reskin): the shapes. Controls are fully rounded pills at 44px, the card has 18px corners and
+// no shadow, the primary button is the palette's main on onMain. Only values and shapes changed: every class name in
+// the S9.3 table above is still defined.
+describe("variant 3 kit shapes (Task 11)", () => {
+  const all = rules(KIT_CSS.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, ""));
+  /** The declarations of every rule whose selector list names `selector` exactly. */
+  const bodyOf = (selector: string) => all.filter(([sel]) => sel.includes(selector)).map(([, body]) => body).join(" ");
+
+  const PILL_CONTROLS = [
+    "jb-button", "jb-field input", ".jb-select__button", ".jb-toggle__switch", ".jb-segmented__group", ".jb-segmented__option",
+    ".jb-tabs__tab", ".jb-chart-pick", ".jb-table__more",
+  ];
+  test("every control is fully rounded", () => {
+    for (const selector of PILL_CONTROLS) {
+      expect({ selector, radius: /border-radius: var\(--radius-badge\);/.test(bodyOf(selector)) }).toEqual({ selector, radius: true });
+    }
+    expect(KIT_TOKENS.light["--radius-badge"]).toBe("999px");
+  });
+
+  test("every control is at least 44px tall", () => {
+    for (const selector of ["jb-button", ".jb-select__button", ".jb-select__option", ".jb-toggle__switch", ".jb-segmented__option", ".jb-tabs__tab", ".jb-chart-pick", ".jb-table__more"]) {
+      expect({ selector, tall: /min-height: var\(--target-size\);/.test(bodyOf(selector)) }).toEqual({ selector, tall: true });
+    }
+    expect(bodyOf("jb-field input")).toMatch(/min-height: var\(--control-height\);/);
+  });
+
+  test("a badge is a pill, and it is a label, not a target: it needs no 44px minimum and keeps one line's height", () => {
+    const badge = bodyOf(".jb-badge");
+    expect(badge).toMatch(/border-radius: var\(--radius-badge\);/);
+    expect(badge).not.toMatch(/min-height:\s*var\(--target-size\)/);
+    expect(badge).not.toMatch(/white-space:\s*nowrap/);
+  });
+
+  test("a card has 18px corners and is flat", () => {
+    expect(KIT_TOKENS.light["--radius-card"]).toBe("18px");
+    expect(KIT_TOKENS.dark["--radius-card"]).toBe("18px");
+    for (const selector of [".jb-card", ".card", ".card-muted"]) {
+      const body = bodyOf(selector);
+      expect({ selector, radius: /border-radius: var\(--radius-card\);/.test(body), flat: !/box-shadow/.test(body) }).toEqual({ selector, radius: true, flat: true });
+    }
+    expect(KIT_TOKENS.light["--elevation-card"]).toBe("none");
+  });
+
+  test("the primary button is the main fill with its on-colour; hover is the deeper main", () => {
+    const base = all.find(([sel]) => sel.length === 1 && sel[0] === "jb-button")![1];
+    expect(base).toMatch(/background: var\(--accent-solid\);/);
+    expect(base).toMatch(/color: var\(--text-on-accent\);/);
+    expect(bodyOf("jb-button:hover")).toMatch(/background: var\(--accent-solid-hover\);/);
+    expect(bodyOf('jb-button[variant="secondary"]')).toMatch(/background: var\(--bg-surface\);/);
+  });
+
+  test("selected, checked and progress states take the interaction colour, never the marigold fill", () => {
+    for (const selector of [".jb-slider__input", '.jb-toggle__switch[aria-checked="true"] .jb-toggle__track', ".jb-meter__fill", ".jb-timeline__item::before"]) {
+      const body = bodyOf(selector);
+      expect({ selector, interaction: /var\(--focus-ring\)/.test(body), marigold: /var\(--accent-solid/.test(body) }).toEqual({ selector, interaction: true, marigold: false });
+    }
+  });
+
+  test("the focus ring is the outline alone, as Astryx draws it: no halo", () => {
+    expect(KIT_CSS).toMatch(/outline: 2px solid var\(--focus-ring\);/);
+    expect(withoutTokenBlocks(KIT_CSS)).not.toContain("--focus-halo");
+  });
+
+  test("the font stack is still the system fonts (the frame's CSP has font-src 'none')", () => {
+    expect(KIT_CSS).toContain('font-family: system-ui, -apple-system, "Segoe UI", sans-serif;');
+  });
+
+  test("a selected segmented option and tab carry a 2px border in the interaction colour; every one reserves the same 2px", () => {
+    for (const selector of [".jb-segmented__option", ".jb-tabs__tab"]) {
+      const base = all.find(([sel]) => sel.length === 1 && sel[0] === selector)![1];
+      expect({ selector, reserved: /border: 2px solid transparent;/.test(base) }).toEqual({ selector, reserved: true });
+    }
+    expect(bodyOf('.jb-segmented__option[aria-checked="true"]')).toMatch(/border-color: var\(--focus-ring\);/);
+    expect(bodyOf('.jb-tabs__tab[aria-selected="true"]')).toMatch(/border-color: var\(--focus-ring\);/);
+    // The selection moves nothing: a weight change would change a label's width, so the mark is the border alone.
+    for (const selector of ['.jb-segmented__option[aria-checked="true"]', '.jb-tabs__tab[aria-selected="true"]']) expect(bodyOf(selector)).not.toMatch(/font-weight/);
+    // The old bottom-only border (a curved arc under a pill) is gone.
+    expect(bodyOf(".jb-tabs__tab")).not.toMatch(/border-bottom/);
+    // The border is told from the group's fill and from the surface by 3:1 or more, in both modes.
+    for (const t of [KIT_TOKENS.light, KIT_TOKENS.dark]) {
+      for (const fill of ["--bg-muted", "--bg-surface", "--accent-bg"] as const) expect(contrast(t["--focus-ring"], t[fill]), fill).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test("under forced colours the switch keeps an edge and a thumb, and the selected tab and option are told by system colours", () => {
+    const at = KIT_CSS.indexOf("@media (forced-colors: active)");
+    expect(at).toBeGreaterThan(0);
+    const block = blockAt(KIT_CSS, KIT_CSS.indexOf("{", at));
+    const inside = rules(block);
+    const of = (sel: string) => inside.filter(([s]) => s.includes(sel)).map(([, b]) => b).join(" ");
+    expect(of(".jb-toggle__track")).toMatch(/border: 2px solid ButtonText;/);
+    expect(of(".jb-toggle__thumb")).toMatch(/background: ButtonText;/);
+    expect(of('.jb-toggle__switch[aria-checked="true"] .jb-toggle__track')).toMatch(/background: Highlight;/);
+    expect(of('.jb-toggle__switch[aria-checked="true"] .jb-toggle__thumb')).toMatch(/background: HighlightText;/);
+    for (const sel of ['.jb-segmented__option[aria-checked="true"]', '.jb-tabs__tab[aria-selected="true"]']) {
+      expect(of(sel)).toMatch(/background: Highlight;/);
+      expect(of(sel)).toMatch(/color: HighlightText;/);
+    }
+    // Those two opt out of forced colours, which would leave their focus outline in a palette colour on the user's
+    // canvas: under forced colours the outline is the user's text colour.
+    for (const sel of ['.jb-segmented__option[aria-checked="true"]:focus-visible', '.jb-tabs__tab[aria-selected="true"]:focus-visible']) {
+      expect(of(sel)).toMatch(/outline-color: CanvasText;/);
+    }
+  });
+
+  test("a placeholder is the kit's secondary text colour at full opacity, so it is not the browser's grey", () => {
+    const body = bodyOf("jb-field input::placeholder");
+    expect(body).toMatch(/color: var\(--text-secondary\);/);
+    expect(body).toMatch(/opacity: 1;/);
+    expect(bodyOf("textarea::placeholder")).toMatch(/color: var\(--text-secondary\);/);
+  });
+});
+
+
+// Task M fix round 1, C2. A view may hold a range input and a textarea it wrote itself, and jb-slider's own input is
+// a native range: all drew in the browser's look (in dark the range's track was the browser's grey, rgb(59, 59, 59),
+// 1.4:1 on the surface; a textarea's focus ring was the browser's blue `outline: auto`). The kit draws them from its
+// tokens, in rules that weigh nothing (:where), so whatever a view wrote for its own element still wins.
+describe("variant 3 kit: a bare range input and a bare textarea (fix round 1, C2)", () => {
+  const all = rules(KIT_CSS.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, ""));
+  const exactly = (selector: string) => all.filter(([sel]) => sel.includes(selector)).map(([, body]) => body).join(" ");
+  const RANGE = ':where(input[type="range"])';
+  const AREA = ":where(textarea)";
+
+  test("the range's track is the kit's control boundary and its thumb the interaction colour, in both engines' parts", () => {
+    expect(exactly(RANGE)).toMatch(/-webkit-appearance: none;/);
+    expect(exactly(RANGE)).toMatch(/(?:^|[\s;])appearance: none;/);
+    expect(exactly(RANGE)).toMatch(/background: transparent;/);
+    for (const track of ["::-webkit-slider-runnable-track", "::-moz-range-track"]) {
+      const body = exactly(RANGE + track);
+      expect({ track, fill: /background: var\(--border-strong\);/.test(body), round: /border-radius: var\(--radius-badge\);/.test(body), height: /height: var\(--space-1\);/.test(body) }).toEqual({ track, fill: true, round: true, height: true });
+    }
+    for (const thumb of ["::-webkit-slider-thumb", "::-moz-range-thumb"]) {
+      const body = exactly(RANGE + thumb);
+      expect({ thumb, fill: /background: var\(--focus-ring\);/.test(body), round: /border-radius: var\(--radius-badge\);/.test(body), size: /width: var\(--space-4\);/.test(body) && /height: var\(--space-4\);/.test(body), flat: /border: 0;/.test(body) }).toEqual({ thumb, fill: true, round: true, size: true, flat: true });
+    }
+    // WebKit and Blink do not centre a thumb taller than its track; Gecko does.
+    expect(exactly(RANGE + "::-webkit-slider-thumb")).toMatch(/margin-top: calc\(\(var\(--space-1\) - var\(--space-4\)\) \/ 2\);/);
+    // One engine's part in a selector list makes the other engine drop the whole rule: each has a rule of its own.
+    for (const [sel] of all) expect(sel.some((one) => one.includes("::-webkit-")) && sel.some((one) => one.includes("::-moz-")), sel.join(", ")).toBe(false);
+  });
+
+  test("a track and a thumb can be seen on the surface: 3:1 in both modes", () => {
+    for (const [mode, i] of [["light", 0], ["dark", 1]] as const) {
+      expect(contrast(palette[KIT_TOKEN_SOURCES["--border-strong"]][i], palette.surface[i]), `${mode} track`).toBeGreaterThanOrEqual(3);
+      expect(contrast(palette[KIT_TOKEN_SOURCES["--focus-ring"]][i], palette.surface[i]), `${mode} thumb`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test("a bare textarea has the kit's type, fill, border, padding and corners", () => {
+    const body = exactly(AREA);
+    for (const declaration of [
+      "font: inherit;", "font-size: var(--font-size-control);", "line-height: 1.5;", "padding: var(--space-2) var(--space-3);",
+      "border: 1px solid var(--border-strong);", "border-radius: var(--radius-control);", "background: var(--bg-surface);", "color: var(--text-primary);",
+    ]) {
+      expect(body, declaration).toContain(declaration);
+    }
+  });
+
+  test("both take the kit's focus ring, not the browser's", () => {
+    for (const selector of [':where(input[type="range"]:focus-visible)', ":where(textarea:focus-visible)"]) {
+      expect(exactly(selector), selector).toMatch(/outline: 2px solid var\(--focus-ring\);\s*outline-offset: 2px;/);
+    }
+  });
+
+  test("the element and its states have zero specificity, including disabled and focus-visible", () => {
+    const named = all.flatMap(([sel]) => sel).filter((one) => /textarea|type="range"|slider-thumb|slider-runnable-track|range-thumb|range-track/.test(one));
+    // The placeholder rule (Task 11) is the kit's earlier rule, left as it was.
+    const added = named.filter((one) => one !== "textarea::placeholder");
+    expect(added.length).toBeGreaterThanOrEqual(9);
+    for (const one of added) expect(one, one).toMatch(/^:where\((?:textarea|input\[type="range"\])(?::disabled|:focus-visible)?\)(?:::-[a-z-]+)?$/);
+  });
+
+  test("jb-slider's own input keeps its 44px target and takes the same track and thumb", () => {
+    const own = exactly(".jb-slider__input");
+    expect(own).toMatch(/min-height: var\(--target-size\);/);
+    // Nothing in its class rule puts the browser's look back.
+    expect(own).not.toMatch(/appearance:\s*auto/);
   });
 });

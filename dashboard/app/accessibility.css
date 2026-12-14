@@ -1,0 +1,48 @@
+/* A top-layer popover defaults to CanvasText. Give it the theme's text colour
+   below Astryx's layers so an inverse tooltip still supplies its own ink. */
+@layer reset {
+  [data-astryx-layer-root] { color: var(--color-text-primary); }
+}
+
+/* Speaker labels, live regions and file-input labels stay in the accessibility tree. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Cover the app's own transitions and generated content as well as Astryx. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+/* In dark mode the inverse fill is a dark muted surface. Use the theme's
+   primary ink and a visible edge without changing the size of the tooltip. */
+:root[data-theme="dark"] .astryx-tooltip {
+  color: var(--color-text-primary);
+  box-shadow: 0 0 0 1px var(--color-border-control);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .astryx-tooltip {
+    color: var(--color-text-primary);
+    box-shadow: 0 0 0 1px var(--color-border-control);
+  }
+}
+
+/* Forced colours remove shadows and replace both fills with the system canvas. */
+@media (forced-colors: active) {
+  .astryx-tooltip { outline: 1px solid CanvasText; }
+}

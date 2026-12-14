@@ -1,11 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { StackItem } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { Announce, ArmedButton, StableLabel, useFocusReplacement } from "@/components/rolefit/detailControls";
+import { Alert } from "@/components/ui/SystemStates";
 import { AgentMarker } from "@/components/workspaces/AgentMarker";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { JobLink } from "@/components/workspaces/JobLink";
 import { SkipReasonPicker } from "@/components/workspaces/SkipReasonPicker";
+import { FactList, MetaLine, RowActions, RowCard } from "@/components/workspaces/WorkspaceParts";
 import { skipReasonLabel, STAGE_LABELS } from "@/lib/workspaces/labels";
 import type { ShortlistRow, ShortlistState, Stage } from "@/lib/workspaces/types";
 
@@ -38,7 +47,8 @@ export function ageLabel(days: number): string {
  * why and risk, the skip reason, the agent marker, a compare checkbox, one-tap triage,
  * and Generate résumé / Generate cover letter for an open posting the user has not
  * skipped. Generating again replaces the job's document, so that asks in the row first.
- * Every text field renders as plain text.
+ * Every text field renders as plain text. `onActed` runs as an action on this row
+ * starts, so the board can keep focus on the row when the refresh moves it.
  */
 export function ShortlistRowCard({
   row,
@@ -51,6 +61,10 @@ export function ShortlistRowCard({
   documents,
   generating,
   onGenerate,
+  onActed,
+  failure = null,
+  documentsFailure = null,
+  notice = null,
   pending,
 }: {
   row: ShortlistRow;
@@ -68,138 +82,202 @@ export function ShortlistRowCard({
   generating?: RowDocuments;
   /** Starts one document's generation; without it the card offers none. */
   onGenerate?: (document: RowDocument) => void;
+  /** Called as an action on this row starts (Undo, Skip, a triage press). */
+  onActed?: () => void;
+  /** The message of this row's failed action (triage, Skip, Start preparing), shown after those actions. */
+  failure?: string | null;
+  /** The message of a generation that could not start, shown after the document buttons. */
+  documentsFailure?: string | null;
+  /** A note about this row's last request that is not a failure (the posting's details are still being fetched). */
+  notice?: string | null;
   pending: boolean;
 }) {
   const canTrack = row.state === "shortlisted" || row.state === "later";
   // Offered for an open posting the user has not skipped.
   const generate = onGenerate !== undefined && row.state !== "skipped" && !row.job.closed ? onGenerate : null;
   const [picking, setPicking] = useState(false);
+  // The document whose replacement is being confirmed, and the one last asked about (its button takes focus back).
   const [replacing, setReplacing] = useState<RowDocument | null>(null);
+  const [asked, setAsked] = useState<RowDocument | null>(null);
+  // The Skip button and its picker replace each other; so do the picker and the actions row.
+  const { arm: armSkip, takeFocus: skipTakesFocus } = useFocusReplacement();
+  // A Regenerate button and its confirmation replace each other: focus goes to Cancel, then back to the button.
+  const { arm: armDocuments, takeFocus: documentsTakeFocus } = useFocusReplacement();
   const titleId = `ws-row-${row.jobId.replace(/[^\w-]/g, "-")}`;
   const fit = fitLabel(row.fitScore);
   const reason = row.state === "skipped" ? skipReasonLabel(row.reasonCode) : null;
+  const acted = (run: () => void) => () => {
+    onActed?.();
+    run();
+  };
+  const busy = DOCUMENTS.filter((d) => generating?.[d.document] === true).map((d) => `the ${d.label}`);
   return (
-    <article className="rf-ws-row" aria-labelledby={titleId}>
-      <div className="rf-ws-row__head">
-        <label
-          className="rf-ws-check"
-          data-ui-contract-composite="native checkbox keeps keyboard/AT support; layout lives in shared CSS"
-        >
-          <input type="checkbox" checked={checked} onChange={(event) => onCheck(event.currentTarget.checked)} />
-          <span className="sr-only">Compare {row.job.title}</span>
-        </label>
-        <div className="rf-ws-row__title">
-          <JobLink id={titleId} url={row.job.url}>
-            {row.job.title}
-          </JobLink>
-          <p className="rf-ws-row__meta">
-            {row.job.company}
-            {row.job.location ? ` · ${row.job.location}` : ""}
-            {` · ${ageLabel(row.job.ageDays)}`}
-          </p>
+    <RowCard titleId={titleId} rowId={row.jobId} failure={documentsFailure}>
+      <HStack gap={3} align="start">
+        <div className="workspace-check">
+          <CheckboxInput
+            label={`Compare ${row.job.title}`}
+            isLabelHidden
+            value={checked}
+            onChange={(on) => onCheck(on)}
+          />
         </div>
-        <div className="rf-ws-row__badges">
-          {fit && <Badge tone="accent">{fit}</Badge>}
-          {row.job.closed && <Badge tone="warning">Closed</Badge>}
-        </div>
-      </div>
+        <StackItem size="fill">
+          <VStack gap={1} className="workspace-plain-text">
+            <JobLink id={titleId} url={row.job.url}>
+              {row.job.title}
+            </JobLink>
+            <MetaLine>
+              {row.job.company}
+              {row.job.location ? ` · ${row.job.location}` : ""}
+              {` · ${ageLabel(row.job.ageDays)}`}
+            </MetaLine>
+          </VStack>
+        </StackItem>
+        <HStack gap={2} wrap="wrap" justify="end">
+          {fit && <Badge variant="highlight" label={fit} className="workspace-chip" />}
+          {row.job.closed && <Badge variant="warning" label="Closed" className="workspace-chip" />}
+        </HStack>
+      </HStack>
       {(row.briefWhy || row.briefRisk) && (
-        <dl className="rf-ws-row__brief">
-          {row.briefWhy && (
-            <div>
-              <dt>Why</dt>
-              <dd>{row.briefWhy}</dd>
-            </div>
-          )}
-          {row.briefRisk && (
-            <div>
-              <dt>Risk</dt>
-              <dd>{row.briefRisk}</dd>
-            </div>
-          )}
-        </dl>
+        <FactList
+          facts={[
+            ...(row.briefWhy ? [{ label: "Why", value: row.briefWhy }] : []),
+            ...(row.briefRisk ? [{ label: "Risk", value: row.briefRisk }] : []),
+          ]}
+        />
       )}
       {(reason || (row.setBy === "agent" && actionId !== null)) && (
-        <div className="rf-ws-row__status">
-          {reason && <Badge tone="neutral">{reason}</Badge>}
-          {reason && row.reasonText && <span className="rf-ws-row__reason-text">{row.reasonText}</span>}
-          {row.setBy === "agent" && actionId !== null && <AgentMarker actionId={actionId} />}
-        </div>
+        <HStack gap={2} align="center" wrap="wrap">
+          {reason && <Badge label={reason} />}
+          {reason && row.reasonText && (
+            <Text type="supporting" className="workspace-plain-text">{row.reasonText}</Text>
+          )}
+          {row.setBy === "agent" && actionId !== null && <AgentMarker actionId={actionId} onUndone={onActed} />}
+        </HStack>
       )}
       {picking ? (
         <SkipReasonPicker
           disabled={pending}
-          onCancel={() => setPicking(false)}
-          onPick={(code, text) => {
+          autoFocus
+          onCancel={() => {
+            armSkip();
             setPicking(false);
+          }}
+          onPick={(code, text) => {
+            // The picker goes: focus returns to Skip, so a failure leaves it on the row's control, not <body>.
+            armSkip();
+            setPicking(false);
+            onActed?.();
             onSet("skipped", code, text);
           }}
         />
       ) : (
-        <div className="rf-ws-row__actions">
+        <RowActions>
           {TRIAGE.filter((t) => t.state !== row.state).map((t) => (
-            <Button key={t.state} variant="outline" size="sm" disabled={pending} onClick={() => onSet(t.state)}>
-              {t.label}
-            </Button>
+            <ArmedButton
+              key={t.state}
+              variant="secondary"
+              label={t.label}
+              isDisabled={pending}
+              onClick={acted(() => onSet(t.state))}
+            />
           ))}
           {row.state !== "skipped" && (
-            <Button variant="ghost" size="sm" disabled={pending} onClick={() => setPicking(true)}>
-              Skip
-            </Button>
+            <ArmedButton
+              ref={skipTakesFocus}
+              variant="ghost"
+              label="Skip"
+              isDisabled={pending}
+              onClick={() => setPicking(true)}
+            />
           )}
-          {canTrack && stage !== null && <Badge tone="neutral">{`Tracker: ${STAGE_LABELS[stage]}`}</Badge>}
+          {canTrack && stage !== null && <Badge label={`Tracker: ${STAGE_LABELS[stage]}`} />}
           {canTrack && stage === null && onStartPreparing && (
-            <Button variant="primary" size="sm" disabled={pending} onClick={onStartPreparing}>
-              Start preparing
-            </Button>
+            <ArmedButton
+              variant="secondary"
+              label="Start preparing"
+              isDisabled={pending}
+              onClick={acted(onStartPreparing)}
+            />
           )}
-        </div>
+        </RowActions>
       )}
+      {/* Beside the actions that failed, not after the document buttons below them. */}
+      {failure && <InlineAlert>{failure}</InlineAlert>}
       {generate && !picking && replacing !== null && (
-        <div className="rf-ws-confirm">
-          <p className="rf-ws-confirm__text">
+        <VStack gap={2} className="workspace-confirm">
+          <Text as="p">
             {`Replace the ${DOCUMENTS.find((d) => d.document === replacing)?.label} you have for this job? It uses one generation from your monthly allowance.`}
-          </p>
-          <div className="rf-ws-row__actions">
-            <Button
-              size="sm"
+          </Text>
+          <RowActions>
+            <ArmedButton
+              variant="secondary"
+              label="Regenerate"
               onClick={() => {
+                armDocuments();
                 setReplacing(null);
                 generate(replacing);
               }}
-            >
-              Regenerate
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setReplacing(null)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+            />
+            <Button
+              ref={documentsTakeFocus}
+              variant="ghost"
+              label="Cancel"
+              onClick={() => {
+                armDocuments();
+                setReplacing(null);
+              }}
+            />
+          </RowActions>
+        </VStack>
       )}
       {generate && !picking && replacing === null && (
-        <div className="rf-ws-row__actions" role="group" aria-label={`Documents for ${row.job.title}`}>
-          {DOCUMENTS.map(({ document, label }) => {
-            const exists = documents?.[document] === true;
-            return (
-              <Button
-                key={document}
-                variant="outline"
-                size="sm"
-                loading={generating?.[document] === true}
-                loadingLabel={`Generating the ${label}`}
-                onClick={() => (exists ? setReplacing(document) : generate(document))}
-              >
-                {`${exists ? "Regenerate" : "Generate"} ${label}`}
-              </Button>
-            );
-          })}
-          {(documents?.resume || documents?.cover) && (
-            <ButtonLink href="/documents" variant="ghost" size="sm">
-              View documents
-            </ButtonLink>
-          )}
+        <div role="group" aria-label={`Documents for ${row.job.title}`}>
+          <RowActions>
+            {DOCUMENTS.map(({ document, label }) => {
+              const exists = documents?.[document] === true;
+              const busy = generating?.[document] === true;
+              // Everything the button ever says, in one box as wide as the longest (StableLabel): the button beside
+              // it does not move when "Generate" becomes "Regenerate", and a busy button keeps words on the page
+              // (Astryx's own loading state would leave a spinner alone). Busy, it is named for what it is doing,
+              // stays focusable and withholds the press (Task M fix round 1, D9).
+              const words = [`Generate ${label}`, `Regenerate ${label}`, `Generating ${label}…`] as const;
+              const shown = busy ? words[2] : words[exists ? 1 : 0];
+              return (
+                <ArmedButton
+                  key={document}
+                  ref={document === asked ? documentsTakeFocus : undefined}
+                  variant="secondary"
+                  label={shown}
+                  aria-busy={busy || undefined}
+                  aria-disabled={busy || undefined}
+                  onClick={(event) => {
+                    if (busy) {
+                      event.preventDefault();
+                      return;
+                    }
+                    if (!exists) {
+                      generate(document);
+                      return;
+                    }
+                    armDocuments();
+                    setAsked(document);
+                    setReplacing(document);
+                  }}
+                >
+                  <StableLabel shown={shown} all={words} />
+                </ArmedButton>
+              );
+            })}
+            {/* Armed too: when the confirmation closes, this link can come back under a double tap's second tap. */}
+            {(documents?.resume || documents?.cover) && <ArmedButton variant="ghost" href="/documents" label="View documents" />}
+          </RowActions>
         </div>
       )}
-    </article>
+      {/* Outside the buttons: Astryx's own "Loading" sits inside the busy one and does not say what is being written. */}
+      {generate && <Announce>{busy.length > 0 ? `Generating ${busy.join(" and ")}` : ""}</Announce>}
+      {notice && <Alert tone="info">{notice}</Alert>}
+    </RowCard>
   );
 }

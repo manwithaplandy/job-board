@@ -2,7 +2,8 @@
 
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
-import { AgentText, BlockFrame } from "./shared";
+import { Text } from "@astryxdesign/core/Text";
+import { AgentText, BlockFrame, BlockNote } from "./shared";
 
 type ProfileReadback = Extract<V1Block, { type: "ProfileReadback" }>;
 
@@ -25,38 +26,80 @@ function list(values: string[]): string {
 export function ProfileReadbackBlock({ block, gathered }: { block: ProfileReadback; gathered: GatheredData }) {
   const p = gathered.profile;
   return (
-    <BlockFrame title="What I read from your résumé" className="rf-block-profile">
+    <BlockFrame title="What I read from your résumé">
       {p === null ? (
-        <p className="rf-block__unavailable">{NO_PROFILE_TEXT}</p>
+        <BlockNote>{NO_PROFILE_TEXT}</BlockNote>
       ) : (
-        <dl className="rf-block-facts">
+        <dl className="agent-block-facts">
           <div>
-            <dt>Name</dt>
-            <dd>{p.name ?? "Not found"}</dd>
+            <dt>
+              <Text type="supporting" color="secondary" weight="semibold">
+                Name
+              </Text>
+            </dt>
+            <dd>
+              <Text>{p.name ?? "Not found"}</Text>
+            </dd>
           </div>
           <div>
-            <dt>Titles</dt>
-            <dd>{list(p.titles)}</dd>
+            <dt>
+              <Text type="supporting" color="secondary" weight="semibold">
+                Titles
+              </Text>
+            </dt>
+            <dd>
+              <Text>{list(p.titles)}</Text>
+            </dd>
           </div>
           <div>
-            <dt>Experience</dt>
-            <dd>{p.yearsOfExperience === null ? "Not found" : `${p.yearsOfExperience} years`}</dd>
+            <dt>
+              <Text type="supporting" color="secondary" weight="semibold">
+                Experience
+              </Text>
+            </dt>
+            <dd>
+              <Text>{p.yearsOfExperience === null ? "Not found" : `${p.yearsOfExperience} years`}</Text>
+            </dd>
           </div>
           <div>
-            <dt>Education</dt>
-            <dd>{list(p.education)}</dd>
+            <dt>
+              <Text type="supporting" color="secondary" weight="semibold">
+                Education
+              </Text>
+            </dt>
+            <dd>
+              <Text>{list(p.education)}</Text>
+            </dd>
           </div>
           <div>
-            <dt>Preferred locations</dt>
-            <dd>{list(p.preferredLocations)}</dd>
+            <dt>
+              <Text type="supporting" color="secondary" weight="semibold">
+                Preferred locations
+              </Text>
+            </dt>
+            <dd>
+              <Text>{list(p.preferredLocations)}</Text>
+            </dd>
           </div>
           <div>
-            <dt>Authorized to work</dt>
-            <dd>{yesNo(p.workAuthorized)}</dd>
+            <dt>
+              <Text type="supporting" color="secondary" weight="semibold">
+                Authorized to work
+              </Text>
+            </dt>
+            <dd>
+              <Text>{yesNo(p.workAuthorized)}</Text>
+            </dd>
           </div>
           <div>
-            <dt>Needs sponsorship</dt>
-            <dd>{yesNo(p.needsSponsorship)}</dd>
+            <dt>
+              <Text type="supporting" color="secondary" weight="semibold">
+                Needs sponsorship
+              </Text>
+            </dt>
+            <dd>
+              <Text>{yesNo(p.needsSponsorship)}</Text>
+            </dd>
           </div>
         </dl>
       )}

@@ -29,7 +29,6 @@ export class DetailErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       return (
         <ErrorState
-          className="rf-detail-error-state"
           title="This role couldn't be displayed"
           description="Something in this job’s saved data is malformed. The rest of the board is unaffected — pick another role, or reload the page to try again."
         />

@@ -1,7 +1,16 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Upload } from "lucide-react";
+import { HStack } from "@astryxdesign/core/HStack";
+import { StackItem } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import {
   deleteDocumentAction,
   readGeneratedDocumentAction,
@@ -9,11 +18,13 @@ import {
   useAsResumeAction as replaceResumeWithDocument,
   type DocumentActionResult,
 } from "@/app/actions/documents";
-import { Button } from "@/components/ui/Button";
-import { FileUpload } from "@/components/ui/FormControls";
-import { Badge } from "@/components/ui/Panel";
+import { Announce, ArmedButton, DetailDisclosure, StableLabel } from "@/components/rolefit/detailControls";
 import { Alert } from "@/components/ui/SystemStates";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { JobLink } from "@/components/workspaces/JobLink";
+import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
+import { EmptyLine, MetaLine, RowActions, RowCard, SectionTitle } from "@/components/workspaces/WorkspaceParts";
+import { useRestoreFocus } from "@/components/workspaces/useRestoreFocus";
 import { downloadCoverLetterPdf, downloadResumePdf } from "@/lib/rolefit/documentDownload";
 import { composeResumeText } from "@/lib/rolefit/resumeText";
 import type { GeneratedDocument, GeneratedDocuments } from "@/lib/workspaces/generatedDocuments";
@@ -21,11 +32,10 @@ import type { ResumeVersion } from "@/lib/workspaces/resumeVersions";
 import type { DocumentMeta } from "@/lib/workspaces/types";
 import { UPLOAD_ACCEPT, UPLOAD_FAILED, uploadErrorMessage } from "@/lib/uploadMessages";
 
-
-const EXTRACTION: Record<DocumentMeta["extraction"], { label: string; tone: "success" | "warning" | "danger"; note: string | null }> = {
-  ok: { label: "Text read", tone: "success", note: null },
-  empty: { label: "No readable text", tone: "warning", note: "This file had no readable text, so it cannot be used as your résumé." },
-  failed: { label: "Text could not be read", tone: "danger", note: "Its text could not be read, so it cannot be used as your résumé." },
+const EXTRACTION: Record<DocumentMeta["extraction"], { label: string; variant: "success" | "warning" | "error"; note: string | null }> = {
+  ok: { label: "Text read", variant: "success", note: null },
+  empty: { label: "No readable text", variant: "warning", note: "This file had no readable text, so it cannot be used as your résumé." },
+  failed: { label: "Text could not be read", variant: "error", note: "Its text could not be read, so it cannot be used as your résumé." },
 };
 
 const VERSION_SOURCE: Record<ResumeVersion["source"], string> = {
@@ -44,6 +54,7 @@ const day = (iso: string) => iso.slice(0, 10);
 
 const DOCUMENT_LABEL = { resume: "résumé", cover: "cover letter" } as const;
 type DocumentKind = keyof typeof DOCUMENT_LABEL;
+const COPY_LABELS = ["Copy", "Copied"] as const;
 
 /** How long the Copy button reads "Copied" before it resets. */
 const COPIED_RESET_MS = 2_000;
@@ -55,6 +66,7 @@ const COPIED_RESET_MS = 2_000;
  * is read again rather than served from this row's state.
  */
 function GeneratedRow({ g }: { g: GeneratedDocuments }) {
+  const readGeneratedDocument = useWorkspaceActions().readGeneratedDocument ?? readGeneratedDocumentAction;
   const [open, setOpen] = useState<DocumentKind | null>(null);
   const [loaded, setLoaded] = useState<GeneratedDocument | null>(null);
   const [loading, setLoading] = useState(false);
@@ -77,7 +89,7 @@ function GeneratedRow({ g }: { g: GeneratedDocuments }) {
     setLoading(true);
     setError(null);
     try {
-      const out = await readGeneratedDocumentAction(g.job.jobId);
+      const out = await readGeneratedDocument(g.job.jobId);
       if (out.ok) setLoaded(out.document);
       else setError(out.message);
     } catch {
@@ -104,64 +116,97 @@ function GeneratedRow({ g }: { g: GeneratedDocuments }) {
   };
   const kinds: DocumentKind[] = [...(g.resume ? (["resume"] as const) : []), ...(g.cover ? (["cover"] as const) : [])];
   const panelId = `ws-generated-${g.job.jobId}`;
+  const copyLabel = copy === "copied" ? "Copied" : "Copy";
 
   return (
-    <li className="rf-ws-row">
-      <div className="rf-ws-row__head">
-        <div className="rf-ws-row__title">
-          <JobLink url={g.job.url}>{g.job.title}</JobLink>
-          <p className="rf-ws-row__meta">
-            {g.job.company} · Prepared <time dateTime={g.preparedAt}>{day(g.preparedAt)}</time>
-            {g.status === "applied" ? " · Applied" : ""}
-          </p>
-        </div>
-        <div className="rf-ws-row__badges">
-          {g.resume && <Badge tone="success">Résumé</Badge>}
-          {g.cover && <Badge tone="success">Cover letter</Badge>}
-          {g.outdated && <Badge tone="warning">Outdated</Badge>}
-        </div>
-      </div>
-      <div className="rf-ws-row__actions">
-        {kinds.map((kind) => (
-          <Button key={kind} variant="outline" size="sm" aria-expanded={open === kind} aria-controls={open === kind ? panelId : undefined} onClick={() => void toggle(kind)}>
-            {open === kind ? `Hide ${DOCUMENT_LABEL[kind]}` : `View ${DOCUMENT_LABEL[kind]}`}
-          </Button>
-        ))}
-      </div>
-      {open && (
-        <div id={panelId} className="rf-ws-disclosure">
-          {loading ? (
-            <p className="rf-ws-row__meta" role="status">
-              Opening the {DOCUMENT_LABEL[open]}…
-            </p>
-          ) : error ? (
-            <Alert tone="danger">{error}</Alert>
-          ) : text === null ? (
-            <p className="rf-ws-row__reason-text">This {DOCUMENT_LABEL[open]} could not be read. Generate it again from your shortlist.</p>
-          ) : (
-            <>
-              <p className="rf-ws-docs__text">{text}</p>
-              <div className="rf-ws-row__actions">
-                <Button variant="outline" size="sm" onClick={() => void download()}>
-                  Download PDF
+    <div role="listitem">
+      <Card padding={4}>
+        <VStack gap={3}>
+          <HStack gap={3} align="start">
+            <StackItem size="fill">
+              <VStack gap={1} className="workspace-plain-text">
+                <JobLink url={g.job.url}>{g.job.title}</JobLink>
+                <MetaLine>
+                  {g.job.company} · Prepared <time dateTime={g.preparedAt}>{day(g.preparedAt)}</time>
+                  {g.status === "applied" ? " · Applied" : ""}
+                </MetaLine>
+              </VStack>
+            </StackItem>
+            <HStack gap={2} wrap="wrap" justify="end">
+              {g.resume && <Badge variant="success" label="Résumé" className="workspace-chip" />}
+              {g.cover && <Badge variant="success" label="Cover letter" className="workspace-chip" />}
+              {g.outdated && <Badge variant="warning" label="Outdated" className="workspace-chip" />}
+            </HStack>
+          </HStack>
+          <RowActions>
+            {kinds.map((kind) => {
+              const labels = [`View ${DOCUMENT_LABEL[kind]}`, `Hide ${DOCUMENT_LABEL[kind]}`] as const;
+              const label = labels[open === kind ? 1 : 0];
+              return (
+                <Button
+                  key={kind}
+                  variant="secondary"
+                  label={label}
+                  aria-expanded={open === kind}
+                  aria-controls={open === kind ? panelId : undefined}
+                  onClick={() => void toggle(kind)}
+                >
+                  <StableLabel shown={label} all={labels} />
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => void copyText()}>
-                  {copy === "copied" ? "Copied" : "Copy"}
-                </Button>
-              </div>
-              <span className="sr-only" role="status" aria-live="polite">
-                {copy === "copied" ? "Copied to the clipboard." : ""}
-              </span>
-              {copy === "failed" && <p className="rf-ws-row__reason-text">Copying didn&apos;t work here. Select the text instead.</p>}
-            </>
+              );
+            })}
+          </RowActions>
+          {/* Outside the buttons and always mounted, so each change is announced once: the read starting, then a copy. */}
+          <Announce>{open && loading ? `Opening the ${DOCUMENT_LABEL[open]}` : copy === "copied" ? "Copied to the clipboard." : ""}</Announce>
+          {open && (
+            <div id={panelId}>
+              {loading ? (
+                <MetaLine>Opening the {DOCUMENT_LABEL[open]}…</MetaLine>
+              ) : error ? (
+                <InlineAlert>{error}</InlineAlert>
+              ) : text === null ? (
+                <InlineAlert>This {DOCUMENT_LABEL[open]} could not be read. Generate it again from your shortlist.</InlineAlert>
+              ) : (
+                <VStack gap={3}>
+                  <div
+                    className="workspace-scroll-text workspace-plain-text"
+                    role="region"
+                    aria-label={`${g.job.title}: ${DOCUMENT_LABEL[open]} text`}
+                    tabIndex={0}
+                  >
+                    <Text as="p">{text}</Text>
+                  </div>
+                  <RowActions>
+                    <Button variant="secondary" label="Download PDF" onClick={() => void download()} />
+                    <Button variant="secondary" label={copyLabel} onClick={() => void copyText()}>
+                      <StableLabel shown={copyLabel} all={COPY_LABELS} />
+                    </Button>
+                  </RowActions>
+                  {copy === "failed" && <InlineAlert>Copying didn&apos;t work here. Select the text instead.</InlineAlert>}
+                </VStack>
+              )}
+            </div>
           )}
-        </div>
-      )}
-    </li>
+        </VStack>
+      </Card>
+    </div>
   );
 }
 
 type Confirming = { kind: "use" | "delete"; id: string } | { kind: "restore"; version: number } | null;
+
+const openerKey = (c: NonNullable<Confirming>) => (c.kind === "restore" ? `restore:${c.version}` : `${c.kind}:${c.id}`);
+const opener = (key: string) => `[data-workspace-opener="${key}"]`;
+
+/** A confirmation under a row: the question, then the confirming action and Cancel. */
+function Confirm({ children, text }: { children: React.ReactNode; text: string }) {
+  return (
+    <VStack gap={2} className="workspace-confirm">
+      <Text as="p">{text}</Text>
+      <RowActions>{children}</RowActions>
+    </VStack>
+  );
+}
 
 /**
  * The documents library (plan Task 1.11): the résumé source of truth with its earlier
@@ -181,218 +226,247 @@ export function DocumentsPage({
   generated: GeneratedDocuments[];
 }) {
   const router = useRouter();
+  const actions = useWorkspaceActions();
+  const deleteDocument = actions.deleteDocument ?? deleteDocumentAction;
+  const replaceResume = actions.replaceResume ?? replaceResumeWithDocument;
+  const restoreResumeVersion = actions.restoreResumeVersion ?? restoreResumeVersionAction;
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState<Confirming>(null);
-  const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  // A success shows at the top of the page; a failure beside the control that failed (`from`: the opener's key, or "upload").
+  const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string; from: string } | null>(null);
+  const failure = message?.tone === "danger" ? message : null;
   const [file, setFile] = useState<File | null>(null);
   const [uploadKey, setUploadKey] = useState(0);
+  const inFlight = useRef(false);
+  // A confirmation opens in place of the button that asked and closes back to it; a deleted file's
+  // row is gone, so focus goes to the next one. Focus never falls to <body>.
+  const screenState = useMemo(() => ({ confirming, versions, documents }), [confirming, versions, documents]);
+  const remember = useRestoreFocus(screenState);
 
-  const run = (work: () => Promise<DocumentActionResult>, done: string) =>
+  const ask = (next: NonNullable<Confirming>) => {
+    remember(null, "[data-workspace-cancel]");
+    setConfirming(next);
+  };
+  const dismiss = (from: NonNullable<Confirming>) => {
+    remember(null, opener(openerKey(from)));
+    setConfirming(null);
+  };
+  const run = (from: NonNullable<Confirming>, work: () => Promise<DocumentActionResult>, done: string) => {
+    // One change at a time: a second press while one is in flight does nothing.
+    if (inFlight.current) return;
+    inFlight.current = true;
+    remember(null, opener(openerKey(from)), '[data-workspace-section="uploads"] [data-workspace-row]', "[data-workspace-upload] button");
+    // Cleared where the press happens, not inside the transition (which commits its updates together with its end):
+    // the old alert goes at once and a failure inserts a new one, which is announced again.
+    setMessage(null);
     startTransition(async () => {
-      setMessage(null);
       try {
         const out = await work();
         setConfirming(null);
         if (!out.ok) {
-          setMessage({ tone: "danger", text: out.message });
+          setMessage({ tone: "danger", text: out.message, from: openerKey(from) });
           return;
         }
         // Document server actions already revalidatePath("/documents"); only upload()
         // (which calls the API route directly) needs an explicit router.refresh().
-        setMessage({ tone: "success", text: done });
+        setMessage({ tone: "success", text: done, from: openerKey(from) });
       } catch {
-        setMessage({ tone: "danger", text: "That change could not be saved. Try again." });
+        setConfirming(null);
+        setMessage({ tone: "danger", text: "That change could not be saved. Try again.", from: openerKey(from) });
+      } finally {
+        inFlight.current = false;
       }
     });
+  };
 
   const upload = () => {
-    if (!file) return;
+    if (!file || inFlight.current) return;
+    inFlight.current = true;
+    // Cleared where the press happens, not inside the transition (which commits its updates together with its end):
+    // the old alert goes at once and a failure inserts a new one, which is announced again.
+    setMessage(null);
     startTransition(async () => {
-      setMessage(null);
       try {
         const body = new FormData();
         body.append("file", file);
         const res = await fetch("/api/agent/upload", { method: "POST", body });
         if (!res.ok) {
           const code = await res.json().then((j: { error?: unknown }) => j.error, () => null);
-          setMessage({ tone: "danger", text: uploadErrorMessage(code) });
+          setMessage({ tone: "danger", text: uploadErrorMessage(code), from: "upload" });
           return;
         }
         setFile(null);
         setUploadKey((k) => k + 1);
-        setMessage({ tone: "success", text: `Uploaded ${file.name}.` });
+        setMessage({ tone: "success", text: `Uploaded ${file.name}.`, from: "upload" });
         router.refresh();
       } catch {
-        setMessage({ tone: "danger", text: UPLOAD_FAILED });
+        setMessage({ tone: "danger", text: UPLOAD_FAILED, from: "upload" });
+      } finally {
+        inFlight.current = false;
       }
     });
   };
 
   return (
-    <div className="rf-ws-board">
-      {message && <Alert tone={message.tone}>{message.text}</Alert>}
+    <VStack gap={6} data-workspace-board>
+      {message?.tone === "success" && <Alert tone="success">{message.text}</Alert>}
 
-      <section className="rf-ws-section" aria-labelledby="ws-docs-resume">
-        <h2 id="ws-docs-resume" className="rf-ws-section__title">
-          Your résumé
-        </h2>
-        <div className="rf-ws-row">
+      <VStack as="section" gap={3} aria-labelledby="ws-docs-resume">
+        <SectionTitle id="ws-docs-resume">Your résumé</SectionTitle>
+        <Card padding={4}>
           {resume.text ? (
-            <>
-              <p className="rf-ws-row__meta">
+            <VStack gap={3}>
+              <MetaLine>
                 The source of truth for reviews and generated documents.
                 {resume.updatedAt ? ` Profile last saved ${day(resume.updatedAt)}.` : ""}
-              </p>
-              <details className="rf-ws-disclosure">
-                <summary className="rf-ws-disclosure__summary">Show résumé text</summary>
-                <p className="rf-ws-docs__text">{resume.text}</p>
-              </details>
-            </>
-          ) : (
-            <p className="rf-ws-section__empty">No résumé yet. Upload one below, or add it on your profile.</p>
-          )}
-        </div>
-        {versions.length > 0 && (
-          <ol className="rf-ws-versions" aria-label="Earlier résumés">
-            {versions.map((v) => (
-              <li key={v.version} className="rf-ws-versions__item">
-                <div className="rf-ws-versions__head">
-                  <span className="rf-ws-versions__title">Version {v.version}</span>
-                  <span className="rf-ws-history__meta">
-                    {VERSION_SOURCE[v.source]} · <time dateTime={v.createdAt}>{day(v.createdAt)}</time>
-                  </span>
-                  {confirming?.kind === "restore" && confirming.version === v.version ? null : (
-                    <Button variant="outline" size="sm" disabled={pending} onClick={() => setConfirming({ kind: "restore", version: v.version })}>
-                      Restore
-                    </Button>
-                  )}
+              </MetaLine>
+              <DetailDisclosure title="Show résumé text">
+                <div className="workspace-scroll-text workspace-plain-text" role="region" aria-label="Résumé text" tabIndex={0}>
+                  <Text as="p">{resume.text}</Text>
                 </div>
-                {confirming?.kind === "restore" && confirming.version === v.version && (
-                  <div className="rf-ws-confirm">
-                    <p className="rf-ws-confirm__text">Make this version your résumé again? Your current résumé is kept as an earlier version.</p>
-                    <div className="rf-ws-row__actions">
-                      <Button size="sm" disabled={pending} onClick={() => run(() => restoreResumeVersionAction(v.version), `Version ${v.version} is your résumé again.`)}>
-                        Restore this version
-                      </Button>
-                      <Button variant="ghost" size="sm" disabled={pending} onClick={() => setConfirming(null)}>
-                        Cancel
-                      </Button>
+              </DetailDisclosure>
+            </VStack>
+          ) : (
+            <EmptyLine>No résumé yet. Upload one below, or add it on your profile.</EmptyLine>
+          )}
+        </Card>
+        {versions.length > 0 && (
+          <VStack as="ol" gap={3} aria-label="Earlier résumés" className="workspace-list-plain">
+            {versions.map((v) => {
+              const asking = confirming?.kind === "restore" && confirming.version === v.version;
+              return (
+                <VStack as="li" key={v.version} gap={2} className="workspace-versions__item">
+                  <HStack align="center" wrap="wrap" gap={3}>
+                    <Text weight="semibold">Version {v.version}</Text>
+                    <Text type="supporting">
+                      {VERSION_SOURCE[v.source]} · <time dateTime={v.createdAt}>{day(v.createdAt)}</time>
+                    </Text>
+                    {!asking && (
+                      <ArmedButton
+                        variant="secondary"
+                        label="Restore"
+                        isDisabled={pending}
+                        data-workspace-opener={`restore:${v.version}`}
+                        onClick={() => ask({ kind: "restore", version: v.version })}
+                      />
+                    )}
+                  </HStack>
+                  {failure?.from === `restore:${v.version}` && <InlineAlert>{failure.text}</InlineAlert>}
+                  {asking && (
+                    <Confirm text="Make this version your résumé again? Your current résumé is kept as an earlier version.">
+                      <ArmedButton
+                        variant="primary"
+                        label="Restore this version"
+                        isDisabled={pending}
+                        onClick={() => run({ kind: "restore", version: v.version }, () => restoreResumeVersion(v.version), `Version ${v.version} is your résumé again.`)}
+                      />
+                      <Button variant="ghost" label="Cancel" isDisabled={pending} data-workspace-cancel onClick={() => dismiss({ kind: "restore", version: v.version })} />
+                    </Confirm>
+                  )}
+                  <DetailDisclosure title="Show text">
+                    <div className="workspace-scroll-text workspace-plain-text" role="region" aria-label={`Version ${v.version} text`} tabIndex={0}>
+                      <Text as="p">{v.text}</Text>
                     </div>
-                  </div>
-                )}
-                <details className="rf-ws-disclosure">
-                  <summary className="rf-ws-disclosure__summary">Show text</summary>
-                  <p className="rf-ws-docs__text">{v.text}</p>
-                </details>
-              </li>
-            ))}
-          </ol>
+                  </DetailDisclosure>
+                </VStack>
+              );
+            })}
+          </VStack>
         )}
-      </section>
+      </VStack>
 
-      <section className="rf-ws-section" aria-labelledby="ws-docs-uploads">
-        <h2 id="ws-docs-uploads" className="rf-ws-section__title">
-          Uploads <span className="rf-ws-section__count">{documents.length}</span>
-        </h2>
-        <div className="rf-ws-docs__upload">
-          <FileUpload
-            key={uploadKey}
-            label="Add a file"
-            description="PDF, PNG, JPEG, WebP, plain text or Markdown, up to 4 MB. Text in images is read by the agent and counts toward its budget."
-            accept={UPLOAD_ACCEPT}
-            disabled={pending}
-            onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
-          />
-          <Button disabled={pending || file === null} onClick={upload} loading={pending && file !== null} loadingLabel="Uploading">
-            Upload
-          </Button>
-        </div>
+      <VStack as="section" gap={3} aria-labelledby="ws-docs-uploads" data-workspace-section="uploads">
+        <SectionTitle id="ws-docs-uploads" count={documents.length}>Uploads</SectionTitle>
+        {/* The file comes from a native input, visually hidden but focusable, with its label drawn as the theme's
+            pill (the same pattern as the résumé upload): Tab reaches it, the focus ring shows on the pill, and
+            Enter or Space opens the chooser. */}
+        <VStack gap={2} data-workspace-upload>
+          <HStack gap={3} align="center" wrap="wrap">
+            <input
+              key={uploadKey}
+              id="ws-docs-file"
+              className="resume-upload__input"
+              data-ui-contract-composite="documents file input (visually hidden; the Add a file label is its pill)"
+              type="file"
+              accept={UPLOAD_ACCEPT}
+              disabled={pending}
+              aria-describedby="ws-docs-file-help"
+              onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
+            />
+            <label htmlFor="ws-docs-file" className="resume-upload__pill"><Icon icon={Upload} size="sm" />Add a file</label>
+            <Text type="supporting" className="workspace-plain-text">{file ? file.name : "No file chosen"}</Text>
+            <Button variant="secondary" label="Upload" isDisabled={pending || file === null} isLoading={pending && file !== null} onClick={upload} />
+            <Announce>{pending && file !== null ? "Uploading" : ""}</Announce>
+          </HStack>
+          {failure?.from === "upload" && <InlineAlert>{failure.text}</InlineAlert>}
+          <Text id="ws-docs-file-help" type="supporting">PDF, PNG, JPEG, WebP, plain text or Markdown, up to 4 MB. Text in images is read by the agent and counts toward its budget.</Text>
+        </VStack>
         {documents.length === 0 ? (
-          <p className="rf-ws-section__empty">No uploads yet.</p>
+          <EmptyLine>No uploads yet.</EmptyLine>
         ) : (
-          <div className="rf-ws-list">
+          <VStack gap={3}>
             {documents.map((d) => {
               const state = EXTRACTION[d.extraction];
               const titleId = `ws-doc-${d.id}`;
               const confirmUse = confirming?.kind === "use" && confirming.id === d.id;
               const confirmDelete = confirming?.kind === "delete" && confirming.id === d.id;
               return (
-                <article key={d.id} className="rf-ws-row" aria-labelledby={titleId}>
-                  <div className="rf-ws-row__head">
-                    <div className="rf-ws-row__title">
-                      <p id={titleId} className="rf-ws-docs__name">
-                        {d.filename}
-                      </p>
-                      <p className="rf-ws-row__meta">
-                        {sizeLabel(d.bytes)} · Uploaded <time dateTime={d.createdAt}>{day(d.createdAt)}</time>
-                      </p>
-                    </div>
-                    <div className="rf-ws-row__badges">
-                      <Badge tone={state.tone}>{state.label}</Badge>
-                    </div>
-                  </div>
-                  {state.note && <p className="rf-ws-row__reason-text">{state.note}</p>}
+                <RowCard key={d.id} titleId={titleId} rowId={d.id} failure={failure?.from === `use:${d.id}` || failure?.from === `delete:${d.id}` ? failure.text : null}>
+                  <HStack gap={3} align="start">
+                    <StackItem size="fill">
+                      <VStack gap={1} className="workspace-plain-text">
+                        <Text as="p" id={titleId} weight="semibold">
+                          {d.filename}
+                        </Text>
+                        <MetaLine>
+                          {sizeLabel(d.bytes)} · Uploaded <time dateTime={d.createdAt}>{day(d.createdAt)}</time>
+                        </MetaLine>
+                      </VStack>
+                    </StackItem>
+                    <HStack gap={2} wrap="wrap" justify="end">
+                      <Badge variant={state.variant} label={state.label} className="workspace-chip" />
+                    </HStack>
+                  </HStack>
+                  {state.note && <Text type="supporting" className="workspace-plain-text">{state.note}</Text>}
                   {confirmUse && (
-                    <div className="rf-ws-confirm">
-                      <p className="rf-ws-confirm__text">
-                        Replace your résumé with the text from {d.filename}? Your current résumé is kept as an earlier version.
-                      </p>
-                      <div className="rf-ws-row__actions">
-                        <Button size="sm" disabled={pending} onClick={() => run(() => replaceResumeWithDocument(d.id), `${d.filename} is now your résumé.`)}>
-                          Replace résumé
-                        </Button>
-                        <Button variant="ghost" size="sm" disabled={pending} onClick={() => setConfirming(null)}>
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
+                    <Confirm text={`Replace your résumé with the text from ${d.filename}? Your current résumé is kept as an earlier version.`}>
+                      <ArmedButton variant="primary" label="Replace résumé" isDisabled={pending} onClick={() => run({ kind: "use", id: d.id }, () => replaceResume(d.id), `${d.filename} is now your résumé.`)} />
+                      <Button variant="ghost" label="Cancel" isDisabled={pending} data-workspace-cancel onClick={() => dismiss({ kind: "use", id: d.id })} />
+                    </Confirm>
                   )}
                   {confirmDelete && (
-                    <div className="rf-ws-confirm">
-                      <p className="rf-ws-confirm__text">Delete {d.filename}? This cannot be undone.</p>
-                      <div className="rf-ws-row__actions">
-                        <Button variant="destructive" size="sm" disabled={pending} onClick={() => run(() => deleteDocumentAction(d.id), `Deleted ${d.filename}.`)}>
-                          Delete permanently
-                        </Button>
-                        <Button variant="ghost" size="sm" disabled={pending} onClick={() => setConfirming(null)}>
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
+                    <Confirm text={`Delete ${d.filename}? This cannot be undone.`}>
+                      <ArmedButton variant="destructive" label="Delete permanently" isDisabled={pending} onClick={() => run({ kind: "delete", id: d.id }, () => deleteDocument(d.id), `Deleted ${d.filename}.`)} />
+                      <Button variant="ghost" label="Cancel" isDisabled={pending} data-workspace-cancel onClick={() => dismiss({ kind: "delete", id: d.id })} />
+                    </Confirm>
                   )}
                   {!confirmUse && !confirmDelete && (
-                    <div className="rf-ws-row__actions">
+                    <RowActions>
                       {d.extraction === "ok" && (
-                        <Button variant="outline" size="sm" disabled={pending} onClick={() => setConfirming({ kind: "use", id: d.id })}>
-                          Use as résumé
-                        </Button>
+                        <ArmedButton variant="secondary" label="Use as résumé" isDisabled={pending} data-workspace-opener={`use:${d.id}`} onClick={() => ask({ kind: "use", id: d.id })} />
                       )}
-                      <Button variant="ghost" size="sm" disabled={pending} onClick={() => setConfirming({ kind: "delete", id: d.id })}>
-                        Delete
-                      </Button>
-                    </div>
+                      <ArmedButton variant="ghost" label="Delete" isDisabled={pending} data-workspace-opener={`delete:${d.id}`} onClick={() => ask({ kind: "delete", id: d.id })} />
+                    </RowActions>
                   )}
-                </article>
+                </RowCard>
               );
             })}
-          </div>
+          </VStack>
         )}
-      </section>
+      </VStack>
 
-      <section className="rf-ws-section" aria-labelledby="ws-docs-generated">
-        <h2 id="ws-docs-generated" className="rf-ws-section__title">
-          Generated for jobs <span className="rf-ws-section__count">{generated.length}</span>
-        </h2>
+      <VStack as="section" gap={3} aria-labelledby="ws-docs-generated">
+        <SectionTitle id="ws-docs-generated" count={generated.length}>Generated for jobs</SectionTitle>
         {generated.length === 0 ? (
-          <p className="rf-ws-section__empty">No tailored résumés or cover letters yet. Generate one from a job on your shortlist, or ask the agent.</p>
+          <EmptyLine>No tailored résumés or cover letters yet. Generate one from a job on your shortlist, or ask the agent.</EmptyLine>
         ) : (
-          <ul className="rf-ws-list rf-ws-docs__generated" aria-label="Generated documents">
+          <VStack role="list" gap={3} aria-label="Generated documents">
             {generated.map((g) => (
               <GeneratedRow key={`${g.job.jobId}:${g.preparedAt}`} g={g} />
             ))}
-          </ul>
+          </VStack>
         )}
-      </section>
-    </div>
+      </VStack>
+    </VStack>
   );
 }

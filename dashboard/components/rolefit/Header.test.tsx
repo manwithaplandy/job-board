@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { type ComponentProps } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Header } from "./Header";
-import { readFileSync } from "node:fs";
 
 afterEach(cleanup);
 
@@ -48,10 +47,14 @@ describe("Header — narrow collapse", () => {
   });
 });
 
-describe("Header — search target geometry", () => {
-  test("keeps the native search input at least 44px high inside its themed shell", () => {
-    renderHeader({ isNarrow: true });
-    expect(screen.getByRole("searchbox", { name: "Search roles" })).not.toBeNull();
-    expect(readFileSync("components/shell/shell.css", "utf8")).toMatch(/\.app-header__search input\s*\{[^}]*min-height:\s*var\(--target-size\)/s);
+describe("Header — search", () => {
+  // The search box is 44px through the theme (TextInput). tests/theme/board.spec.ts measures
+  // it at 390px.
+  test("the search is a labelled search box that reports what is typed", () => {
+    const onSearch = vi.fn();
+    renderHeader({ isNarrow: true, onSearch });
+    const box = screen.getByRole("searchbox", { name: "Search roles" });
+    fireEvent.change(box, { target: { value: "staff" } });
+    expect(onSearch).toHaveBeenCalledWith("staff");
   });
 });

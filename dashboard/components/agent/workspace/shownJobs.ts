@@ -23,7 +23,9 @@ export function shownJobIds(workspace: HostWorkspace | null): ReadonlySet<string
   for (const tab of workspace.tabs) {
     for (const element of tab.elements) {
       if (element.kind === "native") for (const id of nativeSectionJobIds(element.section)) ids.add(id);
-      else addFrom(ids, element.surface.gathered, element.surface.rows);
+      else if (element.kind === "document") {
+        if (element.document?.jobId) ids.add(element.document.jobId);
+      } else addFrom(ids, element.surface.gathered, element.surface.rows);
     }
   }
   return ids;

@@ -34,7 +34,12 @@ beforeEach(() => {
 });
 
 describe("GET /api/jobs/[id] — id validation gate", () => {
-  const bad = ["abc", "1; DROP TABLE jobs", "", "café:x:y", "green house:a:b", "a:b"];
+  const bad = [
+    "abc", "1; DROP TABLE jobs", "", "café:x:y", "green house:a:b", "a:b",
+    // A Workday token is three parts (tenant:datacenter:site); a token of two or of four is no id.
+    "workday:northwind:wd12:/job/Austin/Engineer_JR1", "workday:northwind:wd12:Careers:Extra:/job/Austin/Engineer_JR1",
+    "workday:northwind:wd12:Careers:/job/Austin/Senior Engineer_JR1",
+  ];
   for (const id of bad) {
     test(`malformed id ${JSON.stringify(id)} → 404, no DB hit, no auth`, async () => {
       const res = await call(id);
@@ -60,6 +65,19 @@ describe("GET /api/jobs/[id] — id validation gate", () => {
     const res = await call(id);
     expect(res.status).toBe(200);
     expect(mocks.getJobReviewDetail).toHaveBeenCalledWith(id, VIEWER);
+  });
+
+  // Task M fix round 2, C1: the ids the Workday adapter writes have five parts (its token is tenant:datacenter:site),
+  // and the gate allowed three, so every Workday posting's detail was a 404 from here.
+  test.each([
+    "workday:northwind:wd12:Careers:/job/Austin-TX/Senior-Platform-Engineer_JR002767",
+    "workday:northwind:wd103:External_Career_Site:/job/Remote---United-States/Staff-Engineer_R-0045812-1",
+    "workday:contoso:wd3:Contoso:/job/Montréal-Québec/Développeur-Logiciel_JR-77",
+  ])("a Workday id with its three-part token reaches the DB, whole and viewer-scoped: %s", async (id) => {
+    const res = await call(id);
+    expect(res.status).toBe(200);
+    expect(mocks.getJobReviewDetail).toHaveBeenCalledWith(id, VIEWER);
+    expect(mocks.getJobQuestion).toHaveBeenCalledWith(VIEWER, id);
   });
 });
 

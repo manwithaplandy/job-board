@@ -1,3 +1,4 @@
+import { Text } from "@astryxdesign/core/Text";
 import { getUserClaims } from "@/lib/auth";
 import { isAdmin } from "@/lib/admin";
 import { getViewerPlan } from "@/lib/subscriptions";
@@ -140,12 +141,12 @@ export default async function HomePage({
   ) : (
     <>
       <AgentNotice kind={notice} />
-      <p className="rf-agent-chat__empty">Start a new conversation, or pick one from the list.</p>
+      <Text as="p" color="secondary">Start a new conversation, or pick one from the list.</Text>
     </>
   );
 
   return (
-    <AppShell className="app-shell--agent" header={<AppHeader current="agent" email={claims.email} isAdmin={admin} />}>
+    <AppShell height="fill" className="agent-page-frame" header={<AppHeader current="agent" email={claims.email} isAdmin={admin} />}>
       <AgentPageView
         badge={<TestDataBadge admin={admin} clock={clock} />}
         threads={threads.map((t) => ({ id: t.id, title: t.title }))}

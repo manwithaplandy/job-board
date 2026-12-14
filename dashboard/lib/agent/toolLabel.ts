@@ -18,6 +18,16 @@ const LABELS: Record<string, ToolLabels> = {
     failed: "Could not add a note to an application",
   },
   ask_user: { done: "Asked you a question", doing: "Asking you a question", failed: "Could not ask you a question" },
+  comment_live_document: {
+    done: "Commented on a live document",
+    doing: "Commenting on a live document",
+    failed: "Could not comment on a live document",
+  },
+  create_live_document: {
+    done: "Created a live document",
+    doing: "Creating a live document",
+    failed: "Could not create a live document",
+  },
   edit_workspace: {
     done: "Updated the workspace",
     doing: "Updating the workspace",
@@ -74,6 +84,11 @@ const LABELS: Record<string, ToolLabels> = {
     failed: "Could not look at your numbers",
   },
   read_workspace: { done: "Read the workspace", doing: "Reading the workspace", failed: "Could not read the workspace" },
+  read_live_document: {
+    done: "Read a live document",
+    doing: "Reading a live document",
+    failed: "Could not read a live document",
+  },
   read_document: { done: "Read a document", doing: "Reading a document", failed: "Could not read a document" },
   refine_documents: {
     done: "Worked on your documents",
@@ -115,6 +130,11 @@ const LABELS: Record<string, ToolLabels> = {
     done: "Updated a document draft",
     doing: "Updating a document draft",
     failed: "Could not update a document draft",
+  },
+  update_live_document: {
+    done: "Updated a live document",
+    doing: "Updating a live document",
+    failed: "Could not update a live document",
   },
 };
 

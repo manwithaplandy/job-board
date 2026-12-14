@@ -195,6 +195,7 @@ export const SET_ALLOWLIST: Record<WorkspaceElement["type"], readonly string[]> 
   Callout: ["tone", "text"],
   CodeView: ["title"],
   LegacyView: [],
+  LiveDocument: [],
 };
 
 /** Allowlisted fields that may be set but never unset. */

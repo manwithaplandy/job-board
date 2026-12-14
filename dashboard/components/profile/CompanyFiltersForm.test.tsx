@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { EMPTY_EXCLUSIONS } from "@/lib/rolefit/companyExclusions";
@@ -16,15 +15,16 @@ afterEach(cleanup);
 const profile = { company_exclusions: EMPTY_EXCLUSIONS } as ProfileRow;
 
 describe("CompanyFiltersForm", () => {
-  test("each facet checkbox is wrapped by a label row sized to the 44px target", () => {
-    // The 16px native checkbox delegates its hit target to the wrapping <label>
-    // (clicking anywhere on the row toggles it); the visual contract measures that label.
-    const { container } = render(<CompanyFiltersForm profile={profile} />);
-    const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  test("each facet checkbox is named by its own label and toggles from that label", () => {
+    // The checkbox's name is its label's text, so clicking the text toggles the box.
+    render(<CompanyFiltersForm profile={profile} />);
+    const boxes = screen.getAllByRole<HTMLInputElement>("checkbox");
     expect(boxes.length).toBeGreaterThan(0);
-    for (const box of boxes) expect(box.parentElement?.matches("label.company-filter-option")).toBe(true);
-    const css = readFileSync("app/profile/profile-settings.css", "utf8");
-    expect(css).toMatch(/\.company-filter-option\s*\{[^}]*min-height:\s*var\(--target-size\)/s);
+    for (const box of boxes) expect(box.name).toMatch(/^exclude_(industries|sizes|red_flags)$/);
+    const software = screen.getByRole<HTMLInputElement>("checkbox", { name: /software/i });
+    expect(software.checked).toBe(false);
+    fireEvent.click(screen.getByLabelText(/software/i));
+    expect(software.checked).toBe(true);
   });
 
   test("renders every facet group, the country field, and the budget copy", () => {
@@ -81,25 +81,17 @@ describe("CompanyFiltersForm", () => {
     fireEvent.change(country!, { target: { value: "USA" } });
     fireEvent.click(screen.getByRole("button", { name: "Save company filters" }));
 
-    // Inline error renders adjacent to the input, not only in the summary banner.
-    const inlineError = await screen.findByText(
-      "Unrecognized country codes: USA",
-      { selector: "#exclude_countries-error" },
-    );
-    expect(country!.closest(".rf-field")).toContain(inlineError);
-
-    // Field-level a11y affordances the summary banner alone can't provide.
+    // The error is announced and sits beside the input, which is invalid and points at it.
+    await screen.findAllByText("Unrecognized country codes: USA");
     expect(country!.getAttribute("aria-invalid")).toBe("true");
-    expect(country!.getAttribute("aria-describedby")).toContain(
-      "exclude_countries-error",
-    );
+    const described = (country!.getAttribute("aria-describedby") ?? "").split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    expect(described).toContain("Unrecognized country codes: USA");
     expect(country!.id).toBe("exclude_countries");
 
-    // The error-summary skip link resolves to the input's real id.
-    const link = container.querySelector<HTMLAnchorElement>(
-      '.section-error-summary a[href="#exclude_countries"]',
-    );
-    expect(link).not.toBeNull();
+    // The error summary links to the input's real id.
+    const summary = screen.getAllByRole("alert").find((alert) => alert.querySelector("a"));
+    expect(summary?.querySelector('a[href="#exclude_countries"]')).not.toBeNull();
   });
 
   test("pre-checks boxes and fills the country field for already-excluded facets", () => {

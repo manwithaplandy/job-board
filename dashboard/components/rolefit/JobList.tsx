@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { measureElement as measureRow, useVirtualizer } from "@tanstack/react-virtual";
 import type { JobRow } from "@/lib/types";
 import { JobCard } from "./JobCard";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@/components/ui/SystemStates";
 
 export interface JobListProps {
@@ -51,12 +51,46 @@ function VirtualJobList({
   const [, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
+  // The rows not yet rendered are sized by an estimate, so a wrong one makes the list's
+  // scroll height (and the scrollbar's thumb) change as rows are measured. The estimate is
+  // taken from the rows themselves: the mean height of the rows measured so far, which follows
+  // the cards on screen (a card whose chips wrap is taller) and the theme's type and spacing.
+  //
+  // Every row's measured height is also kept here, by job id (`sizes`), and the estimate for a
+  // row already measured is its own height. Updating the mean needs `virtualizer.measure()`,
+  // which empties TanStack's own size cache; without `sizes`, every row measured before (off
+  // screen now) would drop back to the mean, shifting the rows on screen and the list's height
+  // until each was measured again: cards overlapped by a few pixels after a scroll down and back
+  // when rows were of two heights (Task 7 fix round 3).
+  const rowEstimate = useRef(116);
+  const sizes = useRef(new Map<string, number>());
+  const idsRef = useRef(jobs.map((j) => j.id));
+  idsRef.current = jobs.map((j) => j.id);
+
   const virtualizer = useVirtualizer({
     count: jobs.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 116,
+    estimateSize: (index) => sizes.current.get(idsRef.current[index]) ?? rowEstimate.current,
+    measureElement: (element, entry, instance) => {
+      const size = measureRow(element, entry, instance);
+      const id = idsRef.current[instance.indexFromElement(element)];
+      if (id) sizes.current.set(id, size);
+      return size;
+    },
     overscan: 6,
     getItemKey: (index) => jobs[index].id,
+  });
+
+  // The mean of every row measured so far; when it moves by a pixel or more, the rows not yet
+  // measured take it (the measured ones keep their own heights, above).
+  useLayoutEffect(() => {
+    if (sizes.current.size === 0) return;
+    let sum = 0;
+    for (const size of sizes.current.values()) sum += size;
+    const mean = sum / sizes.current.size;
+    if (Math.abs(mean - rowEstimate.current) < 1) return;
+    rowEstimate.current = mean;
+    virtualizer.measure();
   });
 
   // Keyboard nav / deep-link seed sets scrollToId; bring that card into view. Only scroll
@@ -80,7 +114,7 @@ function VirtualJobList({
   }, [scrollToId, jobs, virtualizer]);
 
   return (
-    <div className="rf-job-list" role="list" style={{ position: "relative", height: virtualizer.getTotalSize() }}>
+    <div role="list" data-ui-contract-geometry="virtual list height is data-driven" style={{ position: "relative", height: virtualizer.getTotalSize() }}>
       {virtualizer.getVirtualItems().map((vi) => {
         const job = jobs[vi.index];
         return (
@@ -89,6 +123,8 @@ function VirtualJobList({
             key={vi.key}
             data-index={vi.index}
             ref={virtualizer.measureElement}
+            className="job-list__row"
+            data-ui-contract-geometry="virtual row offset is data-driven"
             style={{
               position: "absolute",
               top: 0,
@@ -117,13 +153,13 @@ export function JobList({
   if (jobs.length === 0) {
     if (!hasUnfilteredJobs) {
       return (
-        <EmptyState className="rf-board-empty-state" title="No open roles right now"
+        <EmptyState className="job-list__empty" title="No open roles right now"
           description="New roles appear here as they are discovered." />
       );
     }
     return (
-      <EmptyState className="rf-board-empty-state" title="No roles match your filters" description="Try removing one or more filters."
-        action={<Button variant="ghost" onClick={onClearFilters}>Clear filters</Button>} />
+      <EmptyState className="job-list__empty" title="No roles match your filters" description="Try removing one or more filters."
+        action={<Button variant="ghost" label="Clear filters" onClick={onClearFilters} />} />
     );
   }
 
@@ -143,7 +179,7 @@ export function JobList({
   return (
     <div role="list">
       {jobs.map((job) => (
-        <div role="listitem" key={job.id}>
+        <div role="listitem" key={job.id} className="job-list__row">
           <JobCard
             nowIso={nowIso}
             job={job}

@@ -1,1 +1,3 @@
-.container { min-width: 500px; }
+@media (max-width: 390px) {
+  .container { min-width: 391px; }
+}

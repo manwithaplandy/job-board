@@ -1,1 +1,3 @@
-a.cta { min-height: 32px; width: 24px; }
+@layer reset {
+  .astryx-icon-button:focus-visible { min-height: 43.5px; }
+}

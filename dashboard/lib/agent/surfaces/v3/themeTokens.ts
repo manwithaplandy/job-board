@@ -1,7 +1,8 @@
-// Reads the custom properties of the two theme blocks in app/globals.css (`:root` for
-// light, `:root[data-theme="dark"]` for dark). Pure text in, values out: the kit's token
-// table (kitTokens.ts) is checked against it in kit.test.ts, so the frame's palette cannot
-// drift from the app's. Test and tooling use only; nothing in the app imports it.
+// Reads the custom properties of the two token blocks of a stylesheet (`:root` for light,
+// `:root[data-theme="dark"]` for dark). Pure text in, values out: kit.test.ts reads KIT_CSS
+// with it and checks the blocks the kit really ships against the kit's token table
+// (kitTokens.ts, built from themes/sunny/palette.ts). Test and tooling use only; nothing in
+// the app imports it.
 
 export type ThemeTokens = Record<string, string>;
 
@@ -20,7 +21,7 @@ function declarations(body: string): ThemeTokens {
   return out;
 }
 
-/** The light and dark custom properties of globals.css, or null when a block is missing. */
+/** The light and dark custom properties of a stylesheet's two token blocks, or null when a block is missing. */
 export function parseThemeTokens(css: string): { light: ThemeTokens; dark: ThemeTokens } | null {
   const light = block(css, ":root");
   const dark = block(css, ':root[data-theme="dark"]');

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { refreshSuggestedAction } from "@/app/actions/shortlist";
+import { Text } from "@astryxdesign/core/Text";
+import { useAgentHost } from "./agentHost";
 
 /** How often a running review is polled. */
 export const REVIEW_POLL_MS = 5_000;
@@ -19,12 +20,17 @@ type Phase = { kind: "idle" } | { kind: "running"; reviewed: number | null } | {
  * review request route (GET /api/review/request) on load and whenever `watch` changes
  * (the page bumps it when a request_review result arrives), and polls while a review is
  * pending or running. When a review it watched finishes, it fills the shortlist's
- * suggestions through refreshSuggestedAction (the page render itself writes nothing).
+ * suggestions through the agent host's refreshSuggested (refreshSuggestedAction; the page render itself writes nothing).
  * When a review it watched settles (finished, failed or gone), it calls `onSettled`, so the
  * page reloads what the review changed (final review I1: the workspace's scores).
  */
 export function ReviewProgress({ watch = 0, onSettled }: { watch?: number; onSettled?: () => void }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const { refreshSuggested } = useAgentHost();
+  const refreshSuggestedRef = useRef(refreshSuggested);
+  useEffect(() => {
+    refreshSuggestedRef.current = refreshSuggested;
+  });
   const sawRunning = useRef(false);
   // Read through a ref, so a new callback does not restart the poll.
   const settled = useRef(onSettled);
@@ -57,7 +63,7 @@ export function ReviewProgress({ watch = 0, onSettled }: { watch?: number; onSet
       sawRunning.current = false;
       if (body.status === "done") {
         setPhase({ kind: "done" });
-        void refreshSuggestedAction().catch(() => {});
+        void refreshSuggestedRef.current().catch(() => {});
       } else if (body.status === "failed") setPhase({ kind: "failed" });
       else setPhase({ kind: "idle" });
       settled.current?.();
@@ -79,8 +85,8 @@ export function ReviewProgress({ watch = 0, onSettled }: { watch?: number; onSet
         ? "Review finished. New suggestions are on your shortlist."
         : "The review could not finish. Try again later.";
   return (
-    <p className="rf-agent-review" role="status" aria-live="polite">
+    <Text as="p" type="supporting" color="secondary" role="status" aria-live="polite" data-agent="review">
       {text}
-    </p>
+    </Text>
   );
 }

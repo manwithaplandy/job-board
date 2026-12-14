@@ -17,13 +17,19 @@ import { ACTIVITY_LABELS, listActivity, type ActivityItem } from "@/lib/workspac
 const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const JOB = "greenhouse:acme:101";
 
+let now = 0; // never reset: the last press is remembered across tests
 beforeEach(() => {
+  // A press within 400ms of another on an Undo is taken for a double tap (ArmedButton).
+  vi.spyOn(performance, "now").mockImplementation(() => (now += 1000));
   actions.undoAgentAction.mockReset().mockResolvedValue({ ok: true });
   router.refresh.mockReset();
   db.actions = [];
   db.jobs = [];
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("the activity panel lists agent and unattended actions newest first and Undo calls undoAgentAction", async () => {
   // listRecentActions answers newest first; a press the user made on a surface is not the agent's.
@@ -40,6 +46,9 @@ test("the activity panel lists agent and unattended actions newest first and Und
   ]);
 
   render(<ActivityPanel items={items} />);
+  // Collapsed at the page's foot: its rows are not on the page until the title is pressed.
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Agent activity (2)" }));
   const rows = screen.getAllByRole("listitem");
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getByText("Engineer at Acme")).toBeTruthy();
@@ -51,20 +60,28 @@ test("the activity panel lists agent and unattended actions newest first and Und
   await waitFor(() => expect(within(rows[0]).getByText("Undone")).toBeTruthy());
   // undoAgentAction already calls revalidatePath on all affected workspaces.
   expect(router.refresh).not.toHaveBeenCalled();
+  // The Undo button became the chip: focus goes to it rather than to <body>.
+  await waitFor(() => expect(rows[0].contains(document.activeElement)).toBe(true));
 });
 
 test("an undo refusal shows its fixed line and keeps the row", async () => {
   actions.undoAgentAction.mockResolvedValue({ ok: false, reason: "changed_since" });
   const item: ActivityItem = { id: 3, label: "Moved a job on your shortlist", subject: null, unattended: false, undone: false, createdAt: "2026-11-25T10:00:00.000Z" };
   render(<ActivityPanel items={[item]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Agent activity (1)" }));
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(await screen.findByText("This changed since")).toBeTruthy();
+  // The refusal is in a status region (announced); the row and its Undo stay.
+  expect(screen.getAllByRole("status").some((r) => r.textContent === "This changed since")).toBe(true);
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 test("a failed read and an empty log each show a fixed line, collapsed by default", () => {
-  const { container, rerender } = render(<ActivityPanel items={null} />);
-  expect(container.querySelector("details")?.hasAttribute("open")).toBe(false);
+  const { rerender } = render(<ActivityPanel items={null} />);
+  const toggle = screen.getByRole("button", { name: "Agent activity" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Activity could not be loaded. Reload the page to try again.")).toBeNull();
+  fireEvent.click(toggle);
   expect(screen.getByText("Activity could not be loaded. Reload the page to try again.")).toBeTruthy();
   rerender(<ActivityPanel items={[]} />);
   expect(screen.getByText("The agent has not changed anything yet.")).toBeTruthy();

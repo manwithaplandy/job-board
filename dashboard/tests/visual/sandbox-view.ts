@@ -5,12 +5,12 @@ import { expect, type Locator, type Page } from "@playwright/test";
 // (the browser had not painted it), so the full-page baselines were no evidence that the
 // inline flow works on a phone. The specs keep their full-page screenshot as it was (so its
 // name and content stay stable) and then, where the page has an inline (not expanded)
-// sandbox frame, take an element screenshot of that view frame, `.rf-view`, after
+// sandbox frame, take an element screenshot of that view frame, `[data-view]`, after
 // scrolling it into view and waiting for the frame's document to fill itself in and paint.
 
 /** The first view frame on the page that holds an inline sandbox frame, or null when there is none. */
 export async function inlineSandboxView(page: Page): Promise<Locator | null> {
-  const view = page.locator('.rf-view:not([data-expanded="true"])').filter({ has: page.locator("iframe.rf-sandbox__frame") }).first();
+  const view = page.locator("[data-view]").filter({ has: page.locator("iframe[data-sandbox-frame]") }).first();
   return (await view.count()) > 0 ? view : null;
 }
 
@@ -20,7 +20,7 @@ export async function inlineSandboxView(page: Page): Promise<Locator | null> {
  */
 export async function screenshotSandboxView(view: Locator, name: string) {
   await view.scrollIntoViewIfNeeded();
-  const handle = await view.locator("iframe.rf-sandbox__frame").first().elementHandle({ timeout: 8_000 });
+  const handle = await view.locator("iframe[data-sandbox-frame]").first().elementHandle({ timeout: 8_000 });
   const frame = handle ? await handle.contentFrame() : null;
   expect(frame, `${name}: the view's sandbox frame has a document`).not.toBeNull();
   await expect
@@ -36,5 +36,26 @@ export async function screenshotSandboxView(view: Locator, name: string) {
         setTimeout(resolve, 500);
       }),
   );
-  await expect(view).toHaveScreenshot(name);
+  // The normal phone screenshot and layout assertions have already run. A view
+  // taller than the scrolling workspace cannot fit even after scrolling. In that
+  // case a locator screenshot can capture the composer or chat behind the panel.
+  // Give only this extra element capture more height, keeping the phone width.
+  const page = view.page();
+  const viewport = page.viewportSize();
+  const { width, height, clipped } = await view.evaluate((el) => {
+    const { width, height } = el.getBoundingClientRect();
+    const panel = el.closest('[role="tabpanel"]');
+    return { width, height, clipped: panel !== null && height > panel.clientHeight };
+  });
+  try {
+    if (clipped && viewport) {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height + Math.ceil(height) });
+      await view.scrollIntoViewIfNeeded();
+      expect(await view.evaluate((el) => el.getBoundingClientRect().width)).toBe(width);
+    }
+    await expect(view, `${name}: the whole view fits its panel`).toBeInViewport({ ratio: 1 });
+    await expect(view).toHaveScreenshot(name);
+  } finally {
+    if (clipped && viewport) await page.setViewportSize(viewport);
+  }
 }

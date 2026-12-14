@@ -21,6 +21,7 @@ import { V3_LIMITS } from "@/lib/agent/surfaces/v3/document";
 import { VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
 import { safeText } from "@/lib/agent/workspace/text";
 import { ReadWorkspaceOutputSchema } from "@/lib/agent/workspace/readOutput";
+import { ReadLiveDocumentOutputSchema } from "@/lib/agent/workspace/liveDocumentOutput";
 import { OMITTED_DOCUMENT, OMITTED_RESUME } from "@/lib/agent/omittedMarker";
 
 export type AgentUIMessage = UIMessage;
@@ -195,10 +196,10 @@ type Part = AgentUIMessage["parts"][number];
 export { OMITTED_DOCUMENT };
 
 /**
- * The edit_workspace fields that can hold a document: a new code view's `html`, and an `edit_code`
- * edit's `find` and `replace` (Task 4.1). No other edit_workspace field has one of these names.
+ * The edit_workspace and live document fields that can hold a document: a code view's `html`,
+ * a live document's `content`, and an edit's `find` and `replace`.
  */
-const DOCUMENT_KEYS: ReadonlySet<string> = new Set(["html", "find", "replace"]);
+const DOCUMENT_KEYS: ReadonlySet<string> = new Set(["html", "content", "find", "replace"]);
 
 /**
  * `value` with the whole value of every `html`, `find` and `replace` property, at any depth and of
@@ -246,6 +247,13 @@ function readOutputWithoutDocuments(output: unknown): unknown {
     entry.html !== undefined || entry.element.type === "CodeView" ? { ...entry, html: null, htmlOmitted: true as const } : entry,
   );
   return { ...parsed.data, elements };
+}
+
+function readLiveDocOutputWithoutContent(output: unknown): unknown {
+  const parsed = ReadLiveDocumentOutputSchema.safeParse(output);
+  if (!parsed.success) return output === OMITTED_DOCUMENT ? output : OMITTED_DOCUMENT;
+  if (parsed.data.status !== "ok") return parsed.data;
+  return { ...parsed.data, content: null, contentOmitted: true as const };
 }
 
 // A retired view call's title, where a payload (or a made-up call) puts it.
@@ -299,10 +307,17 @@ function redactPart(part: Part): Part {
   // By tool name, so a static part (tool-<name>) and a dynamic-tool part (an invalid call the SDK
   // stores as dynamic) are treated alike.
   const key = isToolUIPart(part) ? `tool-${getToolName(part)}` : part.type;
-  if (key === "tool-edit_workspace") return redactDocumentInput(part, editInputWithoutDocuments);
+  if (key === "tool-edit_workspace" || key === "tool-create_live_document" || key === "tool-update_live_document") {
+    return redactDocumentInput(part, editInputWithoutDocuments);
+  }
   if (key === "tool-read_workspace") {
     if (!("output" in part)) return part;
     const output = readOutputWithoutDocuments(part.output);
+    return output === part.output ? part : ({ ...part, output } as Part);
+  }
+  if (key === "tool-read_live_document") {
+    if (!("output" in part)) return part;
+    const output = readLiveDocOutputWithoutContent(part.output);
     return output === part.output ? part : ({ ...part, output } as Part);
   }
   if (key === "tool-present_visual") return redactDocumentInput(part, visualInputWithoutDocument);

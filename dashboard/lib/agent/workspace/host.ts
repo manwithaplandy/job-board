@@ -16,12 +16,24 @@ import {
 } from "@/lib/agent/surfaces/host";
 import { listReferencedRowsTx, type ReferencedRows, type StoredSurface } from "@/lib/agent/surfaces/store";
 import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
+import { parseLiveDocumentPayload, type LiveDocumentPayload } from "@/lib/agent/workspace/liveDocument";
 import { readWorkspaceHead, readWorkspaceHeadCreatedAt } from "@/lib/agent/workspace/store";
 import type { LiveData } from "@/lib/agent/workspace/liveData";
 import { bindingsOfWorkspace, isNativeElement, staleEvidenceElements, type HostNativeElement } from "./native";
 import { assembleStoredWorkspace } from "./assemble";
 import { projectLegacyWorkspace } from "./legacy";
 import type { BlockRows } from "@/components/agent/blocks/types";
+
+export interface HostLiveDocumentElement {
+  id: string;
+  kind: "document";
+  type: "LiveDocument";
+  title: string;
+  surfaceId: string;
+  /** Recent revisions of this surface, for distinguishing edits from reused document ids. */
+  earlierIds?: readonly string[];
+  document: LiveDocumentPayload | null;
+}
 
 export type HostWorkspaceElement =
   | {
@@ -31,6 +43,7 @@ export type HostWorkspaceElement =
       title: string;
       surface: HostSurface;
     }
+  | HostLiveDocumentElement
   | HostNativeElement;
 
 export interface HostWorkspaceTab {
@@ -80,12 +93,14 @@ export async function loadThreadWorkspace(userId: string, threadId: string, opti
 }
 
 function viewSurfaceIds(payload: WorkspacePayload): string[] {
-  return payload.tabs.flatMap((t) => t.elements.flatMap((e) => (e.type === "CodeView" || e.type === "LegacyView" ? [e.surfaceId] : [])));
+  return payload.tabs.flatMap((t) =>
+    t.elements.flatMap((e) => (e.type === "CodeView" || e.type === "LegacyView" || e.type === "LiveDocument" ? [e.surfaceId] : [])),
+  );
 }
 
-/** A workspace row (variant 1, payload version 3) is never a view an element can show. */
+/** A workspace row (variant 1, payload version 3) or live document row (version 4) is never a view an element can show. */
 function isWorkspaceRow(row: StoredSurface): boolean {
-  return row.variant === 1 && String(row.payload.version) === "3";
+  return row.variant === 1 && (String(row.payload.version) === "3" || String(row.payload.version) === "4");
 }
 
 /**
@@ -162,6 +177,12 @@ async function hostStoredWorkspace(
       const row = usable(type, surfaceId);
       const surface = row ? surfaceOf.get(row.id) : undefined;
       return row && surface ? { surface, earlierIds: refs.earlierIds[row.id] ?? [] } : null;
+    },
+    document: (surfaceId) => {
+      const row = rowOf.get(surfaceId);
+      if (row === undefined || row.variant !== 1) return null;
+      const doc = parseLiveDocumentPayload(row.payload);
+      return doc ? { document: doc, earlierIds: refs.earlierIds[row.id] ?? [] } : null;
     },
     gathered: nativeLive ? nativeLive.gathered : emptyGathered(),
     rows,

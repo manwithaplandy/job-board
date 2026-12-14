@@ -42,7 +42,8 @@ import { SandboxFrame, type SandboxFrameServer, type SandboxSurface } from "@/co
 import { sandboxChain } from "@/components/agent/SurfaceHost";
 import { useWorkspace } from "@/components/agent/workspace/useWorkspace";
 import { SHOW_WORKSPACE, WorkspacePane } from "@/components/agent/workspace/WorkspacePane";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { GalleryIntro, GalleryPage, GalleryStack } from "../GalleryPage";
 import { emptyGathered } from "@/lib/agent/gathered";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
@@ -211,7 +212,7 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
   );
   // load does not bubble, but a capture listener on an ancestor sees each iframe's. A layout
   // effect, so it is listening before SandboxFrame's passive effect appends the iframe.
-  const stackRef = useRef<HTMLDivElement>(null);
+  const stackRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const stack = stackRef.current;
     if (!stack) return;
@@ -261,24 +262,11 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
   );
 
   return (
-    <main className="rf-gallery" data-sandbox-harness={c.name} data-sandbox-lane={lane}>
-      <div className="rf-gallery__intro">
-        <h1>
-          Sandbox harness: {c.name} ({lane})
-        </h1>
-        <p>{c.title}</p>
-      </div>
-      <div ref={stackRef} className="rf-gallery__stack">
-        {c.change && (
-          <Button variant="outline" size="sm" onClick={loadNextVersion}>
-            {HARNESS_NEXT_VERSION}
-          </Button>
-        )}
-        {ws.hidden && (
-          <Button variant="outline" size="sm" onClick={() => ws.setHidden(false)}>
-            {SHOW_WORKSPACE}
-          </Button>
-        )}
+    <GalleryPage data-sandbox-harness={c.name} data-sandbox-lane={lane}>
+      <GalleryIntro title={`Sandbox harness: ${c.name} (${lane})`}>{c.title}</GalleryIntro>
+      <GalleryStack ref={stackRef}>
+        {c.change && <Button variant="secondary" size="sm" label={HARNESS_NEXT_VERSION} onClick={loadNextVersion} />}
+        {ws.hidden && <Button variant="secondary" size="sm" label={SHOW_WORKSPACE} onClick={() => ws.setHidden(false)} />}
         <WorkspacePane
           state={ws}
           building={null}
@@ -306,13 +294,13 @@ export function SandboxHarness({ caseName, lane }: { caseName: SandboxCaseName; 
             );
           }}
         />
-      </div>
+      </GalleryStack>
       <output data-sandbox-log="intents">{JSON.stringify(intents)}</output>
       <output data-sandbox-log="fallbacks">{JSON.stringify(fallbacks)}</output>
       <output data-sandbox-log="reports">{JSON.stringify(reports)}</output>
       <output data-sandbox-log="loads">{JSON.stringify(loads)}</output>
       <output data-sandbox-log="asks">{JSON.stringify(asks)}</output>
       <output data-sandbox-log="reloads">{JSON.stringify(reloads)}</output>
-    </main>
+    </GalleryPage>
   );
 }

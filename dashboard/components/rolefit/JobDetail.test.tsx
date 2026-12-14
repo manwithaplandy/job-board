@@ -107,3 +107,38 @@ describe("JobDetail — the posting", () => {
     expect(onRetryDetail).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("JobDetail — the restyled pane", () => {
+  const reviewed = makeJob({ fit_score: 88, verdict: "approve", skills_score: 90, experience_score: 85, comp_score: 70 });
+
+  test("the fit ring keeps its SVG and its score, and the sub-scores their labels and percentages", () => {
+    const { container } = render(<JobDetail {...baseProps} job={reviewed} />);
+    expect(container.querySelector("svg[data-fit-score-ring]")).not.toBeNull();
+    expect(screen.getByText("88")).toBeTruthy();
+    expect(screen.getByText("FIT")).toBeTruthy();
+    expect(screen.getAllByText("Skills match").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("90%").length).toBeGreaterThan(0);
+    expect(screen.getByRole("progressbar", { name: "Skills match" }).getAttribute("aria-valuenow")).toBe("90");
+  });
+
+  test("the detail-fetch error offers Retry", () => {
+    const onRetryDetail = vi.fn();
+    render(<JobDetail {...baseProps} job={reviewed} detailState={{ status: "error" }} onRetryDetail={onRetryDetail} />);
+    expect(screen.getByText("Couldn’t load full job details")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetryDetail).toHaveBeenCalledOnce();
+  });
+
+  test("the full job description is a toggle that says whether it is open", () => {
+    render(<JobDetail {...baseProps} job={makeJob({ description: "Build the platform." })} />);
+    const toggle = screen.getByRole("button", { name: /Show full job description/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Build the platform.")).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText("Build the platform.")).toBeTruthy();
+    const hide = screen.getByRole("button", { name: /Hide full job description/ });
+    expect(hide.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(hide);
+    expect(screen.queryByText("Build the platform.")).toBeNull();
+  });
+});

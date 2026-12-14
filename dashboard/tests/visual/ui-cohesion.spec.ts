@@ -5,7 +5,7 @@ import {
   ONBOARDING_STATE_PATH,
 } from "./auth";
 import { VISUAL_ROUTES } from "./routes";
-import { assertRuntimeContracts } from "./runtime-contracts";
+import { assertRuntimeContracts, openVisualRoute } from "./runtime-contracts";
 import { inlineSandboxView, screenshotSandboxView } from "./sandbox-view";
 
 const PUBLIC_ONLY = process.env.VISUAL_SCOPE === "public";
@@ -73,11 +73,9 @@ for (const viewport of VIEWPORTS) {
             test.skip(route.access === "authenticated" && PUBLIC_ONLY, "Explicit public-only screenshot subset.");
             test.skip(route.access === "public" && AUTHENTICATED_ONLY, "Explicit authenticated-only screenshot subset.");
             test.skip(Boolean(route.harness), `Test driver, not a product surface: covered by ${route.harness}.`);
-            await page.addInitScript((selectedTheme) => {
-              localStorage.setItem("rolefit-theme", selectedTheme);
-              document.documentElement.dataset.theme = selectedTheme;
-            }, theme);
-            const response = await page.goto(route.path, { waitUntil: "networkidle" });
+            // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
+            await page.context().addCookies([{ name: "rolefit-theme", value: theme, url: test.info().project.use.baseURL! }]);
+            const response = await openVisualRoute(page, route.path);
             await expect(page.locator("body")).toBeVisible();
             const runtime = await assertRuntimeContracts(page);
             if (route.adminOnly) {
@@ -88,7 +86,7 @@ for (const viewport of VIEWPORTS) {
               return;
             }
             if (route.shell === "app" || route.shell === "board") expect(runtime.shellCount, `${route.id} authenticated shell`).toBe(1);
-            if (route.shell === "entry") expect(await page.locator(".rf-entry-shell").count(), `${route.id} entry shell`).toBe(1);
+            if (route.shell === "entry") expect(await page.locator('[data-testid="entry-shell"]').count(), `${route.id} entry shell`).toBe(1);
             // Applied only after the runtime contracts have run against the full page.
             if (route.live?.hide.length) await page.addStyleTag({ content: `${route.live.hide.join(",\n")} { display: none !important; }` });
             await expect(page).toHaveScreenshot(`${route.id}-${viewport.id}-${theme}.png`, {

@@ -1,8 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { Badge, type BadgeTone } from "@/components/ui/Panel";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import type { Tone } from "@/lib/agent/surfaces/v2/tree";
+import { badgeVariant } from "../tones";
 import { useGenerationTracker } from "@/components/generation/GenerationToastProvider";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
@@ -10,7 +14,7 @@ import { parseGenerationJobList, type GenerationJobKind, type GenerationJobView 
 import { parseGreenhouseQuestionsJsonb } from "@/lib/rolefit/packageCodec";
 import { prepNeeds, type PrepNeeds } from "@/lib/rolefit/prepNeeds";
 import { packageFields } from "./packageFields";
-import { BlockFrame, JobHeadline, Unavailable, own } from "./shared";
+import { BlockActions, BlockFrame, JobHeadline, Unavailable, own } from "./shared";
 import type { BlockRows, OnIntent } from "./types";
 
 type PrepChecklist = Extract<V1Block, { type: "PrepChecklist" }>;
@@ -117,7 +121,7 @@ function useOwnGenerations(jobId: string, enabled: boolean): JobGenerations | nu
   };
 }
 
-type ItemStatus = { label: string; tone: BadgeTone; done: boolean };
+type ItemStatus = { label: string; tone: Tone; done: boolean };
 
 const READY: ItemStatus = { label: "Ready", tone: "success", done: true };
 const GENERATING: ItemStatus = { label: "Generating", tone: "accent", done: false };
@@ -183,7 +187,7 @@ export function PrepChecklistBlock({
   const job = own(gathered.jobs, block.jobId);
   if (!job) {
     return (
-      <BlockFrame title="Application prep" className="rf-block-prep">
+      <BlockFrame title="Application prep">
         <Unavailable />
       </BlockFrame>
     );
@@ -205,32 +209,42 @@ export function PrepChecklistBlock({
   const running = items.some((i) => i.status === GENERATING);
   const anyDone = items.some((i) => i.status.done);
   return (
-    <BlockFrame title="Application prep" className="rf-block-prep">
+    <BlockFrame title="Application prep">
       <JobHeadline job={job} review={own(gathered.reviews, block.jobId)} />
-      <ul className="rf-block-prep__list" aria-label="Prep checklist" aria-live="polite">
+      <ul className="agent-block-list" aria-label="Prep checklist" aria-live="polite">
         {items.map((item) => (
-          <li key={item.label} className="rf-block-prep__item">
-            <span className="rf-block-prep__label">{item.label}</span>
-            {item.detail && <span className="rf-block-prep__detail">{item.detail}</span>}
-            <Badge tone={item.status.tone}>{item.status.label}</Badge>
+          <li key={item.label}>
+            <HStack gap={3} align="center" wrap="wrap">
+              <Text weight="semibold" className="agent-block-wrap">
+                {item.label}
+              </Text>
+              {item.detail && (
+                <Text type="supporting" color="secondary">
+                  {item.detail}
+                </Text>
+              )}
+              <Badge variant={badgeVariant(item.status.tone)} label={item.status.label} />
+            </HStack>
           </li>
         ))}
       </ul>
-      {gens.unavailable && <p className="rf-block-prep__note">{PREP_STATUS_UNAVAILABLE_TEXT}</p>}
-      {settled?.error && !running && <p className="rf-block-prep__note">{settled.error}</p>}
+      {gens.unavailable && (
+        <Text as="p" type="supporting" className="agent-block-warning">
+          {PREP_STATUS_UNAVAILABLE_TEXT}
+        </Text>
+      )}
+      {settled?.error && !running && (
+        <Text as="p" type="supporting" className="agent-block-warning">
+          {settled.error}
+        </Text>
+      )}
       {(!running || anyDone) && (
-        <div className="rf-block__actions">
+        <BlockActions>
           {!running && !anyDone && !job.closed && (
-            <Button size="sm" onClick={() => onIntent({ name: "application.prepare", jobId: block.jobId })}>
-              Prepare application
-            </Button>
+            <Button variant="secondary" label="Prepare application" onClick={() => onIntent({ name: "application.prepare", jobId: block.jobId })} />
           )}
-          {anyDone && (
-            <Button variant="outline" size="sm" onClick={() => onIntent({ name: "open", target: "documents" })}>
-              Open documents
-            </Button>
-          )}
-        </div>
+          {anyDone && <Button variant="secondary" label="Open documents" onClick={() => onIntent({ name: "open", target: "documents" })} />}
+        </BlockActions>
       )}
     </BlockFrame>
   );

@@ -58,13 +58,14 @@
 //
 // The frame owns no chrome of its own (spec 08 S5): the dashed border, the "Generated view"
 // label and the title are ViewFrame's. It renders only the holder, and its chip region goes
-// into the view frame's `rf-view__requests` element through ViewHostContext. With no view
+// into the view frame's `[data-view-part="requests"]` element through ViewHostContext. With no view
 // host (the frame rendered alone) the region stays inline after the holder.
 //
 // What jsdom cannot show (the sandbox, the CSP, navigation, real message ports between
 // documents) is Task 2.7's real-browser suite.
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useTheme } from "@astryxdesign/core/theme";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { SurfacePayloadV1 } from "@/lib/agent/surfaces/v1/blocks";
@@ -87,10 +88,14 @@ import {
   type FrameFailure,
 } from "@/lib/agent/surfaces/v3/bridge";
 import { describeFrameIntentAction, reportSurfaceFailure, type FrameChip } from "@/app/actions/agent";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
 import { BlockList } from "../blocks/BlockList";
 import type { BlockRows } from "../blocks/types";
 import { ViewHostContext } from "../ViewHostContext";
+import "./sandbox-layout.css";
 import { CHIP_ARM_MS, nextFrameHeight, noteFrameMoved, pageMovedAtNow, pressCounts, watchPageScroll, watchRegionHeight } from "./arming";
 
 /** The label of a variant 3 view; ViewFrame shows it in the view's header (spec 08 S5). */
@@ -173,6 +178,10 @@ interface Live {
    * region under it. A press on the chip or Send counts only CHIP_ARM_MS after this too.
    */
   movedAt: number;
+  /** The theme last sent to the frame (in init or a theme message); null before init. */
+  sentTheme: "light" | "dark" | null;
+  /** The frame element, where focus goes when the pending ask is dismissed or sent (B3). */
+  frame: HTMLIFrameElement | null;
 }
 
 type RequestEntry = { id: string; seq: number; shownAt: number; request: PendingRequest };
@@ -182,10 +191,6 @@ function initialEntry(surfaceId: string, initial: SandboxFrameProps["initialRequ
   const text = normalizeAskText(initial.text);
   // Armed at once: shown as if it had appeared long ago.
   return text === null ? null : { id: surfaceId, seq: 0, shownAt: Number.NEGATIVE_INFINITY, request: { kind: "ask", n: 0, text } };
-}
-
-function pageTheme(): "light" | "dark" {
-  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
 export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, server, initialRequest }: SandboxFrameProps) {
@@ -198,6 +203,13 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     viewHostRef.current = viewHost;
   });
   const latest = useRef({ surface, onIntent, onFallback, server });
+  // The page's resolved mode, light or dark, from the Astryx Theme: a forced choice, or in
+  // System the OS preference. Read from a ref by the port handler, which sends it in init.
+  const { mode } = useTheme();
+  const modeRef = useRef(mode);
+  useLayoutEffect(() => {
+    modeRef.current = mode;
+  });
   // Both are kept with the surface id they belong to, so a new surface starts clean.
   const [fallbackState, setFallbackState] = useState<{ id: string; payload: SurfacePayloadV1 } | null>(null);
   const [requestState, setRequestState] = useState<RequestEntry | null>(() => initialEntry(surface.id, initialRequest));
@@ -236,12 +248,15 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       requestSeq: 0,
       appliedHeight: 0,
       movedAt: Number.NEGATIVE_INFINITY,
+      sentTheme: null,
+      frame: null,
     };
     liveRef.current = live;
     const iframe = document.createElement("iframe");
     let timer = 0;
     let pingTimer = 0;
     let pongTimer = 0;
+    let cancelInit: (() => void) | undefined;
     // Both beforeunload and pagehide stay (PR #58 follow-up, Task 2.8): when this page
     // unloads, the frame's beforeunload (and so the kit's navigating) comes in this page's
     // prompt-to-unload step, which can be well before this page's own pagehide (the
@@ -252,34 +267,15 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     const onHostLeaving = () => {
       hostLeavingAt = Date.now();
     };
-    // Review M8: a change of the page's theme goes to the frame as a theme message on the
-    // port (the kit applies it to data-theme), never as a remount, which would start a new
-    // document and spend the mount's action budget again. Sent once init has gone out: the
-    // port keeps order, so the kit has init before it.
-    let sentTheme: "light" | "dark" | null = null;
-    const themeObserver =
-      typeof MutationObserver === "function"
-        ? new MutationObserver(() => {
-            if (live.failed || live.disposed || live.port === null) return;
-            const theme = pageTheme();
-            if (theme === sentTheme) return;
-            sentTheme = theme;
-            try {
-              live.port.postMessage({ type: "theme", theme });
-            } catch {
-              // The ping that follows notices a dead port.
-            }
-          })
-        : null;
 
     function teardown() {
+      cancelInit?.();
       window.clearTimeout(timer);
       window.clearInterval(pingTimer);
       window.clearTimeout(pongTimer);
       window.removeEventListener("message", onWindowMessage);
       window.removeEventListener("beforeunload", onHostLeaving, true);
       window.removeEventListener("pagehide", onHostLeaving, true);
-      themeObserver?.disconnect();
       iframe.removeEventListener("load", onLoad);
       if (live.port) {
         live.port.onmessage = null;
@@ -368,7 +364,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       const msg = parseFrameMessage(e.data);
       if (msg === null) return;
       if (msg.type === "inited") {
-        if (live.inited) return;
+        if (live.sentTheme === null || live.inited) return;
         live.inited = true;
         window.clearTimeout(timer);
         pingTimer = window.setInterval(ping, FRAME_LIVENESS.pingEveryMs);
@@ -425,8 +421,27 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       // The handshake timer keeps running until the kit acknowledges init (inited).
       window.removeEventListener("message", onWindowMessage);
       port.onmessage = onPortMessage;
-      sentTheme = pageTheme();
-      port.postMessage({ type: "init", data, theme: sentTheme });
+      const sendInit = () => {
+        cancelInit?.();
+        if (live.port !== port || live.sentTheme !== null) return;
+        live.sentTheme = modeRef.current;
+        port.postMessage({ type: "init", data, theme: live.sentTheme });
+      };
+      // When a view moves into a hidden workspace tab, WebKit measures its new
+      // frame while hidden. Changing height in onInit during that first observation
+      // can raise a frame error. Give that layout a turn before running onInit.
+      // Use the host's clock and flush if the page backgrounds and pauses rAF.
+      if (iframe.closest("[hidden]") && document.visibilityState === "visible") {
+        const frame = window.requestAnimationFrame(sendInit);
+        document.addEventListener("visibilitychange", sendInit);
+        cancelInit = () => {
+          cancelInit = undefined;
+          window.cancelAnimationFrame(frame);
+          document.removeEventListener("visibilitychange", sendInit);
+        };
+      } else {
+        sendInit();
+      }
     }
 
     function onLoad() {
@@ -447,14 +462,15 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     iframe.setAttribute("sandbox", "allow-scripts");
     iframe.setAttribute("referrerpolicy", "no-referrer");
     iframe.setAttribute("title", s.payload.title);
-    iframe.className = "rf-sandbox__frame";
+    iframe.className = "sandbox-frame";
+    iframe.setAttribute("data-sandbox-frame", "");
+    live.frame = iframe;
     iframe.style.height = "0px";
     iframe.srcdoc = srcdoc;
     iframe.addEventListener("load", onLoad);
     window.addEventListener("message", onWindowMessage);
     window.addEventListener("beforeunload", onHostLeaving, true);
     window.addEventListener("pagehide", onHostLeaving, true);
-    themeObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     timer = window.setTimeout(() => {
       if (!live.inited) fail("no_handshake");
     }, V3_LIMITS.handshakeMs);
@@ -469,9 +485,46 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     };
   }, [surface.id]);
 
+  // Review M8, Astryx plan Task 2: a change of the page's resolved mode (a new choice, or
+  // the OS flipping under System) goes to the frame as a theme message on the port (the kit
+  // applies it to its data-theme), never as a remount, which would start a new document and
+  // spend the mount's action budget again. Only once init has gone out: the port keeps
+  // order, so the kit has init before it.
+  useEffect(() => {
+    const live = liveRef.current;
+    if (live === null || live.failed || live.disposed || live.port === null || live.sentTheme === null) return;
+    if (live.sentTheme === mode) return;
+    live.sentTheme = mode;
+    try {
+      live.port.postMessage({ type: "theme", theme: mode });
+    } catch {
+      // The ping that follows notices a dead port.
+    }
+  }, [mode]);
+
+  // Fix round 1 (B3): a press on a pending request's button (the ask's Send or Dismiss, the action chip or its Dismiss)
+  // removes the button that held focus. When that leaves focus on the body, it goes to the view that raised the request
+  // (its frame); focus the page placed somewhere itself (a sent message's composer) is left alone. The press only marks
+  // the wish, with the frame it is for; the move happens once the request is gone from the DOM. The wish belongs to that
+  // one press: the next change of the request uses it up whatever the change was (a Send refused at once shows the ask
+  // again in the same commit), so it never waits for a later, unrelated removal, and a frame that has been replaced or
+  // removed since is not focused.
+  const restoreFocus = useRef<HTMLIFrameElement | null>(null);
+  const wishFocusBack = () => {
+    restoreFocus.current = liveRef.current?.frame ?? null;
+  };
+  useLayoutEffect(() => {
+    const frame = restoreFocus.current;
+    restoreFocus.current = null;
+    if (frame === null || entry !== null) return;
+    if (!frame.isConnected || liveRef.current?.frame !== frame) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) frame.focus({ preventScroll: true });
+  }, [entry]);
+
   if (fallback) {
     return (
-      <div className="rf-sandbox-fallback">
+      <div className="sandbox-fallback" data-sandbox-fallback="">
         <BlockList
           payload={fallback}
           gathered={surface.gathered}
@@ -501,89 +554,97 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     });
 
   const requests = (
-    <div ref={requestsRef} className="rf-sandbox__requests" role="region" aria-label={CHIP_REGION_LABEL} aria-live="polite">
+    <div ref={requestsRef} className="sandbox-requests" data-sandbox-requests="" role="region" aria-label={CHIP_REGION_LABEL} aria-live="polite">
       {entry && pending?.kind === "action" && (
-        <div className="rf-sandbox__chip" key={entry.seq}>
-          <p className="rf-sandbox__prompt">{CHIP_PROMPT}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            data-sandbox-chip=""
-            onClick={(e) => {
-              // A press within CHIP_ARM_MS of the chip appearing, changing or moving is ignored.
-              if (!armedPress(entry, e.detail)) return;
-              setRequestState(null);
-              onIntent(surface.id, pending.chip.intent, "frame");
-            }}
-          >
-            {pending.chip.label}
-          </Button>
-          {pending.chip.proposed && pending.chip.proposed.length > 0 && (
-            <ul className="rf-sandbox__proposed">
-              {pending.chip.proposed.map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
-            </ul>
-          )}
-          <Button variant="ghost" size="sm" onClick={() => setRequestState(null)}>
-            Dismiss
-          </Button>
-        </div>
+        <Card variant="muted" padding={3} key={entry.seq} className="sandbox-request" data-sandbox-request="">
+          <HStack gap={2} wrap="wrap" align="center">
+            <Text as="p" type="supporting" color="secondary" className="sandbox-request__prompt">
+              {CHIP_PROMPT}
+            </Text>
+            <Button
+              variant="secondary"
+              size="sm"
+              data-sandbox-chip=""
+              label={pending.chip.label}
+              onClick={(e) => {
+                // A press within CHIP_ARM_MS of the chip appearing, changing or moving is ignored.
+                if (!armedPress(entry, e.detail)) return;
+                wishFocusBack();
+                setRequestState(null);
+                onIntent(surface.id, pending.chip.intent, "frame");
+              }}
+            />
+            {pending.chip.proposed && pending.chip.proposed.length > 0 && (
+              <ul className="sandbox-request__proposed">
+                {pending.chip.proposed.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            )}
+            <Button variant="ghost" size="sm" label="Dismiss" onClick={() => { wishFocusBack(); setRequestState(null); }} />
+          </HStack>
+        </Card>
       )}
       {entry && pending?.kind === "ask" && (
-        <div className="rf-sandbox__chip rf-ask" key={entry.seq} data-sandbox-ask="">
-          <p className="rf-sandbox__prompt">{ASK_CAPTION}</p>
-          <p className="rf-ask__text">{pending.text}</p>
-          <div className="rf-ask__actions">
-            <Button
-              variant="primary"
-              size="sm"
-              data-sandbox-ask-send=""
-              aria-label={`${ASK_SEND_TEXT}: ${pending.text}`}
-              disabled={askBlocked !== null}
-              aria-describedby={askBlocked !== null ? reasonId : undefined}
-              onClick={(e) => {
-                // A press within CHIP_ARM_MS of the request appearing or changing is ignored,
-                // so a frame cannot swap the text in under a press aimed at the old one; and
-                // within CHIP_ARM_MS of the region moving (fix wave I1 and follow-up), so no
-                // frame can slide Send under a press aimed at something else.
-                if (!armedPress(entry, e.detail)) return;
-                const sink = viewHostRef.current?.ask ?? null;
-                if (sink === null || sink.disabledReason !== null) return;
-                setRequestState(null);
-                // PR 6 review, minor 9: if the page's request is refused or fails before the
-                // server accepts it, the ask shows again here, armed afresh, so the user can
-                // retry or dismiss it. Not when the document is gone, has failed, or has
-                // asked or acted again since: a newer request wins.
-                const live = liveRef.current;
-                const seqAtSend = live?.requestSeq ?? 0;
-                const id = surface.id;
-                const text = pending.text;
-                sink.send(text, id, () => {
-                  if (live !== null && (live.disposed || live.failed || live !== liveRef.current || live.requestSeq !== seqAtSend)) return;
-                  const seq = live === null ? seqAtSend + 1 : ++live.requestSeq;
-                  setRequestState((prev) => (prev === null || prev.id !== id ? { id, seq, shownAt: Date.now(), request: { kind: "ask", n: seq, text } } : prev));
-                });
-              }}
-            >
-              {ASK_SEND_TEXT}
-            </Button>
-            <Button variant="ghost" size="sm" aria-label={`${ASK_DISMISS_TEXT}: ${pending.text}`} onClick={() => setRequestState(null)}>
-              {ASK_DISMISS_TEXT}
-            </Button>
-          </div>
-          {askBlocked !== null && (
-            <p id={reasonId} className="rf-ask__reason">
-              {askBlocked}
-            </p>
-          )}
-        </div>
+        <Card variant="muted" padding={3} key={entry.seq} className="sandbox-request" data-sandbox-request="" data-sandbox-ask="">
+          <HStack gap={2} wrap="wrap" align="center">
+            <Text as="p" type="supporting" color="secondary" className="sandbox-request__prompt">
+              {ASK_CAPTION}
+            </Text>
+            <Text as="p" className="sandbox-ask__text" data-sandbox-ask-text="">
+              {pending.text}
+            </Text>
+            <HStack gap={2} wrap="wrap">
+              {/* One main-fill action per view: inside the chat the composer's Send is the main one, so the ask's own
+                  Send is secondary (the same ruling as MemoDiffCard). */}
+              <Button
+                variant="secondary"
+                size="sm"
+                data-sandbox-ask-send=""
+                label={ASK_SEND_TEXT}
+                aria-label={`${ASK_SEND_TEXT}: ${pending.text}`}
+                isDisabled={askBlocked !== null}
+                aria-describedby={askBlocked !== null ? reasonId : undefined}
+                onClick={(e) => {
+                  // A press within CHIP_ARM_MS of the request appearing or changing is ignored,
+                  // so a frame cannot swap the text in under a press aimed at the old one; and
+                  // within CHIP_ARM_MS of the region moving (fix wave I1 and follow-up), so no
+                  // frame can slide Send under a press aimed at something else.
+                  if (!armedPress(entry, e.detail)) return;
+                  const sink = viewHostRef.current?.ask ?? null;
+                  if (sink === null || sink.disabledReason !== null) return;
+                  wishFocusBack();
+                  setRequestState(null);
+                  // PR 6 review, minor 9: if the page's request is refused or fails before the
+                  // server accepts it, the ask shows again here, armed afresh, so the user can
+                  // retry or dismiss it. Not when the document is gone, has failed, or has
+                  // asked or acted again since: a newer request wins.
+                  const live = liveRef.current;
+                  const seqAtSend = live?.requestSeq ?? 0;
+                  const id = surface.id;
+                  const text = pending.text;
+                  sink.send(text, id, () => {
+                    if (live !== null && (live.disposed || live.failed || live !== liveRef.current || live.requestSeq !== seqAtSend)) return;
+                    const seq = live === null ? seqAtSend + 1 : ++live.requestSeq;
+                    setRequestState((prev) => (prev === null || prev.id !== id ? { id, seq, shownAt: Date.now(), request: { kind: "ask", n: seq, text } } : prev));
+                  });
+                }}
+              />
+              <Button variant="ghost" size="sm" label={ASK_DISMISS_TEXT} aria-label={`${ASK_DISMISS_TEXT}: ${pending.text}`} onClick={() => { wishFocusBack(); setRequestState(null); }} />
+            </HStack>
+            {askBlocked !== null && (
+              <Text as="p" type="supporting" color="secondary" id={reasonId} className="sandbox-ask__reason">
+                {askBlocked}
+              </Text>
+            )}
+          </HStack>
+        </Card>
       )}
     </div>
   );
   return (
     <>
-      <div ref={holderRef} className="rf-sandbox__holder" />
+      <div ref={holderRef} className="sandbox-holder" data-sandbox-holder="" />
       {viewHost === null ? requests : viewHost.requestsEl === null ? null : createPortal(requests, viewHost.requestsEl)}
     </>
   );

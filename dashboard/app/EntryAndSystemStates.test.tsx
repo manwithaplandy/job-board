@@ -35,7 +35,7 @@ describe("entry and system-state design contracts", () => {
     ]) {
       const source = read(file);
       expect(source).toContain("EntryShell");
-      expect(source).toContain("TextField");
+      expect(source).toMatch(/Text(Field|Input)/);
     }
   });
 
@@ -57,42 +57,22 @@ describe("entry and system-state design contracts", () => {
   it("standardizes the complete board and secondary exceptional-state inventory", () => {
     expect(read("components/rolefit/JobList.tsx")).toContain("<EmptyState");
     expect(read("components/companies/CompanyList.tsx")).toContain("<EmptyState");
-    expect(read("app/companies/page.tsx")).toContain("<EmptyState");
+    expect(read("components/companies/CompaniesView.tsx")).toContain("<EmptyState");
     expect(read("components/analytics/PipelineDashboard.tsx")).toContain("<Alert");
-    for (const adminPage of ["app/admin/invites/page.tsx", "app/admin/tenants/page.tsx"]) {
+    for (const adminPage of ["components/admin/InvitesTable.tsx", "components/admin/TenantsTable.tsx"]) {
       const source = read(adminPage);
       expect(source).toContain("<EmptyState");
       expect(source).not.toMatch(/<div style=\{\{[^}]*padding:\s*"24px 4px"/);
     }
     const chartSource = read("components/analytics/Chart.tsx");
     expect(chartSource.match(/<EmptyState/g)).toHaveLength(4);
-    expect(chartSource).not.toContain("rf-analytics-card__empty");
-    expect(read("components/secondary-surfaces.css")).not.toContain("rf-analytics-card__empty");
     expect(read("components/rolefit/JobDetail.tsx")).toContain("<LoadingState");
     expect(read("components/rolefit/DetailErrorBoundary.tsx")).toContain("<ErrorState");
   });
 
-  it("defines responsive entry, reading, and state layouts", () => {
-    const css = read("components/ui/ui.css");
-    expect(css).toContain(".rf-entry-shell");
-    expect(css).toContain(".rf-reading-shell");
-    expect(css).toContain(".rf-empty-state");
-    expect(css).toMatch(/@media \(max-width: 560px\)[\s\S]*\.rf-entry-shell/);
-  });
-
-  it("gives entry, consent, footer, and reading links the themed focus-visible ring", () => {
-    const css = read("components/ui/ui.css");
-    for (const selector of [
-      ".rf-entry-link:focus-visible",
-      ".rf-entry-footer a:focus-visible",
-      ".rf-entry-consent a:focus-visible",
-      ".rf-reading-content a:focus-visible",
-    ]) {
-      expect(css).toContain(selector);
-    }
-    expect(css).toMatch(/\.rf-entry-footer a\s*\{[^}]*min-width:\s*var\(--target-size\)[^}]*min-height:\s*var\(--target-size\)/s);
-    expect(read("app/login/page.tsx")).toContain("rf-entry-link rf-focusable");
-    expect(read("app/signup/page.tsx")).toContain("rf-entry-link rf-focusable");
-    expect(read("app/reset-password/page.tsx")).toContain("rf-entry-link rf-focusable");
+  it("keeps entry and reading cards within the viewport at each content width", () => {
+    const shells = read("components/ui/SystemStates.tsx");
+    expect(shells).toContain('<Card width={wide ? "var(--content-form)" : 420} maxWidth="100%"');
+    expect(shells).toContain('<Card width="var(--content-reading)" maxWidth="100%"');
   });
 });

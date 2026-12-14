@@ -5,9 +5,8 @@ import { listAgentMarkers } from "@/lib/workspaces/agentMarkers";
 import { listApplications } from "@/lib/workspaces/applications";
 import { AppShell } from "@/components/shell/AppShell";
 import { AppHeader } from "@/components/shell/AppHeader";
-import { PageHeader } from "@/components/ui/Navigation";
+import { WorkspaceScreen } from "@/components/workspaces/WorkspaceParts";
 import { TrackerBoard } from "@/components/workspaces/TrackerBoard";
-import { ActivityPanel } from "@/components/workspaces/ActivityPanel";
 import { readActivity } from "@/lib/workspaces/activity";
 
 export const dynamic = "force-dynamic";
@@ -30,18 +29,9 @@ export default async function ApplicationsPage() {
 
   return (
     <AppShell header={<AppHeader current="applications" email={email} isAdmin={isAdmin(claims)} />}>
-      <main className="rf-secondary-page">
-        <div className="rf-secondary-wrap rf-secondary-wrap--wide rf-secondary-stack">
-          <PageHeader
-            title="Applications"
-            description="Track where each application stands, with its history, notes and next step."
-          />
-          <div className="rf-workspace-live">
-            <TrackerBoard rows={rows} markers={markers} />
-          </div>
-          <ActivityPanel items={activity} />
-        </div>
-      </main>
+      <WorkspaceScreen page="applications" activity={activity}>
+        <TrackerBoard rows={rows} markers={markers} />
+      </WorkspaceScreen>
     </AppShell>
   );
 }

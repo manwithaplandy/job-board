@@ -8,12 +8,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const actions = vi.hoisted(() => ({ describeFrameIntentAction: vi.fn(), reportSurfaceFailure: vi.fn() }));
 vi.mock("@/app/actions/agent", () => actions);
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import { gatheredFixture, JOB_A, JOB_B } from "@/lib/agent/surfaces/v1/testFixtures";
 import { sandboxSnapshot } from "@/lib/agent/surfaces/v3/document";
 import { useState } from "react";
+import { ThemeProvider, useThemeChoice } from "@/components/theme/ThemeProvider";
+import type { ThemeChoice } from "@/lib/theme";
 import { ViewHostContext, type ViewHost } from "../ViewHostContext";
 import {
   ASK_CAPTION,
@@ -50,6 +53,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   document.documentElement.removeAttribute("data-theme");
+  for (const meta of schemeMetas.splice(0)) meta.remove();
 });
 
 function surface(): SandboxSurface {
@@ -63,6 +67,62 @@ function surface(): SandboxSurface {
     fallback: fallbackSurface(gathered, FALLBACK_TEXT),
     rows: {},
   };
+}
+
+/**
+ * The OS colour-scheme preference, changeable: matchMedia answers the dark query from it
+ * and tells its listeners when it changes. The page names both schemes (as reset.css's
+ * `color-scheme: light dark` does), so Astryx's System follows the OS.
+ */
+function mockOsScheme(dark: boolean) {
+  let prefersDark = dark;
+  const listeners = new Set<(e: { matches: boolean; media: string }) => void>();
+  const meta = document.createElement("meta");
+  meta.name = "color-scheme";
+  meta.content = "light dark";
+  document.head.appendChild(meta);
+  schemeMetas.push(meta);
+  vi.stubGlobal("matchMedia", (media: string) => {
+    const isDark = media.includes("prefers-color-scheme: dark");
+    return {
+      get matches() { return isDark ? prefersDark : false; },
+      media,
+      onchange: null,
+      addEventListener: (_: string, cb: (e: { matches: boolean; media: string }) => void) => { if (isDark) listeners.add(cb); },
+      removeEventListener: (_: string, cb: (e: { matches: boolean; media: string }) => void) => listeners.delete(cb),
+      addListener: (cb: (e: { matches: boolean; media: string }) => void) => { if (isDark) listeners.add(cb); },
+      removeListener: (cb: (e: { matches: boolean; media: string }) => void) => listeners.delete(cb),
+      dispatchEvent: () => false,
+    };
+  });
+  return {
+    set(next: boolean) {
+      prefersDark = next;
+      for (const cb of [...listeners]) cb({ matches: next, media: "(prefers-color-scheme: dark)" });
+    },
+  };
+}
+const schemeMetas: HTMLMetaElement[] = [];
+
+/** Under the app's ThemeProvider (and so the Astryx Theme), with a button that picks Dark. */
+function mountThemed(saved: ThemeChoice, s: SandboxSurface = surface()) {
+  // The reader's saved choice is the cookie; the provider reads it as it mounts.
+  document.cookie = saved === "system" ? "rolefit-theme=; Max-Age=0; Path=/" : `rolefit-theme=${saved}; Path=/`;
+  const onIntent = vi.fn<(surfaceId: string, intent: ActionIntent, source: "host" | "frame") => void>();
+  const onFallback = vi.fn();
+  function ChooseDark() {
+    const { setChoice } = useThemeChoice();
+    return <button onClick={() => setChoice("dark")}>choose dark</button>;
+  }
+  const view = render(
+    <ThemeProvider>
+      <ChooseDark />
+      <SandboxFrame surface={s} onIntent={onIntent} onFallback={onFallback} />
+    </ThemeProvider>,
+  );
+  const iframe = view.container.querySelector("iframe");
+  if (!iframe) throw new Error("no iframe");
+  return { ...view, iframe, onIntent, onFallback, s };
 }
 
 function mount(s: SandboxSurface = surface()) {
@@ -190,6 +250,71 @@ describe("SandboxFrame", () => {
     await settle();
     expect(again.received).toEqual([]);
     expect(actions.describeFrameIntentAction).not.toHaveBeenCalled();
+  });
+
+  test("a rebuilt view in a hidden panel gets one init on the next frame with the latest theme", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { iframe, onFallback } = mountThemed("light");
+    iframe.parentElement?.setAttribute("hidden", "");
+    const { received } = ready(iframe);
+    const duplicate = ready(iframe);
+    act(() => screen.getByRole("button", { name: "choose dark" }).click());
+    await flush();
+    expect(received).toEqual([]);
+    act(() => vi.advanceTimersToNextFrame());
+    await flush();
+    expect(received).toEqual([expect.objectContaining({ type: "init", theme: "dark" })]);
+    expect(duplicate.received).toEqual([]);
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  test("backgrounding the page flushes a hidden panel's init before animation frames pause", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { iframe, container } = mount();
+    container.hidden = true;
+    const { received } = ready(iframe);
+    await flush();
+    expect(received).toEqual([]);
+    visibility.mockReturnValue("hidden");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(received).toEqual([expect.objectContaining({ type: "init" })]);
+    act(() => vi.advanceTimersToNextFrame());
+    await flush();
+    expect(received).toHaveLength(1);
+  });
+
+  test("a hidden panel on a page already in the background initializes without animation frames", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const { iframe, container } = mount();
+    container.hidden = true;
+    const { received } = ready(iframe);
+    await flush();
+    expect(received).toEqual([expect.objectContaining({ type: "init" })]);
+  });
+
+  test("teardown cancels a hidden panel's pending init without moving the handshake deadline", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout"] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { iframe, container, onFallback } = mount();
+    container.hidden = true;
+    act(() => vi.advanceTimersByTime(2999));
+    const { received, port } = ready(iframe);
+    // An ack before the host sent init cannot end the timer.
+    port.postMessage({ type: "inited" });
+    await flush();
+    act(() => vi.advanceTimersByTime(1));
+    expect(onFallback).toHaveBeenCalledWith("no_handshake");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersToNextFrame();
+    });
+    await flush();
+    expect(received).toEqual([]);
+    expect(iframe.isConnected).toBe(false);
   });
 
   test("no ready within 3000 ms triggers the fallback and reports the failure", async () => {
@@ -480,7 +605,7 @@ describe("SandboxFrame", () => {
     const portB = ready(b.iframe).port;
     await flush();
     // Each frame's request region is observed; A's comes first in the document.
-    const regions = [...document.querySelectorAll(".rf-sandbox__requests")];
+    const regions = [...document.querySelectorAll("[data-sandbox-requests]")];
     expect(regions).toHaveLength(2);
     const regionA = regions[0];
     expect(a.container.contains(regionA!)).toBe(true);
@@ -647,31 +772,50 @@ describe("SandboxFrame", () => {
     expect(remove.mock.calls.map(([type]) => type)).toEqual(expect.arrayContaining(["beforeunload", "pagehide"]));
   });
 
-  test("a change of the page's theme goes to the mounted frame as a theme message, with no remount (Task 2.8, review M8)", async () => {
-    document.documentElement.setAttribute("data-theme", "light");
-    const { iframe, onFallback } = mount();
+  test("a change of the page's mode goes to the mounted frame as one theme message, with no remount (Task 2.8, review M8)", async () => {
+    const { iframe, onFallback } = mountThemed("light");
     // Before ready there is no port: nothing to send, and no failure.
-    act(() => document.documentElement.setAttribute("data-theme", "dark"));
     await settle();
     const { received } = ready(iframe);
     await waitFor(() => expect(received).toHaveLength(1));
-    expect(received[0]).toMatchObject({ type: "init", theme: "dark" });
+    expect(received[0]).toMatchObject({ type: "init", theme: "light" });
 
-    act(() => document.documentElement.setAttribute("data-theme", "light"));
+    act(() => screen.getByRole("button", { name: "choose dark" }).click());
     await waitFor(() => expect(received).toHaveLength(2));
-    expect(received[1]).toEqual({ type: "theme", theme: "light" });
-    // The same theme again sends nothing; an unknown value reads as light, already sent.
-    act(() => document.documentElement.setAttribute("data-theme", "light"));
-    act(() => document.documentElement.setAttribute("data-theme", "sepia"));
-    act(() => document.documentElement.setAttribute("data-theme", "dark"));
-    await waitFor(() => expect(received).toHaveLength(3));
     await settle();
-    expect(received[2]).toEqual({ type: "theme", theme: "dark" });
-    expect(received).toHaveLength(3);
+    expect(received).toEqual([expect.objectContaining({ type: "init" }), { type: "theme", theme: "dark" }]);
+    // The same mode again sends nothing.
+    act(() => screen.getByRole("button", { name: "choose dark" }).click());
+    await settle();
+    expect(received).toHaveLength(2);
     // Still the same frame: nothing remounted, nothing fell back.
     expect(iframe.isConnected).toBe(true);
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
     expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  test("in System, an OS change of scheme goes to the frame as one theme message", async () => {
+    const os = mockOsScheme(false);
+    const { iframe } = mountThemed("system");
+    await settle();
+    const { received } = ready(iframe);
+    await waitFor(() => expect(received).toHaveLength(1));
+    expect(received[0]).toMatchObject({ type: "init", theme: "light" });
+    act(() => os.set(true));
+    await waitFor(() => expect(received).toHaveLength(2));
+    await settle();
+    expect(received[1]).toEqual({ type: "theme", theme: "dark" });
+    expect(received).toHaveLength(2);
+  });
+
+  test("with no choice on a dark OS, the frame starts dark", async () => {
+    mockOsScheme(true);
+    const { iframe } = mountThemed("system");
+    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+    await settle();
+    const { received } = ready(iframe);
+    await waitFor(() => expect(received).toHaveLength(1));
+    expect(received[0]).toMatchObject({ type: "init", theme: "dark" });
   });
 
   test("resize above 1200 is clamped", async () => {
@@ -848,7 +992,7 @@ describe("SandboxFrame", () => {
     await screen.findByText(FALLBACK_TEXT);
     const next = { ...s, id: "55555555-5555-4555-8555-555555555555" };
     rerender(<SandboxFrame surface={next} onIntent={onIntent} />);
-    expect(document.querySelector(".rf-sandbox__holder")).not.toBeNull();
+    expect(document.querySelector("[data-sandbox-holder]")).not.toBeNull();
     const fresh = document.querySelector("iframe");
     expect(fresh).not.toBeNull();
     expect(fresh).not.toBe(iframe);
@@ -894,7 +1038,7 @@ describe("SandboxFrame", () => {
 });
 
 // PR 2 Task 2.2: the frame keeps only its holder; its chip region goes to the view frame
-// that hosts it (ViewHostContext.requestsEl), so the chip sits in `rf-view__requests`.
+// that hosts it (ViewHostContext.requestsEl), so the chip sits in the view frame's requests element.
 describe("SandboxFrame inside a view host", () => {
   /** A stand-in for ViewFrame: a requests element it owns, handed down through the context. */
   function Host({ s, onIntent, tag }: { s: SandboxSurface; onIntent: () => void; tag: string }) {
@@ -923,7 +1067,7 @@ describe("SandboxFrame inside a view host", () => {
     const region = requests.querySelector('[role="region"]')!;
     expect(region.getAttribute("aria-live")).toBe("polite");
     expect(region.getAttribute("aria-label")).toBe("Requests from the generated view");
-    const holder = view.container.querySelector(".rf-sandbox__holder")!;
+    const holder = view.container.querySelector("[data-sandbox-holder]")!;
     // Nothing is rendered after the holder: the region lives only in the host's element.
     expect(holder.nextElementSibling).toBeNull();
     expect(view.container.querySelectorAll('[role="region"]')).toHaveLength(1);
@@ -970,16 +1114,16 @@ describe("SandboxFrame inside a view host", () => {
     const { port } = ready(iframe);
     port.postMessage({ type: "action", name: "shortlist.set", args: { jobId: JOB_A, state: "shortlisted" } });
     const chip = await screen.findByRole("button", { name: "Shortlist Staff Engineer at Acme" });
-    const holder = container.querySelector(".rf-sandbox__holder")!;
+    const holder = container.querySelector("[data-sandbox-holder]")!;
     expect(holder.nextElementSibling?.getAttribute("role")).toBe("region");
     expect(holder.nextElementSibling?.contains(chip)).toBe(true);
   });
 
   test("the frame renders no header and no section of its own", () => {
     const { container } = mount();
-    expect(container.querySelector(".rf-sandbox__header")).toBeNull();
+    expect(container.querySelector("[data-sandbox-header]")).toBeNull();
     expect(container.querySelector("section")).toBeNull();
-    expect(container.querySelector(".rf-sandbox__holder")).not.toBeNull();
+    expect(container.querySelector("[data-sandbox-holder]")).not.toBeNull();
   });
 });
 
@@ -1079,14 +1223,14 @@ describe("a view's ask", () => {
   }
 
   const sendButton = () => screen.queryByRole("button", { name: /^Send: / });
-  const askText = () => document.querySelector(".rf-ask__text")?.textContent ?? null;
+  const askText = () => document.querySelector("[data-sandbox-ask-text]")?.textContent ?? null;
 
   test("the holder counts every ask message the host took, so one replaced by a newer request still counts (fix wave follow-up)", async () => {
     actions.describeFrameIntentAction.mockResolvedValueOnce(chipFor(SHORTLIST_A, "Shortlist Staff Engineer at Acme"));
     const { iframe, container } = mountAsk();
     const { port } = ready(iframe);
     await settle();
-    const holder = container.querySelector<HTMLElement>(".rf-sandbox__holder")!;
+    const holder = container.querySelector<HTMLElement>("[data-sandbox-holder]")!;
     expect(holder.dataset.sandboxAsksReceived).toBeUndefined();
     port.postMessage({ type: "ask", text: "Compare the top two" });
     await screen.findByText(ASK_CAPTION);
@@ -1327,7 +1471,7 @@ describe("a view's ask", () => {
     port.postMessage({ type: "ask", text: "Tell me more" });
     await screen.findByRole("button", { name: "Send: Tell me more" });
     expect(chips()).toHaveLength(0);
-    expect(document.querySelectorAll(".rf-sandbox__chip")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-sandbox-request]")).toHaveLength(1);
   });
 
   test("an ask that arrives while an action is being described wins: the late chip is not shown", async () => {
@@ -1352,7 +1496,7 @@ describe("a view's ask", () => {
     await settle();
     port.postMessage({ type: "ask", text: "Compare the top two" });
     const button = await screen.findByRole("button", { name: "Send: Compare the top two" });
-    expect(button).toHaveProperty("disabled", true);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
     const describedBy = button.getAttribute("aria-describedby");
     expect(describedBy).toBeTruthy();
     expect(document.getElementById(describedBy!)?.textContent).toBe("Wait for the current reply.");
@@ -1362,13 +1506,112 @@ describe("a view's ask", () => {
     expect(askText()).toBeNull();
   });
 
+  // Fix round 1 (B3): a keyboard user who presses Dismiss or Send loses the control that held focus; it goes to the view
+  // that raised the ask (its frame), never to the body. The press is a keyboard activation (click detail 0) on a focused
+  // button, so removing the focused node is real.
+  test("after Dismiss with the keyboard, focus is on the view's frame, not the body", async () => {
+    const { iframe } = mountAsk();
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "ask", text: "Compare the top two" });
+    const dismiss = await screen.findByRole("button", { name: "Dismiss: Compare the top two" });
+    dismiss.focus();
+    expect(document.activeElement).toBe(dismiss);
+    fireEvent.click(dismiss, { detail: 0 });
+    expect(askText()).toBeNull();
+    expect(document.activeElement).toBe(iframe);
+  });
+
+  test("after Send with the keyboard, focus is on the view's frame unless the page put it somewhere", async () => {
+    const { iframe, send } = mountAsk();
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "ask", text: "Compare the top two" });
+    const button = await screen.findByRole("button", { name: "Send: Compare the top two" });
+    await new Promise((r) => setTimeout(r, CHIP_ARM_MS + 50));
+    button.focus();
+    fireEvent.click(button, { detail: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(askText()).toBeNull();
+    expect(document.activeElement).toBe(iframe);
+  });
+
+  test("after Send, focus the page placed itself is left where it is", async () => {
+    const { iframe, send } = mountAsk();
+    const composer = document.createElement("textarea");
+    document.body.appendChild(composer);
+    send.mockImplementation(() => composer.focus());
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "ask", text: "Compare the top two" });
+    const button = await screen.findByRole("button", { name: "Send: Compare the top two" });
+    await new Promise((r) => setTimeout(r, CHIP_ARM_MS + 50));
+    button.focus();
+    fireEvent.click(button, { detail: 0 });
+    expect(document.activeElement).toBe(composer);
+    composer.remove();
+  });
+
+  // Review of fix round 1: the wish to restore focus belongs to one press. A Send the page refuses at once shows the ask
+  // again in the same commit (the request never goes away), so the wish must not wait for some later, unrelated removal
+  // (here the rate limit's teardown) and pull focus to a frame that is gone.
+  test("a Send refused at once leaves no focus wish behind for a later teardown", async () => {
+    const server = stubServer();
+    const { iframe, send } = mountAsk({ server });
+    send.mockImplementation((_text, _id, onRefused) => onRefused());
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "ask", text: "Ask 0" });
+    const button = await screen.findByRole("button", { name: "Send: Ask 0" });
+    await new Promise((r) => setTimeout(r, CHIP_ARM_MS + 50));
+    button.focus();
+    fireEvent.click(button, { detail: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(askText()).toBe("Ask 0"));
+    const focus = vi.spyOn(iframe, "focus");
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    for (let i = 1; i < 7; i++) port.postMessage({ type: "ask", text: `Ask ${i}` });
+    await waitFor(() => expect(server.report).toHaveBeenCalledWith(ID, "ask_rate_limit"));
+    expect(iframe.isConnected).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  // The action chip's own Dismiss and press remove the focused button the same way as the ask's.
+  test("after the action chip's Dismiss with the keyboard, focus is on the view's frame, not the body", async () => {
+    actions.describeFrameIntentAction.mockResolvedValueOnce(chipFor(SHORTLIST_A, "Shortlist Staff Engineer at Acme"));
+    const { iframe } = mountAsk();
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "action", name: "shortlist.set", args: { jobId: JOB_A, state: "shortlisted" } });
+    await screen.findByRole("button", { name: "Shortlist Staff Engineer at Acme" });
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+    fireEvent.click(dismiss, { detail: 0 });
+    expect(chips()).toHaveLength(0);
+    expect(document.activeElement).toBe(iframe);
+  });
+
+  test("after the action chip is pressed with the keyboard, focus is on the view's frame, not the body", async () => {
+    actions.describeFrameIntentAction.mockResolvedValueOnce(chipFor(SHORTLIST_A, "Shortlist Staff Engineer at Acme"));
+    const { iframe } = mountAsk();
+    const { port } = ready(iframe);
+    await settle();
+    port.postMessage({ type: "action", name: "shortlist.set", args: { jobId: JOB_A, state: "shortlisted" } });
+    const chip = await screen.findByRole("button", { name: "Shortlist Staff Engineer at Acme" });
+    await new Promise((r) => setTimeout(r, CHIP_ARM_MS + 50));
+    chip.focus();
+    fireEvent.click(chip, { detail: 0 });
+    expect(chips()).toHaveLength(0);
+    expect(document.activeElement).toBe(iframe);
+  });
+
   test("with no ask sink in the view host, Send is disabled with a reason", async () => {
     const view = render(<AskHost s={surface()} ask={null} />);
     const { port } = ready(view.container.querySelector("iframe")!);
     await settle();
     port.postMessage({ type: "ask", text: "Compare the top two" });
     const button = await screen.findByRole("button", { name: "Send: Compare the top two" });
-    expect(button).toHaveProperty("disabled", true);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBeTruthy();
   });
 
@@ -1472,7 +1715,7 @@ describe("a view's ask", () => {
     a.port.postMessage({ type: "ask", text: "From A again" });
     await screen.findByRole("button", { name: "Send: From A again" });
     expect(fromB.isConnected).toBe(true);
-    expect(reqB.querySelectorAll(".rf-ask__text")).toHaveLength(1);
+    expect(reqB.querySelectorAll("[data-sandbox-ask-text]")).toHaveLength(1);
     pressChip(fromB);
     expect(sendB).toHaveBeenCalledWith("From B", SECOND_ID, expect.any(Function));
     expect(sendA).not.toHaveBeenCalled();

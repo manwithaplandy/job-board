@@ -2,6 +2,7 @@ import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { METRIC_GONE_TEXT, METRIC_LABELS, WINDOW_LABELS, countLabel, metricValue } from "./metricLabels";
 import { CHART_FAILED } from "@/components/agent/native/liveStates";
+import { Text } from "@astryxdesign/core/Text";
 import { BlockFrame } from "./shared";
 import type { BlockRows } from "./types";
 
@@ -16,32 +17,44 @@ type StatRow = Extract<V1Block, { type: "StatRow" }>;
  */
 export function StatRowBlock({ block, gathered, rows }: { block: StatRow; gathered: GatheredData; rows: BlockRows }) {
   return (
-    <BlockFrame title="At a glance" className="rf-block-stats">
-      <dl className="rf-block-stats__row">
+    <BlockFrame title="At a glance">
+      <dl className="agent-block-stats">
         {block.metricRefs.map((ref, i) => {
           const m = gathered.metrics[ref];
           if (rows.metricErrors?.includes(ref)) {
             return (
-              <div key={i} className="rf-block-stats__item">
-                <dt>Figure unavailable</dt>
-                <dd className="rf-block-stats__meta">{CHART_FAILED}</dd>
+              <div key={i}>
+                <dt>
+                  <Text type="supporting" color="secondary" weight="semibold">
+                    Figure unavailable
+                  </Text>
+                </dt>
+                <dd className="agent-block-meta">{CHART_FAILED}</dd>
               </div>
             );
           }
           if (!m) {
             return (
-              <div key={i} className="rf-block-stats__item">
-                <dt>Figure unavailable</dt>
-                <dd className="rf-block-stats__meta">{METRIC_GONE_TEXT}</dd>
+              <div key={i}>
+                <dt>
+                  <Text type="supporting" color="secondary" weight="semibold">
+                    Figure unavailable
+                  </Text>
+                </dt>
+                <dd className="agent-block-meta">{METRIC_GONE_TEXT}</dd>
               </div>
             );
           }
           const counted = countLabel(m);
           return (
-            <div key={i} className="rf-block-stats__item">
-              <dt>{METRIC_LABELS[m.spec.metric]}</dt>
-              <dd className="rf-block-stats__value">{metricValue(m)}</dd>
-              <dd className="rf-block-stats__meta">{counted ? `${counted} · ${WINDOW_LABELS[m.spec.window]}` : WINDOW_LABELS[m.spec.window]}</dd>
+            <div key={i}>
+              <dt>
+                <Text type="supporting" color="secondary" weight="semibold" className="agent-block-wrap">
+                  {METRIC_LABELS[m.spec.metric]}
+                </Text>
+              </dt>
+              <dd className="agent-block-figure">{metricValue(m)}</dd>
+              <dd className="agent-block-meta">{counted ? `${counted} · ${WINDOW_LABELS[m.spec.window]}` : WINDOW_LABELS[m.spec.window]}</dd>
             </div>
           );
         })}

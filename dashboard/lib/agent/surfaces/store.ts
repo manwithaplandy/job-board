@@ -245,7 +245,7 @@ export async function listLegacyChainRowsTx(
       FROM agent_surfaces s
       WHERE s.user_id = ${userId}::uuid AND s.thread_id = ${threadId}::uuid
         AND s.rerender_of IS NULL
-        AND NOT (s.variant = 1 AND s.payload->>'version' IS NOT DISTINCT FROM '3')
+        AND NOT (s.variant = 1 AND COALESCE(s.payload->>'version', '') IN ('3', '4'))
         AND NOT EXISTS (
           SELECT 1 FROM agent_surfaces n
           WHERE n.supersedes = s.id AND n.user_id = ${userId}::uuid AND n.thread_id = ${threadId}::uuid

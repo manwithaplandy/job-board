@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { REPLAY_ENABLE_ENV, listReplaySurfaces, loadReplaySurface } from "@/lib/agent/evals/replay";
 import { parseStoredSurface } from "@/lib/agent/surfaces/host";
+import { GalleryIntro, GalleryPage, GalleryStack } from "../GalleryPage";
 import { ReplayView } from "./ReplayView";
 
 // The render smoke's replay page (plan Task 2.11), driven by tests/sandbox/render-smoke.spec.ts
@@ -42,20 +43,19 @@ export default async function SurfaceReplayPage({
   }
   const names = enabled ? listReplaySurfaces().map((e) => e.name) : [];
   return (
-    <main className="rf-gallery" data-surface-replay="index" data-surface-replay-enabled={enabled ? "yes" : "no"}>
-      <div className="rf-gallery__intro">
-        <h1>Surface replay</h1>
-        <p>{enabled ? "Recorded and hand-written agent surfaces for the render smoke. Open one with ?surface= set to its name." : "Surface replay is not enabled on this server."}</p>
-      </div>
+    <GalleryPage data-surface-replay="index" data-surface-replay-enabled={enabled ? "yes" : "no"}>
+      <GalleryIntro title="Surface replay">
+        {enabled ? "Recorded and hand-written agent surfaces for the render smoke. Open one with ?surface= set to its name." : "Surface replay is not enabled on this server."}
+      </GalleryIntro>
       {names.length > 0 && (
-        <ul className="rf-gallery__stack">
+        <GalleryStack as="ul">
           {names.map((n) => (
             <li key={n}>
               <code>{n}</code>
             </li>
           ))}
-        </ul>
+        </GalleryStack>
       )}
-    </main>
+    </GalleryPage>
   );
 }

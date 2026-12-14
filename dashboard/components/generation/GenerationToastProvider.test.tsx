@@ -6,24 +6,19 @@ import type { GenerationJobView } from "@/lib/generationJobCodec";
 import { NOTIFIED_STORAGE_KEY } from "@/lib/generationNotifications";
 
 // The provider's contract: poll /api/generations while pending, toast each settle
-// exactly once (localStorage de-dupe), deep-link View to the job, expose pending +
+// exactly once (localStorage de-dupe), link View to the documents page, expose pending +
 // a settled feed, and go inert for anonymous viewers (redirected poll).
 
 const mocks = vi.hoisted(() => ({
-  toastSuccess: vi.fn(),
-  toastWarning: vi.fn(),
+  toastInfo: vi.fn(),
   toastError: vi.fn(),
   routerPush: vi.fn(),
 }));
 
-vi.mock("sonner", () => ({
-  Toaster: () => null,
-  toast: {
-    success: mocks.toastSuccess,
-    warning: mocks.toastWarning,
-    error: mocks.toastError,
-  },
-}));
+// The app's toast interface (its own test covers the Astryx toast it drives). A stable
+// object, as the real hook's is memoised.
+const toastStub = { info: mocks.toastInfo, error: mocks.toastError };
+vi.mock("@/components/ui/useAppToast", () => ({ useAppToast: () => toastStub }));
 // Stable router object — the real useRouter is referentially stable across
 // renders, and the provider's callback chain relies on that.
 const routerStub = { push: mocks.routerPush };
@@ -107,13 +102,14 @@ describe("GenerationToastProvider", () => {
     renderProvider();
     await flush(0); // initial poll
     expect(screen.getByTestId("pending").textContent).toBe("gen-1");
-    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
 
     nextGenerations = [pendingJob({ status: "ready", updatedAt: "2026-07-05T00:01:00.000Z" })];
     await flush(4_000); // next tick observes the settle
     expect(screen.getByTestId("pending").textContent).toBe("");
-    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
-    expect(mocks.toastSuccess.mock.calls[0][0]).toBe("Résumé ready · Acme");
+    expect(mocks.toastInfo).toHaveBeenCalledTimes(1);
+    expect(mocks.toastInfo.mock.calls[0][0]).toBe("Résumé ready · Acme");
+    expect(mocks.toastError).not.toHaveBeenCalled();
     // The tab observed pending→ready, so the board feed carries it.
     expect(screen.getByTestId("feed").textContent).toBe("1:gen-1=ready");
 
@@ -129,14 +125,14 @@ describe("GenerationToastProvider", () => {
     await flush(0);
     nextGenerations = [pendingJob({ status: "ready" })];
     await flush(4_000);
-    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+    expect(mocks.toastInfo).toHaveBeenCalledTimes(1);
 
     // Remount (reload simulation): the settled row is still in the server window,
     // but localStorage already records the toast.
     cleanup();
     renderProvider();
     await flush(0);
-    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+    expect(mocks.toastInfo).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(NOTIFIED_STORAGE_KEY)).toContain("gen-1");
   });
 
@@ -145,28 +141,33 @@ describe("GenerationToastProvider", () => {
     renderProvider();
     await flush(0);
     expect(mocks.toastError).toHaveBeenCalledTimes(1);
-    expect(mocks.toastError.mock.calls[0][0]).toBe("Résumé generation failed · Acme");
-    expect(mocks.toastError.mock.calls[0][1].description).toContain("timed out");
+    // The title, then the failure note.
+    expect(mocks.toastError.mock.calls[0][0]).toBe("Résumé generation failed · Acme. Résumé generation timed out — please try again.");
+    // A failure has nothing to view (main, #88): the toast carries no action.
+    expect(mocks.toastError.mock.calls[0][1]).toBeUndefined();
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
     // No pending→settled transition was observed, so the board feed stays empty
     // (its server-loaded state is already final).
     expect(screen.getByTestId("feed").textContent).toBe("");
   });
 
-  test("a partially-ready prepare (note in error) surfaces as a warning toast", async () => {
+  test("a partially-ready prepare (note in error) surfaces as an info toast carrying the note", async () => {
     nextGenerations = [pendingJob({ kind: "prepare", status: "ready", error: "Couldn’t generate the cover letter — you can retry it from the job pane." })];
     renderProvider();
     await flush(0);
-    expect(mocks.toastWarning).toHaveBeenCalledTimes(1);
-    expect(mocks.toastWarning.mock.calls[0][0]).toBe("Application prefilled · Acme");
+    // Astryx toasts are info or error: a partial success is info, with its note.
+    expect(mocks.toastInfo).toHaveBeenCalledTimes(1);
+    expect(mocks.toastInfo.mock.calls[0][0]).toBe("Application prefilled · Acme. Couldn’t generate the cover letter — you can retry it from the job pane.");
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
   test("View action: a ready generation links to the documents page", async () => {
     nextGenerations = [pendingJob({ status: "ready" })];
     renderProvider();
     await flush(0);
-    const action = mocks.toastSuccess.mock.calls[0][1].action as { label: string; onClick: () => void };
+    const action = mocks.toastInfo.mock.calls[0][1] as { label: string; onAction: () => void };
     expect(action.label).toBe("View");
-    act(() => action.onClick());
+    act(() => action.onAction());
     expect(mocks.routerPush).toHaveBeenCalledWith("/documents");
   });
 
@@ -175,7 +176,9 @@ describe("GenerationToastProvider", () => {
     renderProvider();
     await flush(0);
     expect(mocks.toastError).toHaveBeenCalledTimes(1);
-    expect(mocks.toastError.mock.calls[0][1].action).toBeUndefined();
+    expect(mocks.toastError.mock.calls[0][1]).toBeUndefined();
+    // And it goes after ten seconds, as main's did (fix round 1, B5): an Astryx error otherwise stays until dismissed.
+    expect(mocks.toastError.mock.calls[0][2]).toEqual({ durationMs: 10_000 });
   });
 
   test("notifyStarted shows pending immediately and kicks a poll", async () => {
@@ -198,7 +201,7 @@ describe("GenerationToastProvider", () => {
     expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
     await flush(20_000);
     expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
-    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
   });
 
   test("polls without following the auth redirect, so anonymous pages never fetch /login", async () => {
@@ -227,7 +230,7 @@ describe("GenerationToastProvider", () => {
     currentPathname = "/";
     render(
       <GenerationToastProvider>
-        <div className="app-shell app-shell--board" />
+        <div data-board-shell="" />
       </GenerationToastProvider>,
     );
     await flush(0);

@@ -53,34 +53,23 @@ afterEach(() => {
 
 describe("ClassificationJobsPanel error display", () => {
   test("a long error is collapsed to a one-line summary with the full text behind a toggle", () => {
-    const { container } = render(<ClassificationJobsPanel initial={[row()]} />);
+    render(<ClassificationJobsPanel initial={[row()]} />);
 
-    const details = container.querySelector("details");
-    expect(details).not.toBeNull();
-
-    const summary = details!.querySelector("summary");
-    expect(summary).not.toBeNull();
     // Truncated headline, not the whole blob: starts with the legible lead-in and
     // is ellipsized well short of the full 300+ chars.
-    expect(summary!.textContent).toMatch(/^all 500 classifications failed/);
-    expect(summary!.textContent!.length).toBeLessThan(120);
-    expect(summary!.textContent).toMatch(/…$/);
+    const headline = screen.getByText(/…$/);
+    expect(headline.textContent).toMatch(/^all 500 classifications failed/);
+    expect(headline.textContent!.length).toBeLessThan(120);
 
-    // The complete original error stays available for diagnosis.
-    expect(details!.textContent).toContain("INVALID_ARGUMENT");
-    expect(details!.textContent).toContain("provider_name");
-
-    // jsdom supports the details activation behavior: clicking the summary opens it.
-    fireEvent.click(summary!);
-    expect(details!.open).toBe(true);
+    // The complete original error is one press away, for diagnosis.
+    fireEvent.click(headline);
+    expect(screen.getByText(/INVALID_ARGUMENT/).textContent).toContain("provider_name");
   });
 
   test("a short error renders as plain text with no toggle", () => {
     const short = "out of credits: monthly key limit exceeded";
-    const { container } = render(
-      <ClassificationJobsPanel initial={[row({ id: 2, error: short })]} />,
-    );
-    expect(container.querySelector("details")).toBeNull();
+    render(<ClassificationJobsPanel initial={[row({ id: 2, error: short })]} />);
+    expect(screen.queryByText(/…$/)).toBeNull();
     expect(screen.getByText(short)).toBeTruthy();
   });
 
@@ -90,7 +79,8 @@ describe("ClassificationJobsPanel error display", () => {
         initial={[row({ id: 3, status: "done", error: null, processed: 500, errored: 0 })]}
       />,
     );
-    expect(container.querySelector("details")).toBeNull();
+    expect(screen.queryByText(/…$/)).toBeNull();
+    expect(container.textContent).not.toContain("classifications failed");
   });
 });
 
@@ -110,5 +100,42 @@ describe("ClassificationJobsPanel target-count refresh", () => {
 
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(screen.getByText("canceled")).toBeTruthy();
+  });
+});
+
+describe("a failed Cancel", () => {
+  const live = row({ id: 4, status: "running", processed: 10, errored: 0, error: null, finishedAt: null });
+  const NOTICE = "Couldn't cancel the run. Please try again.";
+
+  test("its alert is on a row of its own right under the run's row, spanning the table, and the Cancel button points at it", async () => {
+    render(<ClassificationJobsPanel initial={[live, row({ id: 5 })]} cancelAction={async () => { throw new Error("no"); }} loadJobs={async () => null} />);
+    const cancel = screen.getByRole("button", { name: "Cancel Unclassified run" });
+    expect(cancel.getAttribute("aria-describedby")).toBeNull();
+    await act(async () => { fireEvent.click(cancel); });
+    const alert = (await screen.findByText(NOTICE)).closest("[role=alert]")!;
+    expect(alert).toBeTruthy();
+    const noticeRow = alert.closest("tr")!;
+    expect(noticeRow.previousElementSibling).toBe(cancel.closest("tr"));
+    expect(noticeRow.querySelector("td")!.getAttribute("colspan")).toBe("8");
+    expect(cancel.closest("td")!.contains(alert), "not squeezed into the Action cell").toBe(false);
+    const described = document.getElementById(cancel.getAttribute("aria-describedby")!);
+    expect(described?.textContent).toContain(NOTICE);
+  });
+
+  test("a second failure is a new alert, and a success removes it", async () => {
+    let fail = true;
+    const cancelAction = vi.fn(async () => { if (fail) throw new Error("no"); });
+    render(<ClassificationJobsPanel initial={[live]} cancelAction={cancelAction} loadJobs={async () => [{ ...live, status: "canceled" }]} />);
+    const press = () => act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel Unclassified run" })); });
+    await press();
+    const first = (await screen.findByText(NOTICE)).closest("[role=alert]")!;
+    await press();
+    const second = (await screen.findByText(NOTICE)).closest("[role=alert]")!;
+    expect(second).not.toBe(first);
+    expect(screen.getAllByText(NOTICE)).toHaveLength(1);
+    fail = false;
+    await press();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(cancelAction).toHaveBeenCalledTimes(3);
   });
 });

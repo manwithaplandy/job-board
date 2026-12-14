@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { Divider } from "@astryxdesign/core/Divider";
+import { VStack } from "@astryxdesign/core/VStack";
 import { CalloutBlock } from "@/components/agent/blocks/CalloutBlock";
 import { IntakeQuestionsBlock } from "@/components/agent/blocks/IntakeQuestionsBlock";
 import { MemoDiffBlock } from "@/components/agent/blocks/MemoDiffBlock";
@@ -52,10 +54,10 @@ export function NativeSurfaceRenderer({
   );
 
   return (
-    <div className="rf-native-surface" data-native-surface={surfaceKey}>
+    <VStack gap={4} data-native-surface={surfaceKey}>
       {payload.sections.map((section, idx) => (
-        <div key={`${surfaceKey}:${idx}:${section.type}`} className="rf-native-surface__slot">
-          {idx > 0 && <hr className="rf-native-divider" />}
+        <VStack gap={4} key={`${surfaceKey}:${idx}:${section.type}`}>
+          {idx > 0 && <Divider />}
           {section.type === "TradeoffMatrix" ? (
             <TradeoffMatrixSection
               section={section}
@@ -97,8 +99,8 @@ export function NativeSurfaceRenderer({
           ) : (
             <CalloutBlock block={{ type: "Callout", tone: section.tone, text: section.text }} />
           )}
-        </div>
+        </VStack>
       ))}
-    </div>
+    </VStack>
   );
 }

@@ -5,9 +5,14 @@ import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { HostSurface } from "@/lib/agent/surfaces/host";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import { surfaceTitle } from "@/lib/agent/surfaces/surfaceTitle";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
 import { DEGRADED_CAPTION, showsDegradedCaption, SurfaceHost } from "./SurfaceHost";
 import { ViewHostContext, type ViewHost } from "./ViewHostContext";
+import "./workspace/workspace-layout.css";
 
 // The view frame (spec 08 S5; spec 10 plan Task 1.5): the chrome of a stored view inside a
 // workspace element. It owns the title, the host-rendered action bar, and for a sandbox view the
@@ -90,47 +95,45 @@ export function ViewFrame({
   const title = givenTitle || viewTitle(shown);
 
   return (
-    <section className="rf-view" data-variant={shown.variant} aria-label={`View: ${title}`}>
-      <header className="rf-view__header">
-        <div className="rf-view__heading">
-          <h3 ref={headerRef} className="rf-view__title" tabIndex={-1}>
+    <section className="agent-view" data-view data-variant={shown.variant} aria-label={`View: ${title}`}>
+      <Card padding={4} className="agent-view-card">
+        {/* A plain group, not a header: a view frame is no banner landmark. */}
+        <div className="agent-view-heading">
+          <Heading level={3} ref={headerRef} className="agent-view-title" tabIndex={-1} data-view-part="title">
             {title}
-          </h3>
-          {showsDegradedCaption(shown) && <p className="rf-view__caption">{DEGRADED_CAPTION}</p>}
-        </div>
-      </header>
-      <div className="rf-view__body">
-        <ViewHostContext.Provider value={host}>
-          {children ?? (
-            <SurfaceHost
-              key={shown.id}
-              surface={shown}
-              onIntent={onIntent}
-              onPrepSettled={onPrepSettled}
-              onFallback={onFallback}
-              onSteer={onSteer}
-              liftedState={reactiveState}
-              onLiftedStateChange={onReactiveStateChange}
-              initialRequest={initialRequest?.surfaceId === shown.id ? initialRequest.request : undefined}
-            />
+          </Heading>
+          {showsDegradedCaption(shown) && (
+            <Text as="p" type="supporting" color="secondary">
+              {DEGRADED_CAPTION}
+            </Text>
           )}
-        </ViewHostContext.Provider>
-      </div>
-      <div ref={setRequestsEl} className="rf-view__requests" />
-      {shown.hostActions && shown.hostActions.length > 0 && (
-        <div className="rf-view__host-actions" role="group" aria-label={`Actions for ${title}`}>
-          {shown.hostActions.map((a, idx) => (
-            <Button
-              key={`${shown.id}:ha:${idx}`}
-              variant="outline"
-              size="sm"
-              onClick={() => onIntent(shown.id, a.intent, "host")}
-            >
-              {a.label}
-            </Button>
-          ))}
         </div>
-      )}
+        <div className="agent-view-body" data-view-part="body">
+          <ViewHostContext.Provider value={host}>
+            {children ?? (
+              <SurfaceHost
+                key={shown.id}
+                surface={shown}
+                onIntent={onIntent}
+                onPrepSettled={onPrepSettled}
+                onFallback={onFallback}
+                onSteer={onSteer}
+                liftedState={reactiveState}
+                onLiftedStateChange={onReactiveStateChange}
+                initialRequest={initialRequest?.surfaceId === shown.id ? initialRequest.request : undefined}
+              />
+            )}
+          </ViewHostContext.Provider>
+        </div>
+        <div ref={setRequestsEl} className="agent-view-requests" data-view-part="requests" />
+        {shown.hostActions && shown.hostActions.length > 0 && (
+          <HStack gap={2} wrap="wrap" align="center" className="agent-view-actions" role="group" aria-label={`Actions for ${title}`}>
+            {shown.hostActions.map((a, idx) => (
+              <Button key={`${shown.id}:ha:${idx}`} variant="secondary" size="sm" label={a.label} onClick={() => onIntent(shown.id, a.intent, "host")} />
+            ))}
+          </HStack>
+        )}
+      </Card>
     </section>
   );
 }

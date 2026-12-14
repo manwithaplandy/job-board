@@ -2,11 +2,13 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/queries";
 import { SubmitButton } from "@/components/ui/SubmitButton";
-import { TextField } from "@/components/ui/FormControls";
-import { Alert, EntryShell } from "@/components/ui/SystemStates";
+import { TextField } from "@/components/ui/FormFields";
+import { Alert, EntryFooterLinks, EntryShell } from "@/components/ui/SystemStates";
 import { EntryErrorAlert, QueryPresenceGate } from "@/components/auth/AuthEntryQueryState";
 import { safeAuthMessage } from "@/lib/safeError";
-import { SupportLink, supportEmail } from "@/components/SupportLink";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Link } from "@astryxdesign/core/Link";
+import { VStack } from "@astryxdesign/core/VStack";
 
 async function signIn(formData: FormData) {
   "use server";
@@ -26,25 +28,24 @@ async function signIn(formData: FormData) {
 
 export default function LoginPage() {
   return (
-    <EntryShell
-      title="Sign in"
-      footer={<><a href="/terms">Terms</a>{" · "}<a href="/privacy">Privacy</a>{supportEmail() && <>{" · "}<SupportLink label="Support" /></>}</>}
-    >
+    <EntryShell title="Sign in" footer={<EntryFooterLinks />}>
         <QueryPresenceGate param="deleted">
           <Alert tone="success">
             Your account and data have been permanently deleted.
           </Alert>
         </QueryPresenceGate>
-        <form action={signIn} className="rf-entry-form">
-          <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
-          <TextField label="Password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
-          <EntryErrorAlert />
-          <SubmitButton pendingLabel="Signing in…">Sign in</SubmitButton>
+        <form action={signIn}>
+          <VStack gap={4}>
+              <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
+              <TextField label="Password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
+            <EntryErrorAlert />
+            <SubmitButton pendingLabel="Signing in…" isFullWidth>Sign in</SubmitButton>
+          </VStack>
         </form>
-        <div className="rf-entry-links">
-          <a href="/signup" className="rf-entry-link rf-focusable">Create account</a>
-          <a href="/reset-password" className="rf-entry-link rf-focusable">Forgot password?</a>
-        </div>
+        <HStack justify="between" align="center" gap={3} wrap="wrap">
+          <Link href="/signup" isStandalone weight="semibold">Create account</Link>
+          <Link href="/reset-password" isStandalone weight="semibold">Forgot password?</Link>
+        </HStack>
     </EntryShell>
   );
 }

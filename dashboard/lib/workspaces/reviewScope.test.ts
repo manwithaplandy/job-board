@@ -68,6 +68,18 @@ describe("reviewScopeForMemoChange", () => {
     expect(await reviewScopeForMemoChange(USER)).toEqual([job(1), job(2)]);
   });
 
+  // Task M fix round 2, C1: a Workday id has five parts (its token is tenant:datacenter:site). The row parser allowed
+  // three, so a memo change re-reviewed no Workday posting: each was dropped here as a row that failed the parse.
+  test("a Workday posting stays in the scope, from the shortlist and from the newest reviewed", async () => {
+    const a = "workday:northwind:wd12:Careers:/job/Austin-TX/Senior-Platform-Engineer_JR002767";
+    const b = "workday:northwind:wd103:External_Career_Site:/job/Remote---United-States/Staff-Engineer_R-0045812-1";
+    db.shortlisted = rows([job(1), a]);
+    db.newest = rows([b, job(2)]);
+    expect(await reviewScopeForMemoChange(USER)).toEqual([job(1), a, b, job(2)]);
+    expect(await enqueueScopedReview(USER, [a, b])).toBe("queued");
+    expect(db.calls.at(-1)?.values).toContainEqual([a, b]);
+  });
+
   test("no shortlist and no reviews is an empty scope", async () => {
     expect(await reviewScopeForMemoChange(USER)).toEqual([]);
   });

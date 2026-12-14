@@ -2,9 +2,11 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import { SubmitButton } from "@/components/ui/SubmitButton";
-import { TextField } from "@/components/ui/FormControls";
+import { TextField } from "@/components/ui/FormFields";
 import { Alert, EntryShell } from "@/components/ui/SystemStates";
 import { SentQuerySwitch } from "@/components/auth/AuthEntryQueryState";
+import { Link } from "@astryxdesign/core/Link";
+import { VStack } from "@astryxdesign/core/VStack";
 
 async function sendReset(formData: FormData) {
   "use server";
@@ -32,16 +34,18 @@ export default function ResetPasswordPage() {
           <Alert tone="info">
             If that account exists, we&apos;ve sent a link to reset your password.
           </Alert>
-          <a href="/login" className="rf-entry-link rf-focusable">Back to sign in</a>
+          <Link href="/login" isStandalone weight="semibold">Back to sign in</Link>
         </EntryShell>
       }
     >
       <EntryShell title="Reset password" description="Enter your email and we’ll send you a link to set a new password.">
-          <form action={sendReset} className="rf-entry-form">
-            <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
-            <SubmitButton pendingLabel="Sending…">Send reset link</SubmitButton>
+          <form action={sendReset}>
+            <VStack gap={4}>
+                <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
+              <SubmitButton pendingLabel="Sending…" isFullWidth>Send reset link</SubmitButton>
+            </VStack>
           </form>
-          <a href="/login" className="rf-entry-link rf-focusable">Back to sign in</a>
+          <Link href="/login" isStandalone weight="semibold">Back to sign in</Link>
       </EntryShell>
     </SentQuerySwitch>
   );

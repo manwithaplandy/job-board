@@ -10,15 +10,24 @@ import {
   useRef,
   useState,
 } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Link } from "@astryxdesign/core/Link";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import {
   INITIAL_SECTION_SAVE_STATE,
   type SectionSaveState,
 } from "@/lib/profileSettingsState";
-import { Button, ButtonLink } from "@/components/ui/Button";
 import { FormActions } from "@/components/ui/Navigation";
+import { Alert } from "@/components/ui/SystemStates";
+
+const SAVING = "Saving…";
+export type SectionAction = (state: SectionSaveState, formData: FormData) => Promise<SectionSaveState>;
 
 export interface SectionFormShellProps {
-  action: (state: SectionSaveState, formData: FormData) => Promise<SectionSaveState>;
+  action: SectionAction;
   submitLabel: string;
   children: ReactNode;
   onReset?: (values: FormData) => void;
@@ -28,11 +37,20 @@ export interface SectionFormShellProps {
 interface SectionFormContextValue {
   fieldErrors: Record<string, string>;
   registerField: (name: string, id: string) => () => void;
+  /** Counts Cancels, so a controlled control knows to go back to the saved values. */
+  resetVersion: number;
+  /** What the form last saved (or showed on load) under one name. */
+  baselineValues: (name: string) => string[];
+  /** A control whose value lives in state tells the form it changed, once the page shows it. */
+  notifyChange: () => void;
 }
 
 const SectionFormContext = createContext<SectionFormContextValue>({
   fieldErrors: {},
   registerField: () => () => {},
+  resetVersion: 0,
+  baselineValues: () => [],
+  notifyChange: () => {},
 });
 
 export function useSectionFormContext(): SectionFormContextValue {
@@ -48,6 +66,32 @@ export function useSectionField(name: string, id: string) {
     errorId: `${id}-error`,
     invalid: Boolean(error) || undefined,
   };
+}
+
+/**
+ * The value of a control whose value lives in state (an Astryx field, selector or checkbox)
+ * rather than in the DOM. It goes back to what the form last saved when the form is
+ * cancelled, and tells the form to re-check whether it is dirty once a new value is on the
+ * page (a change to state raises no input event of its own).
+ */
+export function useSectionValue<T>(
+  initial: T,
+  fromBaseline: (saved: string[]) => T,
+  name: string,
+): [T, (next: T) => void] {
+  const { resetVersion, baselineValues, notifyChange } = useSectionFormContext();
+  const [value, setValue] = useState(initial);
+  const [seenReset, setSeenReset] = useState(resetVersion);
+  if (seenReset !== resetVersion) {
+    setSeenReset(resetVersion);
+    setValue(fromBaseline(baselineValues(name)));
+  }
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    notifyChange();
+  }, [value, notifyChange]);
+  return [value, setValue];
 }
 
 function serializeFormData(formData: FormData): string {
@@ -142,8 +186,17 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
   const savedValuesRef = useRef<FormData | null>(null);
   const [fieldIds, setFieldIds] = useState(() => new Map<string, string>());
   const [dirty, setDirty] = useState(false);
-  const [state, formAction, pending] = useActionState(async (previous: SectionSaveState, formData: FormData) => {
+  const [resetVersion, setResetVersion] = useState(0);
+  const updateDirtyRef = useRef<() => void>(() => {});
+  const notifyChange = useCallback(() => updateDirtyRef.current(), []);
+  const baselineValues = useCallback((name: string) => {
+    const baseline = savedValuesRef.current ?? initialValuesRef.current;
+    return baseline ? baseline.getAll(name).filter((value): value is string => typeof value === "string") : [];
+  }, []);
+  const [dismissedError, setDismissedError] = useState(false);
+  const [result, formAction, pending] = useActionState(async (previous: SectionSaveState, formData: FormData) => {
     const next = await action(previous, formData);
+    setDismissedError(false);
     if (next.status === "success") {
       const form = formRef.current;
       if (form) {
@@ -167,6 +220,8 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
     }
     return next;
   }, INITIAL_SECTION_SAVE_STATE);
+  // A failed submission describes the abandoned draft, not the restored values.
+  const state = dismissedError && result.status === "error" ? INITIAL_SECTION_SAVE_STATE : result;
   const fieldErrors = state.status === "error" ? state.fieldErrors : {};
   const registerField = useCallback((name: string, id: string) => {
     setFieldIds((current) => {
@@ -194,12 +249,15 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
       const snapshot = pristineRef.current;
       if (snapshot !== null) setDirty(serializeForm(form) !== snapshot);
     };
-    form.addEventListener("input", updateDirty);
+    updateDirtyRef.current = updateDirty;
+    // "input" is handled through React (the form's onInput below), never a native listener:
+    // a trusted input event gets a microtask checkpoint between its listeners, so a native
+    // listener that sets state re-renders before React's own onChange has read the typed
+    // character, and the controlled field puts its old value back (the first edit was lost).
+    // "change" fires after the value is settled, so a native listener is safe for it, and
+    // it also catches controls React gives no change event for (a hidden input).
     form.addEventListener("change", updateDirty);
-    return () => {
-      form.removeEventListener("input", updateDirty);
-      form.removeEventListener("change", updateDirty);
-    };
+    return () => form.removeEventListener("change", updateDirty);
   }, []);
 
   useEffect(() => {
@@ -236,42 +294,58 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
     if (baseline) restoreSubmittedValues(form, baseline);
     else form.reset();
     onReset?.(new FormData(form));
+    setDismissedError(true);
     pristineRef.current = serializeForm(form);
     setDirty(false);
+    setResetVersion((version) => version + 1);
   };
 
   return (
-    <SectionFormContext.Provider value={{ fieldErrors, registerField }}>
-      <form ref={formRef} action={formAction} noValidate className="profile-section-form">
-        {state.status === "error" && (
-          <div className="section-error-summary profile-error-summary" role="alert" aria-labelledby="section-error-title">
-            <p id="section-error-title">{state.message}</p>
-            {Object.entries(state.fieldErrors).length > 0 && (
-              <ul>
-                {Object.entries(state.fieldErrors).map(([name, message]) => (
-                  <li key={name}><a className="rf-profile-error-link rf-focusable" href={`#${fieldIds.get(name) ?? name}`}>{message}</a></li>
-                ))}
-              </ul>
-            )}
-            {state.upgrade && (
-              <p className="section-error-upgrade">
-                <ButtonLink href={state.upgrade.href} variant="primary" size="sm">
-                  {state.upgrade.label}
-                </ButtonLink>
-              </p>
-            )}
-          </div>
-        )}
-        {children}
-        <FormActions className="section-actions profile-action-bar">
-          <Button type="button" variant="outline" size="sm" className="section-cancel" onClick={cancel} disabled={!dirty || pending}>Cancel</Button>
-          <Button type="submit" variant="primary" size="sm" className="section-save" disabled={!dirty || pending}>
-            {pending ? "Saving…" : submitLabel}
-          </Button>
-          <span className={state.status === "success" ? "section-status success" : "section-status"} aria-live="polite">
-            {state.status === "success" && !dirty ? "Changes saved" : ""}
-          </span>
-        </FormActions>
+    <SectionFormContext.Provider value={{ fieldErrors, registerField, resetVersion, baselineValues, notifyChange }}>
+      <form
+        ref={formRef}
+        action={formAction}
+        noValidate
+        // An error result still triggers React's form reset. Keep uncontrolled inputs
+        // (including the PDF) for retry. Cancel restores the saved baseline above.
+        onReset={(event) => { if (state.status === "error") event.preventDefault(); }}
+        // The save button is announced as unavailable rather than natively disabled (so focus
+        // stays on it), so Enter in a field must not save an unchanged or saving form.
+        onInput={() => updateDirtyRef.current()}
+        onSubmit={(event) => { if (!dirty || pending) event.preventDefault(); }}
+      >
+        <VStack gap={5}>
+          {state.status === "error" && (
+            <Alert tone="danger" title={state.message}>
+              {Object.entries(state.fieldErrors).length > 0 && (
+                <ul>
+                  {Object.entries(state.fieldErrors).map(([name, message]) => (
+                    <li key={name}><Link href={`#${fieldIds.get(name) ?? name}`} isStandalone>{message}</Link></li>
+                  ))}
+                </ul>
+              )}
+              {state.upgrade && (
+                <Button href={state.upgrade.href} variant="primary" size="sm" label={state.upgrade.label} />
+              )}
+            </Alert>
+          )}
+          {children}
+          <Card padding={3} className="profile-action-bar">
+            <FormActions className="profile-actions">
+              <Button type="button" variant="secondary" label="Cancel" onClick={cancel} isDisabled={!dirty || pending} />
+              {/* The width is set from the longer label, so Save does not grow or shrink (and slide
+                  Cancel under a double click) when it turns into "Saving…". */}
+              <Button type="submit" variant="primary" width={`${Math.max(submitLabel.length, SAVING.length) + 8}ch`} label={pending ? SAVING : submitLabel} isLoading={pending} isDisabled={!dirty} />
+              {/* Always present, so the message is announced when it appears; its room is
+                  reserved, so the buttons do not move when it does. */}
+              <HStack className="profile-save-status">
+                <Text as="span" role="status" aria-live="polite" color="accent" weight="bold">
+                  {state.status === "success" && !dirty ? "Changes saved" : ""}
+                </Text>
+              </HStack>
+            </FormActions>
+          </Card>
+        </VStack>
       </form>
     </SectionFormContext.Provider>
   );

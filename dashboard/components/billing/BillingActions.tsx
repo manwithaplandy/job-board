@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import type { Plan } from "@/lib/entitlements";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { VStack } from "@astryxdesign/core/VStack";
+import { Alert } from "@/components/ui/SystemStates";
 
 // Client buttons for the billing page: POST to the checkout/portal routes and follow
 // the returned Stripe URL. Kept tiny — all pricing/copy lives in the server page.
@@ -31,18 +33,17 @@ export function SubscribeButton({ plan, current }: { plan: Plan; current: boolea
     }
   };
   return (
-    <>
+    <VStack gap={2}>
       <Button
         variant={current ? "secondary" : "primary"}
+        width="100%"
         onClick={onClick}
-        disabled={busy || current}
-        loading={busy}
-        loadingLabel="Redirecting to checkout"
-      >
-        {current ? "Current plan" : busy ? "Redirecting…" : `Subscribe to ${plan === "pro" ? "Pro" : "Standard"}`}
-      </Button>
-      {error && <div className="rf-action-error" role="alert">{error}</div>}
-    </>
+        isDisabled={busy || current}
+        isLoading={busy}
+        label={current ? "Current plan" : busy ? "Redirecting…" : `Subscribe to ${plan === "pro" ? "Pro" : "Standard"}`}
+      />
+      {error && <Alert tone="danger">{error}</Alert>}
+    </VStack>
   );
 }
 
@@ -60,17 +61,15 @@ export function ManageBillingButton() {
     }
   };
   return (
-    <>
+    <VStack gap={2}>
       <Button
-        variant="outline"
+        variant="secondary"
         onClick={onClick}
-        disabled={busy}
-        loading={busy}
-        loadingLabel="Redirecting to billing portal"
-      >
-        {busy ? "Redirecting…" : "Manage billing"}
-      </Button>
-      {error && <div className="rf-action-error" role="alert">{error}</div>}
-    </>
+        isDisabled={busy}
+        isLoading={busy}
+        label={busy ? "Redirecting…" : "Manage billing"}
+      />
+      {error && <Alert tone="danger">{error}</Alert>}
+    </VStack>
   );
 }

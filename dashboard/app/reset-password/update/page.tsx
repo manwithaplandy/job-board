@@ -2,7 +2,8 @@ import { redirect } from "next/navigation";
 import { getUserId } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { SubmitButton } from "@/components/ui/SubmitButton";
-import { TextField } from "@/components/ui/FormControls";
+import { TextField } from "@/components/ui/FormFields";
+import { VStack } from "@astryxdesign/core/VStack";
 import { Alert, EntryShell } from "@/components/ui/SystemStates";
 import { safeAuthMessage } from "@/lib/safeError";
 
@@ -40,10 +41,12 @@ export default async function UpdatePasswordPage({
   const { error } = await searchParams;
   return (
     <EntryShell title="Set a new password">
-        <form action={updatePassword} className="rf-entry-form">
-          <TextField label="New password" name="password" type="password" autoComplete="new-password" required minLength={8} placeholder="••••••••" />
-          {error && <Alert tone="danger">{error}</Alert>}
-          <SubmitButton pendingLabel="Saving…">Update password</SubmitButton>
+        <form action={updatePassword}>
+          <VStack gap={4}>
+              <TextField label="New password" name="password" type="password" autoComplete="new-password" required minLength={8} placeholder="••••••••" />
+            {error && <Alert tone="danger">{error}</Alert>}
+            <SubmitButton pendingLabel="Saving…" isFullWidth>Update password</SubmitButton>
+          </VStack>
         </form>
     </EntryShell>
   );

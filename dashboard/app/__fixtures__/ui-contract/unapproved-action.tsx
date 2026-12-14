@@ -1,3 +1,5 @@
+import RouteLink from "next/link";
+
 export function UnapprovedActionFixture() {
-  return <a href="/save">Save</a>;
+  return <RouteLink href="/save" className="primary-action">Save</RouteLink>;
 }

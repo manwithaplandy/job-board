@@ -1,8 +1,10 @@
 import { SubmitButton } from "@/components/ui/SubmitButton";
-import { TextField } from "@/components/ui/FormControls";
-import { Alert, EntryShell } from "@/components/ui/SystemStates";
+import { TextField } from "@/components/ui/FormFields";
+import { Alert, EntryFooterLinks, EntryShell } from "@/components/ui/SystemStates";
 import { EntryErrorAlert, SentQuerySwitch, SignupInviteCodeField } from "@/components/auth/AuthEntryQueryState";
-import { SupportLink, supportEmail } from "@/components/SupportLink";
+import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { signUp } from "@/app/actions/signup";
 
 export default function SignupPage() {
@@ -14,30 +16,29 @@ export default function SignupPage() {
             We sent a confirmation link to your inbox. Click it to verify your
             account and finish setting up your board.
           </Alert>
-          <a href="/login" className="rf-entry-link rf-focusable">Back to sign in</a>
+          <Link href="/login" isStandalone weight="semibold">Back to sign in</Link>
         </EntryShell>
       }
     >
-      <EntryShell
-        title="Create account"
-        footer={<><a href="/terms">Terms</a>{" · "}<a href="/privacy">Privacy</a>{supportEmail() && <>{" · "}<SupportLink label="Support" /></>}</>}
-      >
-          <form action={signUp} className="rf-entry-form">
-            <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
-            <TextField label="Password" name="password" type="password" autoComplete="new-password" required minLength={8} placeholder="••••••••" />
-            <SignupInviteCodeField />
-            <EntryErrorAlert />
-            <p className="rf-entry-consent">
-              By creating an account you agree to the{" "}
-              <a href="/terms">Terms of Service</a> and{" "}
-              <a href="/privacy">Privacy Policy</a>.
-            </p>
-            <SubmitButton pendingLabel="Creating account…">Create account</SubmitButton>
+      <EntryShell title="Create account" footer={<EntryFooterLinks />}>
+          <form action={signUp}>
+            <VStack gap={4}>
+                <TextField label="Email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
+                <TextField label="Password" name="password" type="password" autoComplete="new-password" required minLength={8} placeholder="••••••••" />
+                <SignupInviteCodeField />
+              <EntryErrorAlert />
+              <Text as="p" data-consent="" type="supporting">
+                By creating an account you agree to the{" "}
+                <Link href="/terms" type="supporting">Terms of Service</Link> and{" "}
+                <Link href="/privacy" type="supporting">Privacy Policy</Link>.
+              </Text>
+              <SubmitButton pendingLabel="Creating account…" isFullWidth>Create account</SubmitButton>
+            </VStack>
           </form>
-          <div className="rf-entry-footer">
+          <Text as="p" data-consent="" type="supporting" justify="center">
             Already have an account?{" "}
-            <a href="/login">Sign in</a>
-          </div>
+            <Link href="/login" type="supporting">Sign in</Link>
+          </Text>
       </EntryShell>
     </SentQuerySwitch>
   );

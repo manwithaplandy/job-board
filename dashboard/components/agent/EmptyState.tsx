@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Text } from "@astryxdesign/core/Text";
 
 /** The one sentence an empty conversation shows (plan Task 1.20). */
 export const EMPTY_SENTENCE = {
@@ -12,8 +13,8 @@ export const EMPTY_SENTENCE = {
  */
 export function EmptyState({ hasProfile, composer }: { hasProfile: boolean; composer: ReactNode }) {
   return (
-    <div className="rf-agent-empty">
-      <p className="rf-agent-empty__sentence">{hasProfile ? EMPTY_SENTENCE.profile : EMPTY_SENTENCE.noProfile}</p>
+    <div className="agent-empty" data-agent="empty">
+      <Text as="p" type="body" data-agent="empty-sentence">{hasProfile ? EMPTY_SENTENCE.profile : EMPTY_SENTENCE.noProfile}</Text>
       {composer}
     </div>
   );

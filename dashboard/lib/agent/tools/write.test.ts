@@ -58,9 +58,9 @@ describe("tool surface", () => {
   test("buildTools exposes the phase 0 and phase 1 read tools and the write tools", () => {
     expect(Object.keys(buildTools(ctx())).sort()).toEqual(
       [
-        "add_application_note", "ask_user", "edit_workspace", "get_job", "get_memo", "get_profile_summary", "get_resume", "get_review", "list_applications",
-        "list_documents", "list_shortlist", "propose_memo_change", "query_metrics", "read_document", "read_workspace", "request_review",
-        "search_jobs", "set_analytics_tiles", "set_application_stage", "set_shortlist_state", "update_document_draft",
+        "add_application_note", "ask_user", "comment_live_document", "create_live_document", "edit_workspace", "get_job", "get_memo", "get_profile_summary", "get_resume", "get_review", "list_applications",
+        "list_documents", "list_shortlist", "propose_memo_change", "query_metrics", "read_document", "read_live_document", "read_workspace", "request_review",
+        "search_jobs", "set_analytics_tiles", "set_application_stage", "set_shortlist_state", "update_document_draft", "update_live_document",
       ].sort(),
     );
   });

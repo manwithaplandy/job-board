@@ -4,7 +4,7 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Toaster, toast } from "sonner";
+import { useAppToast } from "@/components/ui/useAppToast";
 import { parseGenerationJobList, type GenerationJobView } from "@/lib/generationJobCodec";
 import {
   readNotifiedIds, recordNotified, settledUnnotified, toastCopyFor,
@@ -27,6 +27,8 @@ import {
 const GENERATED_DOCUMENTS_PATH = "/documents";
 
 const POLL_INTERVAL_MS = 4_000;
+/** How long a failed generation's toast stays up (main's ten seconds). */
+const FAILED_TOAST_MS = 10_000;
 // An optimistic notifyStarted() row survives merges for this long even if a poll
 // response predating the 202 doesn't include it yet.
 const OPTIMISTIC_TTL_MS = 30_000;
@@ -92,19 +94,18 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
   const pollInFlightRef = useRef(false);
   const seqRef = useRef(0);
 
+  // Astryx toasts are info or error, with one line of text: a success and a partial
+  // (warning) ready are info, a failure is error, and the note follows the title.
+  const toast = useAppToast();
   const fireToast = useCallback((job: GenerationJobView) => {
     const copy = toastCopyFor(job);
-    const options = {
-      description: copy.description ?? undefined,
-      // "View" goes to the documents page, which lists what was generated for each job.
-      // A failed generation stored nothing to view.
-      ...(copy.tone === "error" ? {} : { action: { label: "View", onClick: () => router.push(GENERATED_DOCUMENTS_PATH) } }),
-      duration: 10_000,
-    };
-    if (copy.tone === "success") toast.success(copy.title, options);
-    else if (copy.tone === "warning") toast.warning(copy.title, options);
-    else toast.error(copy.title, options);
-  }, [router]);
+    const body = copy.description ? `${copy.title}. ${copy.description}` : copy.title;
+    // "View" goes to the documents page, which lists what was generated for each job.
+    // A failed generation stored nothing to view, and its toast goes after ten seconds, as on main (an Astryx error
+    // otherwise stays until it is dismissed; the row that failed says so too, on its page).
+    if (copy.tone === "error") toast.error(body, undefined, { durationMs: FAILED_TOAST_MS });
+    else toast.info(body, { label: "View", onAction: () => router.push(GENERATED_DOCUMENTS_PATH) });
+  }, [router, toast]);
 
   const applyServer = useCallback((list: GenerationJobView[]) => {
     const prev = jobsRef.current;
@@ -188,7 +189,7 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
   const polledPathRef = useRef(false);
   useEffect(() => {
     if (isPublicOnlyPathname(pathname)) return;
-    if (pathname === "/" && document.querySelector(".app-shell--board") !== null) return;
+    if (pathname === "/" && document.querySelector("[data-board-shell]") !== null) return;
     if (polledPathRef.current) return;
     polledPathRef.current = true;
     void poll();
@@ -229,29 +230,6 @@ export function GenerationToastProvider({ children }: { children: React.ReactNod
   return (
     <GenerationTrackerContext.Provider value={value}>
       {children}
-      {/* Bottom-right, styled as a dark action pill; the description tint lives in
-          globals.css ([data-sonner-toast]). */}
-      <Toaster
-        position="bottom-right"
-        gap={8}
-        toastOptions={{
-          style: {
-            background: "var(--toast-bg)",
-            color: "var(--text-on-accent)",
-            border: "none",
-            borderRadius: "12px",
-            boxShadow: "var(--shadow-toast)",
-            fontSize: "13.5px",
-            fontWeight: 600,
-            fontFamily: "inherit",
-          },
-          actionButtonStyle: {
-            background: "var(--accent)",
-            color: "var(--text-on-accent)",
-            fontWeight: 700,
-          },
-        }}
-      />
     </GenerationTrackerContext.Provider>
   );
 }

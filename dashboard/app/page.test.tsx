@@ -95,14 +95,14 @@ test("a visitor with no session gets the public board, and nothing of the agent 
   knobs.claims = null;
   const { container } = await route({ t: "33333333-3333-4333-8333-333333333333" });
   expect(screen.getByTestId("public-board")).toBeTruthy();
-  expect(container.querySelector(".rf-agent-shell")).toBeNull();
+  expect(container.querySelector('[data-agent="shell"]')).toBeNull();
   expect(knobs.listThreads).not.toHaveBeenCalled();
   expect(knobs.getViewerPlan).not.toHaveBeenCalled();
 });
 
 test("a signed-in user gets the agent page, read as that user", async () => {
   const { container } = await route();
-  expect(container.querySelector(".rf-agent-shell")).toBeTruthy();
+  expect(container.querySelector('[data-agent="shell"]')).toBeTruthy();
   expect(screen.queryByTestId("public-board")).toBeNull();
   expect(knobs.listThreads).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
   expect(knobs.getViewerPlan).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", "user@example.com");
@@ -110,11 +110,11 @@ test("a signed-in user gets the agent page, read as that user", async () => {
 
 test("a user with no profile and no threads sees the empty state (no redirect): its sentence, the composer and an upload target", async () => {
   const { container } = await route();
-  const empty = container.querySelector(".rf-agent-empty") as HTMLElement;
+  const empty = container.querySelector('[data-agent="empty"]') as HTMLElement;
   expect(empty).toBeTruthy();
-  expect(empty.querySelectorAll("p.rf-agent-empty__sentence")).toHaveLength(1);
+  expect(empty.querySelectorAll('p[data-agent="empty-sentence"]')).toHaveLength(1);
   expect(screen.getByText(EMPTY_SENTENCE.noProfile)).toBeTruthy();
-  expect(screen.getByLabelText(/^Message/)).toBeTruthy();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" })).toBeTruthy();
   expect((screen.getByLabelText("Attach a file") as HTMLInputElement).type).toBe("file");
   expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
   expect(knobs.newThread).not.toHaveBeenCalled();
@@ -129,8 +129,8 @@ test("with a profile the sentence asks about their jobs", async () => {
 test("a blocking notice shows instead of a composer that could not send", async () => {
   knobs.budget = { ok: false, reason: "daily_ceiling" };
   const { container } = await route();
-  expect(container.querySelector(".rf-agent-empty")).toBeNull();
-  expect(screen.queryByLabelText(/^Message/)).toBeNull();
+  expect(container.querySelector('[data-agent="empty"]')).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   expect(screen.getByText("Start a new conversation, or pick one from the list.")).toBeTruthy();
 });
 
@@ -142,7 +142,7 @@ test("a failed workspace read opens the pane on the load failure with Retry, and
     knobs.thread = { id: "33333333-3333-4333-8333-333333333333", title: "A thread" };
     knobs.surfacesFail = true;
     const { container } = await route({ t: knobs.thread.id });
-    const aside = container.querySelector("aside.rf-workspace");
+    const aside = container.querySelector('aside[data-agent="workspace"]');
     expect(aside?.textContent).toContain(WORKSPACE_LOAD_FAILED);
     expect(screen.getByRole("button", { name: WORKSPACE_RETRY })).toBeTruthy();
     expect(knobs.loadWorkspaceAction).toHaveBeenCalledTimes(1);
@@ -154,7 +154,7 @@ test("a failed workspace read opens the pane on the load failure with Retry, and
 test("a thread whose read succeeded with no views has no pane and no retry", async () => {
   knobs.thread = { id: "33333333-3333-4333-8333-333333333333", title: "A thread" };
   const { container } = await route({ t: knobs.thread.id });
-  expect(container.querySelector("aside.rf-workspace")).toBeNull();
+  expect(container.querySelector('aside[data-agent="workspace"]')).toBeNull();
   expect(knobs.loadWorkspaceAction).not.toHaveBeenCalled();
 });
 

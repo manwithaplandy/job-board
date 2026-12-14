@@ -23,7 +23,7 @@ const boundaries = vi.hoisted(() => ({
 }));
 
 vi.mock("next/cache", () => ({ unstable_cache: (callback: unknown) => callback }));
-vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+vi.mock("next/navigation", () => ({ redirect: vi.fn(), useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/auth", () => ({
   getUserClaims: boundaries.getUserClaims,
   requireUserId: boundaries.requireUserId,
@@ -198,7 +198,9 @@ describe("profile route composition", () => {
       ["Cover letter model", profile.model_cover],
     ] as const;
     for (const [label, sentinel] of expectedSelections) {
-      expect(screen.getByRole<HTMLInputElement>("combobox", { name: label }).value).toBe(sentinel);
+      // The saved id is the field's visible value and the hidden field the form posts.
+      expect(screen.getByRole("combobox", { name: label })).toBeTruthy();
+      expect(screen.getByRole("button", { name: new RegExp(sentinel) })).toBeTruthy();
       expect(document.querySelector<HTMLInputElement>(`input[type="hidden"][value="${sentinel}"]`)?.value).toBe(sentinel);
     }
     expect(document.body.textContent).not.toContain(profile.model_stage1);

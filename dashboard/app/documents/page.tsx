@@ -7,9 +7,8 @@ import { listGeneratedDocuments } from "@/lib/workspaces/generatedDocuments";
 import { listResumeVersions } from "@/lib/workspaces/resumeVersions";
 import { AppShell } from "@/components/shell/AppShell";
 import { AppHeader } from "@/components/shell/AppHeader";
-import { PageHeader } from "@/components/ui/Navigation";
+import { WorkspaceScreen } from "@/components/workspaces/WorkspaceParts";
 import { DocumentsPage } from "@/components/workspaces/DocumentsPage";
-import { ActivityPanel } from "@/components/workspaces/ActivityPanel";
 import { readActivity } from "@/lib/workspaces/activity";
 
 export const dynamic = "force-dynamic";
@@ -42,23 +41,14 @@ export default async function DocumentsRoute() {
 
   return (
     <AppShell header={<AppHeader current="documents" email={email} isAdmin={isAdmin(claims)} />}>
-      <main className="rf-secondary-page">
-        <div className="rf-secondary-wrap rf-secondary-wrap--wide rf-secondary-stack">
-          <PageHeader
-            title="Documents"
-            description="Your résumé and its earlier versions, the files you have uploaded, and what was generated for each job."
-          />
-          <div className="rf-workspace-live">
-            <DocumentsPage
-              resume={{ text: profile?.resume_text ?? null, updatedAt: savedAt(profile?.updated_at) }}
-              versions={versions}
-              documents={documents}
-              generated={generated}
-            />
-          </div>
-          <ActivityPanel items={activity} />
-        </div>
-      </main>
+      <WorkspaceScreen page="documents" activity={activity}>
+        <DocumentsPage
+          resume={{ text: profile?.resume_text ?? null, updatedAt: savedAt(profile?.updated_at) }}
+          versions={versions}
+          documents={documents}
+          generated={generated}
+        />
+      </WorkspaceScreen>
     </AppShell>
   );
 }

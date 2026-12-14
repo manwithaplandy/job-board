@@ -1,5 +1,8 @@
+"use client";
+
 import { Alert } from "@/components/ui/SystemStates";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
 
 export type AgentNoticeKind = "no_plan" | "agent_disabled" | "daily_ceiling" | "monthly_ceiling" | "interrupted";
 
@@ -50,15 +53,15 @@ const WORKSPACES = [
 export function AgentNotice({ kind, onRetry }: { kind: AgentNoticeKind; onRetry?: () => void }) {
   const copy = COPY[kind];
   return (
-    <Alert tone={copy.tone} title={copy.title} className="rf-agent-notice">
+    <Alert tone={copy.tone} title={copy.title}>
       <p>{copy.body}</p>
-      <div className="rf-agent-notice__actions">
-        {kind === "interrupted" && onRetry && <Button size="sm" onClick={onRetry}>Retry</Button>}
-        {kind === "no_plan" && <ButtonLink href="/billing" size="sm">See plans</ButtonLink>}
+      <HStack gap={2} wrap="wrap" className="agent-notice-actions">
+        {kind === "interrupted" && onRetry && <Button label="Retry" variant="primary" onClick={onRetry} />}
+        {kind === "no_plan" && <Button label="See plans" variant="primary" href="/billing" />}
         {WORKSPACES.map((w) => (
-          <ButtonLink key={w.href} href={w.href} size="sm" variant="outline">{w.label}</ButtonLink>
+          <Button key={w.href} label={w.label} variant="secondary" href={w.href} />
         ))}
-      </div>
+      </HStack>
     </Alert>
   );
 }

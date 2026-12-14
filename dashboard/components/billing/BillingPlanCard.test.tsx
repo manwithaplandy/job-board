@@ -8,8 +8,9 @@ afterEach(cleanup);
 
 describe("TierCard plan identity", () => {
   test.each<Plan>(["standard", "pro"])("keeps %s identity separate from current status", (plan) => {
-    const { container } = render(<TierCard plan={plan} currentPlan={plan} entitlements={ENTITLEMENTS} prices={PLAN_PRICE_USD} />);
+    render(<TierCard plan={plan} currentPlan={plan} entitlements={ENTITLEMENTS} prices={PLAN_PRICE_USD} />);
     expect(screen.getByRole("heading", { name: plan === "pro" ? "Pro" : "Standard" })).toBeTruthy();
-    expect(container.querySelector(".rf-badge")?.textContent).toBe("Current plan");
+    // The status badge and the disabled button both read "Current plan".
+    expect(screen.getAllByText("Current plan").filter((element) => !element.closest("button"))).toHaveLength(1);
   });
 });

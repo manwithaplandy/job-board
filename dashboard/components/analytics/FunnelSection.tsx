@@ -2,11 +2,17 @@
 
 import type { FunnelCounts } from "@/lib/metrics";
 import { GLOSSARY } from "@/lib/analyticsLabels";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { InfoTip } from "@/components/analytics/InfoTip";
+import { CHART_COLOR } from "@/components/analytics/chartColors";
+import "./analytics-layout.css";
 
 type Tone = "stage" | "good" | "bad" | "amber" | "muted";
 const TONE_COLOR: Record<Tone, string> = {
-  stage: "var(--chart-stage)", good: "var(--chart-good)", bad: "var(--chart-bad)", amber: "var(--chart-amber)", muted: "var(--chart-muted)",
+  stage: CHART_COLOR.stage, good: CHART_COLOR.good, bad: CHART_COLOR.bad, amber: CHART_COLOR.amber, muted: CHART_COLOR.muted,
 };
 
 interface RowSpec {
@@ -36,54 +42,44 @@ function Row({ spec, barMax }: { spec: RowSpec; barMax: number }) {
       ? `${fmtPct(spec.value, spec.pctBase)} ${spec.pctSuffix}`
       : "";
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-      <div style={{ width: "148px", flex: "0 0 auto", fontSize: "12px", color: "var(--text-secondary)", fontWeight: 600 }}>
+    <div className="analytics-funnel-row" data-ui-contract-geometry-scope="funnel bar data geometry">
+      <Text as="div" type="supporting" weight="semibold" className="analytics-funnel-row__label">
         {spec.info ? (
-          <InfoTip term={spec.info.term} gloss={spec.info.gloss} labelStyle={{ color: "var(--text-secondary)" }}>
-            {spec.label}
-          </InfoTip>
+          <InfoTip term={spec.info.term} gloss={spec.info.gloss}>{spec.label}</InfoTip>
         ) : (
           spec.label
         )}
-      </div>
-      <div style={{ flex: 1, minWidth: "40px", height: "20px", background: "var(--bg-muted)", borderRadius: "6px", overflow: "hidden" }}>
+      </Text>
+      <div className="analytics-bar-track analytics-bar-track--tall">
         <div
+          className="analytics-bar-fill"
           style={{
             width: `${Math.min(100, Math.round(frac * 100))}%`,
-            height: "100%",
             background: TONE_COLOR[tone],
-            borderRadius: "6px",
             minWidth: spec.value > 0 ? "3px" : 0,
           }}
         />
       </div>
-      <div style={{ width: "62px", textAlign: "right", fontSize: "12.5px", fontWeight: 700, color: "var(--text-primary)" }}>
-        {spec.value.toLocaleString()}
-      </div>
-      <div style={{ width: "74px", textAlign: "right", fontSize: "11px", color: "var(--text-secondary)" }}>{caption}</div>
+      <Text as="div" weight="bold" justify="end">{spec.value.toLocaleString()}</Text>
+      <Text as="div" type="supporting" justify="end">{caption}</Text>
     </div>
   );
 }
 
 function SubHead({ children, info }: { children: React.ReactNode; info?: { term: string; gloss: string } }) {
-  const style: React.CSSProperties = { fontSize: "11px", fontWeight: 800, color: "var(--text-muted)", letterSpacing: ".4px", margin: "16px 0 8px", textTransform: "uppercase" };
   return (
-    <div style={style}>
-      {info ? (
-        <InfoTip term={info.term} gloss={info.gloss} labelStyle={{ color: "var(--text-muted)" }}>{children}</InfoTip>
-      ) : (
-        children
-      )}
-    </div>
+    <Text as="div" type="supporting" weight="bold" className="analytics-funnel-subhead">
+      {info ? <InfoTip term={info.term} gloss={info.gloss}>{children}</InfoTip> : children}
+    </Text>
   );
 }
 
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div style={{ flex: "1 1 380px", minWidth: 0 }}>
-      <div style={{ fontSize: "13.5px", fontWeight: 800, color: "var(--text-primary)", marginBottom: "10px" }}>{title}</div>
-      <div style={{ display: "flex", flexDirection: "column", gap: "7px" }}>{children}</div>
-    </div>
+    <VStack gap={2} className="analytics-funnel-panel">
+      <Text as="h3" type="large" weight="bold">{title}</Text>
+      <VStack gap={2}>{children}</VStack>
+    </VStack>
   );
 }
 
@@ -130,16 +126,12 @@ export function FunnelSection({ funnel }: { funnel: FunnelCounts }) {
   const jobOutcomeMax = Math.max(1, j.gate_rejected, j.approved, j.denied, j.manual_rejected, j.errors);
 
   return (
-    <div>
-      <div style={{ fontSize: "12.5px", color: "var(--text-secondary)", margin: "-6px 0 12px" }}>
+    <VStack gap={3}>
+      <Text as="p" type="supporting">
         Current discovery and review pool. Applied totals include retained history beyond discovery expiry. Bars within a group share a scale.
-      </div>
-      <div
-        style={{
-          display: "flex", gap: "32px", flexWrap: "wrap",
-          background: "var(--bg-surface)", border: "1px solid var(--border)", borderRadius: "14px", padding: "18px 20px",
-        }}
-      >
+      </Text>
+      <Card padding={5}>
+      <HStack gap={8} wrap="wrap" align="start">
         <Panel title="Companies — Company Discovery">
           <SubHead>Pipeline stages</SubHead>
           {companyStages.map((s) => <Row key={s.label} spec={s} barMax={companyStageMax} />)}
@@ -179,7 +171,8 @@ export function FunnelSection({ funnel }: { funnel: FunnelCounts }) {
             barMax={Math.max(1, j.open)}
           />
         </Panel>
-      </div>
-    </div>
+      </HStack>
+      </Card>
+    </VStack>
   );
 }

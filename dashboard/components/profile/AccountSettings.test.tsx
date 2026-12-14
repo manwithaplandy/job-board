@@ -41,12 +41,12 @@ describe("AccountSettings", () => {
     expect(screen.queryByText(/ai settings|model|temperature/i)).toBeNull();
   });
 
-  test("marks explanatory copy as profile secondary text", () => {
-    render(<div className="profile-detail"><AccountSettings /></div>);
+  test("explains each section in a line of copy", () => {
+    render(<AccountSettings />);
     for (const copy of [
       /View your current plan/,
       /Choose how Rolefit looks/,
       /Download a copy of your data/,
-    ]) expect(screen.getByText(copy).classList).toContain("settings-help-text");
+    ]) expect(screen.getByText(copy)).not.toBeNull();
   });
 });

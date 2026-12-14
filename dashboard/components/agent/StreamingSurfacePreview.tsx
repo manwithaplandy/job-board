@@ -1,8 +1,15 @@
 "use client";
 
-import { Icon } from "@/components/ui/Icon";
+import { Layers, Sparkles } from "lucide-react";
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { VStack } from "@astryxdesign/core/VStack";
 import { VIEW_TITLE_MAX, WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
 import { safeText } from "@/lib/agent/workspace/text";
+import "./workspace/workspace-layout.css";
 
 export type PreviewSkeletonKind = "matrix" | "workspace" | "funnel" | "spotlight" | "visual" | "generic";
 
@@ -20,7 +27,7 @@ const KNOWN_SECTION_SKELETONS: Record<string, PreviewSkeletonKind> = {
   JobSpotlight: "spotlight",
 };
 
-export type PreviewToolName = "present" | "present_visual" | "edit_workspace";
+export type PreviewToolName = "present" | "present_visual" | "edit_workspace" | "create_live_document" | "update_live_document";
 
 const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 /**
@@ -50,7 +57,11 @@ function partialOps(input: unknown): Array<{ op: Record<string, unknown>; at: nu
  * stored label is, in order. The id holds an underscore, which a tab slug never does, so it can
  * never equal a real tab's id; it is still a valid DOM id. Never throws.
  */
-export function pendingTabsOf(input: unknown): Array<{ id: string; label: string }> {
+export function pendingTabsOf(input: unknown, toolName?: string): Array<{ id: string; label: string }> {
+  if (toolName === "create_live_document") {
+    const label = tabLabel(asRecord(input)?.title);
+    return label ? [{ id: "pending_live_doc", label }] : [];
+  }
   return partialOps(input).flatMap(({ op, at }) => {
     const label = op.op === "add_tab" ? tabLabel(op.label) : null;
     return label ? [{ id: `pending_${at}`, label }] : [];
@@ -83,6 +94,10 @@ function parsePartialEdit(input: unknown): PartialSurfacePreview {
  */
 export function parsePartialSurfacePreview(input: unknown, toolName: PreviewToolName): PartialSurfacePreview {
   if (toolName === "edit_workspace") return parsePartialEdit(input);
+  if (toolName === "create_live_document" || toolName === "update_live_document") {
+    const title = shownText(asRecord(input)?.title, VIEW_TITLE_MAX);
+    return { title: title ?? "Drafting live document…", sectionTypes: ["LiveDocument"], skeleton: "generic", isVisual: false };
+  }
   const isVisual = toolName === "present_visual";
   const base: PartialSurfacePreview = {
     title: null,
@@ -124,58 +139,66 @@ export function StreamingSurfacePreview({
   const heading = preview.title ?? (preview.isVisual ? "Building interactive visual…" : "Building view…");
 
   // Drawn in the workspace pane (spec 10 plan Task 1.5), whose header is the live region that
-  // says the workspace is updating; this section is not a second one.
+  // says the workspace is updating; this section is not a second one. The skeleton's shape
+  // follows the first known section type.
   return (
-    <section
-      className="rf-view rf-view--streaming"
-      aria-busy="true"
-      aria-label={heading}
-      data-preview-kind={preview.skeleton}
-    >
-      <header className="rf-view__header">
-        <div className="rf-view__heading">
-          <h3 className="rf-view__title rf-view--streaming__title">
-            <Icon name={preview.isVisual ? "sparkles" : "layers"} size={16} />
+    <section className="agent-view" data-view aria-busy="true" aria-label={heading} data-preview-kind={preview.skeleton}>
+      <Card padding={4} className="agent-view-card">
+        <Heading level={3} className="agent-view-title">
+          <HStack as="span" gap={2} align="center">
+            <Icon icon={preview.isVisual ? Sparkles : Layers} size="sm" />
             <span>{heading}</span>
-          </h3>
+          </HStack>
+        </Heading>
+        <div className="agent-view-body" aria-hidden="true">
+          <PreviewSkeleton kind={preview.skeleton} />
         </div>
-      </header>
-      <div className="rf-view__body rf-view--streaming__body" aria-hidden="true">
-        {preview.skeleton === "matrix" ? (
-          <div className="rf-stream-skel rf-stream-skel--matrix">
-            <div className="rf-stream-skel__bar rf-stream-skel__bar--wide" />
-            <div className="rf-stream-skel__grid">
-              <div className="rf-stream-skel__cell" />
-              <div className="rf-stream-skel__cell" />
-              <div className="rf-stream-skel__cell" />
-            </div>
-          </div>
-        ) : preview.skeleton === "workspace" ? (
-          <div className="rf-stream-skel rf-stream-skel--workspace">
-            <div className="rf-stream-skel__bar rf-stream-skel__bar--mid" />
-            <div className="rf-stream-skel__split">
-              <div className="rf-stream-skel__panel" />
-              <div className="rf-stream-skel__panel" />
-            </div>
-          </div>
-        ) : preview.skeleton === "funnel" ? (
-          <div className="rf-stream-skel rf-stream-skel--funnel">
-            <div className="rf-stream-skel__bar rf-stream-skel__bar--wide" />
-            <div className="rf-stream-skel__bar rf-stream-skel__bar--mid" />
-            <div className="rf-stream-skel__bar rf-stream-skel__bar--short" />
-          </div>
-        ) : preview.skeleton === "visual" ? (
-          <div className="rf-stream-skel rf-stream-skel--visual">
-            <div className="rf-stream-skel__chart" />
-          </div>
-        ) : (
-          <div className="rf-stream-skel rf-stream-skel--generic">
-            <div className="rf-stream-skel__bar rf-stream-skel__bar--wide" />
-            <div className="rf-stream-skel__bar rf-stream-skel__bar--mid" />
-            <div className="rf-stream-skel__bar rf-stream-skel__bar--short" />
-          </div>
-        )}
-      </div>
+      </Card>
     </section>
   );
+}
+
+function Bars({ widths }: { widths: string[] }) {
+  return (
+    <>
+      {widths.map((w, i) => (
+        <Skeleton key={i} index={i} width={w} height={14} radius={1} />
+      ))}
+    </>
+  );
+}
+
+function PreviewSkeleton({ kind }: { kind: PreviewSkeletonKind }) {
+  switch (kind) {
+    case "matrix":
+      return (
+        <VStack gap={3}>
+          <Bars widths={["85%"]} />
+          <div className="agent-view-skeleton-grid" data-columns="3">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} index={i + 1} height={96} radius={2} />
+            ))}
+          </div>
+        </VStack>
+      );
+    case "workspace":
+      return (
+        <VStack gap={3}>
+          <Bars widths={["60%"]} />
+          <div className="agent-view-skeleton-grid" data-columns="2">
+            {[0, 1].map((i) => (
+              <Skeleton key={i} index={i + 1} height={140} radius={2} />
+            ))}
+          </div>
+        </VStack>
+      );
+    case "visual":
+      return <Skeleton height={180} radius={2} />;
+    default:
+      return (
+        <VStack gap={3}>
+          <Bars widths={["85%", "60%", "38%"]} />
+        </VStack>
+      );
+  }
 }

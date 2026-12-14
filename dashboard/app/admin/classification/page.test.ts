@@ -16,13 +16,6 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: () => {} }),
 }));
 
-// The launcher imports sonner's toast; the page pulls it into the module graph.
-// Stub it so the node-env gate suite never touches the real toast runtime.
-vi.mock("sonner", () => ({
-  Toaster: () => null,
-  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
-}));
-
 const auth = vi.hoisted(() => ({ getUserClaims: vi.fn() }));
 vi.mock("@/lib/auth", () => auth);
 

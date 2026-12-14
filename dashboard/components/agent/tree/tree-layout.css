@@ -1,0 +1,34 @@
+/* The variant 2 tree's layout (Task 10; Astryx tokens only). What Astryx's own parts cannot express:
+   - a Grid of 2 to 4 columns stacks to one column at 760px and below, as the old tree did (Astryx Grid has no
+     breakpoint, and the server's first paint must be right);
+   - a Card's tone is a 3px rule on its start edge (Astryx Card has no tone), from the status border colours, and the
+     interaction colour for accent (the main fill is never an outline in light mode);
+   - a Text's tone colours its words (Astryx Text has no status colours);
+   - every child of the tree may shrink below its content, and agent text wraps inside long words;
+   - the stat's dd keeps no margin. */
+.tree, .tree-stack, .tree-grid, .tree-card, .tree-tabs, .tree-tabs__panel, .tree-table, .tree-chart, .tree-field { min-width: 0; }
+.tree-heading, .tree-text, .tree-list, .tree-atom, .tree-stat dt { overflow-wrap: anywhere; }
+.tree-text { white-space: pre-wrap; }
+
+.tree-atom { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-1); min-width: 0; }
+.tree-button { display: inline-flex; }
+
+.tree-card { border-inline-start: 3px solid var(--color-border); }
+.tree-card[data-tone="accent"] { border-inline-start-color: var(--color-text-accent); }
+.tree-card[data-tone="success"] { border-inline-start-color: var(--color-border-success); }
+.tree-card[data-tone="warning"] { border-inline-start-color: var(--color-border-warning); }
+.tree-card[data-tone="danger"] { border-inline-start-color: var(--color-border-error); }
+
+.tree-text[data-tone="accent"] { color: var(--color-text-accent); }
+.tree-text[data-tone="success"] { color: var(--color-text-success); }
+.tree-text[data-tone="warning"] { color: var(--color-text-warning); }
+.tree-text[data-tone="danger"] { color: var(--color-text-error); }
+
+.tree-stat { display: grid; gap: var(--spacing-1); margin: 0; min-width: 0; }
+.tree-stat dd { margin: 0; }
+
+@media (max-width: 760px) {
+  .tree-grid[data-columns="2"],
+  .tree-grid[data-columns="3"],
+  .tree-grid[data-columns="4"] { grid-template-columns: minmax(0, 1fr); }
+}

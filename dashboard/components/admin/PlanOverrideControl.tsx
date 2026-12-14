@@ -1,92 +1,134 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@astryxdesign/core/Button";
+import { DateInput } from "@astryxdesign/core/DateInput";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Selector } from "@astryxdesign/core/Selector";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { setPlanOverrideAction } from "@/app/actions/adminSettings";
-import { Button } from "@/components/ui/Button";
+import type { AdminActionResult } from "@/app/actions/adminSettings";
+import { Announce, StableLabel } from "@/components/rolefit/detailControls";
+import { useOptionalDate } from "@/components/ui/useOptionalDate";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import type { OnNotice } from "./RowNotices";
+import "./admin-layout.css";
+
+const SET = "Set";
+const SAVING = "Saving";
+
+const PLAN_OPTIONS = [
+  { value: "", label: "No override" },
+  { value: "standard", label: "Standard" },
+  { value: "pro", label: "Pro" },
+];
 
 // Per-tenant effective-tier pin (isAdmin-gated /admin/tenants; the action re-gates).
 // plan "" = no pin (natural subscription/invite resolution). Set with a plan upserts;
 // Set on "No override" clears. Expiry/note only apply alongside a plan, so they are
-// hidden (and submitted empty) when clearing. Compact inline editor like
-// AllowanceEditor; geometry lives in .rf-override-editor (secondary-surfaces.css).
+// hidden (and submitted empty) when clearing. Compact inline editor like AllowanceEditor.
 export function PlanOverrideControl({
   userId,
   plan,
   expiresAt,
   note,
+  action = setPlanOverrideAction,
+  onNotice,
+  who,
 }: {
   userId: string;
   plan: "" | "standard" | "pro";
   expiresAt: string; // YYYY-MM-DD or ""
   note: string;
+  /** The save, replaceable so the harness and tests never reach a real backend. */
+  action?: (input: { userId: string; plan: string; expiresAt: string; note: string }) => Promise<AdminActionResult>;
+  /** Where a failed save is worded: the table's notice row under this tenant's row. Without it, in this cell. */
+  onNotice?: OnNotice;
+  /** The tenant (email or short id): part of each field's name, so rows can be told apart by form control. */
+  who?: string;
 }) {
   const router = useRouter();
   const [value, setValue] = useState<string>(plan);
-  const [expiry, setExpiry] = useState(expiresAt);
+  const expiry = useOptionalDate(expiresAt);
   const [memo, setMemo] = useState(note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failures, setFailures] = useState(0);
+  const inFlight = useRef(false);
+
+  const failureKey = error !== null ? failures : null;
+  useEffect(() => {
+    if (!onNotice) return;
+    onNotice(userId, "override", error !== null && failureKey !== null ? { text: error, key: failureKey } : null);
+  }, [onNotice, userId, error, failureKey]);
+  useEffect(() => () => onNotice?.(userId, "override", null), [onNotice, userId]);
 
   const save = async () => {
-    setBusy(true);
+    if (inFlight.current) return;
     setError(null);
+    const expiryDate = value === "" ? "" : expiry.read();
+    if (expiryDate === null) return;
+    inFlight.current = true;
+    setBusy(true);
     try {
-      const res = await setPlanOverrideAction({
+      const res = await action({
         userId,
         plan: value,
-        expiresAt: value === "" ? "" : expiry,
+        expiresAt: expiryDate,
         note: value === "" ? "" : memo,
       });
-      if (!res.ok) setError(res.error);
+      if (!res.ok) { setFailures((n) => n + 1); setError(res.error); }
       else router.refresh();
     } catch {
+      setFailures((n) => n + 1);
       setError("Couldn't save the override. Please try again.");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
   return (
-    <span className="rf-override-editor">
-      <select
+    <HStack gap={2} align="start" wrap="wrap" className="admin-override-editor">
+      <Selector
+        label={who ? `Plan override for ${who}` : "Plan override"}
+        isLabelHidden
+        width={150}
+        options={PLAN_OPTIONS}
         value={value}
-        aria-label="Plan override"
-        onChange={(e) => setValue(e.target.value)}
-        className="rf-control rf-focusable rf-override-editor__select"
-      >
-        <option value="">No override</option>
-        <option value="standard">Standard</option>
-        <option value="pro">Pro</option>
-      </select>
+        onChange={(next) => setValue(next ?? "")}
+      />
       {value !== "" && (
         <>
-          <input
-            type="date"
-            value={expiry}
-            aria-label="Override expiry (optional)"
-            onChange={(e) => setExpiry(e.target.value)}
-            className="rf-control rf-focusable rf-override-editor__date"
+          <DateInput
+            label={who ? `Override expiry (optional) for ${who}` : "Override expiry (optional)"}
+            isLabelHidden
+            format="system_date"
+            width={228}
+            hasClear
+            {...expiry.inputProps}
           />
-          <input
-            type="text"
-            value={memo}
-            maxLength={200}
+          <TextInput
+            label={who ? `Override note (optional) for ${who}` : "Override note (optional)"}
+            isLabelHidden
             placeholder="note"
-            aria-label="Override note (optional)"
-            onChange={(e) => setMemo(e.target.value)}
-            className="rf-control rf-focusable rf-override-editor__note"
+            width={180}
+            value={memo}
+            onChange={(next) => setMemo(next.slice(0, 200))}
           />
         </>
       )}
-      <Button size="sm" onClick={save} loading={busy} loadingLabel="Saving override">
-        Set
+      {/* The name says which of the row's two Sets this is, and whose; the visible word stays "Set". */}
+      <Button variant="secondary" size="sm" label={busy ? SAVING : who ? `${SET} plan override for ${who}` : SET} onClick={save} isLoading={busy}>
+        <StableLabel shown={busy ? SAVING : SET} all={[SET, SAVING]} />
       </Button>
-      {error && (
-        <span role="alert" className="rf-override-editor__error">
-          {error}
-        </span>
+      <Announce>{busy ? "Saving override" : ""}</Announce>
+      {error && !onNotice && (
+        <div className="admin-inline-editor__alert">
+          <InlineAlert>{error}</InlineAlert>
+        </div>
       )}
-    </span>
+    </HStack>
   );
 }

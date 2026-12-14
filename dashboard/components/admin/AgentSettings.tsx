@@ -1,28 +1,41 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { Selector } from "@astryxdesign/core/Selector";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { saveAgentSettingsAction } from "@/app/actions/adminSettings";
+import type { AdminActionResult } from "@/app/actions/adminSettings";
 import type { AgentSettingsInput } from "@/lib/appSettings";
-import { Button } from "@/components/ui/Button";
-import { SelectField, TextField } from "@/components/ui/FormControls";
-import { Alert } from "@/components/ui/SystemStates";
+import { Announce, StableLabel } from "@/components/rolefit/detailControls";
+import { InlineAlert } from "@/components/workspaces/InlineAlert";
+import { useMirroredState } from "./useMirroredState";
+import { useNumberField, type NumberRule } from "./useNumberField";
+import { NumberSlot } from "./NumberSlot";
+import "./admin-layout.css";
+
+const SAVE = "Save agent settings";
+const SAVING = "Saving…";
 
 // Agent kill switches and per-user spend ceilings (rendered inside the isAdmin-gated
 // /admin/invites page; the action re-gates independently). Same shape as
-// InviteSettings: shared form primitives, layout in .rf-agent-settings-* classes.
-// Switches are On/Off selects (FormControls has no toggle). Ceilings are entered in
-// dollars and stored in micro-dollars.
+// InviteSettings. Switches are On/Off selects. Ceilings are entered in dollars and
+// stored in micro-dollars.
 
 const MICROS_PER_DOLLAR = 1_000_000;
 
-/** "" or a non-number becomes NaN, which the action refuses (never a silent $0). */
-function dollarsToMicros(text: string): number {
-  if (text.trim() === "") return Number.NaN;
-  return Math.round(Number(text) * MICROS_PER_DOLLAR);
+/** Dollars from 0 to 1000, to the cent. An empty, unreadable or out-of-range field is refused in the form and never reaches here. */
+const CEILING_RULE: NumberRule = { min: 0, max: 1000, integer: false, step: 0.01 };
+
+function dollarsToMicros(dollars: number): number {
+  return Math.round(dollars * MICROS_PER_DOLLAR);
 }
 
-function microsToDollars(micros: number): string {
-  return String(micros / MICROS_PER_DOLLAR);
+function microsToDollars(micros: number): number {
+  return micros / MICROS_PER_DOLLAR;
 }
 
 /** The code view switch (agent_variant3_enabled, spec 12, G8): fixed strings, imported by the tests. */
@@ -30,95 +43,120 @@ export const CODE_VIEWS_LABEL = "Code views";
 export const CODE_VIEWS_HELP =
   "Lets the assistant build custom interactive views that run in a locked-down frame. Off: none are made, edited or shown.";
 
+const ON_OFF = [
+  { value: "on", label: "On" },
+  { value: "off", label: "Off" },
+];
+
 function Switch({
-  id,
   label,
   description,
   value,
   onChange,
 }: {
-  id: string;
   label: string;
   description?: string;
   value: boolean;
   onChange: (v: boolean) => void;
 }) {
+  // The help line is drawn under the control, not between the label and the control (where Selector draws its own
+  // `description`), so the three switches' labels share a line and their controls the next. It is still the
+  // control's description.
+  const helpId = useId();
   return (
-    <SelectField id={id} label={label} description={description} value={value ? "on" : "off"} onChange={(e) => onChange(e.target.value === "on")}>
-      <option value="on">On</option>
-      <option value="off">Off</option>
-    </SelectField>
+    <VStack gap={1}>
+      <Selector
+        label={label}
+        aria-describedby={description ? helpId : undefined}
+        options={ON_OFF}
+        value={value ? "on" : "off"}
+        onChange={(next) => onChange(next === "on")}
+      />
+      {description && (
+        <Text as="p" id={helpId} type="supporting" color="secondary">
+          {description}
+        </Text>
+      )}
+    </VStack>
   );
 }
 
-export function AgentSettings({ initial }: { initial: AgentSettingsInput }) {
-  const [enabled, setEnabled] = useState(initial.agentEnabled);
-  const [background, setBackground] = useState(initial.agentBackgroundEnabled);
-  const [variant3, setVariant3] = useState(initial.agentVariant3Enabled);
-  const [daily, setDaily] = useState(microsToDollars(initial.agentDailyCeilingMicros));
-  const [monthly, setMonthly] = useState(microsToDollars(initial.agentMonthlyCeilingMicros));
+export function AgentSettings({
+  initial,
+  action = saveAgentSettingsAction,
+}: {
+  initial: AgentSettingsInput;
+  /** The save, replaceable so the harness and tests never reach a real backend. */
+  action?: (input: AgentSettingsInput) => Promise<AdminActionResult>;
+}) {
+  const [enabled, setEnabled, enabledRef] = useMirroredState(initial.agentEnabled);
+  const [background, setBackground, backgroundRef] = useMirroredState(initial.agentBackgroundEnabled);
+  const [variant3, setVariant3, variant3Ref] = useMirroredState(initial.agentVariant3Enabled);
+  const daily = useNumberField(microsToDollars(initial.agentDailyCeilingMicros), CEILING_RULE);
+  const monthly = useNumberField(microsToDollars(initial.agentMonthlyCeilingMicros), CEILING_RULE);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (inFlight.current) return;
+    setSaved(false);
+    // Both fields are checked, so each says what is wrong; nothing is sent unless both are good.
+    const dailyDollars = daily.read(false);
+    const monthlyDollars = monthly.read(false);
+    if (dailyDollars === null || monthlyDollars === null) {
+      (dailyDollars === null ? daily : monthly).focus();
+      return;
+    }
+    inFlight.current = true;
     setBusy(true);
-    setMessage(null);
+    setError(null);
     try {
-      const res = await saveAgentSettingsAction({
-        agentEnabled: enabled,
-        agentBackgroundEnabled: background,
-        agentVariant3Enabled: variant3,
-        agentDailyCeilingMicros: dollarsToMicros(daily),
-        agentMonthlyCeilingMicros: dollarsToMicros(monthly),
+      const res = await action({
+        agentEnabled: enabledRef.current,
+        agentBackgroundEnabled: backgroundRef.current,
+        agentVariant3Enabled: variant3Ref.current,
+        agentDailyCeilingMicros: dollarsToMicros(dailyDollars),
+        agentMonthlyCeilingMicros: dollarsToMicros(monthlyDollars),
       });
-      setMessage(res.ok ? { kind: "ok", text: "Saved." } : { kind: "error", text: res.error });
+      if (res.ok) setSaved(true);
+      else setError(res.error);
     } catch {
-      setMessage({ kind: "error", text: "Couldn't save agent settings. Please try again." });
+      setError("Couldn't save agent settings. Please try again.");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
   return (
-    <form onSubmit={submit} className="rf-agent-settings-form">
-      <div className="rf-agent-settings-fields">
-        <Switch id="agent-enabled" label="Agent" value={enabled} onChange={setEnabled} />
-        <Switch id="agent-background-enabled" label="Background runs" value={background} onChange={setBackground} />
-        <Switch id="agent-variant3-enabled" label={CODE_VIEWS_LABEL} description={CODE_VIEWS_HELP} value={variant3} onChange={setVariant3} />
-        <TextField
-          id="agent-daily-ceiling"
-          label="Daily ceiling per user ($)"
-          type="number"
-          min={0}
-          max={1000}
-          step={0.01}
-          value={daily}
-          onChange={(e) => setDaily(e.target.value)}
-        />
-        <TextField
-          id="agent-monthly-ceiling"
-          label="Monthly ceiling per user ($)"
-          type="number"
-          min={0}
-          max={1000}
-          step={0.01}
-          value={monthly}
-          onChange={(e) => setMonthly(e.target.value)}
-        />
-        <Button type="submit" loading={busy} loadingLabel="Saving agent settings">
-          {busy ? "Saving…" : "Save agent settings"}
-        </Button>
-      </div>
-      <p className="rf-agent-settings-note">
-        Turning the agent off stops new runs for everyone. Ceilings are per user, in UTC days and
-        months; a ceiling of $0 stops all agent spend.
-      </p>
-      {message && (
-        <Alert tone={message.kind === "ok" ? "success" : "danger"} className="rf-agent-settings-message">
-          {message.text}
-        </Alert>
-      )}
+    <form onSubmit={submit}>
+      <VStack gap={3}>
+        <div className="admin-fields admin-fields--agent">
+          <Switch label="Agent" value={enabled} onChange={setEnabled} />
+          <Switch label="Background runs" value={background} onChange={setBackground} />
+          <Switch label={CODE_VIEWS_LABEL} description={CODE_VIEWS_HELP} value={variant3} onChange={setVariant3} />
+          <NumberSlot rule={CEILING_RULE}><NumberInput label="Daily ceiling per user ($)" {...daily.inputProps} /></NumberSlot>
+          <NumberSlot rule={CEILING_RULE}><NumberInput label="Monthly ceiling per user ($)" {...monthly.inputProps} /></NumberSlot>
+          <div className="admin-fields__action">
+            <Text type="label" aria-hidden="true" className="admin-fields__spacer">&nbsp;</Text>
+            <Button type="submit" variant="primary" label={busy ? SAVING : SAVE} isLoading={busy}>
+              <StableLabel shown={busy ? SAVING : SAVE} all={[SAVE, SAVING]} />
+            </Button>
+          </div>
+        </div>
+        {/* Always mounted, so "Saving agent settings" and then "Saved." are announced as they appear. */}
+        <Announce>{busy ? "Saving agent settings" : saved ? "Saved." : ""}</Announce>
+        {error && <InlineAlert>{error}</InlineAlert>}
+        {/* No live role of its own: the always-mounted Announce above says "Saved." once. */}
+        {saved && <Banner status="success" title="Saved." />}
+        <Text as="p" color="secondary" type="supporting" className="admin-note">
+          Turning the agent off stops new runs for everyone. Ceilings are per user, in UTC days and
+          months; a ceiling of $0 stops all agent spend.
+        </Text>
+      </VStack>
     </form>
   );
 }

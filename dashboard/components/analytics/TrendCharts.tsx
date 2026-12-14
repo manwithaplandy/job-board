@@ -5,25 +5,39 @@ import type { RunSeries } from "@/lib/metrics";
 import { fillDays, toWeekly, sliceWindow, rate, weekStart } from "@/lib/trend";
 import { JOB_DISCOVERY_FAILURE_WARN_RATE } from "@/lib/status";
 import { LinesCard, BarsCard, StateCard } from "@/components/analytics/Chart";
-import { SegmentedControl } from "@/components/ui/Navigation";
+import { Grid } from "@astryxdesign/core/Grid";
+import { HStack } from "@astryxdesign/core/HStack";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
+import { CHART_COLOR } from "@/components/analytics/chartColors";
+import "./analytics-layout.css";
 
 type Gran = "day" | "week";
 type Win = 30 | 90;
 
+// The six data colours, by the names the series have always had here (blue, green, red, amber, slate, violet).
 const COLORS = {
-  blue: "var(--chart-stage)", green: "var(--chart-good)", red: "var(--chart-bad)", amber: "var(--chart-amber)",
-  slate: "var(--chart-muted)", violet: "var(--chart-violet)",
+  blue: CHART_COLOR.stage, green: CHART_COLOR.good, red: CHART_COLOR.bad, amber: CHART_COLOR.amber,
+  slate: CHART_COLOR.muted, violet: CHART_COLOR.violet,
 };
 
 const DAY_MS = 86_400_000;
 
-const GRID: React.CSSProperties = {
-  display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: "16px",
-};
+/** The chart cards' grid: as many columns as fit at 460px each, one column when narrower. */
+function ChartGrid({ children }: { children: React.ReactNode }) {
+  return <Grid columns={{ minWidth: 460, repeat: "fit" }} gap={4}>{children}</Grid>;
+}
 
-const GROUP_LABEL: React.CSSProperties = {
-  fontSize: "12px", fontWeight: 800, color: "var(--text-secondary)", letterSpacing: ".4px", margin: 0,
-};
+/** A group's label (an h3) with the notes that apply to it beside it. */
+function GroupHead({ label, notes }: { label: string; notes: Array<string | undefined> }) {
+  return (
+    <HStack gap={3} align="center" wrap="wrap" paddingBlock={2}>
+      <Text as="h3" type="supporting" weight="bold">{label}</Text>
+      {notes.filter(Boolean).map((note) => <Text key={note} type="supporting" weight="semibold" className="analytics-note">{note}</Text>)}
+    </HStack>
+  );
+}
 
 function fmtMD(day: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
@@ -73,12 +87,13 @@ function Toggle<T extends string | number>(
     <SegmentedControl
       label={label}
       value={String(value)}
-      items={options.map((option) => ({ value: String(option.v), label: option.label }))}
       onChange={(next) => {
         const match = options.find((option) => String(option.v) === next);
         if (match) onChange(match.v);
       }}
-    />
+    >
+      {options.map((option) => <SegmentedControlItem key={String(option.v)} value={String(option.v)} label={option.label} />)}
+    </SegmentedControl>
   );
 }
 
@@ -176,20 +191,16 @@ export function TrendCharts({ series, nowIso }: { series: RunSeries; nowIso: str
     : undefined;
 
   return (
-    <div>
-      <div className="rf-analytics-toggle-row">
+    <VStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Toggle value={gran} onChange={setGran} label="Granularity"
           options={[{ v: "day", label: "Daily" }, { v: "week", label: "Weekly" }]} />
         <Toggle value={win} onChange={setWin} label="Time window"
           options={[{ v: 30, label: "30 days" }, { v: 90, label: "90 days" }]} />
-      </div>
+      </HStack>
 
-      <div style={{ display: "flex", alignItems: "baseline", gap: "10px", flexWrap: "wrap", margin: "4px 0 10px" }}>
-        <h3 style={GROUP_LABEL}>VOLUME</h3>
-        {dataBeginsNote && <span style={{ fontSize: "11.5px", color: "var(--warning)", fontWeight: 600 }}>{dataBeginsNote}</span>}
-        {partialWeekNote && <span style={{ fontSize: "11.5px", color: "var(--warning)", fontWeight: 600 }}>{partialWeekNote}</span>}
-      </div>
-      <div style={GRID}>
+      <GroupHead label="VOLUME" notes={[dataBeginsNote, partialWeekNote]} />
+      <ChartGrid>
         <BarsCard title="Jobs found vs closed" subtitle={foundNote} weekly={weekly} data={poll as unknown as Array<Record<string, string | number | null>>} xKey="day"
           bars={[{ key: "new_jobs", name: "New", color: COLORS.green }, { key: "closed_jobs", name: "Closed", color: COLORS.red }]} />
         <BarsCard title="Job Discovery — companies ok vs failed" weekly={weekly} data={poll as unknown as Array<Record<string, string | number | null>>} xKey="day"
@@ -200,13 +211,10 @@ export function TrendCharts({ series, nowIso }: { series: RunSeries; nowIso: str
         <BarsCard title="Company Discovery outcomes" weekly={weekly} data={companyDiscovery as unknown as Array<Record<string, string | number | null>>} xKey="day"
           bars={[{ key: "included", name: "Included", color: COLORS.green }, { key: "excluded", name: "Excluded", color: COLORS.red },
                  { key: "unknown", name: "Unknown", color: COLORS.slate }, { key: "errors", name: "Errors", color: COLORS.amber }]} />
-      </div>
+      </ChartGrid>
 
-      <div style={{ display: "flex", alignItems: "baseline", gap: "10px", flexWrap: "wrap", margin: "18px 0 10px" }}>
-        <h3 style={GROUP_LABEL}>RATES &amp; OPERATIONS</h3>
-        {partialWeekNote && <span style={{ fontSize: "11.5px", color: "var(--warning)", fontWeight: 600 }}>{partialWeekNote}</span>}
-      </div>
-      <div style={GRID}>
+      <GroupHead label="RATES & OPERATIONS" notes={[partialWeekNote]} />
+      <ChartGrid>
         <LinesCard title="Review rates" subtitle="High gate-reject is normal — the gate filters obvious non-fits before full review." weekly={weekly} data={reviewDerived} xKey="day" percent
           lines={[{ key: "approval_rate", name: "Approval", color: COLORS.green }, { key: "gate_rate", name: "Gate-reject", color: COLORS.amber }]} />
         <LinesCard title="Company Discovery inclusion rate" subtitle="Share of newly screened companies accepted for tracking." weekly={weekly} data={companyDiscoveryDerived} xKey="day" percent
@@ -231,7 +239,7 @@ export function TrendCharts({ series, nowIso }: { series: RunSeries; nowIso: str
           ? <StateCard title="Credit-halt frequency" note={`No credit halts in the last ${winLabel} — the LLM provider stayed funded.`} />
           : <BarsCard title="Credit-halt frequency" subtitle="Times discovery paused for lack of LLM credits." weekly={weekly} data={companyDiscoveryDerived} xKey="day"
               bars={[{ key: "halt_count", name: "Halts", color: COLORS.amber }]} />}
-      </div>
-    </div>
+      </ChartGrid>
+    </VStack>
   );
 }

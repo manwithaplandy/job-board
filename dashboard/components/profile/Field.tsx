@@ -1,43 +1,61 @@
 "use client";
 
-import { cloneElement, type ReactElement } from "react";
-import { useSectionField } from "./SectionFormShell";
+import { Selector } from "@astryxdesign/core/Selector";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { useSectionField, useSectionValue } from "./SectionFormShell";
+
+// Astryx sets aria-required only; the native attribute is passed through too, as the
+// field wrappers in components/ui/FormFields.tsx do.
+type Native = { required?: boolean };
 
 interface FieldProps {
+  /** The control's id: the error summary links to it and focuses it. */
   id: string;
+  /** The FormData key the form's server action reads. */
   name: string;
   label: string;
   description?: string;
   required?: boolean;
-  children: ReactElement<Record<string, unknown>>;
+  defaultValue?: string;
+  autoComplete?: string;
+  placeholder?: string;
+  onChange?: (value: string) => void;
 }
 
-export function Field({ id, name, label, description, required, children }: FieldProps) {
-  const { error, errorId, invalid } = useSectionField(name, id);
-  const describedBy = [description ? `${id}-description` : null, error ? errorId : null]
-    .filter(Boolean).join(" ") || undefined;
-  const elementType = typeof children.type === "string" ? children.type : "";
-  const control = cloneElement(children, {
-    id,
-    name,
-    required,
-    className: [
-      "rf-control",
-      "rf-focusable",
-      elementType === "textarea" && "rf-control--textarea",
-      elementType === "select" && "rf-select",
-      children.props.className,
-    ].filter(Boolean).join(" "),
-    "aria-invalid": invalid,
-    "aria-describedby": describedBy,
-  });
+/**
+ * A text field of a profile form: an Astryx TextInput (or, with `rows`, a TextArea) that
+ * posts under `name`, shows the form's field-level error for that name, and goes back to the
+ * saved text when the form is cancelled.
+ */
+export function Field({ id, name, label, description, required, defaultValue = "", autoComplete, placeholder, onChange, type = "text", rows }: FieldProps & { type?: "text" | "email" | "tel" | "url"; rows?: number }) {
+  const { error } = useSectionField(name, id);
+  const [value, setValue] = useSectionValue(defaultValue, (saved) => saved[0] ?? "", name);
+  const native: Native = { required };
+  const change = (next: string) => { setValue(next); onChange?.(next); };
+  const status = error ? { type: "error" as const, message: error } : undefined;
+  return rows ? (
+    <TextArea id={id} htmlName={name} label={label} description={description} isRequired={required} {...native}
+      rows={rows} value={value} onChange={change} status={status} placeholder={placeholder} autoComplete={autoComplete} />
+  ) : (
+    <TextInput id={id} htmlName={name} type={type} label={label} description={description} isRequired={required} {...native}
+      value={value} onChange={change} status={status} placeholder={placeholder} autoComplete={autoComplete} />
+  );
+}
 
+/** What a yes/no/unspecified answer posts: the same strings the old native select did. */
+const TRI_STATE = [
+  { value: "", label: "Not specified" },
+  { value: "yes", label: "Yes" },
+  { value: "no", label: "No" },
+];
+
+/** A profile form's yes / no / not-specified question: an Astryx Selector that posts "", "yes" or "no". */
+export function TriStateField({ id, name, label, defaultValue }: { id: string; name: string; label: string; defaultValue: boolean | null }) {
+  const { error } = useSectionField(name, id);
+  const [value, setValue] = useSectionValue(defaultValue === true ? "yes" : defaultValue === false ? "no" : "", (saved) => saved[0] ?? "", name);
   return (
-    <div className="rf-field settings-field">
-      <label className="rf-field__label" htmlFor={id}>{label}{required ? <span aria-hidden="true"> *</span> : null}</label>
-      {description ? <p id={`${id}-description`} className="rf-field__description field-description">{description}</p> : null}
-      {control}
-      {error ? <p id={errorId} className="rf-field__error field-error">{error}</p> : null}
-    </div>
+    <Selector id={id} htmlName={name} label={label} options={TRI_STATE} value={value}
+      onChange={(next) => setValue(next ?? "")} status={error ? { type: "error", message: error } : undefined} />
   );
 }

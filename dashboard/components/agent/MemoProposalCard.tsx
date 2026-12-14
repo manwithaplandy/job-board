@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { executeMemoIntentAction } from "@/app/actions/agent";
+import { useAgentHost } from "./agentHost";
 import { MemoDiffBlock } from "@/components/agent/blocks/MemoDiffBlock";
 import type { BlockRows } from "@/components/agent/blocks/types";
 import type { ActionIntent, IntentOutcome } from "@/lib/agent/actions/intents";
@@ -29,10 +29,11 @@ export function MemoProposalCard({
 }) {
   // One press at a time: a second press before the first answers would resolve a settled proposal.
   const inFlight = useRef(false);
+  const host = useAgentHost();
   const onIntent = (intent: ActionIntent) => {
     if (inFlight.current) return;
     inFlight.current = true;
-    void executeMemoIntentAction(threadId, intent).then(
+    void host.executeMemoIntent(threadId, intent).then(
       (outcome) => {
         inFlight.current = false;
         onOutcome(outcome);

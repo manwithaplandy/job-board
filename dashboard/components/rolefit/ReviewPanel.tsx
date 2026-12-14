@@ -1,6 +1,12 @@
+import { TriangleAlert } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Card } from "@astryxdesign/core/Card";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import type { JobRow } from "@/lib/types";
-import { Panel } from "@/components/ui/Panel";
-import { Icon } from "@/components/ui/Icon";
 
 /** The AI review of one role, read-only: sub-scores, reasoning, red flags and skill gaps. */
 export function ReviewPanel({ job }: { job: JobRow }) {
@@ -16,180 +22,60 @@ export function ReviewPanel({ job }: { job: JobRow }) {
   const skillGaps = job.skill_gaps ?? [];
 
   return (
-    <Panel className="rf-review-panel" style={{ marginTop: "18px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-        <span
-          style={{
-            fontSize: "10px",
-            fontWeight: 800,
-            color: "var(--text-on-accent)",
-            background: "var(--accent)",
-            borderRadius: "6px",
-            padding: "3px 8px",
-            letterSpacing: ".5px",
-          }}
-        >
-          AI
-        </span>
-        <div style={{ fontWeight: 800, fontSize: "15px", color: "var(--text-primary)" }}>Review</div>
-        <div style={{ flex: 1 }} />
-        {job.role_category && (
-          <div style={{ fontSize: "11.5px", color: "var(--text-secondary)", fontWeight: 600 }}>
-            Auto-categorized ·{" "}
-            <span style={{ color: "var(--text-secondary)", fontWeight: 700 }}>{job.role_category}</span>
-          </div>
-        )}
-      </div>
+    <Card className="review-panel">
+      <VStack gap={4}>
+        <HStack gap={3} vAlign="center" wrap="wrap">
+          <Badge variant="highlight" label="AI" />
+          <Text weight="bold">Review</Text>
+          {job.role_category && (
+            <Text type="supporting" color="secondary" weight="semibold" className="review-panel__end">
+              Auto-categorized · <Text type="inherit" weight="bold">{job.role_category}</Text>
+            </Text>
+          )}
+        </HStack>
 
-      {/* Sub-score bars */}
-      <div style={{ marginTop: "15px" }}>
-        {subScores.map((r) =>
-          r.value !== null ? (
-            <div
-              key={r.label}
-              style={{ display: "flex", alignItems: "center", gap: "13px", marginTop: "9px" }}
-            >
-              <div
-                style={{
-                  width: "128px",
-                  fontSize: "12.5px",
-                  fontWeight: 600,
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {r.label}
-              </div>
-              <div
-                style={{
-                  flex: 1,
-                  height: "8px",
-                  background: "var(--bg-muted)",
-                  borderRadius: "5px",
-                  overflow: "hidden",
-                }}
-              >
-                <div
-                  style={{
-                    height: "100%",
-                    width: `${r.value}%`,
-                    background: "var(--accent)",
-                    borderRadius: "5px",
-                  }}
-                />
-              </div>
-              <div
-                style={{
-                  width: "38px",
-                  textAlign: "right",
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  color: "var(--accent)",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {r.value}%
-              </div>
-            </div>
-          ) : null,
-        )}
-      </div>
-
-      {job.reasoning && (
-        <p
-          style={{
-            fontSize: "14px",
-            lineHeight: 1.62,
-            color: "var(--text-primary)",
-            margin: "17px 0 0",
-            fontWeight: 500,
-          }}
-        >
-          {job.reasoning}
-        </p>
-      )}
-
-      {/* Red flags + skill gaps */}
-      {(redFlags.length > 0 || skillGaps.length > 0) && (
-        <div
-          style={{ display: "flex", gap: "24px", marginTop: "18px", flexWrap: "wrap" }}
-        >
-          {redFlags.length > 0 && (
-            <div style={{ flex: 1, minWidth: "230px" }}>
-              <div
-                style={{
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  color: "var(--danger)",
-                  letterSpacing: ".3px",
-                  textTransform: "uppercase",
-                }}
-              >
-                Red flags
-              </div>
-              {redFlags.map((flag) => (
-                <div
-                  key={flag}
-                  style={{
-                    display: "flex",
-                    gap: "9px",
-                    alignItems: "flex-start",
-                    marginTop: "8px",
-                  }}
-                >
-                  <span
-                    style={{
-                      color: "var(--danger)",
-                      fontSize: "11px",
-                      lineHeight: 1.5,
-                      flex: "0 0 auto",
-                    }}
-                  >
-                    <Icon name="warning" size={16} />
-                  </span>
-                  <span
-                    style={{ fontSize: "13px", color: "var(--text-primary)", lineHeight: 1.5, fontWeight: 500 }}
-                  >
-                    {flag}
-                  </span>
+        {/* Sub-score bars: each a progress bar named by its label, with its percentage beside it. */}
+        <VStack gap={2}>
+          {subScores.map((r) =>
+            r.value !== null ? (
+              <HStack key={r.label} gap={3} vAlign="center">
+                <Text type="supporting" color="secondary" weight="semibold" className="job-detail__subscore-label" aria-hidden="true">{r.label}</Text>
+                <div className="job-detail__subscore-bar">
+                  <ProgressBar label={r.label} isLabelHidden value={r.value} />
                 </div>
-              ))}
-            </div>
+                <Text type="supporting" weight="bold" className="job-detail__subscore-value" aria-hidden="true">{r.value}%</Text>
+              </HStack>
+            ) : null,
           )}
-          {skillGaps.length > 0 && (
-            <div style={{ flex: 1, minWidth: "230px" }}>
-              <div
-                style={{
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  color: "var(--warning)",
-                  letterSpacing: ".3px",
-                  textTransform: "uppercase",
-                }}
-              >
-                Skill gaps
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "7px", marginTop: "10px" }}>
-                {skillGaps.map((gap) => (
-                  <span
-                    key={gap}
-                    style={{
-                      fontSize: "12px",
-                      fontWeight: 700,
-                      color: "var(--warning)",
-                      background: "var(--warning-bg)",
-                      border: "1px solid var(--warning-border)",
-                      borderRadius: "7px",
-                      padding: "3px 10px",
-                    }}
-                  >
-                    {gap}
-                  </span>
+        </VStack>
+
+        {job.reasoning && <Text as="p" type="large">{job.reasoning}</Text>}
+
+        {/* Red flags (error tone) + skill gaps (warning tone), each under its own words. */}
+        {(redFlags.length > 0 || skillGaps.length > 0) && (
+          <HStack gap={6} wrap="wrap" className="job-detail__flags">
+            {redFlags.length > 0 && (
+              <VStack gap={2}>
+                <Text type="supporting" weight="bold" color="inherit" className="job-detail__tone job-detail__caps" data-tone="error">Red flags</Text>
+                {redFlags.map((flag) => (
+                  <HStack key={flag} gap={2} vAlign="start">
+                    <span className="job-detail__tone" data-tone="error"><Icon icon={TriangleAlert} size="sm" /></span>
+                    <Text type="supporting">{flag}</Text>
+                  </HStack>
                 ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </Panel>
+              </VStack>
+            )}
+            {skillGaps.length > 0 && (
+              <VStack gap={2}>
+                <Text type="supporting" weight="bold" color="inherit" className="job-detail__tone job-detail__caps" data-tone="warning">Skill gaps</Text>
+                <HStack gap={1.5} wrap="wrap">
+                  {skillGaps.map((gap) => <Badge key={gap} variant="warning" label={gap} />)}
+                </HStack>
+              </VStack>
+            )}
+          </HStack>
+        )}
+      </VStack>
+    </Card>
   );
 }

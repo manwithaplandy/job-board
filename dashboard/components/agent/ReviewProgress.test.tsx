@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const shortlist = vi.hoisted(() => ({ refreshSuggestedAction: vi.fn() }));
 vi.mock("@/app/actions/shortlist", () => shortlist);
+// The agent host (refreshSuggested comes through it) reads the router for its navigations.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }) }));
 
 import { REVIEW_POLL_MS, ReviewProgress } from "./ReviewProgress";
 

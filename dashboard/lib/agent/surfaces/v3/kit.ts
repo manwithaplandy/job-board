@@ -2,8 +2,8 @@
 // code"). buildSandboxDocument (document.ts) places KIT_CSS and KIT_JS in nonce'd, hashed
 // elements before the model's HTML.
 //
-// KIT_CSS: the design tokens from app/globals.css (kitTokens.ts, checked against
-// globals.css in kit.test.ts) for light and dark, and base styles that give <jb-button>
+// KIT_CSS: the design tokens (kitTokens.ts: built from themes/sunny/palette.ts, checked
+// against it in kit.test.ts) for light and dark, and base styles that give <jb-button>
 // and <jb-field> a 44px minimum target. Fonts are the system stack: the frame's CSP has
 // font-src 'none'.
 //
@@ -106,7 +106,7 @@ jb-button {
   min-width: var(--target-size);
   padding: 0 var(--space-4);
   border: 1px solid var(--accent-solid);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-badge);
   background: var(--accent-solid);
   color: var(--text-on-accent);
   font-size: var(--font-size-control);
@@ -121,15 +121,15 @@ jb-button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 jb-button:focus-visible, jb-field input:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px var(--focus-halo);
 }
 jb-field { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0; }
+jb-field input::placeholder, input::placeholder, textarea::placeholder { color: var(--text-secondary); opacity: 1; }
 jb-field label { font-size: var(--font-size-caption); color: var(--text-secondary); }
 jb-field input {
   min-height: var(--control-height);
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-badge);
   background: var(--bg-surface);
   color: var(--text-primary);
   font: inherit;
@@ -177,7 +177,7 @@ const CHART_CSS = `
 .jb-chart .jb-chart-hit { fill: transparent; stroke: none; }
 .jb-chart .jb-chart-target { cursor: pointer; }
 .jb-chart-picks { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0 0; }
-.jb-chart-pick { display: inline-flex; align-items: center; justify-content: center; min-height: var(--target-size); min-width: var(--target-size); padding: 0 var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: var(--font-size-caption); cursor: pointer; }
+.jb-chart-pick { display: inline-flex; align-items: center; justify-content: center; min-height: var(--target-size); min-width: var(--target-size); padding: 0 var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-badge); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: var(--font-size-caption); cursor: pointer; }
 .jb-chart-pick:hover { background: var(--bg-muted); }
 .jb-chart-pick:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .jb-chart-legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-2) 0 0; padding: 0; list-style: none; font-size: var(--font-size-caption); color: var(--text-secondary); }
@@ -231,16 +231,16 @@ const LAYOUT_CSS = `
 .jb-table__row { cursor: pointer; }
 .jb-table__row:hover { background: var(--bg-muted); }
 .jb-table__row td { height: var(--target-size); }
-.jb-table__more { display: inline-flex; align-items: center; justify-content: center; min-height: var(--target-size); min-width: var(--target-size); margin-top: var(--space-2); padding: 0 var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--bg-surface); font: inherit; font-size: var(--font-size-control); color: var(--text-primary); cursor: pointer; }
+.jb-table__more { display: inline-flex; align-items: center; justify-content: center; min-height: var(--target-size); min-width: var(--target-size); margin-top: var(--space-2); padding: 0 var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-badge); background: var(--bg-surface); font: inherit; font-size: var(--font-size-control); color: var(--text-primary); cursor: pointer; }
 .jb-table__more:hover { background: var(--bg-muted); }
 .jb-table__sort:focus-visible, .jb-table__more:focus-visible, .jb-table__row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .jb-timeline { list-style: none; margin: 0; padding: 0; }
 .jb-timeline__item { position: relative; margin: 0; padding: 0 0 var(--space-4) var(--space-6); }
-.jb-timeline__item::before { content: ""; position: absolute; left: 4px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent-solid); }
+.jb-timeline__item::before { content: ""; position: absolute; left: 4px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--focus-ring); }
 .jb-timeline__item::after { content: ""; position: absolute; left: 8px; top: 20px; bottom: 0; width: 2px; background: var(--border-strong); }
 .jb-timeline__item:last-child::after { display: none; }
 .jb-meter { position: relative; height: 8px; overflow: hidden; border-radius: var(--radius-badge); background: var(--bg-muted); }
-.jb-meter__fill { height: 100%; width: 0; border-radius: inherit; background: var(--accent-solid); }
+.jb-meter__fill { height: 100%; width: 0; border-radius: inherit; background: var(--focus-ring); }
 .jb-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 .jb-hidden { display: none !important; }
 @media (max-width: 520px) {
@@ -262,9 +262,9 @@ jb-select > option, jb-segmented > option { display: none; }
   gap: var(--space-2);
   min-height: var(--target-size);
   min-width: var(--target-size);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-4);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-badge);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: var(--font-size-control);
@@ -278,8 +278,8 @@ jb-select > option, jb-segmented > option { display: none; }
   overflow-y: auto;
   margin-top: var(--space-1);
   padding: var(--space-1);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
   background: var(--bg-surface);
   box-shadow: var(--shadow-popover);
 }
@@ -288,7 +288,7 @@ jb-select > option, jb-segmented > option { display: none; }
   align-items: center;
   min-height: var(--target-size);
   padding: 0 var(--space-3);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-badge);
   color: var(--text-primary);
   font-size: var(--font-size-control);
   cursor: pointer;
@@ -301,7 +301,7 @@ jb-select > option, jb-segmented > option { display: none; }
   min-width: var(--target-size);
   min-height: var(--target-size);
   margin: 0;
-  accent-color: var(--accent-solid);
+  accent-color: var(--focus-ring);
   cursor: pointer;
 }
 .jb-slider__value { min-width: 5ch; text-align: end; font-size: var(--font-size-control); font-variant-numeric: tabular-nums; color: var(--text-primary); }
@@ -312,16 +312,16 @@ jb-select > option, jb-segmented > option { display: none; }
   min-height: var(--target-size);
   min-width: var(--target-size);
   padding: 0 var(--space-1);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-badge);
   cursor: pointer;
   user-select: none;
 }
 .jb-toggle__track { position: relative; flex: none; width: 40px; height: 24px; border-radius: var(--radius-badge); background: var(--border-strong); transition: background var(--motion-fast) var(--ease-standard); }
 .jb-toggle__thumb { position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--bg-surface); transition: transform var(--motion-fast) var(--ease-standard); }
-.jb-toggle__switch[aria-checked="true"] .jb-toggle__track { background: var(--accent-solid); }
+.jb-toggle__switch[aria-checked="true"] .jb-toggle__track { background: var(--focus-ring); }
 .jb-toggle__switch[aria-checked="true"] .jb-toggle__thumb { transform: translateX(16px); }
 .jb-toggle__label { display: inline; margin: 0; font-size: var(--font-size-control); color: var(--text-primary); }
-.jb-segmented__group { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--bg-muted); }
+.jb-segmented__group { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--border-strong); border-radius: var(--radius-badge); background: var(--bg-muted); }
 .jb-segmented__option {
   display: inline-flex;
   align-items: center;
@@ -329,14 +329,15 @@ jb-select > option, jb-segmented > option { display: none; }
   min-height: var(--target-size);
   min-width: var(--target-size);
   padding: 0 var(--space-3);
-  border-radius: var(--radius-control);
+  border: 2px solid transparent;
+  border-radius: var(--radius-badge);
   color: var(--text-secondary);
   font-size: var(--font-size-control);
   font-weight: 600;
   cursor: pointer;
   user-select: none;
 }
-.jb-segmented__option[aria-checked="true"] { background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--elevation-card); }
+.jb-segmented__option[aria-checked="true"] { background: var(--accent-bg); color: var(--text-primary); border-color: var(--focus-ring); }
 jb-tab { display: block; padding-top: var(--space-3); }
 jb-tab[hidden] { display: none; }
 .jb-tabs__list { display: flex; flex-wrap: wrap; gap: var(--space-1); border-bottom: 1px solid var(--border); }
@@ -345,23 +346,36 @@ jb-tab[hidden] { display: none; }
   align-items: center;
   min-height: var(--target-size);
   min-width: var(--target-size);
-  padding: 0 var(--space-3);
-  border-bottom: 2px solid transparent;
+  padding: 0 var(--space-4);
+  border: 2px solid transparent;
+  border-radius: var(--radius-badge);
   color: var(--text-secondary);
   font-size: var(--font-size-control);
   font-weight: 600;
   cursor: pointer;
   user-select: none;
 }
-.jb-tabs__tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent-solid); }
+.jb-tabs__tab[aria-selected="true"] { background: var(--accent-bg); color: var(--text-primary); border-color: var(--focus-ring); }
 .jb-select__button:focus-visible, .jb-slider__input:focus-visible, .jb-toggle__switch:focus-visible, .jb-segmented__option:focus-visible,
 .jb-tabs__tab:focus-visible, jb-tab:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px var(--focus-halo);
 }
 @media (prefers-reduced-motion: reduce) {
   .jb-toggle__track, .jb-toggle__thumb { transition: none; }
+}
+/* Forced colours (Windows high contrast and the like) replace every colour above with the user's: the switch's track
+   and thumb would take the page colour and vanish, and a selected option or tab would differ by weight alone. System
+   colours (not palette colours: the user's own) keep an edge and a thumb, and mark the on switch and the selected one.
+   The selected ones opt out of the replacement, which would keep their focus outline in the palette's colour (the
+   user's canvas may match it): their outline takes the user's text colour. */
+@media (forced-colors: active) {
+  .jb-toggle__track { forced-color-adjust: none; border: 2px solid ButtonText; background: Canvas; }
+  .jb-toggle__thumb { forced-color-adjust: none; background: ButtonText; }
+  .jb-toggle__switch[aria-checked="true"] .jb-toggle__track { background: Highlight; border-color: Highlight; }
+  .jb-toggle__switch[aria-checked="true"] .jb-toggle__thumb { background: HighlightText; }
+  .jb-segmented__option[aria-checked="true"], .jb-tabs__tab[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: ButtonText; }
+  .jb-segmented__option[aria-checked="true"]:focus-visible, .jb-tabs__tab[aria-selected="true"]:focus-visible { outline-color: CanvasText; }
 }
 `;
 
@@ -446,8 +460,53 @@ const UTILITY_CSS = `
 }
 `;
 
+// A range input and a textarea a view wrote itself, and jb-slider's own input (a native range): drawn from the
+// tokens, not in the browser's look. In dark the browser's track was its own grey, 1.4:1 on the surface, and a
+// textarea's focus ring the browser's blue. Each element is named inside :where(), which weighs nothing, so any rule
+// a view wrote for its own element wins. A part of one engine in a selector list makes the other engine drop the
+// whole rule, so each engine's track and thumb has a rule of its own. The track is one colour: the part before the
+// thumb is not filled (fix round 1, C2).
+const BARE_CONTROLS_CSS = `
+:where(input[type="range"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  height: var(--space-4);
+  background: transparent;
+  accent-color: var(--focus-ring);
+  cursor: pointer;
+}
+:where(input[type="range"])::-webkit-slider-runnable-track { height: var(--space-1); border-radius: var(--radius-badge); background: var(--border-strong); }
+:where(input[type="range"])::-moz-range-track { height: var(--space-1); border-radius: var(--radius-badge); background: var(--border-strong); }
+:where(input[type="range"])::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  margin-top: calc((var(--space-1) - var(--space-4)) / 2);
+  border: 0;
+  border-radius: var(--radius-badge);
+  background: var(--focus-ring);
+}
+:where(input[type="range"])::-moz-range-thumb { width: var(--space-4); height: var(--space-4); border: 0; border-radius: var(--radius-badge); background: var(--focus-ring); }
+:where(input[type="range"]:disabled) { opacity: 0.5; cursor: default; }
+:where(textarea) {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-control);
+  line-height: 1.5;
+}
+:where(input[type="range"]:focus-visible), :where(textarea:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+`;
+
 export const KIT_CSS: string =
-  tokenBlock(":root", KIT_TOKENS.light) + tokenBlock(':root[data-theme="dark"]', KIT_TOKENS.dark) + BASE_CSS + CHART_CSS + LAYOUT_CSS + CONTROLS_CSS + UTILITY_CSS;
+  tokenBlock(":root", KIT_TOKENS.light) + tokenBlock(':root[data-theme="dark"]', KIT_TOKENS.dark) + BASE_CSS + BARE_CONTROLS_CSS + CHART_CSS + LAYOUT_CSS + CONTROLS_CSS + UTILITY_CSS;
 
 // Plain ES2017 in a string: it is never bundled, it runs inside the frame. No "//"
 // anywhere in it (the static check reads "//" as a URL), so comments are /* */.

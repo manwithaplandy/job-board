@@ -1,3 +1,3 @@
 export function InlineGeometryFixture() {
-  return <div style={{ width: 320, padding: 12, borderRadius: 8 }}>Fixed geometry</div>;
+  return <div style={{ maxWidth: "calc(100% - 20px)" }}>Fixed geometry</div>;
 }

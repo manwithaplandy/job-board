@@ -1,0 +1,113 @@
+/* The admin consoles' surviving layout (Astryx plan, Task 9; listed under "Surviving CSS" in
+   docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. Astryx layout components
+   have no breakpoints, so what is left is the page's padding at the old widths, the grids that change at 760px,
+   and the one-line pieces (the minted code). */
+
+/* 1. The page: a centred column of the wide content width (the theme's --content-standard, as the old --admin wrap
+   was), padded 32px above, 20px at the sides, 64px below. */
+.admin-page { display: flex; justify-content: center; padding: var(--spacing-8) var(--spacing-5) 64px; }
+.admin-column { width: min(100%, var(--content-standard)); min-width: 0; }
+@media (max-width: 560px) {
+  .admin-page { padding: var(--spacing-5) var(--spacing-4) 48px; }
+}
+.admin-card { min-width: 0; }
+
+/* 2. A form: its fields on a grid, the button where the old layout put it, never wider than the form width
+   (--content-form, 720px); one column under 760px. The generator's note, max uses and expiry then its button; the
+   settings' two fields then their button; the agent's three switches, then two ceilings and the button. */
+.admin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--spacing-4); align-items: start; max-width: var(--content-form); }
+/* Fields line up at the top, so a field's own error (which grows its cell downward) moves nothing beside it; the
+   button's spacer is a label-sized blank, putting the button level with the fields' controls. */
+.admin-fields__action { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); }
+.admin-fields__spacer { visibility: hidden; }
+/* The generator's note, max uses and expiry, then its button. The expiry's column holds its placeholder whole: the
+   date field keeps 60px at each side for its calendar and clear buttons, which left "Select a date" 78px of a 200px
+   column and cut its last letter (Task M fix round 1, D5). Under the fields, in the first column, "Use a custom
+   code" and the field that takes its place. */
+.admin-fields--generator { grid-template-columns: minmax(160px, 1fr) 140px 232px auto; }
+.admin-fields__under { grid-column: 1; min-width: 0; }
+.admin-fields--settings { grid-template-columns: minmax(0, 200px) minmax(0, 150px) auto; }
+.admin-fields--agent { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.admin-form { max-width: var(--content-form); min-width: 0; }
+.admin-note { max-width: var(--content-form); }
+@media (max-width: 760px) {
+  .admin-fields, .admin-fields--generator, .admin-fields--settings, .admin-fields--agent { grid-template-columns: minmax(0, 1fr); }
+  /* One column: the button sits under the field above it, not beside it, so it has no row of fields to line up with: its
+     label-sized spacer would only stack a second blank gap under a number field, on top of the room kept for its message. */
+  .admin-fields__spacer { display: none; }
+}
+
+/* 3. The inline editors inside the tenants table: their controls in a wrapping row. */
+.admin-inline-editor, .admin-override-editor { min-width: 0; }
+.admin-inline-editor__alert { flex-basis: 100%; }
+
+/* 4. A minted invite code and the codes in the table: monospace, never wrapped. */
+.admin-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+
+/* 5. The job error's full text. */
+.admin-job-error-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-family: inherit; }
+.admin-error-text { color: var(--color-text-error); }
+/* The jobs table's box takes focus (programmatically only) when the Cancel that had it goes: no ring of its own. */
+.admin-table-box:focus { outline: none; }
+
+/* The jobs table's box is the container its failure notice measures itself against: the notice sits on a row of
+   its own, and stays at the left, as wide as the visible part of a table that scrolls sideways. */
+.admin-table-box { container-type: inline-size; }
+.admin-row-notice { padding: var(--spacing-2) var(--spacing-3); }
+.admin-row-notice__box { position: sticky; inset-inline-start: 0; box-sizing: border-box; width: min(100cqw - 2 * var(--spacing-3), var(--content-form)); }
+
+/* The classification launcher's mode control (Task 9 fix round 2). Its labels carry the counts, so they are never cut off
+   and never broken inside a word: they wrap between words only, and where the three segments cannot each hold their
+   longest word (a container narrower than 440px: the form on a phone) the segments stack, one to a row, full width, each
+   at least 44px. Astryx's SegmentedControl has no option for either (its layout is 'hug' or 'fill', always horizontal,
+   its labels truncate) and the theme cannot carry them (a theme key takes no container query and cannot reach the label's
+   span; tried, the build drops both), so these rules name the component's own classes. They sit beside the control's box. */
+.admin-segments-box, .admin-estimate { container-type: inline-size; min-width: 0; }
+.admin-segments { height: auto; max-width: 100%; }
+.admin-segments .astryx-segmented-control-item { height: auto; min-height: var(--size-element-md); }
+.admin-segments .astryx-segmented-control-item > span { white-space: normal; overflow: visible; text-overflow: clip; text-align: center; overflow-wrap: normal; word-break: normal; }
+/* With the longer missing-price message a five-digit count needs more room. */
+@container (max-width: 35rem) {
+  .admin-estimate[data-unpriced] .admin-estimate__count { flex-basis: 100%; }
+}
+@container (max-width: 440px) {
+  /* The live count changes as the cap is typed. In the stacked layout even
+     a change from 3 to 0 can wrap it and move Launch. Give it its own row. */
+  .admin-estimate__count { flex-basis: 100%; }
+  .admin-segments { display: flex; flex-direction: column; align-items: stretch; width: 100%; border-radius: var(--radius-container); }
+  .admin-segments .astryx-segmented-control-item { width: 100%; }
+}
+
+/* A number field's refusal never takes part in the layout (components/admin/NumberSlot.tsx): a press on any button right after
+   a bad value has already moved focus, and so opened the refusal, before the press ends; a button that has moved by then
+   loses the press. The slot keeps room under the field for one message: the message's own words, invisible, where the
+   form is one column (so it wraps as the message will), and one line where the fields sit side by side. The message
+   itself is laid over that room, as wide as its words need (up to 420px) where the fields sit side by side, not squeezed
+   into the field's narrow column. The status is Astryx's own element (.astryx-field-status), which has no option to leave
+   the flow. */
+.admin-slot { min-width: 0; }
+.admin-slot::after {
+  content: attr(data-reserve); display: block; visibility: hidden; margin-top: var(--spacing-1);
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) calc(var(--spacing-2) + var(--spacing-1) + var(--spacing-4));
+  font-size: var(--text-supporting-size); line-height: var(--text-supporting-leading); overflow-wrap: anywhere;
+}
+.admin-slot .astryx-field { position: relative; }
+.admin-slot .astryx-field-status { position: absolute; inset-inline: 0; top: 100%; z-index: 1; }
+@media (min-width: 761px) {
+  .admin-slot::after { white-space: nowrap; overflow: hidden; }
+  .admin-slot .astryx-field-status { inset-inline-end: auto; width: max-content; max-width: 420px; }
+}
+@media (max-width: 760px) {
+  /* The generator's column hugs its content (its "Use a custom code" button does): its fields take the form's full width. */
+  .admin-fields--generator { align-self: stretch; }
+}
+
+/* The Invites left editor's refusal, on a row of its own under the tenant's row (the same pattern as a failed Cancel). */
+.admin-inline-editor__input { flex: 0 0 auto; }
+/* The table's editor words its refusal on the notice row; the field's own message (its words, for a screen reader and
+   for the field's description) is visually hidden, so nothing opens in the narrow cell. */
+.admin-inline-editor .astryx-field-status { display: none; }
+
+/* The tenant at the start of a notice takes at most one line: cut with an ellipsis where it does not fit (the full address is in
+   the row above and in the notice's text). */
+.admin-notice-who { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

@@ -56,7 +56,7 @@ const MODES = ["inline"] as const;
 const AXE_SOURCE = readFileSync(createRequire(path.join(process.cwd(), "package.json")).resolve("axe-core/axe.min.js"), "utf8");
 /** The selector ui-cohesion.spec.ts checks for 44 px targets, plus the kit's own elements. */
 const INTERACTIVE =
-  "button,a[href],[role=button],[role=menuitem],[role=tab],[role=radio],input:not([type=hidden]),select,textarea,.rf-button,.rf-icon-button,jb-button,jb-field";
+  "button,a[href],[role=button],[role=menuitem],[role=tab],[role=radio],input:not([type=hidden]),select,textarea,[role=switch],[role=checkbox],jb-button,jb-field";
 
 const ENTRIES = listReplaySurfaces().map(({ surface, ...entry }) => ({ ...entry, gathered: surface.gathered }));
 
@@ -84,8 +84,13 @@ const FRAME_TEXT_MAX = 20_000;
 
 const slug = (s: string) => s.replace(/[^A-Za-z0-9.-]+/g, "_");
 
-async function layout(target: Page | Frame) {
-  return target.evaluate((selector) => {
+/**
+ * `host` is true for the page and false for a model-authored frame: an Astryx field exists only in the host's own
+ * document, so only there is a field's native input measured by its field's 44px box. In a frame no Astryx field can
+ * exist, and a wrapper that merely carries that class name must not hide a short control.
+ */
+async function layout(target: Page | Frame, host: boolean) {
+  return target.evaluate(({ selector, host }) => {
     const visible = (el: Element) => {
       const style = getComputedStyle(el);
       const rect = el.getBoundingClientRect();
@@ -94,7 +99,10 @@ async function layout(target: Page | Frame) {
     const undersized = [...document.querySelectorAll(selector)]
       .filter(visible)
       .filter((el) => {
-        const target = el.matches("input[type=checkbox],input[type=radio]") && el.parentElement?.tagName === "LABEL" ? el.parentElement : el;
+        // A checkbox or radio inside its label is the label's box; an Astryx field's native input sits inside the field's
+        // own 44px box, which is the target (a click on any part of it focuses the field: the theme contract spec).
+        const field = host ? el.closest(".astryx-text-input, .astryx-number-input, .astryx-text-area, .astryx-selector") : null;
+        const target = el.matches("input[type=checkbox],input[type=radio]") && el.parentElement?.tagName === "LABEL" ? el.parentElement : field && el.matches("input, textarea") ? field : el;
         const rect = target.getBoundingClientRect();
         return rect.width < 44 || rect.height < 44;
       })
@@ -103,7 +111,7 @@ async function layout(target: Page | Frame) {
         return `${el.tagName.toLowerCase()} "${(el.textContent ?? "").trim().slice(0, 40)}" ${Math.round(r.width)}x${Math.round(r.height)}`;
       });
     return { scrollWidth: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth, undersized };
-  }, INTERACTIVE);
+  }, { selector: INTERACTIVE, host });
 }
 
 /** Nodes named per violation in a failure string; the rest are counted. */
@@ -234,10 +242,8 @@ for (const entry of ENTRIES) {
         const resultViewport = viewport.id;
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
         await page.emulateMedia({ colorScheme: theme });
-        await page.addInitScript((t) => {
-          localStorage.setItem("rolefit-theme", t);
-          document.documentElement.dataset.theme = t;
-        }, theme);
+        // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
+        await page.context().addCookies([{ name: "rolefit-theme", value: theme, url: test.info().project.use.baseURL! }]);
         let frameLoads = 0;
         page.on("framenavigated", (f) => {
           if (f !== page.mainFrame()) frameLoads += 1;
@@ -261,8 +267,8 @@ for (const entry of ENTRIES) {
           }
           await page.waitForTimeout(1_000);
         }
-        const outer = await layout(page);
-        const inner = frame ? await layout(frame).catch(() => null) : null;
+        const outer = await layout(page, true);
+        const inner = frame ? await layout(frame, false).catch(() => null) : null;
         let frameAxe: string[] | "not run" = "not run";
         if (frame) {
           try {

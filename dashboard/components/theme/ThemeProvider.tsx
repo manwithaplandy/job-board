@@ -1,81 +1,74 @@
 "use client";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
-import {
-  parseThemeChoice, resolveTheme, THEME_STORAGE_KEY,
-  type ResolvedTheme, type ThemeChoice,
-} from "@/lib/theme";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Theme } from "@astryxdesign/core/theme";
+import { sunnyTheme } from "@/themes/sunny/built/sunny";
+import { readThemeChoice, THEME_COOKIE, writeThemeColor, type ThemeChoice } from "@/lib/theme";
 
-type ThemeCtx = { choice: ThemeChoice; resolvedTheme: ResolvedTheme; setChoice: (c: ThemeChoice) => void };
-const Ctx = createContext<ThemeCtx | null>(null);
+type ThemeChoiceCtx = { choice: ThemeChoice; setChoice: (c: ThemeChoice) => void };
+const Ctx = createContext<ThemeChoiceCtx | null>(null);
 
-function prefersDark(): boolean {
-  return typeof window !== "undefined"
-    && window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
+const ONE_YEAR = 60 * 60 * 24 * 365;
 
-function applyResolved(t: ResolvedTheme) {
-  document.documentElement.setAttribute("data-theme", t);
-  document.querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", t === "dark" ? "#12161e" : "#f4f6fa");
-}
-
+/**
+ * The appearance choice and the Astryx root Theme it drives.
+ *
+ * The page's HTML is static and rendered for "system", so the first client render is
+ * "system" too (the Theme's wrapper markup depends on the mode, and a mismatch there cannot
+ * be suppressed). The reader's own choice is in the `rolefit-theme` cookie; the inline script
+ * in <head> (THEME_INIT_SCRIPT) has already put it on <html> before first paint. Hydrating
+ * as "system" makes the root Theme's layout effect take `data-theme` off <html> again, so
+ * the choice is read back in a LAYOUT effect here: React flushes that update inside the
+ * same commit, the Theme writes the forced mode back, and no frame is painted in between.
+ * A passive effect would let one frame of the OS's mode through (tests/theme/theme-contract.spec.ts
+ * watches every frame).
+ *
+ * Choosing writes the cookie, moves the Theme at once (it writes `data-theme` on <html>, or
+ * removes it for System) and rewrites `<meta name="theme-color">`. Nothing asks the server:
+ * no layout reads the cookie. The resolved light or dark mode is Astryx's `useTheme().mode`.
+ *
+ * A page restored from the back/forward cache is the old document as it was left: the head script
+ * does not run again and nothing mounts, so the choice held here can be older than the cookie
+ * (changed in another tab while this page sat in the cache). A `pageshow` whose `persisted` is
+ * true is that restore: the cookie is read again, a change back to System included, and the
+ * choice and `theme-color` follow it (Task M fix round 2, A3).
+ */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // Start from "system" for a stable SSR/first-render; the <head> script already
-  // painted the right theme, and the mount effect syncs React state to storage.
   const [choice, setChoiceState] = useState<ThemeChoice>("system");
-  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("light");
 
-  useEffect(() => {
-    // Post-mount sync from the external store (localStorage + matchMedia): the server
-    // rendered the stable "system"/"light" default, and only after mount can we read
-    // the client's real stored choice / OS preference. This is a genuine external-store
-    // sync, not a derived-state anti-pattern — it can't be a lazy useState initializer
-    // (a client-only initial value would hydration-mismatch the server render and the
-    // AppearanceToggle's aria-checked / System swatch). useSyncExternalStore is out of
-    // scope. Hence the deliberate setState-in-effect.
-    const stored = parseThemeChoice(safeGet());
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- see comment above
-    setChoiceState(stored);
-    setResolvedTheme(resolveTheme(stored, prefersDark()));
+  useLayoutEffect(() => {
+    const stored = readThemeChoice();
+    // Not a derived value: it exists only in the browser, and the first render must match the static HTML.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (stored !== "system") setChoiceState(stored);
   }, []);
 
   useEffect(() => {
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (e: MediaQueryListEvent) => {
-      if (choice === "system") setResolvedTheme(resolveTheme("system", e.matches));
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      const stored = readThemeChoice();
+      setChoiceState(stored);
+      writeThemeColor(stored);
     };
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, [choice]);
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
-  const firstApply = useRef(true);
-  useEffect(() => {
-    // The head-script already set the correct data-theme before first paint, and
-    // our initial resolvedTheme matches the server "light" default — applying on the
-    // first commit would clobber it (flash for dark users) / fight hydration. Apply
-    // only on genuine post-mount changes (mount sync, user toggle, OS flip).
-    if (firstApply.current) { firstApply.current = false; return; }
-    applyResolved(resolvedTheme);
-  }, [resolvedTheme]);
+  const setChoice = useCallback((next: ThemeChoice) => {
+    document.cookie = `${THEME_COOKIE}=${next}; Max-Age=${ONE_YEAR}; Path=/; SameSite=Lax`;
+    setChoiceState(next);
+    writeThemeColor(next);
+  }, []);
 
-  const setChoice = (c: ThemeChoice) => {
-    safeSet(c);
-    setChoiceState(c);
-    setResolvedTheme(resolveTheme(c, prefersDark()));
-  };
-
-  return <Ctx.Provider value={{ choice, resolvedTheme, setChoice }}>{children}</Ctx.Provider>;
+  const value = useMemo(() => ({ choice, setChoice }), [choice, setChoice]);
+  return (
+    <Ctx.Provider value={value}>
+      <Theme theme={sunnyTheme} mode={choice}>{children}</Theme>
+    </Ctx.Provider>
+  );
 }
 
-export function useTheme(): ThemeCtx {
+export function useThemeChoice(): ThemeChoiceCtx {
   const v = useContext(Ctx);
-  if (!v) throw new Error("useTheme must be used within ThemeProvider");
+  if (!v) throw new Error("useThemeChoice must be used within ThemeProvider");
   return v;
-}
-
-function safeGet(): string | null {
-  try { return localStorage.getItem(THEME_STORAGE_KEY); } catch { return null; }
-}
-function safeSet(v: string) {
-  try { localStorage.setItem(THEME_STORAGE_KEY, v); } catch { /* storage blocked */ }
 }

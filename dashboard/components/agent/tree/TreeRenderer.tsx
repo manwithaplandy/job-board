@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useContext, useMemo, useState } from "react";
+import { Heading } from "@astryxdesign/core/Heading";
+import { VStack } from "@astryxdesign/core/Stack";
 import type { ActionIntent } from "@/lib/agent/actions/intents";
 import type { BlockRows } from "@/components/agent/blocks/types";
 import type { GatheredData } from "@/lib/agent/gathered";
@@ -75,10 +77,14 @@ export function TreeRenderer({
   );
   return (
     <TreeContext.Provider value={ctx}>
-      <div className="rf-tree">
-        {payload.title && !inFrame && <h2 className="rf-tree__title">{payload.title}</h2>}
+      <VStack gap={4} className="tree">
+        {payload.title && !inFrame && (
+          <Heading level={2} className="tree-heading">
+            {payload.title}
+          </Heading>
+        )}
         <TreeNode node={payload.root} depth={1} />
-      </div>
+      </VStack>
     </TreeContext.Provider>
   );
 }

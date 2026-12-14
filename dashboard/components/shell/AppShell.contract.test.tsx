@@ -18,6 +18,6 @@ describe("authenticated shell composition", () => {
   test("board documents its intentional full-height composite shell exception", () => {
     const source = readFileSync("components/rolefit/RolefitBoard.tsx", "utf8");
     expect(source).toContain("BOARD_SHELL_COMPOSITE_EXCEPTION");
-    expect(source).toContain('className="app-shell app-shell--board"');
+    expect(source).toContain('className="board-frame" data-board-shell=""');
   });
 });

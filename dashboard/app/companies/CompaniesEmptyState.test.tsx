@@ -38,7 +38,7 @@ describe("Companies empty corpus state", () => {
   it("a non-admin sees the shared empty state pointing at company preferences", async () => {
     const { container } = render(await CompaniesPage({ searchParams: Promise.resolve({}) }));
 
-    expect(container.querySelector(".rf-empty-state")).not.toBeNull();
+    expect(container.querySelector(".astryx-empty-state")).not.toBeNull();
     expect(screen.getByRole("heading", { name: "No companies yet" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "company preferences" }).getAttribute("href")).toBe("/profile");
     expect(screen.getByText(/Companies appear here as the corpus is classified/)).toBeTruthy();

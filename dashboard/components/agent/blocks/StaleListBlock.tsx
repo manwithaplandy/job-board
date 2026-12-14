@@ -1,12 +1,16 @@
 "use client";
 
-import { Button } from "@/components/ui/Button";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { StackItem } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { VStack } from "@astryxdesign/core/VStack";
 import { JobLink } from "@/components/workspaces/JobLink";
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { V1Block } from "@/lib/agent/surfaces/v1/blocks";
 import { STALE_AFTER_DAYS } from "@/lib/workspaces/metrics/catalog";
 import type { ApplicationRow } from "@/lib/workspaces/types";
-import { BlockFrame } from "./shared";
+import { BlockActions, BlockFrame, BlockNote } from "./shared";
 import type { BlockRows, OnIntent } from "./types";
 
 type StaleList = Extract<V1Block, { type: "StaleList" }>;
@@ -34,8 +38,8 @@ export function StaleListBlock({ block, gathered, rows, onIntent }: { block: Sta
   const now = rows.now ? Date.parse(rows.now) : Number.NaN;
   if (!Number.isFinite(now)) {
     return (
-      <BlockFrame title="Waiting on a reply" className="rf-block-stale">
-        <p className="rf-block__unavailable">{STALE_NO_CLOCK_TEXT}</p>
+      <BlockFrame title="Waiting on a reply">
+        <BlockNote>{STALE_NO_CLOCK_TEXT}</BlockNote>
       </BlockFrame>
     );
   }
@@ -48,40 +52,40 @@ export function StaleListBlock({ block, gathered, rows, onIntent }: { block: Sta
     .sort((x, y) => x.last - y.last)
     .slice(0, block.limit);
   return (
-    <BlockFrame title="Waiting on a reply" className="rf-block-stale">
+    <BlockFrame title="Waiting on a reply">
       {gathered.applications.length === 0 ? (
-        <p className="rf-block__unavailable">{NO_APPLICATIONS_TEXT}</p>
+        <BlockNote>{NO_APPLICATIONS_TEXT}</BlockNote>
       ) : listed.length === 0 ? (
-        <p className="rf-block__unavailable">{NOTHING_STALE_TEXT}</p>
+        <BlockNote>{NOTHING_STALE_TEXT}</BlockNote>
       ) : (
-        <ul className="rf-block-stale__list">
+        <ul className="agent-block-list">
           {listed.map(({ app, days }) => (
-            <li key={app.id} className="rf-block-stale__item">
-              <div className="rf-block-job__title">
-                <JobLink url={app.job.url}>{app.job.title}</JobLink>
-                <p className="rf-block-job__meta">
-                  <span>{app.job.company}</span>
-                  <span>{days === 1 ? "1 day with no news" : `${days} days with no news`}</span>
-                </p>
-              </div>
-              <div className="rf-block__actions">
+            <li key={app.id}>
+              <HStack gap={2} align="center" justify="between" wrap="wrap">
+                <StackItem size="fill">
+                  <VStack gap={1} className="agent-block-wrap">
+                    <JobLink url={app.job.url}>{app.job.title}</JobLink>
+                    <Text as="p" type="supporting" color="secondary">
+                      <HStack as="span" gap={3} wrap="wrap">
+                        <span>{app.job.company}</span>
+                        <span>{days === 1 ? "1 day with no news" : `${days} days with no news`}</span>
+                      </HStack>
+                    </Text>
+                  </VStack>
+                </StackItem>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  label="Close as no response"
                   onClick={() => onIntent({ name: "application.set_stage", jobId: app.jobId, stage: "closed", closedReason: "no_response" })}
-                >
-                  Close as no response
-                </Button>
-              </div>
+                />
+              </HStack>
             </li>
           ))}
         </ul>
       )}
-      <div className="rf-block__actions">
-        <Button variant="outline" size="sm" onClick={() => onIntent({ name: "open", target: "applications" })}>
-          Open the tracker
-        </Button>
-      </div>
+      <BlockActions>
+        <Button variant="secondary" label="Open the tracker" onClick={() => onIntent({ name: "open", target: "applications" })} />
+      </BlockActions>
     </BlockFrame>
   );
 }

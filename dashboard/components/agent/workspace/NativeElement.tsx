@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { Card } from "@astryxdesign/core/Card";
 import { CalloutBlock } from "@/components/agent/blocks/CalloutBlock";
 import { ProfileReadbackBlock } from "@/components/agent/blocks/ProfileReadbackBlock";
 import type { BlockRows, OnIntent } from "@/components/agent/blocks/types";
@@ -11,6 +12,7 @@ import { TradeoffMatrixSection } from "@/components/agent/native/TradeoffMatrixS
 import type { GatheredData } from "@/lib/agent/gathered";
 import type { ReactiveSurfaceState } from "@/lib/agent/surfaces/native/schema";
 import type { HostWorkspaceElement } from "@/lib/agent/workspace/host";
+import "./workspace-layout.css";
 
 // One native element of a stored workspace (spec 10 S8.1; plan Task 3.5): the app draws it with the
 // section components NativeSurfaceRenderer uses (which stays for legacy rows), from the workspace's
@@ -42,8 +44,8 @@ export function NativeElement({
   const ownRows = useMemo<BlockRows>(() => ({ ...rows, staleEvidence: stale && staleJobId !== null ? [staleJobId] : [] }), [rows, stale, staleJobId]);
 
   return (
-    <div className="rf-view">
-      <div className="rf-native-surface" data-native-element={element.id}>
+    <div className="agent-view" data-view>
+      <Card padding={4} className="agent-view-card" data-native-element={element.id}>
         {section.type === "TradeoffMatrix" ? (
           <TradeoffMatrixSection
             section={section}
@@ -74,7 +76,7 @@ export function NativeElement({
         ) : (
           <CalloutBlock block={{ type: "Callout", tone: section.tone, text: section.text }} />
         )}
-      </div>
+      </Card>
     </div>
   );
 }

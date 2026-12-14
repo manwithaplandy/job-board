@@ -1,0 +1,150 @@
+/* The workspace pages' surviving layout (Astryx plan, Task 8; listed under "Surviving CSS" in
+   docs/superpowers/plans/2026-12-07-astryx-sunny-side-proof.md). Astryx tokens only. Astryx
+   layout components have no breakpoints, so the rules that change with the width (the page
+   padding at 560px; the three-column forms, the memo grid and the before/after pair at 760px)
+   stay as rules the server's first paint already follows, at the old stylesheet's widths. */
+
+/* 1. The page's padding: 32px above, 20px at the sides, 64px below; tighter on a phone. */
+.workspace-page { padding: var(--spacing-8) var(--spacing-5) 64px; }
+@media (max-width: 560px) {
+  .workspace-page { padding: var(--spacing-5) var(--spacing-4) 48px; }
+}
+
+/* 2. Browse all's filter form: three fields and the button on one row, one column at 760px. */
+.workspace-browse-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--spacing-3);
+}
+
+/* 3. A tracked application's controls (move, note, next step): three columns, one at 760px. */
+.workspace-tracker-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--spacing-4);
+  row-gap: 0;
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--spacing-3);
+}
+/* Each group spans two rows of the grid, its controls above and its failure message (when there is one) below, so
+   a message grows the second row and no control moves; the controls of the three groups end on one line. */
+.workspace-tracker-group {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.workspace-tracker-group > :first-child { align-self: end; min-width: 0; }
+.workspace-tracker-group > .workspace-inline-alert { margin-top: var(--spacing-2); }
+
+/* 4. The memo's seven sections: two columns, one at 760px; and a proposal's before / after pair. */
+.workspace-memo-grid,
+.workspace-diff-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+.workspace-memo-grid > *,
+.workspace-diff-pair > * { min-width: 0; }
+.workspace-diff-pair { gap: var(--spacing-3); }
+
+@media (max-width: 760px) {
+  .workspace-browse-filters,
+  .workspace-tracker-controls,
+  .workspace-memo-grid,
+  .workspace-diff-pair { grid-template-columns: minmax(0, 1fr); }
+  /* One column: each group is its controls, then its message, then the next group. */
+  .workspace-tracker-controls { row-gap: var(--spacing-4); }
+  .workspace-tracker-group { display: flex; flex-direction: column; gap: var(--spacing-2); grid-row: auto; }
+  .workspace-tracker-group > .workspace-inline-alert { margin-top: 0; }
+  /* The wide layout's align-self: end would, in a column, push the controls to the right edge. */
+  .workspace-tracker-group > :first-child { align-self: stretch; }
+}
+
+/* 5. Text a row prints as the user wrote it: line breaks kept, long words broken. */
+.workspace-plain-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 6. A row's status line under its title: the old warning tone for a refused undo, the text of
+      a stored reason and the like. */
+.workspace-warning-text { color: var(--color-text-warning); }
+
+/* 7. A long résumé text scrolls inside its own box rather than stretching the page. */
+.workspace-scroll-text { max-height: 24rem; overflow: auto; }
+
+/* 8. A row taken to by keyboard after an action moved it (focus goes to the row itself): the
+      theme's focus ring, not the browser's. */
+.workspace-row:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* 9. A confirmation under a row: a bar in the warning colour at its start. */
+.workspace-confirm {
+  border-inline-start: 3px solid var(--color-border-warning);
+  padding-inline-start: var(--spacing-3);
+}
+
+/* 10. A history's rail: the stage moves and notes of one application, oldest first. */
+.workspace-history {
+  margin: 0;
+  padding: 0 0 0 var(--spacing-3);
+  list-style: none;
+  border-inline-start: 2px solid var(--color-border);
+}
+
+/* 11. The activity panel's rows: a hairline between them. */
+.workspace-activity { border-top: 1px solid var(--color-border); padding-top: var(--spacing-4); }
+.workspace-activity__list { margin: 0; padding: 0; list-style: none; min-width: 0; }
+.workspace-activity__row { border-bottom: 1px solid var(--color-border); padding-bottom: var(--spacing-2); }
+
+/* 12. The skip picker under a row: a hairline above its question, note and reasons. */
+.workspace-skip { border-top: 1px solid var(--color-border); padding-top: var(--spacing-3); min-width: 0; }
+
+/* 13. Lists the page draws itself (versions, earlier résumés): no bullets or indent, and a
+       hairline under each entry. */
+.workspace-list-plain { margin: 0; padding: 0; list-style: none; }
+.workspace-versions__item { border-bottom: 1px solid var(--color-border); padding-bottom: var(--spacing-3); min-width: 0; }
+
+/* 14. The upload row: the file field takes the room there is, from 320px. */
+.workspace-upload-field { flex: 1 1 320px; min-width: 0; }
+
+/* A scrolling text box takes the theme's focus ring when it is reached by keyboard. */
+.workspace-scroll-text:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* 15. A heading disclosure's button reads from the start of its row, not the middle. */
+.workspace-disclosure-button, .workspace-disclosure-button > * { justify-content: flex-start; }
+
+/* 16. Short fixed labels (a fit score, "Cover letter") stay on one line wherever they sit; the theme's
+       badge wraps only so long text can (Task 8 fix round 1). */
+.workspace-chip { white-space: nowrap; }
+
+/* 17. The compare checkbox sits centred on its 44px row, level with the title's first line. */
+.workspace-check { display: flex; align-items: center; min-height: var(--size-element-md); }
+
+/* 18. A job title is a 44px link whose first line is centred on that height however many lines it wraps to
+       (padding, not a minimum height that centres a tall block), so the compare checkbox beside it, centred on
+       the same 44px, stays level with the first line at every width. */
+.workspace-job-link a { align-items: flex-start; padding-block: 12px; }
+
+/* 10. A failure beside the control that failed (InlineAlert): a line of its own inside a wrapping row of
+      controls, the full width in a column, so the controls above it keep their places. */
+.workspace-inline-alert {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+  /* Brought into view with a little room under it, not flush with the window's edge. */
+  scroll-margin-block: var(--spacing-4);
+}
+/* The agent marker's parts sit in the row that holds it (its Alert wraps to a line below them), so
+   the Undo does not move when the Alert appears. */
+.workspace-contents {
+  display: contents;
+}
+
+/* A memo proposal waiting on the user (MemoDiffCard, on /looking-for and in the agent's views): its card is
+   edged in the accent colour so it reads as pending, apart from the cards around it. */
+.workspace-proposal-card { border: 1px solid var(--color-accent); }

@@ -1,6 +1,12 @@
+"use client";
+
 import type { RefObject } from "react";
-import { ButtonLink } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { Search } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Link } from "@astryxdesign/core/Link";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { AppHeader } from "@/components/shell/AppHeader";
 
 export interface HeaderProps {
@@ -10,31 +16,36 @@ export interface HeaderProps {
   searchRef?: RefObject<HTMLInputElement | null>;
 }
 
-/** The public board's header: the brand, the role search, and the way in. */
+/**
+ * The public board's header: the brand, the role search, and the way in. It is the shared
+ * AppHeader with the board's search in its centre and, at its end, the AI-REVIEWED mark and
+ * Sign in / Sign up. The mark hides at 1280px and below; on a phone the search takes its own
+ * row under the brand and actions (board-layout.css).
+ */
 export function Header({ search, onSearch, isNarrow = false, searchRef }: HeaderProps) {
   const searchControl = (
-    <label className="rf-search app-header__search">
-      <Icon name="search" size={16} />
-      <span className="sr-only">Search roles</span>
-      <input
-        data-ui-contract-composite="board search field"
+    <div className="board-search">
+      <TextInput
         ref={searchRef}
         type="search"
-        aria-label="Search roles"
+        label="Search roles"
+        isLabelHidden
+        startIcon={Search}
         value={search}
-        onChange={(event) => onSearch(event.target.value)}
+        onChange={(value) => onSearch(value)}
         placeholder="Search roles, companies, locations…"
+        width="100%"
       />
-    </label>
+    </div>
   );
 
   const actions = (
     <>
-      {!isNarrow && <span className="app-header__reviewed-badge">AI-REVIEWED</span>}
-      <div className="app-header__auth-actions">
-        <ButtonLink href="/login" variant="text-link" size="sm">Sign in</ButtonLink>
-        <ButtonLink href="/signup" variant="primary" size="sm">Sign up</ButtonLink>
-      </div>
+      {!isNarrow && <span className="board-header__reviewed"><Badge variant="highlight" label="AI-REVIEWED" /></span>}
+      <HStack gap={2} vAlign="center">
+        <Link href="/login" isStandalone>Sign in</Link>
+        <Button href="/signup" variant="primary" label="Sign up" />
+      </HStack>
     </>
   );
 

@@ -74,6 +74,7 @@ import { compileMemo } from "@/lib/workspaces/memoCompile";
 import { summarizeIfLong } from "@/lib/agent/summary";
 import { markViewMessages } from "@/lib/agent/viewMessages";
 import { EditWorkspaceOutputSchema } from "@/lib/agent/workspace/editOutput";
+import { LiveDocumentMutationOutputSchema, ReadLiveDocumentOutputSchema } from "@/lib/agent/workspace/liveDocumentOutput";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { VIEW_TITLE_MAX } from "@/lib/agent/workspace/limits";
 import { safeText } from "@/lib/agent/workspace/text";
@@ -358,6 +359,18 @@ function resultRev(part: UIMessage["parts"][number]): number | null {
   }
   if (part.type === "tool-read_workspace") {
     const out = ReadWorkspaceOutputSchema.safeParse(part.output);
+    return out.success ? out.data.rev : null;
+  }
+  if (
+    part.type === "tool-create_live_document" ||
+    part.type === "tool-update_live_document" ||
+    part.type === "tool-comment_live_document"
+  ) {
+    const out = LiveDocumentMutationOutputSchema.safeParse(part.output);
+    return out.success && out.data.outcome === "valid" ? out.data.rev : null;
+  }
+  if (part.type === "tool-read_live_document") {
+    const out = ReadLiveDocumentOutputSchema.safeParse(part.output);
     return out.success ? out.data.rev : null;
   }
   return null;

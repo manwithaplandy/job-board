@@ -1,3 +1,5 @@
+import { SizeProvider } from "@astryxdesign/core/SizeContext";
+
 export function CompactDensityFixture() {
-  return <div className="compact-table">Data</div>;
+  return <SizeProvider value="sm">Data</SizeProvider>;
 }

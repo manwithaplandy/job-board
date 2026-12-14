@@ -47,7 +47,9 @@ const text = (name: string, label: RegExp | string, key: string): Field => ({
 
 async function choose(page: Page, combobox: string, option: string) {
   await page.getByRole("combobox", { name: combobox }).click();
-  await page.getByRole("option", { name: option, exact: true }).click();
+  // These short menus fit in the viewport. When Playwright retries during the opening
+  // animation, scrolling the page can move the menu between hit testing and pointerdown.
+  await page.getByRole("option", { name: option, exact: true }).click({ scroll: "none" });
 }
 
 // Each edit is a different value from the one before it, and never the field's starting value.

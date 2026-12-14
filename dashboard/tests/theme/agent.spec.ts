@@ -1835,6 +1835,40 @@ const toggleBoxes = (toggle: Locator) =>
     })];
   });
 
+for (const width of [320, 375, 390, 768, 1440]) {
+  test(`funnel stage names fit with the checkmark reserved and shown at ${width} @size`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, "agent-page-funnel-diagnostic");
+    if (width < 1100) {
+      await page.locator('[data-agent="pane-switch"]').getByRole("radio", { name: /^Workspace/ }).click();
+      await expect.poll(async () => (await paneGeometry(page)).ws.inView).toBe(true);
+    }
+    const tiles = page.locator(".native-funnel__kpi");
+    const target = tiles.filter({ hasText: "Interviewing" });
+    await expect(target).toBeVisible();
+    await target.scrollIntoViewIfNeeded();
+    const label = target.getByText("Interviewing", { exact: true });
+    const before = await target.boundingBox();
+    for (const pressed of [false, true]) {
+      if (pressed) await target.click();
+      await expect(target).toHaveAttribute("aria-pressed", String(pressed));
+      await expect(target.locator("[data-pressed-mark]")).toHaveCount(pressed ? 1 : 0);
+      await expect(label).toBeInViewport({ ratio: 0.999 });
+      // The button may clip a child while the page and the button itself still fit.
+      expect(await tiles.evaluateAll((buttons) => buttons.flatMap((button) =>
+        [...button.querySelectorAll(".astryx-text")].filter((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length !== 1 || el.scrollWidth > el.clientWidth + 1;
+        }).map((el) => el.textContent)
+      ))).toEqual([]);
+      const after = await target.boundingBox();
+      expect(after!.width).toBe(before!.width);
+      expect(after!.height).toBe(before!.height);
+    }
+  });
+}
+
 test.describe("fix round 2: pressed toggles keep their size (B1)", () => {
   const RENDERERS = [
     { name: "TradeoffMatrix", state: "agent-page-tradeoff-matrix", scope: '[data-agent="workspace"]', pane: "workspace" },

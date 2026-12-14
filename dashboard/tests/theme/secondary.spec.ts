@@ -1043,11 +1043,11 @@ test.describe("the admin pages' column and forms", () => {
       await page.setViewportSize({ width, height: 900 });
       await open(page, "analytics");
       const g = await page.locator(".analytics-column:has(> .analytics-overview)").evaluate((column) => {
-        const header = column.querySelector("header")!.getBoundingClientRect();
+        const intro = column.querySelector("h1 + p")!.getBoundingClientRect();
         const overview = column.querySelector(".analytics-overview")!;
         const tile = overview.querySelector(".astryx-card")!.getBoundingClientRect();
         const nav = column.querySelector(".analytics-nav")!.getBoundingClientRect();
-        return { above: Math.round(tile.top - header.bottom), below: Math.round(nav.top - overview.getBoundingClientRect().bottom) };
+        return { above: Math.round(tile.top - intro.bottom), below: Math.round(nav.top - overview.getBoundingClientRect().bottom) };
       });
       expect(g.above, "from the intro line to the tiles").toBeGreaterThanOrEqual(24);
       expect(Math.abs(g.above - g.below), `the gap above the tiles (${g.above}) is the gap below their block (${g.below})`).toBeLessThanOrEqual(1);

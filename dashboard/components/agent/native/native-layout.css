@@ -113,7 +113,7 @@
 .native-evidence-row[data-tone="answer"] { border-inline-start-color: var(--focus-outline-color); }
 
 /* FunnelDiagnostic: the stage tiles, two lines each (a dot and the stage, then the count). */
-.native-funnel__kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: var(--spacing-2); min-width: 0; }
+.native-funnel__kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.25rem), 1fr)); gap: var(--spacing-2); min-width: 0; }
 @container workspace (max-width: 639px) {
   .native-funnel__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -124,6 +124,12 @@
   padding: var(--spacing-2) var(--spacing-3);
   border-radius: var(--radius-container);
   text-align: start;
+}
+/* At touch size, "Interviewing", its dot and the reserved check need 117px
+   before padding. Keep two columns when both fit, otherwise stack them. */
+@container workspace (max-width: 21rem) {
+  .native-funnel__kpis { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr)); }
+  .native-funnel__kpi { padding-inline: var(--spacing-1); }
 }
 .native-funnel__rate {
   display: grid;

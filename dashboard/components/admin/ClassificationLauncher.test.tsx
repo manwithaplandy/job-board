@@ -84,6 +84,18 @@ describe("ClassificationLauncher", () => {
     expect(action.launchClassificationJob).not.toHaveBeenCalled();
   });
 
+  test("pasting a valid correction clears the warning before blur", () => {
+    render(<ClassificationLauncher models={[]} counts={COUNTS} />);
+    const input = screen.getByRole("spinbutton", { name: "Company cap" });
+    fireEvent.input(input, { target: { value: "1e3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Launch classification" }));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.input(input, { target: { value: "7200" }, inputType: "insertFromPaste" });
+    expect(input.getAttribute("aria-invalid")).not.toBe("true");
+    expect(screen.getByText("for 7,200 companies")).toBeTruthy();
+    expect(action.launchClassificationJob).not.toHaveBeenCalled();
+  });
+
   test("Clear and keyboard edits update the estimate, and Enter commits without launching", async () => {
     render(<ClassificationLauncher models={[]} counts={COUNTS} />);
     fireEvent.click(screen.getByRole("checkbox", { name: /web search/i }));

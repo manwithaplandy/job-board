@@ -154,7 +154,16 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
       hasClear: true as const,
       // Batch the estimate with Astryx's own React change handler. A native
       // input listener can re-render the old controlled value between keys.
-      onInput: (event: InputEvent<HTMLInputElement>) => setDraft(event.currentTarget.value),
+      onInput: (event: InputEvent<HTMLInputElement>) => {
+        const text = event.currentTarget.value;
+        setDraft(text);
+        // Paste and mobile input can correct a refusal without a keydown.
+        // Replaying rejected text in showTyped must leave the warning intact.
+        if (shown !== null && parseNumberText(text, rule) !== null) {
+          refusedByPress.current = false;
+          setMessage(null);
+        }
+      },
       onChange: (next: number | null) => {
         // On clear or a valid commit, fall back to the field's new value. Keep a refused draft
         // even if Astryx rewrites it (e.g. "1e3" to 1000), so both preview and press reject it.

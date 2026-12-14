@@ -655,6 +655,7 @@ export function AgentChat({
   // How many sent messages a refusal took back out (nothing stored), for the question cards.
   const [takenBack, setTakenBack] = useState(0);
   const named = useRef(!autoTitle);
+  const refocusComposer = useRef(false);
   // PR 6 review, minor 9: a view message's way back to its frame, by message id, while its
   // request is in flight. A refusal or a network failure (nothing stored) calls it, so the
   // ask shows again as pending in its frame; any other end drops it.
@@ -711,6 +712,9 @@ export function AgentChat({
     // route's fixed reason code.
     const r = rejected ?? { rollback: false, message: problemFromStreamError(streamError) };
     if (sent && r.rollback && !sent.retry) {
+      if (messages.length === 1 && dockRef.current?.querySelector('[data-agent="composer"]')?.contains(document.activeElement)) {
+        refocusComposer.current = true;
+      }
       setMessages((prev) => prev.filter((m) => m.id !== sent.id));
       // A question card whose answers this was opens again (AskUserCard).
       setTakenBack((n) => n + 1);
@@ -825,6 +829,8 @@ export function AgentChat({
   };
 
   const send = (text: string) => {
+    refocusComposer.current = messages.length === 0
+      && Boolean(rootRef.current?.querySelector('[data-agent="composer"]')?.contains(document.activeElement));
     setProblem(null);
     setDraft("");
     startTurn();
@@ -889,6 +895,7 @@ export function AgentChat({
       if (first && notice === null && !compare) {
         // The composer is empty and nothing is attached on mount, so this is send() without
         // its state resets.
+        refocusComposer.current = true;
         named.current = true;
         const firstTitle = titleFromFirstMessage(first.text);
         void host.renameThread(threadId, firstTitle).then(() => setShownTitle(firstTitle), () => {});
@@ -1280,6 +1287,16 @@ export function AgentChat({
   // Bring a new question into view. The first part of its reply replaces the provisional working row and changes
   // the message count, but the reader may already have scrolled up while waiting for it.
   const hasTranscript = messages.length > 0;
+  // A first send replaces the empty form with the dock (and a refusal can take it
+  // back). Restore a dropped keystroke target before paint, without moving the page,
+  // taking focus from another control, or focusing an automatic comparison.
+  useLayoutEffect(() => {
+    if (!refocusComposer.current) return;
+    refocusComposer.current = false;
+    if (!document.activeElement || document.activeElement === document.body) {
+      rootRef.current?.querySelector<HTMLTextAreaElement>('[data-agent="composer"] textarea')?.focus({ preventScroll: true });
+    }
+  }, [hasTranscript]);
   const lastQuestion = lastUserText?.id;
   useEffect(() => {
     const el = transcriptRef.current;

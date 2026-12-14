@@ -257,6 +257,21 @@ test("an error mid-stream keeps the user message and shows the generic Alert", a
   expect(composer().value).toBe("");
 });
 
+test("a refused first message moves the focused dock back to the restored draft", async () => {
+  const { promise, resolve } = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(promise);
+  render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
+  fireEvent.change(composer(), { target: { value: "Which jobs?" } });
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(sentText("Which jobs?")).not.toBeNull());
+  const dock = composer();
+  dock.focus();
+  resolve(Response.json({ error: "turn_in_progress" }, { status: 409 }));
+  await waitFor(() => expect(composer().value).toBe("Which jobs?"));
+  expect(composer()).not.toBe(dock);
+  expect(document.activeElement).toBe(composer());
+});
+
 test("a thrown fetch (network error) takes the message back out and restores the draft", async () => {
   fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
   render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
@@ -318,6 +333,37 @@ test("the first message of an untitled thread names the thread from its text", a
   fireEvent.change(composer(), { target: { value: "  Find   remote ML roles  " } });
   fireEvent.click(sendButton());
   await waitFor(() => expect(actions.renameThreadAction).toHaveBeenCalledWith(THREAD, "Find remote ML roles"));
+});
+
+test("the dock replaces the focused empty composer without dropping keyboard input", async () => {
+  render(<AgentChat threadId={THREAD} initialMessages={[]} notice={null} />);
+  const first = composer();
+  first.focus();
+  fireEvent.change(first, { target: { value: "Find remote roles" } });
+  fireEvent.keyDown(first, { key: "Enter" });
+  await waitFor(() => expect(composer()).not.toBe(first));
+  expect(document.activeElement).toBe(composer());
+});
+
+test("Send restores the draft target when WebKit has focused the page shell", async () => {
+  render(<div role="main" tabIndex={-1}><AgentChat threadId={THREAD} initialMessages={[]} notice={null} /></div>);
+  const first = composer();
+  fireEvent.change(first, { target: { value: "Find remote roles" } });
+  screen.getByRole("main").focus();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(composer()).not.toBe(first));
+  expect(document.activeElement).toBe(composer());
+});
+
+test("mounting the dock leaves focus on a different control", async () => {
+  render(<><a href="/profile">Profile</a><AgentChat threadId={THREAD} initialMessages={[]} notice={null} /></>);
+  const first = composer();
+  fireEvent.change(first, { target: { value: "Find remote roles" } });
+  const link = screen.getByRole("link", { name: "Profile" });
+  link.focus();
+  fireEvent.submit(first.closest("form")!);
+  await waitFor(() => expect(composer()).not.toBe(first));
+  expect(document.activeElement).toBe(link);
 });
 
 function failedTurn(errorText: string): Response {

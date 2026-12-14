@@ -464,6 +464,32 @@ test.describe("keyboard", () => {
     expect(await sends(page)).toHaveLength(1);
   });
 
+  for (const entry of ["start page", "empty thread"] as const) {
+    for (const action of ["Enter", "Send"] as const) {
+      test(`first composer handoff from ${entry} by ${action} keeps the message field focused`, async ({ page }) => {
+        await page.setViewportSize(action === "Enter" ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+        await open(page, "agent-page-empty", entry === "start page" ? "" : "&t=harness-new-focus");
+        await composer(page).pressSequentially("Which roles fit?");
+        if (action === "Enter") await composer(page).press("Enter");
+        else await page.getByRole("button", { name: "Send" }).click();
+        const field = page.locator('[data-agent="dock"]').getByRole("textbox", { name: "Message" });
+        await expect(field).toBeVisible();
+        await expect(field).toBeFocused({ timeout: 1500 });
+        await page.keyboard.type("Next question");
+        await expect(page.getByRole("log")).toContainText("Acme fits you best.");
+        await expect(field).toHaveValue("Next question");
+        await expect(field).toBeFocused();
+        expect(await sends(page)).toHaveLength(1);
+      });
+    }
+  }
+
+  test("a comparison requested by URL does not focus the message field", async ({ page }) => {
+    await open(page, "agent-page-empty", "&t=harness-new-compare&compare=greenhouse:acme:1,lever:globex:2");
+    await expect(page.getByRole("log")).toContainText("Acme fits you best.");
+    await expect(composer(page)).not.toBeFocused();
+  });
+
   test("pressing Send keeps focus on a real element while the reply streams and after", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, "agent-page-conversation");

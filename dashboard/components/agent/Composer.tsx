@@ -54,8 +54,14 @@ export function Composer({
     if (blocked || value.trim() === "") return;
     onSend(value);
   };
-  const onSubmit = (event: FormEvent) => {
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // WebKit can put focus on the shell instead of the pressed Send button.
+    // Keep the next keystroke in the composer, including when the dock mounts.
+    const shell = event.currentTarget.closest('main[tabindex="-1"], [role="main"][tabindex="-1"]');
+    if (shell && document.activeElement === shell) {
+      event.currentTarget.querySelector("textarea")?.focus({ preventScroll: true });
+    }
     send();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

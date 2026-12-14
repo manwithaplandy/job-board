@@ -5,7 +5,7 @@ import {
   ONBOARDING_STATE_PATH,
 } from "./auth";
 import { VISUAL_ROUTES } from "./routes";
-import { assertRuntimeContracts } from "./runtime-contracts";
+import { assertRuntimeContracts, openVisualRoute } from "./runtime-contracts";
 import { inlineSandboxView, screenshotSandboxView } from "./sandbox-view";
 
 const PUBLIC_ONLY = process.env.VISUAL_SCOPE === "public";
@@ -75,7 +75,7 @@ for (const viewport of VIEWPORTS) {
             test.skip(Boolean(route.harness), `Test driver, not a product surface: covered by ${route.harness}.`);
             // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
             await page.context().addCookies([{ name: "rolefit-theme", value: theme, url: test.info().project.use.baseURL! }]);
-            const response = await page.goto(route.path, { waitUntil: "networkidle" });
+            const response = await openVisualRoute(page, route.path);
             await expect(page.locator("body")).toBeVisible();
             const runtime = await assertRuntimeContracts(page);
             if (route.adminOnly) {

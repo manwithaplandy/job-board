@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ASK_PENDING_TEXT } from "../../components/agent/agentPageFixtureStates";
 import { VISUAL_ROUTES } from "./routes";
+import { openVisualRoute } from "./runtime-contracts";
 
 // Behaviour on the agent page fixtures that a screenshot cannot prove (spec 08 section
 // 14.2, plan "Browser validation" item 4). It runs in the public visual job against the
@@ -138,7 +139,7 @@ for (const viewport of VIEWPORTS) {
     });
 
     test(`steps row opens and closes w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-steps-done"), { waitUntil: "networkidle" });
+      await openVisualRoute(page, routePath("agent-page-steps-done"));
       const toggle = page.getByRole("button", { name: /Worked through 8 steps/ });
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       const panelId = await toggle.getAttribute("aria-controls");
@@ -162,14 +163,14 @@ for (const viewport of VIEWPORTS) {
     });
 
     test(`steps row keeps a 44px target w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-steps-done"), { waitUntil: "networkidle" });
+      await openVisualRoute(page, routePath("agent-page-steps-done"));
       const box = await page.getByRole("button", { name: /Worked through 8 steps/ }).boundingBox();
       expect(box, "the toggle is laid out").not.toBeNull();
       expect(box!.height).toBeGreaterThanOrEqual(MIN_TARGET_PX);
     });
 
     test(`the working row shows its step and frozen timer w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-steps-working"), { waitUntil: "networkidle" });
+      await openVisualRoute(page, routePath("agent-page-steps-working"));
       const toggle = page.getByRole("button", { name: /Searching your reviewed jobs/ });
       await expect(toggle).toBeVisible();
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -181,7 +182,7 @@ for (const viewport of VIEWPORTS) {
       // swipe track, with a required switch, a dock outside both, and the phone's Back returning
       // to the chat. agent-page-workspace-one is the gallery state with one view.
       test(`a swipe from the chat to the workspace moves the switch, and each pane is the one on screen w${viewport.width}`, async ({ page }) => {
-        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        await openVisualRoute(page, routePath(PANES_STATE));
         await expectOnScreen(page, "chat", viewport);
         const track = await page.locator('[data-agent="panes"]').boundingBox();
         expect(track, "the track is laid out").not.toBeNull();
@@ -203,7 +204,7 @@ for (const viewport of VIEWPORTS) {
       });
 
       test(`the composer takes text on both panes w${viewport.width}`, async ({ page }) => {
-        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        await openVisualRoute(page, routePath(PANES_STATE));
         const composer = page.getByRole("textbox", { name: "Message" });
         await composer.click();
         await composer.pressSequentially("Typed on the chat");
@@ -219,7 +220,7 @@ for (const viewport of VIEWPORTS) {
       });
 
       test(`Back returns to the chat and the URL is unchanged w${viewport.width}`, async ({ page }) => {
-        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        await openVisualRoute(page, routePath(PANES_STATE));
         const url = page.url();
         await paneRadio(page, "Workspace").click();
         await expectOnScreen(page, "workspace", viewport);
@@ -230,7 +231,7 @@ for (const viewport of VIEWPORTS) {
       });
 
       test(`three round trips leave no history behind, so one Back from the workspace lands on the chat w${viewport.width}`, async ({ page }) => {
-        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        await openVisualRoute(page, routePath(PANES_STATE));
         const url = page.url();
         const start = await page.evaluate(() => history.length);
         for (let i = 0; i < 3; i++) {
@@ -250,7 +251,7 @@ for (const viewport of VIEWPORTS) {
       });
 
       test(`a fast Chat then Workspace, before the first Back lands, still leaves Back returning to the chat w${viewport.width}`, async ({ page }) => {
-        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        await openVisualRoute(page, routePath(PANES_STATE));
         const url = page.url();
         await paneRadio(page, "Workspace").click();
         await expectOnScreen(page, "workspace", viewport);
@@ -266,9 +267,9 @@ for (const viewport of VIEWPORTS) {
         // would land on it and leave the fixture. (With no entry before, that second back() is a
         // no-op and the case could not tell.)
         const before = routePath("agent-page-empty");
-        await page.goto(before, { waitUntil: "networkidle" });
+        await openVisualRoute(page, before);
         const beforeUrl = page.url();
-        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        await openVisualRoute(page, routePath(PANES_STATE));
         const url = page.url();
         await paneRadio(page, "Workspace").click();
         await expectOnScreen(page, "workspace", viewport);
@@ -285,7 +286,7 @@ for (const viewport of VIEWPORTS) {
       });
 
       test(`crossing 1100px shows both panes side by side, then the same pane again w${viewport.width}`, async ({ page }) => {
-        await page.goto(routePath(PANES_STATE), { waitUntil: "networkidle" });
+        await openVisualRoute(page, routePath(PANES_STATE));
         await paneRadio(page, "Workspace").click();
         await expectOnScreen(page, "workspace", viewport);
         await page.setViewportSize({ width: 1280, height: viewport.height });
@@ -303,7 +304,7 @@ for (const viewport of VIEWPORTS) {
     }
 
     test(`the pending ask shows its whole text and Dismiss clears it w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-ask-pending"), { waitUntil: "networkidle" });
+      await openVisualRoute(page, routePath("agent-page-ask-pending"));
       if (viewport.width < 1100) await expectOnScreen(page, "workspace", viewport);
       const pending = page.locator("[data-sandbox-ask]");
       await expect(pending).toHaveCount(1);
@@ -324,7 +325,7 @@ for (const viewport of VIEWPORTS) {
 
     test(`Send posts the ask as a view message and keeps the composer's draft w${viewport.width}`, async ({ page }) => {
       const calls = await guardServer(page);
-      await page.goto(routePath("agent-page-ask-pending"), { waitUntil: "networkidle" });
+      await openVisualRoute(page, routePath("agent-page-ask-pending"));
       await page.reload({ waitUntil: "networkidle" });
       if (viewport.width < 1100) await expectOnScreen(page, "workspace", viewport);
       const pending = page.locator("[data-sandbox-ask]");
@@ -353,7 +354,7 @@ for (const viewport of VIEWPORTS) {
     });
 
     test(`only the pane off screen is ever inert w${viewport.width}`, async ({ page }) => {
-      await page.goto(routePath("agent-page-steps-done"), { waitUntil: "networkidle" });
+      await openVisualRoute(page, routePath("agent-page-steps-done"));
       await expect(page.locator("[data-view]")).toHaveCount(1);
       // From 1100px both panes show and nothing is inert; below it the workspace waits off screen.
       await expect(page.locator("[inert]")).toHaveCount(viewport.width < 1100 ? 1 : 0);
@@ -368,7 +369,7 @@ for (const viewport of VIEWPORTS) {
     ]) {
       test(`a window blur and focus on a text-only conversation never opens the workspace pane on a ${result} reload w${viewport.width}`, async ({ page }) => {
         const calls = await guardServer(page);
-        await page.goto(url, { waitUntil: "networkidle" });
+        await openVisualRoute(page, url);
         await expect(page.locator('[data-agent="conversation"]')).toBeVisible();
         await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
         // Every value the open mark takes and every pane node mounted, even for one commit.

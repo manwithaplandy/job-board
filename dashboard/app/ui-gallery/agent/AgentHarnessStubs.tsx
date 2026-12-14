@@ -279,6 +279,7 @@ export function AgentHarnessStubs({
   const [blocked, setBlocked] = useState<Blocked[]>([]);
   const created = useRef(0);
   const sent = useRef(0);
+  const hostLog = useRef<HTMLOutputElement>(null);
 
   // A layout effect of this provider runs before any passive effect of the page under it (the review poll starts
   // in one), and its cleanup runs when the harness unmounts, so the stub lives exactly as long as the harness.
@@ -288,7 +289,14 @@ export function AgentHarnessStubs({
       setPosted((all) => [...all, p]);
     };
     const installed = harnessFetch(fetchBeforeHarness(), { fail, cutoff, grows: grows?.when, record }, (b) => setBlocked((all) => [...all, b]));
-    return mountHarnessFetch(installed);
+    const unmount = mountHarnessFetch(installed);
+    // A quiet network can precede React attaching the controls in a cold build.
+    const log = hostLog.current;
+    if (log) log.dataset.ready = "true";
+    return () => {
+      if (log) delete log.dataset.ready;
+      unmount();
+    };
   }, [fail, cutoff, grows]);
 
   const host = useMemo<AgentHost>(() => {
@@ -367,7 +375,7 @@ export function AgentHarnessStubs({
       <output data-testid="agent-harness-posted" hidden>
         {JSON.stringify(posted)}
       </output>
-      <output data-testid="agent-harness-host" hidden>
+      <output ref={hostLog} data-testid="agent-harness-host" hidden>
         {JSON.stringify(calls)}
       </output>
       <output data-testid="agent-harness-blocked" hidden>

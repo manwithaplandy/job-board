@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { VISUAL_ROUTES } from "./routes";
-import { assertRuntimeContracts } from "./runtime-contracts";
+import { assertRuntimeContracts, openVisualRoute } from "./runtime-contracts";
 import { inlineSandboxView, screenshotSandboxView } from "./sandbox-view";
 import { CODE_CHART_STAGES } from "../../components/agent/agentPageFixtureStates";
 
@@ -330,7 +330,7 @@ for (const width of WIDTHS) {
           expect(route, `${state} is in the visual inventory`).toBeDefined();
           // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
           await page.context().addCookies([{ name: "rolefit-theme", value: theme, url: test.info().project.use.baseURL! }]);
-          await page.goto(route!.path, { waitUntil: "networkidle" });
+          await openVisualRoute(page, route!.path);
           await expect(page.locator("body")).toBeVisible();
           await assertRuntimeContracts(page);
           await assertAgentLayout(page, state, width);

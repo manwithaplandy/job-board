@@ -367,6 +367,33 @@ test.describe("the sweep itself", () => {
     expect(result.pressed).toHaveLength(3);
   });
 
+  for (const remove of [true, false]) {
+    test(`every row of a fully redrawn ${remove ? "shrinking" : "fixed"} list is pressed`, async ({ page }) => {
+      const clicks = await serve(page, `<main></main><script>
+        let rows = ["a", "b", "c"];
+        function draw() {
+          document.querySelector("main").replaceChildren(...rows.map(id => {
+            const button = document.createElement("button");
+            button.textContent = "Hide";
+            button.onclick = () => {
+              fetch("/zz-sweep/clicked?" + id);
+              if (${remove}) rows = rows.filter(row => row !== id);
+              if (id === "c") document.body.insertAdjacentHTML("beforeend", '<a href="/api/zz-sweep/data">Download</a>');
+              draw();
+            };
+            return button;
+          }));
+        }
+        draw();
+      </script>`);
+      const result = await sweep(page, "/zz-sweep/page");
+      expect([...new Set(clicks)]).toEqual(["?a", "?b", "?c"]);
+      expect(result.refused).toEqual(["Link to /api/zz-sweep/data"]);
+      expect(result.capped).toBe(false);
+      expect(result.repeated).toEqual([]);
+    });
+  }
+
   test("an animated notification can be dismissed before it expires", async ({ page }) => {
     const clicks = await serve(page, `<style>@keyframes exit { to { transform: translateY(80px) } }</style>
       <div data-toast-id="1" style="animation: exit 1s infinite">

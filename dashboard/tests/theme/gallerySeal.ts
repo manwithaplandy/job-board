@@ -189,7 +189,12 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
         }
         // Assign a position to every sibling before pressing one. If three "Hide" buttons
         // disappear in order, the third must not inherit the first one's two-press limit.
-        const controls: Array<{ el: HTMLElement; base: string; key?: string }> = [];
+        const host = window as Window & {
+          __galleryPressed?: (n: number) => void;
+          __gallerySlots?: Map<string, string[]>;
+        };
+        const controls: Array<{ el: HTMLElement; base: string; key: string }> = [];
+        const groups = new Map<string, typeof controls>();
         const reserved = new Set<string>();
         const left: string[] = [];
         for (const el of document.querySelectorAll<HTMLElement>(selector)) {
@@ -200,20 +205,36 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
           const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
           const base = `${el.getAttribute("role") ?? el.tagName.toLowerCase()}|${name}`;
           const old = el.dataset.sealKey;
-          const key = old?.startsWith(base + "|") && !reserved.has(old) ? old : undefined;
+          const key = old?.slice(0, old.lastIndexOf("|")) === base && !reserved.has(old) ? old : "";
           if (key) reserved.add(key);
-          controls.push({ el, base, key });
+          const control = { el, base, key };
+          controls.push(control);
+          const group = groups.get(base) ?? [];
+          group.push(control);
+          groups.set(base, group);
         }
-        for (const control of controls) {
-          if (control.key) continue;
+        const slots = new Map<string, string[]>();
+        for (const [base, group] of groups) {
+          // A complete redraw loses every DOM marker. Keep the old order for a fixed
+          // list. If it shrank, give the remaining rows the unpressed positions first.
+          const previous = host.__gallerySlots?.get(base) ?? [];
+          const available = previous.filter((key) => !reserved.has(key));
+          if (group.length < previous.length) {
+            const pressed = (key: string) => Number(once.includes(key) || done.includes(key));
+            available.sort((a, b) => pressed(a) - pressed(b));
+          }
           let nth = 0;
-          while (reserved.has(`${control.base}|${nth}`)) nth++;
-          control.key = `${control.base}|${nth}`;
-          control.el.dataset.sealKey = control.key;
-          reserved.add(control.key);
+          for (const control of group) {
+            if (control.key) continue;
+            while (reserved.has(`${base}|${nth}`)) nth++;
+            control.key = available.shift() ?? `${base}|${nth}`;
+            control.el.dataset.sealKey = control.key;
+            reserved.add(control.key);
+          }
+          slots.set(base, group.map(({ key }) => key));
         }
+        host.__gallerySlots = slots;
         for (const { el, base, key } of controls) {
-          if (!key) continue;
           if (done.includes(key) || (retry !== null && key !== retry)) continue;
           // A control already pressed once is pressed again only if it is a new element (drawn again since).
           if (once.includes(key) && el.dataset.sealPressed === "1") continue;
@@ -224,7 +245,6 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
           }
           for (const old of document.querySelectorAll("[data-seal-target]")) old.removeAttribute("data-seal-target");
           el.addEventListener("click", () => {
-            const host = window as Window & { __galleryPressed?: (n: number) => void };
             host.__galleryPressed?.(attempt);
           }, { capture: true, once: true });
           el.dataset.sealTarget = "1";

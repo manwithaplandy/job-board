@@ -45,6 +45,8 @@ export interface ToolCtx {
    * calls share it), at most READ_WORKSPACE_DOCUMENTS_PER_RUN.
    */
   documentsRead: { n: number };
+  /** The live documents this turn has read or written. Never supplied by the model. */
+  liveDocumentRevisions?: Map<string, number>;
   /**
    * PR 6 (spec 08 S10.4): the turn answers a message sent from a view (its user message id
    * starts with "view-"; plan D6 for an approval continuation). Text a generated view wrote

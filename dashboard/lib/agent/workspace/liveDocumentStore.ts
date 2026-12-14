@@ -543,6 +543,7 @@ export async function commitUpdateLiveDocumentByAgent(
     summary?: string;
     resolveCommentIds?: string[];
   },
+  expectedDocRev: number | undefined,
 ): Promise<AgentDocumentMutationResult> {
   const threadId = ctx.threadId;
   if (threadId === null || !UUID_RE.test(threadId) || !UUID_RE.test(ctx.runId) || !UUID_RE.test(ctx.userId)) {
@@ -584,6 +585,16 @@ export async function commitUpdateLiveDocumentByAgent(
       };
     }
 
+    // Check under the thread lock, against the same version we would write.
+    // A read before grabbing the lock alone cannot protect a human edit.
+    if (current.docRev !== expectedDocRev) {
+      return {
+        ok: false,
+        reason: "invalid",
+        errors: ["Call read_live_document to review the latest revision before editing this document."],
+        index: indexOfBase(base),
+      };
+    }
     const errors: string[] = [];
     if (input.content !== undefined && input.edits !== undefined) {
       errors.push("provide either content or edits, not both");

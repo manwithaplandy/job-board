@@ -159,6 +159,41 @@ describe("live document tool schemas", () => {
 });
 
 describe("end-to-end live document collaboration lifecycle", () => {
+  test("an assistant rewrite cannot replace a human edit made since the last read", async () => {
+    const ctx = makeCtx();
+    const created = await runCreateLiveDocument(ctx, {
+      title: "Résumé", documentId: "my-resume", kind: "resume", content: "First version",
+    });
+    if (created.outcome !== "valid") throw new Error("expected a document");
+    const { documentId } = created;
+    const turn = makeCtx();
+    const replace = () => runUpdateLiveDocument(turn, { documentId, content: "Assistant revision" });
+    expect(await replace()).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("read_live_document")] });
+    expect(await runReadLiveDocument(turn, { documentId })).toMatchObject({ status: "ok", docRev: 1 });
+    expect(await updateLiveDocumentByUser(USER_ID, THREAD_ID, {
+      documentId, content: "Human edit", expectedDocRev: 1,
+    })).toMatchObject({ ok: true, document: { docRev: 2 } });
+    expect(await replace()).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("read_live_document")] });
+    expect(await runReadLiveDocument(turn, { documentId })).toMatchObject({
+      status: "ok", docRev: 2, content: expect.stringContaining("Human edit"),
+    });
+    expect(await replace()).toMatchObject({ outcome: "valid", docRev: 3 });
+    expect(await runUpdateLiveDocument(turn, { documentId, title: "Updated résumé" }))
+      .toMatchObject({ outcome: "valid", docRev: 4 });
+    const comment = () => runCommentLiveDocument(turn, { documentId, action: "add", body: "Check the last bullet." });
+    expect(await comment()).toMatchObject({ outcome: "valid", docRev: 5 });
+    expect(await replace()).toMatchObject({ outcome: "valid", docRev: 6 });
+    expect(await updateLiveDocumentByUser(USER_ID, THREAD_ID, {
+      documentId, content: "Another human edit", expectedDocRev: 6,
+    })).toMatchObject({ ok: true });
+    // A comment on the new version does not tell the assistant its revised text.
+    expect(await comment()).toMatchObject({ outcome: "valid", docRev: 8 });
+    expect(await replace()).toMatchObject({ outcome: "invalid" });
+    expect(await runReadLiveDocument(turn, { documentId })).toMatchObject({
+      status: "ok", content: expect.stringContaining("Another human edit"),
+    });
+  });
+
   test("agent creates, human edits & comments, agent reads/updates/resolves, and user restores version", async () => {
     const ctx = makeCtx();
 

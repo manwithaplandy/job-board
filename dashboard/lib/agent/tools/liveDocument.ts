@@ -199,7 +199,13 @@ export async function runCreateLiveDocument(ctx: ToolCtx, input: CreateLiveDocum
     jobId: input.jobId,
     comments: input.comments,
   });
+  if (result.ok) rememberRevision(ctx, result.documentId, result.docRev);
   return toMutationOutput(result);
+}
+
+function rememberRevision(ctx: ToolCtx, documentId: string, revision: number) {
+  ctx.liveDocumentRevisions ??= new Map();
+  ctx.liveDocumentRevisions.set(documentId, revision);
 }
 
 export async function runReadLiveDocument(ctx: ToolCtx, input: ReadLiveDocumentInput): Promise<ReadLiveDocumentOutput> {
@@ -216,6 +222,7 @@ export async function runReadLiveDocument(ctx: ToolCtx, input: ReadLiveDocumentI
     };
   }
   const { document } = result;
+  rememberRevision(ctx, document.documentId, document.docRev);
   return {
     status: "ok",
     documentId: document.documentId,
@@ -235,12 +242,22 @@ export async function runReadLiveDocument(ctx: ToolCtx, input: ReadLiveDocumentI
 }
 
 export async function runUpdateLiveDocument(ctx: ToolCtx, input: UpdateLiveDocumentInput): Promise<LiveDocumentMutationOutput> {
-  const result = await commitUpdateLiveDocumentByAgent(ctx, input);
+  // Capture the revision before any awaits. Parallel tool calls must not
+  // silently adopt a new revision returned while this call waits for the lock.
+  const expectedDocRev = ctx.liveDocumentRevisions?.get(input.documentId);
+  const result = await commitUpdateLiveDocumentByAgent(ctx, input, expectedDocRev);
+  if (result.ok) rememberRevision(ctx, result.documentId, result.docRev);
   return toMutationOutput(result);
 }
 
 export async function runCommentLiveDocument(ctx: ToolCtx, input: CommentLiveDocumentInput): Promise<LiveDocumentMutationOutput> {
+  const previous = ctx.liveDocumentRevisions?.get(input.documentId);
   const result = await commitCommentLiveDocumentByAgent(ctx, input);
+  // A comment does not return the document text. Only carry the read forward
+  // when the comment itself accounts for the entire change in revision.
+  if (result.ok && previous !== undefined && result.docRev === previous + 1) {
+    rememberRevision(ctx, result.documentId, result.docRev);
+  }
   return toMutationOutput(result);
 }
 

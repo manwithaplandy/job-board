@@ -36,5 +36,26 @@ export async function screenshotSandboxView(view: Locator, name: string) {
         setTimeout(resolve, 500);
       }),
   );
-  await expect(view).toHaveScreenshot(name);
+  // The normal phone screenshot and layout assertions have already run. A view
+  // taller than the scrolling workspace cannot fit even after scrolling. In that
+  // case a locator screenshot can capture the composer or chat behind the panel.
+  // Give only this extra element capture more height, keeping the phone width.
+  const page = view.page();
+  const viewport = page.viewportSize();
+  const { width, height, clipped } = await view.evaluate((el) => {
+    const { width, height } = el.getBoundingClientRect();
+    const panel = el.closest('[role="tabpanel"]');
+    return { width, height, clipped: panel !== null && height > panel.clientHeight };
+  });
+  try {
+    if (clipped && viewport) {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height + Math.ceil(height) });
+      await view.scrollIntoViewIfNeeded();
+      expect(await view.evaluate((el) => el.getBoundingClientRect().width)).toBe(width);
+    }
+    await expect(view, `${name}: the whole view fits its panel`).toBeInViewport({ ratio: 1 });
+    await expect(view).toHaveScreenshot(name);
+  } finally {
+    if (clipped && viewport) await page.setViewportSize(viewport);
+  }
 }

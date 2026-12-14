@@ -210,6 +210,9 @@ describe("visual regression route inventory", () => {
     expect(cohesion).toContain("screenshotSandboxView(view, `${route.id}-${viewport.id}-${theme}-view.png`)");
     const helper = readFileSync("tests/visual/sandbox-view.ts", "utf8");
     expect(helper).toContain("scrollIntoViewIfNeeded()");
+    // A tall view can scroll inside its workspace. A clipped element shot can
+    // otherwise contain the composer or the chat underneath the workspace.
+    expect(helper).toContain("toBeInViewport({ ratio: 1 })");
     expect(helper).toContain("toHaveScreenshot(name)");
     // The surface column is gone (spec 08 S4.1): the spec asserts it is absent, never shown.
     expect(spec).not.toContain("SPLIT_FROM");

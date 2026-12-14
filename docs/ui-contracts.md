@@ -102,7 +102,10 @@ The matrix covers 1440×1000 and 390×844 in both modes. The agent workspace
 checks in `tests/visual/agent-page-widths.spec.ts` also cover widths of 375,
 768, 1024, 1280, 1440 and 2000px. They check pane placement, chart text,
 tab focus and scroll behaviour. Narrow views include element captures for
-sandbox content that might otherwise fall below the viewport.
+sandbox content that might otherwise fall below the viewport. After checking
+the actual phone layout and full page, the extra capture can use a taller
+viewport to fit a scrolling view. It must preserve the view's width, show the
+entire view inside the panel and restore the original viewport afterwards.
 
 Before masking live data, `tests/visual/runtime-contracts.ts` checks document
 width, browser-default styling, target sizes and SVG provenance. Each spec

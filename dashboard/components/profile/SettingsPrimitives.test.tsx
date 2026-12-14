@@ -17,7 +17,9 @@ const idleAction = async (): Promise<SectionSaveState> => ({ status: "idle" });
 const isDisabled = (button: HTMLElement) => (button as HTMLButtonElement).disabled || button.getAttribute("aria-disabled") === "true";
 
 /** The form's error summary: the alert that holds the links (Astryx also keeps a body-level alert region for field errors). */
-const summaryAlert = () => screen.getAllByRole("alert").find((alert) => alert.querySelector("a")) as HTMLElement;
+const expectSummaryLink = (id: string) => waitFor(() => {
+  expect(screen.queryAllByRole("alert").some((alert) => alert.querySelector(`a[href="#${id}"]`))).toBe(true);
+});
 
 beforeEach(() => {
   pathname = "/profile/job-preferences";
@@ -79,7 +81,7 @@ describe("shared settings primitives", () => {
     // The field's own message describes it.
     const described = (field.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
     expect(described).toContain("Priorities are required.");
-    expect(summaryAlert().querySelector('a[href="#instructions"]')).not.toBeNull();
+    await expectSummaryLink("instructions");
   });
 
   test("announces success and establishes the submitted values as pristine", async () => {
@@ -218,9 +220,7 @@ describe("shared settings primitives", () => {
     const field = screen.getByLabelText("Full name");
     fireEvent.input(field, { target: { value: " " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findAllByRole("alert");
-    const summary = summaryAlert();
+    await expectSummaryLink("account-full-name");
     await waitFor(() => expect(document.activeElement).toBe(field));
-    expect(summary.querySelector('a[href="#account-full-name"]')).not.toBeNull();
   });
 });

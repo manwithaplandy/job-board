@@ -70,7 +70,8 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
   // The text as the person last typed it (an `input` event), kept apart from what the Astryx field shows: the field
   // commits text it can read on blur (it turns "1e3" into 1000), but that is not what was typed. A press is judged
   // on the typed text, by the one parser below, so the button and Enter always give the same answer.
-  const typedRef = useRef<string | null>(null);
+  // The launcher also needs that text during render to price a draft before blur or Enter.
+  const [draft, setDraft, typedRef] = useMirroredState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const attach = useCallback((node: HTMLInputElement | null) => {
     inputRef.current = node;
@@ -79,11 +80,11 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
     const input = inputRef.current;
     if (!input) return;
     const note = () => {
-      typedRef.current = input.value;
+      setDraft(input.value);
     };
     input.addEventListener("input", note);
     return () => input.removeEventListener("input", note);
-  }, []);
+  }, [setDraft]);
 
   /** Puts the field's text back to what was typed (the field rewrote it on blur), without committing it. */
   const showTyped = useCallback((typed: string) => {
@@ -102,7 +103,7 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
     refusedByPress.current = true;
     if (typedRef.current !== null) showTyped(typedRef.current);
     if (takeFocus) inputRef.current?.focus();
-  }, [rule, showTyped]);
+  }, [rule, showTyped, typedRef]);
 
   /** The number to send, or null (the field now says why, and has focus unless `takeFocus` is false). */
   const read = useCallback((takeFocus = true): number | null => {
@@ -116,7 +117,7 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
     refusedByPress.current = false;
     setMessage(null);
     return parsed;
-  }, [refuse, valueRef, rule]);
+  }, [refuse, valueRef, rule, typedRef]);
 
   /** Arrow keys step within the range (from the typed text), as the shortlist's Minimum fit does. */
   const onKeyDown = useCallback(
@@ -149,6 +150,8 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
 
   return {
     value,
+    /** The number a press would send, without focusing the field or raising an error. */
+    draftValue: parseNumberText(draft ?? String(value ?? ""), rule),
     message,
     refusals,
     read,
@@ -159,12 +162,11 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
       value,
       hasClear: true as const,
       onChange: (next: number | null) => {
-        // Cleared (the Clear button, an emptied draft), or changed by something other than typing (a stepper) while the
-        // typed text was fine: what the field shows, once it has re-rendered, is what is typed. A refused text the field
-        // then rewrote (it commits "1e3" as 1000 on blur) stays as typed, to be refused.
+        // On clear or a valid commit, fall back to the field's new value. Keep a refused draft
+        // even if Astryx rewrites it (e.g. "1e3" to 1000), so both preview and press reject it.
         const typed = typedRef.current;
         if (next === null || typed === null || parseNumberText(typed, rule) !== null) {
-          queueMicrotask(() => { typedRef.current = inputRef.current?.value ?? ""; });
+          setDraft(null);
         }
         refusedByPress.current = false;
         setMessage(null);
@@ -183,7 +185,7 @@ export function useNumberField(initial: number | null, rule: NumberRule) {
     },
     /** Put the field back to a value (a form reset). */
     reset: (next: number | null) => {
-      typedRef.current = null;
+      setDraft(null);
       refusedByPress.current = false;
       setMessage(null);
       setValue(next);

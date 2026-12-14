@@ -22,7 +22,7 @@ import type { ORModel } from "@/lib/openrouter";
 import type { ClassificationSelectionMode } from "@/lib/classificationJobCodec";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
-import { parseNumberText, useNumberField, type NumberRule } from "./useNumberField";
+import { useNumberField, type NumberRule } from "./useNumberField";
 import { NumberSlot } from "./NumberSlot";
 import "./admin-layout.css";
 
@@ -120,8 +120,7 @@ export function ClassificationLauncher({
   const targetCount = targetCountFor(mode, counts);
   // The run stops when it runs out of targets, so cost tracks the realistic ceiling,
   // not the raw cap the operator typed.
-  const typedCap = cap.value !== null ? parseNumberText(String(cap.value), CAP_RULE) : null;
-  const effectiveCount = typedCap !== null ? Math.min(typedCap, targetCount) : 0;
+  const effectiveCount = Math.min(cap.draftValue ?? 0, targetCount);
 
   const estimate = estimateClassificationCost({ count: effectiveCount, useSerp, pricing });
   // Per-COMPANY SERP delta (extra prompt tokens + the Serper.dev query fee). It's a

@@ -274,12 +274,16 @@ async function assertChartText(page: Page, width: number) {
       const svg = host.querySelector<SVGSVGElement>("svg.jb-chart")!;
       const box = svg.getBoundingClientRect();
       const texts = [...svg.querySelectorAll<SVGTextElement>("text")].map((t) => {
-        const r = t.getBoundingClientRect();
+        // Firefox's SVG element box extends past both ends of the text. Use the
+        // characters' bounds to check the chart edges and gaps between neighbours.
+        const range = document.createRange();
+        range.selectNodeContents(t);
+        const r = range.getBoundingClientRect();
         return {
           text: t.childNodes[0]?.textContent ?? "",
           row: t.getAttribute("y") ?? "",
           fontSize: Number.parseFloat(getComputedStyle(t).fontSize),
-          height: r.height,
+          height: t.getBoundingClientRect().height,
           left: r.left - box.left,
           right: r.right - box.left,
         };

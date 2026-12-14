@@ -1592,10 +1592,9 @@ const CHART_PAGE_HEIGHT = 900;
 
 interface ChartReading {
   scale: number;
-  texts: Array<{ text: string; fontSize: number; height: number; widthRatio: number }>;
+  texts: Array<{ text: string; fontSize: number; height: number; widthRatio: number; scaleX: number; scaleY: number }>;
 }
 
-/** Reads the chart in the case's frame, once it is drawn at its own width (or after 5 s). */
 /** The frame's document fits the frame: nothing (such as the hidden data table) adds scrollable
  *  overflow, so the view never scrolls into blank space below the chart. */
 async function expectFrameFits(run: CaseRun, at: string): Promise<void> {
@@ -1630,6 +1629,7 @@ async function expectChartFitsElement(run: CaseRun, at: string): Promise<void> {
   expect(got!.element - got!.chart, `${run.at}: the chart element leaves no gap under the chart at ${at}: ${JSON.stringify(got)}`).toBeLessThanOrEqual(8);
 }
 
+/** Reads the chart in the case's frame, once it is drawn at its own width (or after 5 s). */
 async function readChart(run: CaseRun, at: string): Promise<ChartReading> {
   const handle = await run.page.locator("[data-sandbox-surface] iframe").first().elementHandle({ timeout: 2_000 });
   const frame = handle ? await handle.contentFrame() : null;
@@ -1643,14 +1643,20 @@ async function readChart(run: CaseRun, at: string): Promise<ChartReading> {
       return {
         scale: drawn > 0 ? box.width / drawn : 0,
         texts: [...svg.querySelectorAll<SVGTextElement>("text.jb-chart-label")].map((t) => {
-          const r = t.getBoundingClientRect();
+          // Firefox includes extra space in the element's box (56.75px for a 50.7px
+          // advance at 1:1). Measure the characters themselves against their advance.
+          const range = document.createRange();
+          range.selectNodeContents(t);
           const length = t.getComputedTextLength();
+          // The screen matrix also gives the CSS pixel length of each label's unit vectors.
+          const matrix = t.getScreenCTM();
           return {
             text: t.childNodes[0]?.textContent ?? "",
             fontSize: Number.parseFloat(getComputedStyle(t).fontSize),
-            height: r.height,
-            // The rendered width over the text's length in user units: 1 when user units are CSS px.
-            widthRatio: length > 0 ? r.width / length : 0,
+            height: t.getBoundingClientRect().height,
+            widthRatio: length > 0 ? range.getBoundingClientRect().width / length : 0,
+            scaleX: matrix ? Math.hypot(matrix.a, matrix.b) : 0,
+            scaleY: matrix ? Math.hypot(matrix.c, matrix.d) : 0,
           };
         }),
       };
@@ -1675,7 +1681,8 @@ async function expectChartFrameLive(run: CaseRun, at: string) {
 function expectChartText(run: CaseRun, got: ChartReading, at: string) {
   expect(got.texts.map((t) => t.text).sort(), `${run.at}: every stage label is shown in full at ${at}`).toEqual([...CHART_STAGES].sort());
   for (const t of got.texts) {
-    expect(Math.abs(t.widthRatio - 1), `${run.at}: "${t.text}" renders at its CSS size (within 10%) at ${at}: ${JSON.stringify(t)}`).toBeLessThanOrEqual(0.1);
+    const scaleError = Math.max(Math.abs(t.widthRatio - 1), Math.abs(t.scaleX - 1), Math.abs(t.scaleY - 1));
+    expect(scaleError, `${run.at}: "${t.text}" renders at its CSS size (within 10%) at ${at}: ${JSON.stringify(t)}`).toBeLessThanOrEqual(0.1);
     // A label's box is about 1.2 times its font size; a scaled SVG made it about 2.5 times.
     expect(t.height / t.fontSize, `${run.at}: "${t.text}" is not drawn smaller than its CSS size at ${at}: ${JSON.stringify(t)}`).toBeGreaterThanOrEqual(0.9);
     expect(t.height / t.fontSize, `${run.at}: "${t.text}" is not drawn larger than its CSS size at ${at}: ${JSON.stringify(t)}`).toBeLessThanOrEqual(1.6);

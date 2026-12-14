@@ -226,14 +226,47 @@ describe("end-to-end live document collaboration lifecycle", () => {
     for (const turn of [creator, reader]) {
       expect(await update(turn)).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("read_live_document")] });
     }
-    // A comment advances the new document from v1 to v2. The old v1 is unrelated.
+    // Even an unanchored comment written about the old v1 must not move to its replacement.
     expect(await runCommentLiveDocument(reader, { documentId, action: "add", body: "Note" }))
-      .toMatchObject({ outcome: "valid", docRev: 2 });
+      .toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("read_live_document")] });
     expect(await update(reader)).toMatchObject({ outcome: "invalid" });
     expect(await runReadLiveDocument(reader, { documentId })).toMatchObject({
       status: "ok", content: expect.stringContaining("Replacement"),
     });
-    expect(await update(reader)).toMatchObject({ outcome: "valid", docRev: 3 });
+    expect(await update(reader)).toMatchObject({ outcome: "valid", docRev: 2 });
+  });
+
+  test("a reused comment id cannot receive a reply or resolution meant for a deleted comment", async () => {
+    const owner = makeCtx();
+    const reader = makeCtx();
+    const created = await runCreateLiveDocument(owner, { title: "Résumé", kind: "resume", content: "Summary" });
+    if (created.outcome !== "valid") throw new Error("expected document");
+    const { documentId } = created;
+    const add = (expectedSurfaceId: string, body: string) =>
+      commentLiveDocumentByUser(USER_ID, THREAD_ID, { documentId, action: "add", body, expectedSurfaceId });
+    const original = await add(created.surfaceId, "Check the heading.");
+    if (!original.ok) throw new Error("expected original comment");
+    expect(original.commentId).toBe("c-1");
+    await runReadLiveDocument(reader, { documentId });
+    const deleted = await commentLiveDocumentByUser(USER_ID, THREAD_ID, {
+      documentId, action: "delete", commentId: "c-1", expectedSurfaceId: original.surfaceId,
+    });
+    if (!deleted.ok) throw new Error("expected deletion");
+    expect(await add(deleted.surfaceId, "Remove private details.")).toMatchObject({ ok: true, commentId: "c-1" });
+    const before = mem.rows.length;
+    for (const action of ["reply", "resolve"] as const) {
+      expect(await runCommentLiveDocument(reader, { documentId, action, commentId: "c-1", body: "The heading looks good." }))
+        .toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("read_live_document")] });
+    }
+    expect(await runCommentLiveDocument(reader, { documentId, action: "add", quote: "Summary", body: "Old note" }))
+      .toMatchObject({ outcome: "invalid" });
+    expect(mem.rows).toHaveLength(before);
+    expect(await runReadLiveDocument(reader, { documentId }))
+      .toMatchObject({ comments: [{ body: "Remove private details.", status: "open", replies: [] }] });
+    expect(await runCommentLiveDocument(reader, { documentId, action: "resolve", commentId: "c-1" }))
+      .toMatchObject({ outcome: "valid" });
+    expect(await runCommentLiveDocument(reader, { documentId, action: "reopen", commentId: "c-1" }))
+      .toMatchObject({ outcome: "valid" });
   });
 
   test("comments and a history restore cannot target a replacement using the old surface", async () => {

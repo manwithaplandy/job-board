@@ -861,6 +861,7 @@ function applyCommentOp(
 export async function commitCommentLiveDocumentByAgent(
   ctx: ToolCtx,
   input: { documentId: string } & Exclude<CommentOpInput, { action: "delete" }>,
+  expected: LiveDocumentRevision | undefined,
 ): Promise<AgentDocumentMutationResult> {
   const threadId = ctx.threadId;
   if (threadId === null || !UUID_RE.test(threadId) || !UUID_RE.test(ctx.runId) || !UUID_RE.test(ctx.userId)) {
@@ -892,8 +893,8 @@ export async function commitCommentLiveDocumentByAgent(
       };
     }
 
-    const current = (await loadDocumentRowTx(tx, ctx.userId, threadId, found.element.surfaceId))?.document;
-    if (!current || current.documentId !== input.documentId) {
+    const row = await loadDocumentRowTx(tx, ctx.userId, threadId, found.element.surfaceId);
+    if (!row || row.document.documentId !== input.documentId) {
       return {
         ok: false,
         reason: "invalid",
@@ -902,6 +903,19 @@ export async function commitCommentLiveDocumentByAgent(
       };
     }
 
+    // A deleted comment's id can be reused. A thread or quote must refer to
+    // the revision the assistant read. A general note can follow ordinary
+    // edits, but not a different document created with the same slug.
+    const current = row.document;
+    const exact = expected?.surfaceId === found.element.surfaceId && expected.docRev === current.docRev;
+    const general = input.action === "add" && !input.quote;
+    if (!exact && (!general || (expected && !row.earlierIds.includes(expected.surfaceId)))) {
+      return {
+        ok: false, reason: "invalid",
+        errors: ["Call read_live_document to review the latest comments before commenting."],
+        index: indexOfBase(base),
+      };
+    }
     const now = new Date().toISOString();
     const applied = applyCommentOp(current, input, "agent", now);
     if (!applied.ok) return { ok: false, reason: "invalid", errors: [applied.error], index: indexOfBase(base) };

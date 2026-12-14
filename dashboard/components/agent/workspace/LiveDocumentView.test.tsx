@@ -3,10 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AgentHostProvider, type AgentHost } from "@/components/agent/agentHost";
 import { LiveDocumentView } from "@/components/agent/workspace/LiveDocumentView";
+import { useWorkspace } from "@/components/agent/workspace/useWorkspace";
 import { emptyGathered } from "@/lib/agent/gathered";
 import { assembleStoredWorkspace } from "@/lib/agent/workspace/assemble";
 import type { HostLiveDocumentElement } from "@/lib/agent/workspace/host";
-import { LIVE_DOCUMENT_VERSION, type LiveDocumentPayload } from "@/lib/agent/workspace/liveDocument";
+import { LIVE_DOCUMENT_VERSION, type LiveDocumentPayload, type LiveDocumentVersionSummary } from "@/lib/agent/workspace/liveDocument";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
 
@@ -300,6 +301,37 @@ describe("LiveDocumentView", () => {
     expect(screen.queryByText("Unsaved edits")).toBeNull();
   });
 
+  test("unsent replies and comments stay available to copy without attaching to a replacement", () => {
+    const commentLiveDocument = vi.fn();
+    const { button, refresh } = renderEditor(makeHost({ commentLiveDocument }));
+    fireEvent.click(button("Reply"));
+    fireEvent.change(screen.getByLabelText("Reply to c-1"), { target: { value: "My first reply" } });
+    fireEvent.click(button("Add comment"));
+    fireEvent.change(screen.getByLabelText("New comment"), { target: { value: "My first comment" } });
+    refresh(makeElement(sampleDoc({ title: "New résumé" }), REPLACEMENT));
+    expect(screen.queryByRole("button", { name: /^Post (reply|comment)$/ })).toBeNull();
+    expect((screen.getByLabelText("Unsent reply") as HTMLTextAreaElement).value).toBe("My first reply");
+    expect((screen.getByLabelText("Unsent comment") as HTMLTextAreaElement).value).toBe("My first comment");
+    fireEvent.click(button("Discard reply"));
+    fireEvent.click(button("Discard comment"));
+    fireEvent.click(button("Reply"));
+    expect((screen.getByLabelText("Reply to c-1") as HTMLTextAreaElement).value).toBe("");
+    expect(commentLiveDocument).not.toHaveBeenCalled();
+  });
+
+  test("a comment-only refresh preserves a reply until the original thread is removed or reused", () => {
+    const { button, refresh } = renderEditor(makeHost());
+    fireEvent.click(button("Reply"));
+    fireEvent.change(screen.getByLabelText("Reply to c-1"), { target: { value: "My draft" } });
+    refresh(makeElement(sampleDoc({ docRev: 2 })));
+    expect((screen.getByLabelText("Reply to c-1") as HTMLTextAreaElement).value).toBe("My draft");
+    refresh(makeElement(sampleDoc({
+      docRev: 3, comments: [{ ...sampleDoc().comments[0], body: "A completely different question" }],
+    })));
+    expect(screen.queryByRole("button", { name: "Post reply" })).toBeNull();
+    expect((screen.getByLabelText("Unsent reply") as HTMLTextAreaElement).value).toBe("My draft");
+  });
+
   test("a stale comment action explains why the change was refused outside the composer", async () => {
     const commentLiveDocument = vi.fn().mockResolvedValue({
       ok: false, reason: "invalid", message: "Review the latest version before commenting.",
@@ -406,6 +438,37 @@ describe("LiveDocumentView", () => {
     expect(editor().value).toBe("Replacement");
   });
 
+  test.each([true, false])("Save & ask only sends when its own reload returns the saved document (match=%s)", async (matches) => {
+    const saved = sampleDoc({ content: "My draft", docRev: 2 });
+    const workspace = (doc: HostLiveDocumentElement, rev: number) => ({
+      surfaceId: `workspace-${rev}`, rev, focusTabId: "resume", gathered: emptyGathered(), rows: {},
+      codeViewsEnabled: false, tabOfSurface: {}, tabs: [{ id: "resume", label: doc.title, elements: [doc] }],
+    });
+    const next = matches ? makeElement(saved) : makeElement(sampleDoc({ content: "Replacement" }), REPLACEMENT);
+    const host = makeHost({
+      saveLiveDocument: async () => ({ ok: true, document: saved, surfaceId: SURFACE_V2, rev: 2 }),
+      loadWorkspace: async () => ({ workspace: workspace(next, 4), memo: null }),
+    });
+    const onSteer = vi.fn();
+    function Workspace() {
+      const state = useWorkspace({
+        threadId: THREAD_ID, initial: { workspace: workspace(makeElement(), 1), memo: null }, load: host.loadWorkspace,
+      });
+      const element = state.workspace!.tabs[0].elements[0];
+      if (element.kind !== "document") throw new Error("expected document");
+      return <LiveDocumentView threadId={THREAD_ID} element={element} onRefreshWorkspace={state.refresh} onSteer={onSteer} />;
+    }
+    render(<AgentHostProvider host={host}><Workspace /></AgentHostProvider>);
+    fireEvent.click(screen.getByRole("radio", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Document content (Markdown)"), { target: { value: "My draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save & ask assistant" }));
+    if (matches) await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+    else {
+      expect((await screen.findByText(/assistant.*not asked/i)).closest('[role="alert"]')).toBeTruthy();
+      expect(onSteer).not.toHaveBeenCalled();
+    }
+  });
+
   test("a delayed save result cannot clear a draft or ask about a replacement that arrived while saving", async () => {
     const pending = Promise.withResolvers<Awaited<ReturnType<AgentHost["saveLiveDocument"]>>>();
     const { edit, editor, refresh, button, onSteer } = renderEditor(makeHost({ saveLiveDocument: () => pending.promise }));
@@ -490,6 +553,23 @@ describe("LiveDocumentView", () => {
     expect(promote().getAttribute("aria-disabled")).not.toBe("true");
     expect(screen.queryByText("Confirm replacement")).toBeNull();
     expect(host.saveLiveDocumentAsProfileResume).not.toHaveBeenCalled();
+  });
+
+  test("History ignores a delayed list for the previous document and only offers the new versions", async () => {
+    const pending = Promise.withResolvers<LiveDocumentVersionSummary[]>();
+    const version = (surfaceId: string, changeSummary: string): LiveDocumentVersionSummary => ({
+      ...sampleDoc(), surfaceId, changeSummary, openCommentCount: 1, contentPreview: changeSummary,
+    });
+    const listLiveDocumentVersions = vi.fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce([version(REPLACEMENT, "Replacement revision")]);
+    const { refresh } = renderEditor(makeHost({ listLiveDocumentVersions }));
+    fireEvent.click(screen.getByRole("radio", { name: "History" }));
+    refresh(makeElement(sampleDoc({ title: "New résumé" }), REPLACEMENT));
+    await act(async () => pending.resolve([version(SURFACE_V1, "Old revision")]));
+    expect(await screen.findByText("Replacement revision")).toBeTruthy();
+    expect(screen.queryByText("Old revision")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
   });
 
   test("loads history and restores an earlier revision, and confirms profile résumé promotion", async () => {

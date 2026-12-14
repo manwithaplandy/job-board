@@ -252,7 +252,7 @@ export async function runUpdateLiveDocument(ctx: ToolCtx, input: UpdateLiveDocum
 
 export async function runCommentLiveDocument(ctx: ToolCtx, input: CommentLiveDocumentInput): Promise<LiveDocumentMutationOutput> {
   const previous = ctx.liveDocumentRevisions?.get(input.documentId);
-  const result = await commitCommentLiveDocumentByAgent(ctx, input);
+  const result = await commitCommentLiveDocumentByAgent(ctx, input, previous);
   // A comment does not return the document text. Only carry the read forward
   // when it directly superseded the exact surface we read.
   if (result.ok && previous && result.previousSurfaceId === previous.surfaceId && result.docRev === previous.docRev + 1) {

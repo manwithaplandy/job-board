@@ -229,10 +229,6 @@
   border-color: var(--color-accent);
 }
 
-.live-doc__comment-card[data-resolved="true"] {
-  opacity: 0.78;
-}
-
 .live-doc__quote {
   margin: 0;
   padding: var(--spacing-1) var(--spacing-2);

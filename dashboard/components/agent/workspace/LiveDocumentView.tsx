@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -53,7 +53,7 @@ type DocumentSnapshot = LiveDocumentPayload & { surfaceId: string; earlierIds: r
 export interface LiveDocumentViewProps {
   threadId: string | null;
   element: HostLiveDocumentElement;
-  onRefreshWorkspace?: () => Promise<boolean>;
+  onRefreshWorkspace?: (expectedDocumentSurface?: string) => Promise<boolean>;
   onSteer?: (prompt: string) => void;
   agentBusy?: boolean;
 }
@@ -180,6 +180,34 @@ function formatShortTime(iso: string): string {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+function includesRevision(doc: DocumentSnapshot, source: DocumentSnapshot) {
+  return doc.surfaceId === source.surfaceId || (
+    doc.documentId === source.documentId && doc.docRev > source.docRev && doc.earlierIds.includes(source.surfaceId)
+  );
+}
+
+function UnsentComment({ kind, body, discard }: {
+  kind: "reply" | "comment";
+  body: string;
+  discard: () => void;
+}) {
+  return (
+    <VStack gap={2}>
+      <Text as="p" type="supporting" role="alert">
+        The document changed. Copy any text you want to keep before starting a new {kind}.
+      </Text>
+      <TextArea label={`Unsent ${kind}`} value={body} isReadOnly rows={2} />
+      <Button variant="ghost" size="sm" label={`Discard ${kind}`} onClick={discard} />
+    </VStack>
+  );
+}
+
+function revealConfirmation(node: HTMLDivElement | null) {
+  if (!node) return;
+  node.focus({ preventScroll: true });
+  node.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -231,28 +259,39 @@ export function LiveDocumentView({
 
   // Selection-to-comment state
   const paperRef = useRef<HTMLDivElement>(null);
-  const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ surfaceId: string; text: string } | null>(null);
+  const selectedQuote = selection && selection.surfaceId === doc?.surfaceId ? selection.text : null;
 
   // Comment composer state
-  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerSource, setComposerSource] = useState<DocumentSnapshot | null>(null);
   const [composerQuote, setComposerQuote] = useState<string | null>(null);
   const [composerBody, setComposerBody] = useState("");
+  const composerOpen = !!(doc && composerSource && includesRevision(doc, composerSource) &&
+    (!composerQuote || composerSource.content === doc.content));
   const [commentBusy, setCommentBusy] = useState(false);
   const [commentError, setCommentError] = useState<string | null>(null);
 
   // Reply composer state
-  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [replyTarget, setReplyTarget] = useState<{ source: DocumentSnapshot; comment: LiveDocumentComment } | null>(null);
   const [replyBody, setReplyBody] = useState("");
+  // An id like c-1 can be reissued after deletion. Only follow a refresh
+  // if it kept the same comment on this document's own revision chain.
+  const original = replyTarget?.comment;
+  const replyingTo = doc && replyTarget && original && includesRevision(doc, replyTarget.source)
+    ? doc.comments.find((c) => c.id === original.id && c.createdAt === original.createdAt &&
+        c.author === original.author && c.body === original.body && c.quote === original.quote)?.id
+    : null;
 
   // History state
-  const [versions, setVersions] = useState<LiveDocumentVersionSummary[] | null>(null);
-  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [history, setHistory] = useState<{ surfaceId: string; versions: LiveDocumentVersionSummary[] | null } | null>(null);
+  const versions = history?.surfaceId === doc?.surfaceId ? history?.versions : undefined;
   const [expandedVersionId, setExpandedVersionId] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
   // Toolbar action states
   const [copied, setCopied] = useState(false);
   const [promotionKey, setPromotionKey] = useState<string | null>(null);
+  const promotionTrigger = useRef<HTMLButtonElement>(null);
   const [promoting, setPromoting] = useState(false);
 
   const resetDraft = (source: DocumentSnapshot, clearError = true) => {
@@ -296,44 +335,63 @@ export function LiveDocumentView({
 
   const blocks = useMemo(() => (doc ? parseMarkdownBlocks(doc.content) : []), [doc]);
 
-  const loadHistory = useCallback(async () => {
-    if (!threadId || !doc) return;
-    setLoadingVersions(true);
-    try {
-      const list = await host.listLiveDocumentVersions(threadId, doc.documentId);
-      setVersions(list);
-    } catch {
-      setVersions([]);
-    } finally {
-      setLoadingVersions(false);
-    }
-  }, [host, threadId, doc]);
+  const documentId = doc?.documentId;
+  const surfaceId = doc?.surfaceId;
+  useEffect(() => {
+    if (mode !== "history" || !threadId || !surfaceId || !documentId) return;
+    let active = true;
+    // A reload can replace the document while its old list is still in flight.
+    void host.listLiveDocumentVersions(threadId, documentId).then((list) => {
+      if (!active) return;
+      setHistory({ surfaceId, versions: list.length && list[0].surfaceId !== surfaceId ? null : list });
+    }, () => {
+      if (active) setHistory({ surfaceId, versions: null });
+    });
+    return () => { active = false; };
+  }, [host, threadId, documentId, surfaceId, mode]);
 
   const switchMode = (next: DocMode) => {
     setMode(next);
-    setSelectedQuote(null);
-    if (next === "history") void loadHistory();
+    setSelection(null);
+    if (next === "history" && mode !== next) {
+      setHistory(null);
+      setExpandedVersionId(null);
+    }
   };
 
   // Capture text selection inside the formatted document paper
   const handleSelectionCheck = () => {
-    if (mode !== "review" || !paperRef.current) return;
+    if (mode !== "review" || !paperRef.current || !doc) return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
     if (!paperRef.current.contains(range.commonAncestorContainer)) return;
     const text = sel.toString().replace(/\s+/g, " ").trim();
     if (text.length >= 2 && text.length <= LIVE_DOC_LIMITS.quoteMax) {
-      setSelectedQuote(text);
+      setSelection({ surfaceId: doc.surfaceId, text });
     }
   };
 
   const openCommentOnSelection = (quote: string | null) => {
+    if (!doc || composerSource) return;
     setCommentsOpen(true);
     setComposerQuote(quote);
-    setComposerOpen(true);
+    setComposerSource(doc);
     setCommentError(null);
-    setSelectedQuote(null);
+    setSelection(null);
+  };
+
+  const discardComment = () => {
+    setComposerSource(null);
+    setComposerQuote(null);
+    setComposerBody("");
+    setCommentError(null);
+  };
+
+  const discardReply = () => {
+    setReplyTarget(null);
+    setReplyBody("");
+    setCommentError(null);
   };
 
   const saveDirectEdit = async (opts?: { overwrite?: boolean; askReview?: boolean }) => {
@@ -378,10 +436,10 @@ export function LiveDocumentView({
       }
       resetDraft(showUpdate(expected, res));
       appToast.info("Saved changes to live document.");
-      await onRefreshWorkspace?.();
+      const applied = await onRefreshWorkspace?.(opts?.askReview ? res.surfaceId : undefined);
       if (opts?.askReview && onSteer) {
-        if (!stillCurrent()) {
-          setSaveError(changed);
+        if (applied === false || !stillCurrent()) {
+          setSaveError({ message: "Your edit was saved, but the latest version could not be confirmed. The assistant was not asked." });
           return;
         }
         onSteer(`I just edited "${res.document.title}" (documentId: ${res.document.documentId}). Please review my latest changes and share feedback or comments.`);
@@ -401,7 +459,7 @@ export function LiveDocumentView({
   };
 
   const postComment = async () => {
-    if (!threadId || !doc || commentBusy) return;
+    if (!threadId || !doc || !composerOpen || commentBusy) return;
     const body = composerBody.trim();
     if (!body) {
       setCommentError("Write a comment before posting.");
@@ -422,9 +480,7 @@ export function LiveDocumentView({
         return;
       }
       showUpdate(doc, res);
-      setComposerBody("");
-      setComposerQuote(null);
-      setComposerOpen(false);
+      discardComment();
       if (res.commentId) setActiveCommentId(res.commentId);
       setCommentFilter("open");
       await onRefreshWorkspace?.();
@@ -436,7 +492,7 @@ export function LiveDocumentView({
   };
 
   const postReply = async (commentId: string) => {
-    if (!threadId || !doc || commentBusy) return;
+    if (!threadId || !doc || commentId !== replyingTo || commentBusy) return;
     const body = replyBody.trim();
     if (!body) return;
     setCommentBusy(true);
@@ -454,8 +510,7 @@ export function LiveDocumentView({
         return;
       }
       showUpdate(doc, res);
-      setReplyBody("");
-      setReplyingTo(null);
+      discardReply();
       await onRefreshWorkspace?.();
     } catch {
       setCommentError("Could not post reply. Try again.");
@@ -627,6 +682,8 @@ export function LiveDocumentView({
                     variant="secondary"
                     size="sm"
                     label="Use as profile résumé"
+                    ref={promotionTrigger}
+                    aria-expanded={!!promotionKey}
                     isDisabled={!canPromote || promoting}
                     onClick={() => setPromotionKey(promotionKey ? null : currentDocKey)}
                   />
@@ -646,7 +703,7 @@ export function LiveDocumentView({
 
           {/* Inline confirm strip for promoting to profile résumé */}
           {promotionKey && (
-            <div className="live-doc__banner" role="region" aria-label="Confirm profile résumé replacement">
+            <div className="live-doc__banner" role="region" aria-label="Confirm profile résumé replacement" tabIndex={-1} ref={revealConfirmation}>
               <Text as="p" type="supporting" className="live-doc__banner-text">
                 Replace your Rolefit profile résumé with this live document? Your current résumé will be kept in version history.
               </Text>
@@ -659,7 +716,10 @@ export function LiveDocumentView({
                   isDisabled={promoting}
                   onClick={() => void promoteToProfileResume()}
                 />
-                <Button variant="ghost" size="sm" label="Cancel" isDisabled={promoting} onClick={() => setPromotionKey(null)} />
+                <Button variant="ghost" size="sm" label="Cancel" isDisabled={promoting} onClick={() => {
+                  setPromotionKey(null);
+                  promotionTrigger.current?.focus();
+                }} />
               </HStack>
             </div>
           )}
@@ -675,10 +735,11 @@ export function LiveDocumentView({
                   variant="primary"
                   size="sm"
                   label="Comment on selection"
+                  isDisabled={!!composerSource || commentBusy}
                   icon={<Icon icon={MessageSquarePlus} size="sm" />}
                   onClick={() => openCommentOnSelection(selectedQuote)}
                 />
-                <Button variant="ghost" size="sm" label="Dismiss" onClick={() => setSelectedQuote(null)} />
+                <Button variant="ghost" size="sm" label="Dismiss" onClick={() => setSelection(null)} />
               </HStack>
             </div>
           )}
@@ -686,9 +747,13 @@ export function LiveDocumentView({
           {/* Main Body */}
           {mode === "history" ? (
             <div className="live-doc__versions" data-testid="live-doc-history">
-              {loadingVersions ? (
+              {versions === undefined && canPersist ? (
                 <Text as="p" color="secondary">
                   Loading version history…
+                </Text>
+              ) : versions === null ? (
+                <Text as="p" className="live-doc__error" role="alert">
+                  Could not confirm the latest versions. Reopen History to try again.
                 </Text>
               ) : !versions || versions.length === 0 ? (
                 <Text as="p" color="secondary">
@@ -932,6 +997,7 @@ export function LiveDocumentView({
                         variant="secondary"
                         size="sm"
                         label="Add comment"
+                        isDisabled={!!composerSource || commentBusy}
                         icon={<Icon icon={MessageSquarePlus} size="sm" />}
                         onClick={() => openCommentOnSelection(null)}
                       />
@@ -965,6 +1031,12 @@ export function LiveDocumentView({
                   )}
 
                   {!composerOpen && commentAlert}
+                  {composerSource && !composerOpen && (
+                    <UnsentComment kind="comment" body={composerBody} discard={discardComment} />
+                  )}
+                  {replyTarget && !replyingTo && (
+                    <UnsentComment kind="reply" body={replyBody} discard={discardReply} />
+                  )}
                   {composerOpen && (
                     <div className="live-doc__composer" data-testid="live-doc-comment-composer">
                       {composerQuote && (
@@ -992,12 +1064,7 @@ export function LiveDocumentView({
                           size="sm"
                           label="Cancel"
                           isDisabled={commentBusy}
-                          onClick={() => {
-                            setComposerOpen(false);
-                            setComposerQuote(null);
-                            setComposerBody("");
-                            setCommentError(null);
-                          }}
+                          onClick={discardComment}
                         />
                         <Button
                           variant="primary"
@@ -1102,10 +1169,7 @@ export function LiveDocumentView({
                                     size="sm"
                                     label="Cancel"
                                     isDisabled={commentBusy}
-                                    onClick={() => {
-                                      setReplyingTo(null);
-                                      setReplyBody("");
-                                    }}
+                                    onClick={discardReply}
                                   />
                                   <Button
                                     variant="primary"
@@ -1133,8 +1197,9 @@ export function LiveDocumentView({
                                   variant="ghost"
                                   size="sm"
                                   label="Reply"
+                                  isDisabled={!!replyTarget || commentBusy}
                                   onClick={() => {
-                                    setReplyingTo(c.id);
+                                    setReplyTarget({ source: doc, comment: c });
                                     setReplyBody("");
                                   }}
                                 />

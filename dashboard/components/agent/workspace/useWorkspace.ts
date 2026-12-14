@@ -42,9 +42,10 @@ export interface WorkspaceState {
    * Reads the workspace again. Single flight with one trailing run: while a load is in flight,
    * every further call shares one queued load that starts when it ends (so it reads after the
    * write that prompted the call), and resolves with that load's answer. Resolves true when the
-   * answer was applied, false when it failed or was discarded (a lower rev). Never rejects.
+   * answer was applied, false when it failed or was discarded (a lower rev). If a document
+   * surface is supplied, it must still be current after the load. Never rejects.
    */
-  refresh(): Promise<boolean>;
+  refresh(expectedDocumentSurface?: string): Promise<boolean>;
 }
 
 interface Core {
@@ -184,7 +185,7 @@ export function useWorkspace({
   const running = useRef<Promise<boolean> | null>(null);
   const queued = useRef<{ promise: Promise<boolean>; resolve: (applied: boolean) => void } | null>(null);
 
-  const refresh = useCallback((): Promise<boolean> => {
+  const reload = useCallback((): Promise<boolean> => {
     /** One read, applied unless an answer issued later was applied first. Never rejects. */
     const loadOnce = async (): Promise<boolean> => {
       const request = ++issued.current;
@@ -235,6 +236,16 @@ export function useWorkspace({
     }
     return queued.current.promise;
   }, [threadId, load]);
+
+  const refresh = useCallback((expectedDocumentSurface?: string) => {
+    const result = reload();
+    if (!expectedDocumentSurface) return result;
+    // A save can finish before React has rendered the loaded workspace. Check
+    // the applied head here, without starting another load or using a stale prop.
+    return result.then((ok) => ok && !!held.current?.tabs.some((tab) =>
+      tab.elements.some((e) => e.kind === "document" && e.surfaceId === expectedDocumentSurface && e.document !== null),
+    ));
+  }, [reload]);
 
   const retriedOnMount = useRef(false);
   useEffect(() => {

@@ -1529,6 +1529,19 @@ test.describe("a scroll region takes Tab, is named, shows the theme's ring and s
 
   for (const mode of ["light", "dark"] as const) {
     for (const width of [1440, 390]) {
+      test(`agent-page-live-document at ${width}, ${mode}: the résumé confirmation is visible inside the pane @size`, async ({ page }) => {
+        await setMode(page, mode);
+        await page.setViewportSize({ width, height: 844 });
+        await open(page, "agent-page-live-document");
+        const trigger = page.getByRole("button", { name: "Use as profile résumé" });
+        await trigger.click();
+        const panel = page.getByRole("region", { name: "Confirm profile résumé replacement" });
+        await expect(panel).toBeInViewport({ ratio: 0.99 });
+        await expect(panel).toBeFocused();
+        await panel.getByRole("button", { name: "Cancel" }).click();
+        await expect(trigger).toBeFocused();
+      });
+
       test(`agent-page-live-document at ${width}, ${mode}: inline code uses the theme font, and the expanded revision takes Tab and scrolls`, async ({ page }) => {
         await setMode(page, mode);
         await page.setViewportSize({ width, height: 900 });

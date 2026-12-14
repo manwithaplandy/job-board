@@ -38,7 +38,7 @@ export interface WorkspaceElementViewProps {
   /** The conversation thread id, for interactive live document saves and comments. */
   threadId?: string | null;
   /** Reloads the workspace after a direct human edit or comment on a live document. */
-  onRefreshWorkspace?: () => Promise<boolean>;
+  onRefreshWorkspace?: (expectedDocumentSurface?: string) => Promise<boolean>;
   /** True while the assistant is currently writing a reply. */
   agentBusy?: boolean;
 }

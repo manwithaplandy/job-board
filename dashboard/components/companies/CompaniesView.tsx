@@ -28,11 +28,11 @@ export function CompaniesView({
   const hasAnyCompanies = counts.all > 0;
   return (
     <WorkspacePage width="reading" gap={6}>
-      <PageHeader title="Companies" description={<>
-        Every company in the corpus, with your own include/exclude overrides. Override any
-        company — it sticks and re-scopes your board.{" "}
-        <Link href="/profile">Edit preferences</Link>
-      </>} />
+      <PageHeader
+        title="Companies"
+        description="Every company in the corpus, with your own include/exclude overrides. Override any company — it sticks and re-scopes your board."
+        actions={<Link href="/profile" isStandalone>Edit preferences</Link>}
+      />
       {hasAnyCompanies ? (
         <CompanyList
           companies={companies} counts={counts} state={state}
@@ -44,11 +44,11 @@ export function CompaniesView({
           title="No companies yet"
           description={canRefresh ? <>
             The classification corpus is empty.{" "}
-            <Link href="/admin/classification">Run a classification job</Link>{" "}
+            <Link href="/admin/classification" data-reading="">Run a classification job</Link>{" "}
             to populate it.
           </> : <>
             Companies appear here as the corpus is classified. Set your{" "}
-            <Link href="/profile">company preferences</Link>{" "}
+            <Link href="/profile" data-reading="">company preferences</Link>{" "}
             to steer which ones are surfaced.
           </>}
         />

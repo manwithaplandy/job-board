@@ -464,12 +464,11 @@ export const sunnyTheme = defineTheme({
     "status-dot": { "variant:accent": { backgroundColor: interaction } },
 
     // Short controls: Astryx sizes these below --size-element-*, so they are raised to 44px.
-    // A standalone Link is a control and gets a 44px box; a link inside running text (an
-    // Astryx Text, a paragraph, Markdown) is exempt. Link reflects no attribute for
-    // isStandalone, so the rule keys on where it sits: a pseudo-class block, `:not()`.
+    // Only links in marked prose use the line height. A list, table or text
+    // wrapper alone says nothing about whether the link is a separate action.
     link: {
       base: {
-        ":not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *)": {
+        ":not(:where([data-reading], [data-reading] p *, [data-consent] *))": {
           minHeight: "var(--size-element-md)",
           // A short word ("Terms") is a 44px-wide target too, and stays centred in it.
           minWidth: "var(--size-element-md)",
@@ -478,7 +477,7 @@ export const sunnyTheme = defineTheme({
         },
         // A link inside running text is underlined, so it is not told from the words around it
         // by colour alone. (A standalone link is a control and stays plain.)
-        ":where(.astryx-text *, .astryx-markdown *, p *, li *, td *, th *)": {
+        ":where([data-reading], [data-reading] p *, [data-consent] *)": {
           textDecorationLine: "underline",
           textUnderlineOffset: "3px",
         },

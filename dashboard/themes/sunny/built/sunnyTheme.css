@@ -1020,14 +1020,14 @@
     background-color: var(--color-interaction);
   }
 
-  .astryx-link:not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *) {
+  .astryx-link:not(:where([data-reading], [data-reading] p *, [data-consent] *)) {
     min-height: var(--size-element-md);
     min-width: var(--size-element-md);
     align-items: center;
     justify-content: center;
   }
 
-  .astryx-link:where(.astryx-text *, .astryx-markdown *, p *, li *, td *, th *) {
+  .astryx-link:where([data-reading], [data-reading] p *, [data-consent] *) {
     text-decoration-line: underline;
     text-underline-offset: 3px;
   }

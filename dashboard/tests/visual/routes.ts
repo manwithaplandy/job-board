@@ -51,8 +51,8 @@ export const VISUAL_ROUTES: VisualRoute[] = [
   { id: "agent-sandbox-harness", path: "/ui-gallery/sandbox-harness", access: "public", family: "agent", state: "sandbox-harness", shell: "none", source: "app/ui-gallery/sandbox-harness/page.tsx", harness: "tests/sandbox/sandbox.spec.ts" },
   { id: "agent-sandbox-harness-baseline-csp", path: "/ui-gallery/sandbox-harness/baseline-csp", access: "public", family: "agent", state: "sandbox-harness-baseline-csp", shell: "none", source: "app/ui-gallery/sandbox-harness/baseline-csp/page.tsx", harness: "tests/sandbox/sandbox.spec.ts" },
   // The Astryx theme proof page (Astryx plan Task 1): one of every control, read for computed
-  // styles in both modes by tests/theme/theme-contract.spec.ts. Task 14 gives it baselines.
-  { id: "theme-proof", path: "/ui-gallery/theme-proof", access: "public", family: "system-states", state: "theme-proof", shell: "none", source: "app/ui-gallery/theme-proof/page.tsx", harness: "tests/theme/theme-contract.spec.ts" },
+  // styles in both modes by tests/theme/theme-contract.spec.ts. Include it in the public baseline matrix.
+  { id: "theme-proof", path: "/ui-gallery/theme-proof", access: "public", family: "system-states", state: "theme-proof", shell: "none", source: "app/ui-gallery/theme-proof/page.tsx" },
   // The production profile settings forms with fixed data and a stubbed save action (Astryx plan Task 5),
   // driven by tests/theme/profile-forms.spec.ts: the first edit to each kind of field is kept, saved and reset.
   { id: "profile-forms-harness", path: "/ui-gallery/profile-forms", access: "public", family: "profile", state: "forms-harness", shell: "none", source: "app/ui-gallery/profile-forms/page.tsx", harness: "tests/theme/profile-forms.spec.ts" },

@@ -210,7 +210,7 @@ export function ReadingShell({
           <ShellHeading title={title} description={meta} size="3xl" />
           <Divider />
           {/* The page's own prose: Astryx Heading, Text, List and Link, as the page writes it. */}
-          <article>{children}</article>
+          <article data-reading="">{children}</article>
         </VStack>
       </Card>
     </VStack>

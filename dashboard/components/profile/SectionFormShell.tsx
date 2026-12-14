@@ -312,7 +312,7 @@ export function SectionFormShell({ action, submitLabel, children, onReset, onSav
               {Object.entries(state.fieldErrors).length > 0 && (
                 <ul>
                   {Object.entries(state.fieldErrors).map(([name, message]) => (
-                    <li key={name}><Link href={`#${fieldIds.get(name) ?? name}`}>{message}</Link></li>
+                    <li key={name}><Link href={`#${fieldIds.get(name) ?? name}`} isStandalone>{message}</Link></li>
                   ))}
                 </ul>
               )}

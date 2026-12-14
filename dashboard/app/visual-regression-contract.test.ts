@@ -57,6 +57,13 @@ describe("visual regression route inventory", () => {
     expect(VISUAL_ROUTES.find((route) => route.id === "reset-password-update")?.authState).toBe("normal");
     expect(readFileSync("components/rolefit/JobDetail.tsx", "utf8")).toContain("data-fit-score-ring");
     expect(readFileSync("components/analytics/Chart.tsx", "utf8")).toContain('data-ui-visual="data-viz"');
+    expect(readFileSync("components/ui/SystemStates.tsx", "utf8")).toContain("<article data-reading");
+    expect(readFileSync("app/signup/page.tsx", "utf8").match(/<Text as="p" data-consent/g)).toHaveLength(2);
+    const runtime = readFileSync("tests/visual/runtime-contracts.ts", "utf8");
+    for (const marker of [".astryx-icon", "[data-reading]", "[data-consent]", "data-fit-score-ring", 'data-ui-visual="data-viz"']) {
+      expect(runtime).toContain(marker);
+    }
+    expect(runtime).not.toContain(".rf-");
   });
 
   test("renders deterministic board stories through production board components", () => {
@@ -145,8 +152,11 @@ describe("visual regression route inventory", () => {
   });
 
   test("skips test-driver routes in the screenshot matrix, so they need no baseline", () => {
+    const proof = VISUAL_ROUTES.find((route) => route.id === "theme-proof");
+    expect(proof?.access).toBe("public");
+    expect(proof?.harness).toBeUndefined();
     const harnesses = VISUAL_ROUTES.filter((route) => route.harness);
-    expect(harnesses.map((route) => route.id)).toEqual(["agent-sandbox-harness", "agent-sandbox-harness-baseline-csp", "theme-proof", "profile-forms-harness", "board-harness", "board-detail-harness", "workspaces-harness", "agent-harness", "secondary-harness", "agent-surface-replay"]);
+    expect(harnesses.map((route) => route.id)).toEqual(["agent-sandbox-harness", "agent-sandbox-harness-baseline-csp", "profile-forms-harness", "board-harness", "board-detail-harness", "workspaces-harness", "agent-harness", "secondary-harness", "agent-surface-replay"]);
     for (const route of harnesses) {
       expect(route.access).toBe("public");
       expect(route.path.startsWith("/ui-gallery/")).toBe(true);

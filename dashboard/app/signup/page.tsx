@@ -27,7 +27,7 @@ export default function SignupPage() {
                 <TextField label="Password" name="password" type="password" autoComplete="new-password" required minLength={8} placeholder="••••••••" />
                 <SignupInviteCodeField />
               <EntryErrorAlert />
-              <Text as="p" type="supporting">
+              <Text as="p" data-consent="" type="supporting">
                 By creating an account you agree to the{" "}
                 <Link href="/terms" type="supporting">Terms of Service</Link> and{" "}
                 <Link href="/privacy" type="supporting">Privacy Policy</Link>.
@@ -35,7 +35,7 @@ export default function SignupPage() {
               <SubmitButton pendingLabel="Creating account…" isFullWidth>Create account</SubmitButton>
             </VStack>
           </form>
-          <Text as="p" type="supporting" justify="center">
+          <Text as="p" data-consent="" type="supporting" justify="center">
             Already have an account?{" "}
             <Link href="/login" type="supporting">Sign in</Link>
           </Text>

@@ -16,7 +16,7 @@ describe("analytics compact surface fixes", () => {
   });
   test("the companies page keeps its link to the preferences", () => {
     const companies = readFileSync("components/companies/CompaniesView.tsx", "utf8");
-    expect(companies).toContain('<Link href="/profile">Edit preferences</Link>');
+    expect(companies).toContain('<Link href="/profile" isStandalone>Edit preferences</Link>');
   });
   test("a KPI tile's trend shows the direction with its words and the prior week's number", () => {
     const snapshot = {

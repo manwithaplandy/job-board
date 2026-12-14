@@ -142,7 +142,7 @@ export default function ThemeProofPage() {
               <Link data-proof="link-short" href="/terms" isStandalone>Terms</Link>
             </HStack>
             <Text data-proof="inline-text">
-              A link inside running text, such as <Link data-proof="link-inline" href="/ui-gallery">the gallery</Link>, keeps the line&apos;s height.
+              A link inside running text, such as <Link data-proof="link-inline" data-reading="" href="/ui-gallery">the gallery</Link>, keeps the line&apos;s height.
             </Text>
           </VStack>
         </Card>

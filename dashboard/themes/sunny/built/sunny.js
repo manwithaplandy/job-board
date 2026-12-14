@@ -904,13 +904,13 @@ export const sunnyTheme = {
     },
     "link": {
       "base": {
-        ":not(:where(.astryx-text, .astryx-markdown, p, li, td, th) *)": {
+        ":not(:where([data-reading], [data-reading] p *, [data-consent] *))": {
           "minHeight": "var(--size-element-md)",
           "minWidth": "var(--size-element-md)",
           "alignItems": "center",
           "justifyContent": "center"
         },
-        ":where(.astryx-text *, .astryx-markdown *, p *, li *, td *, th *)": {
+        ":where([data-reading], [data-reading] p *, [data-consent] *)": {
           "textDecorationLine": "underline",
           "textUnderlineOffset": "3px"
         }

@@ -19,25 +19,41 @@ export async function assertRuntimeContracts(page: Page) {
         const style = getComputedStyle(element);
         return style.fontFamily === "serif" || style.backgroundColor === "rgb(239, 239, 239)" || (element.tagName === "SELECT" && style.appearance === "auto");
       }).map((element) => element.outerHTML.slice(0, 180));
-    const undersized = [...document.querySelectorAll("button,a[href],[role=button],[role=menuitem],[role=tab],[role=radio],input:not([type=hidden]),select,textarea,.rf-button,.rf-icon-button")]
+    // Astryx draws the field around its native input. Only the inputs delegate
+    // their hit area. A clear button or other control inside still has to fit.
+    const targetFor = (element: Element) => {
+      if (!(element instanceof HTMLInputElement)) return element;
+      if (element.type === "file") return element.closest(".astryx-file-input") ?? element.labels?.[0] ?? element;
+      if (element.type === "checkbox" || element.type === "radio") {
+        return element.closest(".astryx-selectable-card") ?? element.closest("label") ?? element;
+      }
+      return element.closest(".astryx-text-input") ?? element;
+    };
+    const undersized = [...document.querySelectorAll([
+      "button", "a[href]", "input:not([type=hidden])", "select", "textarea", "summary",
+      "[role=button]", "[role=menuitem]", "[role=menuitemradio]", "[role=menuitemcheckbox]",
+      "[role=tab]", "[role=radio]", "[role=checkbox]", "[role=switch]",
+    ].join(","))]
       .filter(visible)
-      // A link inside running text keeps its line's height (the theme's link rule; see the proof file).
-      .filter((element) => !(element.tagName === "A" && element.closest(".astryx-text,.astryx-markdown,p,li,td,th")))
-      // The 1px native file input delegates its focusable 44px hit target to the
-      // immediately following styled label (the documented FileUpload composite).
-      .filter((element) => !(element.matches(".rf-file-upload__input") && element.nextElementSibling?.matches("label.rf-button")))
+      // Only links in running copy keep the height of the surrounding line.
+      .filter((element) => !(element.matches("a:not([role])") && element.closest(
+        'a[data-reading], [data-reading] p, [data-consent], .astryx-markdown-paragraph',
+      )))
+      // The shell reveals its visually hidden skip link on keyboard focus.
+      .filter((element) => !(element.matches('a[data-testid="skip-to-content"]:not(:focus)') && getComputedStyle(element).clipPath === "inset(50%)"))
       .filter((element) => {
-        // A native checkbox/radio wrapped in its <label> is activated by a click anywhere
-        // on that label, so the label is the hit target that must meet the 44px minimum.
-        const target = element.matches("input[type=checkbox],input[type=radio]") && element.parentElement?.tagName === "LABEL" ? element.parentElement : element;
-        const rect = target.getBoundingClientRect();
+        const rect = targetFor(element).getBoundingClientRect();
         return rect.width < 44 || rect.height < 44;
       }).map((element) => ({
         tag: element.tagName,
         className: element.getAttribute("class"),
         label: element.getAttribute("aria-label") ?? ((element as HTMLInputElement).labels?.[0]?.textContent ?? element.textContent)?.trim().slice(0, 50),
+        width: targetFor(element).getBoundingClientRect().width,
+        height: targetFor(element).getBoundingClientRect().height,
       }));
-    const rawSvgs = [...document.querySelectorAll("svg:not(.rf-icon)")].filter((element) => !element.hasAttribute("data-fit-score-ring") && !element.closest('[data-ui-visual="data-viz"]'));
+    const rawSvgs = [...document.querySelectorAll("svg")].filter((element) =>
+      !element.matches("svg[data-fit-score-ring], .astryx-checkbox-indicator > svg.astryx-checkbox-indicator-check") &&
+      !element.closest('.astryx-icon, .astryx-spinner, [data-ui-visual="data-viz"]'));
     return {
       viewport,
       scrollWidth: document.documentElement.scrollWidth,

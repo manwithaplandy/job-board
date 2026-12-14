@@ -1,5 +1,5 @@
 "use client";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -27,33 +27,51 @@ export function ResumeUploadField({ onExtracted, hasUnsavedText = false }: Resum
   const [status, setStatus] = useState<string>("");
   const [filename, setFilename] = useState(EMPTY);
   const inputId = useId();
+  const pending = useRef<AbortController | null>(null);
+  const editor = useRef({ hasUnsavedText, onExtracted });
+  // The user can keep typing while the PDF is being read.
+  useLayoutEffect(() => {
+    editor.current = { hasUnsavedText, onExtracted };
+  }, [hasUnsavedText, onExtracted]);
+  useLayoutEffect(() => () => pending.current?.abort(), []);
 
   async function onChange(e: React.ChangeEvent<HTMLInputElement>) {
+    pending.current?.abort();
     const file = e.target.files?.[0];
     setFilename(file?.name ?? EMPTY);
-    if (!file) return;
+    if (!file) {
+      setStatus("");
+      return;
+    }
+    const request = new AbortController();
+    pending.current = request;
+    const { signal } = request;
     setStatus("Extracting…");
     const body = new FormData();
     body.append("file", file);
     try {
-      const res = await fetch("/api/resume/extract", { method: "POST", body });
+      const res = await fetch("/api/resume/extract", { method: "POST", body, signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         setStatus(UNREADABLE);
         return;
       }
       const { markdown } = (await res.json()) as { markdown: string };
+      if (signal.aborted) return;
       if (typeof markdown !== "string") {
         setStatus(UNREADABLE);
         return;
       }
-      if (hasUnsavedText && !window.confirm("Replace your unsaved résumé edits with the extracted PDF text?")) {
+      if (editor.current.hasUnsavedText && !window.confirm("Replace your unsaved résumé edits with the extracted PDF text?")) {
         setStatus("Extraction ready — your unsaved résumé edits were kept.");
         return;
       }
-      onExtracted(markdown);
+      editor.current.onExtracted(markdown);
       setStatus("Extracted — review the text below, then Save.");
     } catch {
-      setStatus(UNREADABLE);
+      if (!signal.aborted) setStatus(UNREADABLE);
+    } finally {
+      if (pending.current === request) pending.current = null;
     }
   }
 

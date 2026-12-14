@@ -28,6 +28,7 @@ export function ResumeSettingsForm({ profile, action = saveResumeSettings }: { p
       onReset={(values) => {
         const restored = values.get("resume_text");
         if (typeof restored === "string") setResumeText(restored);
+        setUploadKey((value) => value + 1);
       }}
       onSaved={(values) => {
         const saved = values.get("resume_text");

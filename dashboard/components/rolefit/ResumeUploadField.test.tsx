@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ResumeUploadField } from "./ResumeUploadField";
 
@@ -100,6 +100,32 @@ describe("ResumeUploadField", () => {
     fetchMock.mockRejectedValueOnce(new Error("offline"));
     pick(third.container, pdf());
     await status(message);
+    expect(onExtracted).not.toHaveBeenCalled();
+  });
+
+  test("an earlier response cannot replace a later file's text or status", async () => {
+    const first = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(first.promise).mockResolvedValueOnce(Response.json({ markdown: "Second" }));
+    const onExtracted = vi.fn();
+    const { container } = render(<ResumeUploadField onExtracted={onExtracted} />);
+    pick(container, pdf());
+    pick(container, new File(["%PDF"], "second.pdf", { type: "application/pdf" }));
+    await status("Extracted — review the text below, then Save.");
+    await act(async () => first.resolve(Response.json({ markdown: "First" })));
+    expect(onExtracted.mock.calls).toEqual([["Second"]]);
+    expect(screen.getByText("second.pdf")).toBeTruthy();
+  });
+
+  test("also protects edits made while the file was being read", async () => {
+    const pending = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const onExtracted = vi.fn();
+    const { container, rerender } = render(<ResumeUploadField onExtracted={onExtracted} />);
+    pick(container, pdf());
+    rerender(<ResumeUploadField hasUnsavedText onExtracted={onExtracted} />);
+    pending.resolve(Response.json({ markdown: "From the PDF" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
     expect(onExtracted).not.toHaveBeenCalled();
   });
 

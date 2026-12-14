@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ProfileRow } from "@/lib/types";
 import { ResumeSettingsForm } from "./ResumeSettingsForm";
@@ -61,6 +61,22 @@ describe("ResumeSettingsForm", () => {
 
     await waitFor(() => expect(confirm).toHaveBeenCalledWith("Replace your unsaved résumé edits with the extracted PDF text?"));
     expect((screen.getByRole("textbox", { name: /reviewed résumé text/i }) as HTMLTextAreaElement).value).toBe("Unsaved edit");
+  });
+
+  test("Cancel clears the file and ignores a late extraction response", async () => {
+    const pending = Promise.withResolvers<Response>();
+    vi.spyOn(globalThis, "fetch").mockReturnValueOnce(pending.promise);
+    const { container } = render(<ResumeSettingsForm profile={profile} />);
+    const file = container.querySelector<HTMLInputElement>('input[name="resume_pdf"]')!;
+    fireEvent.change(file, { target: { files: [new File(["pdf"], "discarded.pdf", { type: "application/pdf" })] } });
+    fireEvent.input(file);
+    expect(screen.getByText("Extracting…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => pending.resolve(Response.json({ markdown: "Canceled upload" })));
+    expect(screen.getByText("No file chosen")).toBeTruthy();
+    expect(screen.queryByText("discarded.pdf")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /review extracted text/i }));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /reviewed résumé text/i }).value).toBe("Reviewed experience");
   });
 
   test("Cancel restores an expanded controlled editor to its saved baseline", async () => {

@@ -88,8 +88,11 @@ export function InviteGenerator({ action = createInviteAction }: {
     }
   };
 
+  // WebKit can still block form submission after clearing a native date,
+  // even when validity.valid is true. Let submit validate both fields so
+  // an empty expiry is accepted and a partial one gets an inline error.
   return (
-    <form onSubmit={submit}>
+    <form noValidate onSubmit={submit}>
       <VStack gap={3} align="start">
         <div className="admin-fields admin-fields--generator">
           <TextInput label="Note" placeholder="Who is this for?" value={note} onChange={(next) => setNote(next.slice(0, 200))} />

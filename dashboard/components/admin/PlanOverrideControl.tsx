@@ -105,7 +105,7 @@ export function PlanOverrideControl({
             label={who ? `Override expiry (optional) for ${who}` : "Override expiry (optional)"}
             isLabelHidden
             format="system_date"
-            width={190}
+            width={228}
             hasClear
             {...expiry.inputProps}
           />

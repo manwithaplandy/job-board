@@ -1,0 +1,6 @@
+/* The text editor can reject a partial date on blur. Reserve its status
+   line so Save stays under the pointer on rejection and on correction.
+   The native picker has no text editor. */
+.astryx-field:has(.optional-date input[type="text"]):not(:has(.astryx-field-status)) {
+  padding-block-end: calc(var(--text-supporting-size) * var(--text-supporting-leading) + 2 * var(--spacing-2));
+}

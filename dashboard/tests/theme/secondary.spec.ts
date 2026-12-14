@@ -9,6 +9,27 @@ import { offPaletteColours, unreadableText } from "./paletteSweep";
 // records into [data-testid=posted] (see app/ui-gallery/secondary: page.tsx is a server component composed as the real pages are; Leaves.tsx and HarnessStubs.tsx are the client parts).
 
 const VIEWS = ["analytics", "tenants", "invites", "classification"] as const;
+// Repeated labels occur in the summary, funnel and health cards. Pin the full accessible
+// names independently of the production glossary so a missing or renamed button fails.
+const INFO_TIPS = [
+  ["Discovery jobs. Jobs in the default discovery pool. Source availability may be open or unknown; discovery expiry does not mean employer closure.", 1],
+  ["Not yet reviewed. Discovery jobs the reviewer hasn't scored yet — the review backlog. Lower means the reviewer is keeping up with new postings.", 2],
+  ["Approved matches. Jobs the reviewer scored as a genuine fit for your profile — the shortlist worth applying to.", 4],
+  ["Applied. Jobs you've submitted an application to. The end of the funnel — higher means more of the approved matches converted to applications.", 2],
+  ["Companies tracked. Companies accepted for tracking — we poll their ATS for open jobs.", 1],
+  ["Found by discovery. Companies the discovery pipeline found automatically (rather than ones added by hand).", 1],
+  ["Verdicts. Counts every classified company, including a few you added by hand — so these can total slightly more than the discovery-only 'Classified' stage above.", 1],
+  ["Included. Companies accepted for tracking — we poll their ATS for open jobs.", 3],
+  ["Excluded. Companies the classifier decided not to track (wrong industry, non-tech, unverifiable, etc.). High is normal — it keeps the board relevant.", 3],
+  ["Unknown. The classifier couldn't confidently decide include or exclude for this company — usually thin or unverifiable public data.", 2],
+  ["Awaiting classification. Discovery-found companies not yet classified with global metadata (industry, size, country). Admin-launched classification jobs work through this queue; lower means it's caught up.", 1],
+  ["Gate-rejected. Filtered out by the cheap first-pass check because the job clearly doesn't fit. High numbers here are normal and save review cost.", 3],
+  ["Denied. Jobs the reviewer scored as not a fit after full review. Expected to dwarf approvals.", 3],
+  ["Manually rejected. A job you rejected by hand, overriding the reviewer's approval. Counts toward denials.", 1],
+  ["Errors. Individual items that threw an error during processing. Small counts are routine; a spike is worth investigating.", 5],
+  ["Ingested. New candidate companies pulled in for classification. Higher just means more raw leads to sort through — neither good nor bad on its own.", 2],
+  ["Run-end backlog. How many companies were still awaiting classification when the last run finished. Lower is better; 0 means fully caught up.", 1],
+] as const;
 const URL = (view: string, extra = "") => `/ui-gallery/secondary?view=${view}${extra}`;
 type Call = { name: string; args: unknown[] };
 const posted = async (page: Page): Promise<Call[]> => JSON.parse((await page.getByTestId("posted").textContent()) ?? "[]");
@@ -177,6 +198,30 @@ for (const mode of ["light", "dark"] as const) {
         expect(reading.unassessed, "text over a background-image").toEqual([]);
       });
     }
+
+    test("touch date fields: assess the visible value or placeholder once at 320 and 390 @size", async ({ page }) => {
+      test.skip(!isTouch(), "only the touch field uses a native date input with a text overlay");
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const [view, expected] of [["tenants", ["2026-12-31", "Select a date"]], ["invites", ["Select a date"]]] as const) {
+          await open(page, view);
+          const overlays = page.locator("input[type=date] + span[aria-hidden=true]");
+          await expect(overlays).toHaveText([...expected]);
+          const scope = ".astryx-date-input";
+          const reading = await unreadableText(page, scope);
+          expect(reading.failures, `${view} at ${width}`).toEqual([]);
+          expect(reading.unassessed).toEqual([]);
+          expect(reading.read, "one reading per date").toBe(expected.length);
+          expect(reading.fields, "each visible date counts as a field").toBe(expected.length);
+          expect(await offPaletteColours(page, mode === "light" ? 0 : 1)).toEqual([]);
+          // Deliberately erase just the visible placeholder. Its transparent native input stays unchanged.
+          await overlays.last().evaluate((el) => { el.style.color = getComputedStyle(el.closest(".astryx-date-input")!).backgroundColor; });
+          const erased = await unreadableText(page, scope);
+          expect(erased.unassessed).toEqual([]);
+          expect(erased.failures).toEqual([expect.stringMatching(/Select a date.*1\.00:1/)]);
+        }
+      }
+    });
 
     test("tables at 390: no page scroll, a focusable scroll region inside, named, with the theme's focus ring", async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 900 });
@@ -1461,7 +1506,12 @@ test.describe("smaller items", () => {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await open(page, "analytics");
-      const result = await page.evaluate(() => {
+      const main = page.getByRole("main");
+      await expect(main.getByRole("button"), `${width}: every tip button`).toHaveCount(INFO_TIPS.reduce((sum, [, n]) => sum + n, 0));
+      for (const [name, count] of INFO_TIPS) {
+        await expect(main.getByRole("button", { name, exact: true }), `${width}: ${name}`).toHaveCount(count);
+      }
+      const clash = await page.evaluate(() => {
         const els = [...document.querySelectorAll<HTMLElement>("button, a[href], input:not([type=hidden]), textarea, select, [role=combobox], [role=switch], [role=tab], [role=checkbox], [role=radio], [tabindex='0']")]
           .filter((e) => !e.closest("[aria-hidden=true]") && getComputedStyle(e).visibility !== "hidden" && e.getClientRects().length > 0);
         const boxes = els.map((e) => ({ e, r: e.getBoundingClientRect() }));
@@ -1476,10 +1526,9 @@ test.describe("smaller items", () => {
             if (w > 0.5 && h > 0.5) clash.push(`${name(boxes[i].e)} (${Math.round(a.width)}x${Math.round(a.height)}) and ${name(boxes[j].e)} (${Math.round(b.width)}x${Math.round(b.height)}) overlap by ${Math.round(w)}x${Math.round(h)}`);
           }
         }
-        return { tips: document.querySelectorAll(".analytics-info-tip > button").length, clash };
+        return clash;
       });
-      expect(result.tips, `${width}: the info tips are on the page`).toBeGreaterThanOrEqual(30);
-      expect(result.clash, `${width}: no two targets intersect`).toEqual([]);
+      expect(clash, `${width}: no two targets intersect`).toEqual([]);
       expect(await smallControls(page), `${width}: and every one is still 44x44`).toEqual([]);
     }
   });

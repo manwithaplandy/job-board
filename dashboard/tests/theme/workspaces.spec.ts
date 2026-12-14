@@ -1630,6 +1630,20 @@ test.describe("the tracker's date field takes a click anywhere in its box @size"
 });
 
 // Task 8 fix round 3: every colour on the five pages is a palette value, in both modes, with their popups open.
+const PAGE_TITLES = {
+  shortlist: "Shortlist", applications: "Applications", documents: "Documents",
+  "looking-for": "What I'm looking for", companies: "Companies",
+};
+
+// A calendar can finish opening before the adjacent fields' focus rings settle.
+// Poll only the popup and the controls gaining and losing focus, never the document.
+function settled(target: Locator) {
+  return expect.poll(() => target.evaluate((el) => {
+    const root = el.matches("[role=combobox]") ? el.parentElement! : el.closest("[popover], dialog")!;
+    return root.getAnimations({ subtree: true }).some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
+  }), "the popup and focus transitions finished").toBe(false);
+}
+
 /** The selectors each fixture holds (all visible at 1440), and what each opens. */
 const POPUP_FIELDS: Record<(typeof PAGES)[number], { name: string; count: number; popup: "listbox" | "calendar" }[]> = {
   shortlist: [{ name: "Verdict", count: 1, popup: "listbox" }, { name: "Arrangement", count: 1, popup: "listbox" }],
@@ -1648,19 +1662,27 @@ for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
       test(`${p}: every colour painted at rest is a palette value and every text reads, with its menus open`, async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await open(page, p);
+        const main = page.getByRole("main");
+        const title = main.getByRole("heading", { level: 1, name: PAGE_TITLES[p], exact: true });
+        await expect(title, `${p}: the requested workspace rendered`).toBeVisible();
+        // An unrelated paused animation must never block a popup's reading.
+        await title.evaluate((el) => el.animate([{ transform: "none" }, { transform: "none" }], 1000).pause());
         // Task 8 review follow-up: the reading sweep runs here too, so the pages' field values and placeholders are read.
-        const reads = async (state: string) => {
-          const reading = await unreadableText(page);
+        const reads = async (state: string, scope?: string) => {
+          const reading = await unreadableText(page, scope);
+          expect(reading.read, `${state}: text was assessed`).toBeGreaterThan(0);
           expect(reading.failures, `${state}: reading`).toEqual([]);
           expect(reading.unassessed, `${state}: text over a background-image`).toEqual([]);
         };
         expect(await offPaletteColours(page, m), "at rest").toEqual([]);
+        await reads(`${p}: the workspace body`, "main, [role=main]");
         await reads("at rest");
         // Open every selector the page is expected to have, so its list is read too (Task 8 review follow-up F5: the
         // sweep ran on whatever comboboxes it found, so a selector that went missing or did not open swept a resting
         // page). Each is asserted present, opened, and its popup shown with a row in it before the sweep.
         const expected = POPUP_FIELDS[p];
         await expect(page.getByRole("combobox"), "every combobox on the page is one the sweep opens").toHaveCount(expected.reduce((n, f) => n + f.count, 0));
+        let previous: Locator | undefined;
         for (const field of expected) {
           const boxes = page.getByRole("combobox", { name: field.name, exact: true });
           await expect(boxes, `${field.name}: on the page`).toHaveCount(field.count);
@@ -1672,8 +1694,8 @@ for (const [scheme, m] of [["light", 0], ["dark", 1]] as const) {
             await expect(box, `${field.name} ${i + 1}: open`).toHaveAttribute("aria-expanded", "true");
             const popup = field.popup === "listbox" ? page.getByRole("listbox").getByRole("option") : page.getByRole("dialog", { name: "Choose date" }).getByRole("gridcell");
             await expect(popup.first(), `${field.name} ${i + 1}: its ${field.popup} shows a row`).toBeVisible();
-            // Its opening transitions have run (finite animations only), so no colour is read mid-way.
-            await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => undefined))));
+            await Promise.all([settled(popup.first()), settled(box), previous && settled(previous)]);
+            previous = box;
             expect(await offPaletteColours(page, m), `with ${field.name} ${i + 1} open`).toEqual([]);
             await reads(`with ${field.name} ${i + 1} open`);
             await page.keyboard.press("Escape");

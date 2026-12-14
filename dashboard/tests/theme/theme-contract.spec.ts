@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { palette } from "../../themes/sunny/palette";
 import { contrast } from "../../lib/theme/contrast";
+import { fitColor } from "../../lib/rolefit/fit";
 import { offPaletteColours, unreadableText } from "./paletteSweep";
 
 // The theme contract (Astryx plan Task 1, spec sections 2, 5 and 6): every control on
@@ -1393,8 +1394,9 @@ for (const mode of MODES) {
       expect(await offPaletteColours(page, mode.m)).toEqual([]);
     });
 
-test("every colour of each popup layer is a palette value: the account menu, a filter menu, the popover, the selector's list, the calendar and the toast", async ({ page }) => {
+    test("every colour of each popup layer is a palette value: the account menu, a filter menu, the popover, the selector's list, the calendar and the toast", async ({ page }) => {
       await page.goto(PROOF);
+      await page.waitForFunction(hydrated);
       const sweepWith = async (open: () => Promise<void>, shown: Locator, name: string) => {
         await open();
         await expect(shown.first(), name).toBeVisible();
@@ -1523,6 +1525,7 @@ for (const mode of MODES) {
 
     test("every piece of text is readable: 4.5:1 (3:1 when large) on the page at rest and with each popup layer open: a tooltip, a slider's value tooltip, a menu, a select list, a popover, the calendar, a dialog and a toast", async ({ page }) => {
       await page.goto(PROOF);
+      await page.waitForFunction(hydrated);
       const resting = await unreadableText(page);
       expect(resting.failures, "the page at rest").toEqual([]);
       expect(resting.unassessed, "the page at rest: text over a background-image").toEqual([]);
@@ -1580,6 +1583,7 @@ for (const mode of MODES) {
 
     test("a row of a menu or a select list takes the palette's muted surface under the pointer (and when it is the chosen one), not a translucent black or white; its text reads", async ({ page }) => {
       await page.goto(PROOF);
+      await page.waitForFunction(hydrated);
       const muted = palette.muted[mode.m];
       const rowFill = (row: Locator) => row.evaluate((el) => getComputedStyle(el).backgroundColor);
       const check = async (name: string, row: Locator) => {
@@ -1643,16 +1647,15 @@ for (const mode of MODES) {
         `<div style="opacity: .2"><p style="color: ${ink}">Text in a faded group</p></div>`,
         `<div style="background-color: rgba(${r}, ${g}, ${b}, .06); padding: 8px"><p style="color: ${ink}">Readable on a translucent tint</p></div>`,
       ].join(""));
-      const sweep = await unreadableText(page);
+      const sweep = await unreadableText(page, "[data-sweep-fixture]");
       expect(sweep.unassessed.filter((line) => line.includes("Ink on a gradient")), "the gradient text is not assessed").toHaveLength(1);
       expect(sweep.failures.filter((line) => line.includes("Ink on a gradient")), "nor scored as if the gradient were not there").toEqual([]);
       expect(sweep.failures.filter((line) => line.includes("Text in a faded group")), "the faded text fails").toHaveLength(1);
       expect([...sweep.failures, ...sweep.unassessed].filter((line) => line.includes("Readable on a translucent tint")), "the tinted text passes").toEqual([]);
+      expect(sweep.read, "the faded text and the readable tint were assessed").toBe(2);
     });
 
-    // Astra's re-review of the follow-up: the one-colour gradient counts as a fill only when it covers the box, and a
-    // ruling's lower bar is a floor, not a waiver.
-    test("reading: a one-colour gradient that covers a speck is not a backdrop, and ruled-in initials still fail under their floor", async ({ page }) => {
+    test("reading: a one-colour gradient must cover the box, and small initials must reach 4.5:1", async ({ page }) => {
       await page.goto(PROOF, { waitUntil: "networkidle" });
       const ink = rgb(palette.text[mode.m]);
       const fill = rgb(palette.field[mode.m]);
@@ -1660,11 +1663,14 @@ for (const mode of MODES) {
         `<div style="background-image: linear-gradient(${fill}, ${fill}); background-size: 1px 1px; background-repeat: no-repeat; padding: 8px"><span style="color: ${ink}">Ink over a speck of gradient</span></div>`,
         `<div style="background-image: linear-gradient(${fill}, ${fill}); padding: 8px"><span style="color: ${ink}">Ink over an even tint</span></div>`,
         `<span class="job-card__logo" style="background-color: ${ink}; color: ${ink}; display: inline-block; padding: 8px">ZQ</span>`,
+        `<span class="job-card__logo" style="font-size: 13px; background: ${palette.fieldBorder[0]}; color: ${palette.logoInk[0]}">AB</span>`,
       ].join(""));
-      const sweep = await unreadableText(page);
+      const sweep = await unreadableText(page, "[data-sweep-fixture]");
       expect(sweep.unassessed.filter((line) => line.includes("Ink over a speck")), "the speck is not taken for a backdrop").toHaveLength(1);
       expect([...sweep.failures, ...sweep.unassessed].filter((line) => line.includes("Ink over an even tint")), "the even tint is a fill and reads").toEqual([]);
-      expect(sweep.failures.filter((line) => line.includes('"ZQ"')), "initials in their own fill fail the 3:1 floor").toHaveLength(1);
+      expect(sweep.failures.filter((line) => line.includes('"ZQ"')), "initials in their own fill fail").toHaveLength(1);
+      expect(sweep.failures).toContainEqual(expect.stringMatching(/"AB".*needs 4\.5/));
+      expect(sweep.read, "the even tint and both sets of initials were assessed").toBe(3);
     });
 
     test("reading: a field whose value ink is its fill, and a placeholder in the field's fill, are each reported", async ({ page }) => {
@@ -1680,11 +1686,70 @@ for (const mode of MODES) {
         ].join(""),
         `[data-sweep-fixture] .sweep-pale::placeholder { color: ${fill}; opacity: 1; }`,
       );
-      const sweep = await unreadableText(page);
+      const sweep = await unreadableText(page, "[data-sweep-fixture]");
       expect(sweep.failures.filter((line) => line.startsWith("input[Value in its fill] value:")), "the populated field").toHaveLength(1);
       expect(sweep.failures.filter((line) => line.startsWith("input[Pale placeholder] placeholder:")), "the placeholder").toHaveLength(1);
       expect(sweep.failures.filter((line) => line.includes("Readable textarea")), "a readable field passes").toEqual([]);
-      expect(sweep.fields, "the fields were read").toBeGreaterThanOrEqual(3);
+      expect(sweep.unassessed).toEqual([]);
+      expect(sweep.fields, "both inputs and the readable textarea were assessed").toBe(3);
+    });
+
+    test("reading: opacity fades a group once, after an opaque fill covers an image inside the group", async ({ page }) => {
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      // Black ink on white over black at .5 is black on 50% grey (5.28:1). Two .5 groups give 2.02:1.
+      const image = "linear-gradient(black, white)";
+      await inject(page, `<div style="background: black; color: black">
+        <div style="opacity: .5; background: white">Same box</div>
+        <div style="opacity: .5; background: ${image}"><p style="color: black; background: white">Covered image</p></div>
+        <div style="opacity: .5"><p style="opacity: .5; color: black; background: white">Nested groups</p></div>
+        <div style="background: ${image}"><p style="opacity: .5; color: black; background: white">Image outside group</p></div>
+      </div>`);
+      const sweep = await unreadableText(page, "[data-sweep-fixture]");
+      expect.soft(sweep.failures).toEqual([expect.stringMatching(/Nested groups.*2\.02:1/)]);
+      expect.soft(sweep.unassessed).toEqual([expect.stringContaining("Image outside group")]);
+      expect(sweep.read, "both readable fills and the nested groups were assessed").toBe(3);
+    });
+
+    test("inline oklch cannot hide a gradient stop, a child's ink, or a score chip's border", async ({ page }) => {
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      const { strong, textOn } = fitColor(92);
+      const fill = palette.field[mode.m];
+      await inject(page, `
+        <div style="background: linear-gradient(${fill}, ${strong}, ${fill})">
+          Gradient text<span style="background: ${fill}; color: ${fill}">Unreadable child</span>
+        </div>
+        <div data-job-card><span class="job-card__fit" style="background: ${strong}; color: ${textOn}; border-top: 1px solid ${strong}">92</span></div>
+        <div style="background: ${strong}; color: ${textOn}">Outside the score</div>
+      `);
+      const found = await offPaletteColours(page, mode.m);
+      expect.soft(found).toContainEqual(expect.stringMatching(/background-image oklch\(/));
+      expect.soft(found).toContainEqual(expect.stringMatching(/"92".*border-top-color oklch\(/));
+      expect.soft(found).toContainEqual(expect.stringMatching(/Outside the score.*background-color oklch\(/));
+      expect.soft(found.filter((line) => line.includes('"92"'))).toHaveLength(1);
+      const sweep = await unreadableText(page, "[data-sweep-fixture]");
+      expect.soft(sweep.failures).toEqual([expect.stringContaining("Unreadable child")]);
+      expect.soft(sweep.unassessed).toEqual([expect.stringContaining("Gradient text")]);
+      expect(sweep.read, "the child and both score-coloured labels were assessed").toBe(3);
+    });
+
+    test("both sweeps use a selected option's label and the painted text fill of values and placeholders", async ({ page }) => {
+      await page.goto(PROOF, { waitUntil: "networkidle" });
+      const ink = palette.logoInk[0];
+      const off = "rgb(1, 2, 3)";
+      await inject(page, `
+        <select aria-label="Label only" style="color: ${off}; background: ${off}"><option selected label="Only label"></option></select>
+        <input aria-label="Autofilled" value="Typed words" style="color: ${ink}; background: ${off}; -webkit-text-fill-color: ${off}">
+        <input aria-label="Filled placeholder" placeholder="Search" style="background: ${off}">
+        <input type="date" aria-label="No overlay" style="color: transparent">
+      `, `[data-sweep-fixture] input::placeholder { color: ${ink}; -webkit-text-fill-color: ${off}; }`);
+      const found = await offPaletteColours(page, mode.m);
+      expect.soft(found).toContainEqual(expect.stringMatching(/^select.*color \(value\) rgb\(1, 2, 3\)/));
+      expect.soft(found.filter((line) => line.includes("-webkit-text-fill-color") && line.includes(off))).toHaveLength(2);
+      const sweep = await unreadableText(page, "[data-sweep-fixture]");
+      for (const name of ["Label only", "Autofilled", "Filled placeholder", "No overlay"]) {
+        expect.soft(sweep.failures, name).toContainEqual(expect.stringContaining(`[${name}]`));
+      }
+      expect(sweep.fields).toBe(4);
     });
 
     test("palette: a gradient's stops, a field's value ink and a placeholder's ink must be palette values", async ({ page }) => {
@@ -1696,6 +1761,7 @@ for (const mode of MODES) {
         page,
         [
           `<div style="background-image: linear-gradient(${ink}, rgb(1, 2, 3)); height: 20px"></div>`,
+          `<div style="background-image: image-set(radial-gradient(circle at 25% 25%, ${ink}, color(display-p3 .2 .3 .4)) 1x); height: 20px"></div>`,
           `<input aria-label="Off-palette value" value="Typed words" style="color: rgb(4, 5, 6); background-color: ${fill}; border: 1px solid ${ink}">`,
           `<input aria-label="Off-palette placeholder" placeholder="Search roles" class="sweep-off" style="color: ${ink}; background-color: ${fill}; border: 1px solid ${ink}">`,
         ].join(""),
@@ -1703,6 +1769,7 @@ for (const mode of MODES) {
       );
       const found = await offPaletteColours(page, mode.m);
       expect(found.filter((line) => line.includes("background-image rgb(1, 2, 3)")), "the gradient's stop").toHaveLength(1);
+      expect(found, "a nested gradient with an unsupported stop").toContainEqual(expect.stringContaining("background-image color(display-p3"));
       expect(found.filter((line) => line.includes("color (value) rgb(4, 5, 6)")), "the value's ink").toHaveLength(1);
       expect(found.filter((line) => line.includes("::placeholder color rgb(7, 8, 9)")), "the placeholder's ink").toHaveLength(1);
     });

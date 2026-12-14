@@ -21,6 +21,7 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 
 // The public board: what a signed-out visitor sees at / and /board. It lists open roles
 // with client-side search, facets and sort, and opens one role's posting beside the list.
@@ -107,7 +108,14 @@ export function RolefitBoard({
 
   // UI state
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Undefined until the deep link has been read. An expired or off-page id
+  // must not hide the list on a phone or request details for a missing row.
+  const [requestedId, setSelectedId] = useState<string | null>();
+  const selectedJob = useMemo(
+    () => requestedId ? jobs.find((j) => j.id === requestedId) ?? null : null,
+    [jobs, requestedId],
+  );
+  const selectedId = selectedJob?.id ?? null;
   // The selection as the board's own keys last left it. `latestSelection` is the committed selection, moved ahead
   // by each key press so two presses inside one render step twice; `keySelection` holds the selection a key press
   // asked for until the selection effect has seen it, which is how that effect knows a change came from a key.
@@ -297,17 +305,12 @@ export function RolefitBoard({
     const job = new URLSearchParams(window.location.search).get("job");
     // The URL is only readable after mount; seeding in an initializer would diverge from SSR.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (job) setSelectedId(job);
+    setSelectedId(job);
   }, []);
-  const firstUrlMirror = useRef(true);
   useEffect(() => {
-    // Skip the mount pass so it can't erase a deep-linked ?job= before the seed applies;
-    // the seed's state change re-runs this with the resolved selection.
-    if (firstUrlMirror.current) {
-      firstUrlMirror.current = false;
-      return;
-    }
+    if (requestedId === undefined) return;
     const params = new URLSearchParams(window.location.search);
+    if (params.get("job") === selectedId) return;
     if (selectedId) params.set("job", selectedId);
     else params.delete("job");
     const qs = params.toString();
@@ -316,7 +319,7 @@ export function RolefitBoard({
       "",
       window.location.pathname + (qs ? `?${qs}` : "") + window.location.hash,
     );
-  }, [selectedId]);
+  }, [requestedId, selectedId]);
 
   const discoveryJobs = useMemo(() => jobs.filter(j =>
     (j.lifecycle && (j.lifecycle.feedEnabled || j.lifecycle.sourceEnabled)
@@ -389,11 +392,6 @@ export function RolefitBoard({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [visibleIds, openMenu]);
-
-  const selectedJob = useMemo(
-    () => jobs.find((j) => j.id === selectedId) ?? null,
-    [jobs, selectedId],
-  );
 
   // The description and apply link are not in the list payload — fetch them on job-open
   // and cache by id. JobDetail renders them as they arrive, so the lightweight detail view
@@ -579,15 +577,19 @@ export function RolefitBoard({
       />
       </header>
       <main id="board-main" tabIndex={-1} className="board-main">
+      {!selectedJob && <VisuallyHidden as="h1">Job board</VisuallyHidden>}
       <HStack gap={4} vAlign="center" wrap="wrap" className="board-lifecycle">
         <CheckboxInput
           label="Include older live jobs"
           value={includeOlderLive}
           onChange={(enabled) => {
             setIncludeOlderLive(enabled);
+            setSelectedId(null);
             const url = new URL(window.location.href);
             if (enabled) url.searchParams.set("older", "1"); else url.searchParams.delete("older");
-            url.searchParams.delete("page"); router.push(url.pathname + url.search);
+            url.searchParams.delete("job");
+            url.searchParams.delete("page");
+            router.push(url.pathname + url.search);
           }}
         />
         {discoveryTotal !== undefined && (

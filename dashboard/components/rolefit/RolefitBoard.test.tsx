@@ -97,10 +97,41 @@ afterEach(() => {
 });
 
 describe("the public board", () => {
+  test("the job board has a top-level heading before a job is selected", () => {
+    window.history.replaceState({}, "", "/");
+    mockFetch();
+    render(<RolefitBoard {...baseProps} />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Job board");
+  });
+
+  test("a stale job link leaves the phone list usable without requesting unavailable details", () => {
+    stubMatchMedia(true);
+    window.history.replaceState({}, "", "/board?job=gone&older=1#results");
+    const calls = mockFetch();
+    render(<RolefitBoard {...baseProps} />);
+    expect(document.querySelector("[data-board-mode=list]")).toBeTruthy();
+    expect(screen.getByText("Staff Engineer")).toBeTruthy();
+    expect(screen.queryByText("Select a role")).toBeNull();
+    expect(calls.some((path) => path.startsWith("/api/jobs/"))).toBe(false);
+    expect(location.pathname + location.search + location.hash).toBe("/board?older=1#results");
+  });
+
+  test("the older-live switch returns to the list on the first page", async () => {
+    stubMatchMedia(true);
+    window.history.replaceState({}, "", "/board?job=job-1&page=2");
+    mockFetch();
+    render(<RolefitBoard {...baseProps} />);
+    expect(await screen.findByRole("heading", { name: "Staff Engineer", level: 1 })).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include older live jobs" }));
+    expect(push).toHaveBeenCalledWith("/board?older=1");
+    expect(document.querySelector("[data-board-mode=list]")).toBeTruthy();
+  });
+
   test("a deep-linked role opens with its description and apply link from the detail read", async () => {
     const calls = mockFetch({ body: { description: "Build the platform.", url: "https://boards.greenhouse.io/acme/jobs/1" } });
     render(<RolefitBoard {...baseProps} />);
     expect(await screen.findByRole("heading", { name: "Staff Engineer", level: 1 })).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     fireEvent.click(await screen.findByRole("button", { name: /Show full job description/ }));
     expect(screen.getByText("Build the platform.")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Apply/ }).getAttribute("href")).toBe("https://boards.greenhouse.io/acme/jobs/1");

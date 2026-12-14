@@ -148,6 +148,21 @@ test("with three tabs the header has a tab list of three and one visible panel, 
   expect(panels(container)).toHaveLength(1);
 });
 
+test("Home, End and arrows show the focused workspace panel and skip the pending tab", async () => {
+  const building = { toolName: "edit_workspace", input: { ops: [{ op: "add_tab", tabId: "new", label: "Pending" }] } };
+  render(<Harness initial={loadOf(["One", "Two", "Three"])} building={building} />);
+  const tabs = screen.getAllByRole("tab");
+  expect(tabs).toHaveLength(4);
+  expect(tabs[3].getAttribute("aria-disabled")).toBe("true");
+  tabs[2].focus();
+  for (const [key, index] of [["Home", 0], ["ArrowRight", 1], ["End", 2], ["ArrowLeft", 1]] as const) {
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key }); });
+    expect(document.activeElement).toBe(tabs[index]);
+    expect(tabs[index].getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[index].id);
+  }
+});
+
 test("selecting a tab mounts its panel; going back leaves both in the DOM, the other hidden", () => {
   const { container } = render(<Harness initial={loadOf(["One", "Two", "Three"])} />);
   const third = panels(container)[0];

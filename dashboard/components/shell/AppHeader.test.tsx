@@ -127,10 +127,11 @@ describe("AppHeader", () => {
     expect(within(nav).getAllByRole("link", { name: "Agent" })[0].closest(".shell-nav-wide")).not.toBeNull();
   });
 
-  test("the menu button opens a modal drawer that Escape closes", async () => {
+  test.each(["keyboard", "tap"])("the menu button opens a modal drawer and Escape returns focus after a %s open", async (method) => {
     render(<AppHeader current="board" email="person@example.com" />);
     expect(trigger().getAttribute("aria-expanded")).toBe("false");
-    trigger().focus();
+    // A WebKit tap, like fireEvent.click(), does not focus the button first.
+    if (method === "keyboard") trigger().focus();
     const drawer = openMenu();
     expect(trigger().getAttribute("aria-expanded")).toBe("true");
     expect(trigger().getAttribute("aria-controls")).toBe(drawer.id);

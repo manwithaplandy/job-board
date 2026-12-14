@@ -151,7 +151,18 @@ export function WorkspacePane({
   return (
     <aside ref={asideRef} className="agent-ws" data-agent={PANE_HOOK.workspace} aria-label={WORKSPACE_LABEL} hidden={state.hidden} inert={inert}>
       {/* A plain group, not a header: the pane sits inside the page's main and is no banner. */}
-      <div className="agent-ws-header" data-workspace-part="header">
+      <div
+        className="agent-ws-header"
+        data-workspace-part="header"
+        onKeyDown={(event) => {
+          // Astryx moves focus (and skips disabled tabs) before the key bubbles
+          // here. Follow it with the selected panel, just as a click would.
+          if (!["Home", "End", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+          const focused = event.currentTarget.querySelector<HTMLElement>('[role="tab"]:focus');
+          const id = focused?.dataset.tabValue;
+          if (id && id !== active) selectTab(id);
+        }}
+      >
         {single ? (
           <Heading level={3} id={titleId} className="agent-ws-title" data-workspace-part="title">
             {title}

@@ -24,7 +24,12 @@ export function AppNavMenuButton({ open, drawerId, onToggle }: { open: boolean; 
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={drawerId}
-        onClick={onToggle}
+        onClick={(event) => {
+          // WebKit taps don't focus buttons. Give the dialog a return target
+          // before it opens, even when another link previously had focus.
+          event.currentTarget.focus({ preventScroll: true });
+          onToggle();
+        }}
       />
     </div>
   );

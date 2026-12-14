@@ -15,7 +15,9 @@ import { deleteMyAccount, type DeleteAccountState } from "@/app/actions/account"
 // The export is a file download from an API route: a plain anchor, so the browser fetches
 // it once, as it always did, rather than the router prefetching and soft-navigating to it.
 function PlainAnchor(props: ComponentPropsWithoutRef<"a">) {
-  return <a {...props} data-ui-contract-composite="the anchor an Astryx Button renders for a file download, not routed" />;
+  // The server supplies a filename for the real download. An inline sample has no response headers.
+  const download = props.href?.startsWith("data:application/json,") ? "rolefit-sample.json" : undefined;
+  return <a {...props} download={download} data-ui-contract-composite="the anchor an Astryx Button renders for a file download, not routed" />;
 }
 
 // Export stays ahead of deletion so a user can recover their data before erasing it.
@@ -30,7 +32,7 @@ function DeleteAccountButton() {
 // badge, as the old label said it in the danger colour, and by the destructive button.
 export type DeleteAction = (previous: DeleteAccountState, formData: FormData) => Promise<DeleteAccountState>;
 
-export function DangerZone({ deleteAction = deleteMyAccount }: { deleteAction?: DeleteAction }) {
+export function DangerZone({ deleteAction = deleteMyAccount, exportHref = "/api/account/export" }: { deleteAction?: DeleteAction; exportHref?: string }) {
   const [state, action] = useActionState<DeleteAccountState, FormData>(deleteAction, null);
   const [confirm, setConfirm] = useState("");
   return (
@@ -44,7 +46,7 @@ export function DangerZone({ deleteAction = deleteMyAccount }: { deleteAction?: 
             Download everything we hold about you (profile, reviews, generated packages, and
             links to your uploaded résumé files) as a JSON file.
           </Text>
-          <Button as={PlainAnchor} href="/api/account/export" variant="secondary" label="Export my data" />
+          <Button as={PlainAnchor} href={exportHref} variant="secondary" label="Export my data" />
         </VStack>
 
         <Divider />

@@ -110,7 +110,10 @@ export function ProfileFormsHarness({ form, slow = false, fail = false }: { form
         jobPreferences: { status: "Ready", summary: "2 locations" }, resume: { status: "Ready", summary: "Résumé updated" },
         applicationDetails: { status: "Needs attention", summary: "Name needed" }, personalization: { status: "Optional", summary: "Added" },
       }} />}
-      {form === "account" && <AccountSettings deleteAction={deleteAction} />}
+      {form === "account" && <AccountSettings
+        deleteAction={deleteAction}
+        exportHref={`data:application/json,${encodeURIComponent(JSON.stringify({ sample: true, profile: { name: "Ada Lovelace" } }))}`}
+      />}
       {form === "resume" && <ResumeSettingsForm profile={profile} action={action} />}
       {form === "billing" && (
         <BillingOverview

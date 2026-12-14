@@ -18,6 +18,8 @@ import { REFUSED, fetchBeforeHarness, harnessFetch, isRouteHandlerRequest, mount
  *   (the agent's three route handlers, ./agent/AgentHarnessStubs.tsx; useGalleryAnswers below) sits on top of
  *   this, so its answers still reach the page.
  * - beacons: navigator.sendBeacon is refused and recorded the same way, unless a harness answers it itself.
+ * - links: clicking through to a route handler is refused. The sweep also checks hrefs directly, since
+ *   opening a URL from the context menu need not dispatch a click on this page.
  * - forms: a native post or a native GET to a route handler is stopped at the window and recorded.
  *   A form React submits (an action function, or an onSubmit that prevents the default)
  *   is already prevented by the time the event gets here and is left alone: what it calls goes through fetch.
@@ -144,6 +146,18 @@ export function GallerySeal({ children }: { children: ReactNode }) {
       console.warn(`${REFUSED} ${method} ${url.pathname} (a form)`);
     };
     window.addEventListener("submit", onSubmit);
+    const onLink = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a[href], area[href]") : null;
+      if (!link) return;
+      const url = URL.parse(link.getAttribute("href")!, document.baseURI);
+      if (!url || !isRouteHandlerRequest(url)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      block({ kind: "navigation", method: "GET", url: url.href });
+      console.warn(`${REFUSED} GET ${url.pathname} (a link)`);
+    };
+    window.addEventListener("click", onLink, true);
+    window.addEventListener("auxclick", onLink, true);
     // A beacon is a POST the page cannot take back. A harness that expects one answers it (mountBeaconStub);
     // any other is refused.
     const ownBeacon = Object.getOwnPropertyDescriptor(navigator, "sendBeacon");
@@ -160,6 +174,8 @@ export function GallerySeal({ children }: { children: ReactNode }) {
     });
     return () => {
       window.removeEventListener("submit", onSubmit);
+      window.removeEventListener("click", onLink, true);
+      window.removeEventListener("auxclick", onLink, true);
       if (ownBeacon) Object.defineProperty(navigator, "sendBeacon", ownBeacon);
       else delete (navigator as { sendBeacon?: unknown }).sendBeacon;
       unmountFetch();

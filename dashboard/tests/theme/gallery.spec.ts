@@ -196,6 +196,37 @@ test.describe("the state pages call stand-ins, never the server", () => {
     expect(refused, "nothing reached the seal").toEqual([]);
   });
 
+  test("the gallery account export downloads only a sample in this tab", async ({ page }) => {
+    const sent: string[] = [];
+    await page.route("**/api/account/export*", async (route) => {
+      sent.push(route.request().method());
+      await route.fulfill({ status: 204 });
+    });
+    await page.goto("/ui-gallery/profile-forms?form=account", { waitUntil: "networkidle" });
+    const link = page.getByRole("link", { name: "Export my data" });
+    await expect(link).toHaveAttribute("download", "rolefit-sample.json");
+    const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+    const stream = await download.createReadStream();
+    let json = "";
+    for await (const chunk of stream) json += chunk.toString();
+    expect(JSON.parse(json)).toEqual({ sample: true, profile: { name: "Ada Lovelace" } });
+    expect(sent).toEqual([]);
+  });
+
+  test("the seal prevents both primary and auxiliary clicks on nested content in API links", async ({ page }) => {
+    await page.context().route("**/api/zz-sweep/link", (route) => route.fulfill({ status: 204 }));
+    await page.goto("/ui-gallery/board", { waitUntil: "networkidle" });
+    const allowed = await page.evaluate(() => {
+      const a = document.body.appendChild(document.createElement("a"));
+      a.href = "/api/zz-sweep/link";
+      const inner = a.appendChild(document.createElement("span"));
+      return ["click", "auxclick"].map((name, button) =>
+        inner.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true, button })));
+    });
+    expect(allowed).toEqual([false, false]);
+    await expect.poll(() => record(page, "gallery-blocked")).toHaveLength(2);
+  });
+
   test("the companies harness records filter navigation without switching to a different gallery page", async ({ page }) => {
     const path = "/ui-gallery/workspaces?page=companies";
     await page.goto(path, { waitUntil: "networkidle" });
@@ -319,6 +350,21 @@ test.describe("the sweep itself", () => {
     expect(result.pressed).toEqual(["button|First|0", "button|Second|0"]);
     expect(clicks).toEqual(["?a", "?b"]);
     expect({ writes: result.writes, refused: result.refused, capped: result.capped, repeated: result.repeated }).toEqual({ writes: [], refused: [], capped: false, repeated: [] });
+  });
+
+  test("a link to an API route is reported without following it", async ({ page }) => {
+    await serve(page, `<a href="/ui-gallery">Gallery</a><a href="/api/zz-sweep/data">Download</a>`);
+    const result = await sweep(page, "/zz-sweep/page");
+    expect(result.refused).toEqual(["Link to /api/zz-sweep/data"]);
+    expect(result.writes).toEqual([]);
+  });
+
+  test("three like-named controls that disappear when pressed still receive three distinct presses", async ({ page }) => {
+    const clicks = await serve(page, ["a", "b", "c"].map((id) =>
+      `<button onclick="fetch('/zz-sweep/clicked?${id}'); this.remove()">Hide</button>`).join(""));
+    const result = await sweep(page, "/zz-sweep/page");
+    expect(clicks).toEqual(["?a", "?b", "?c"]);
+    expect(result.pressed).toHaveLength(3);
   });
 
   test("an animated notification can be dismissed before it expires", async ({ page }) => {

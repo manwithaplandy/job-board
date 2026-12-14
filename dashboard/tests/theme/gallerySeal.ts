@@ -95,8 +95,8 @@ export const MAX_TRIES = 3;
 
 /**
  * Loads `path`, types into every text field, chooses a file for every file input, presses every enabled control once (twice at most: a control that is
- * drawn again after its own press is pressed again) and submits every form once. Links are left alone: they
- * navigate away. Controls inside a layer a press opened (a menu, a dialog) are found on the next pass, like any
+ * drawn again after its own press is pressed again) and submits every form once. Links are inspected without
+ * following them, since the context menu can bypass click handlers. Controls inside a layer a press opened are found on the next pass, like any
  * other. If a press navigates, the page is loaded again and the sweep goes on with what is left.
  *
  * Returns every request that left the page for the app's own server code: one with a method other than GET or HEAD
@@ -177,10 +177,20 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
     const done = [...presses].filter(([, times]) => times >= 2).map(([key]) => key);
     const once = [...presses].filter(([, times]) => times === 1).map(([key]) => key);
     const full = [...sameName].filter(([, times]) => times >= MAX_SAME_NAME).map(([base]) => base);
-    let found: { key: string | null; base: string | null; left: string[]; toast?: boolean };
+    let found: { key: string | null; base: string | null; left: string[]; links: string[]; toast?: boolean };
     try {
       found = await page.evaluate(({ selector, done, once, full, retry, attempt }) => {
-        const seen = new Map<string, number>();
+        const links: string[] = [];
+        for (const link of document.querySelectorAll("a[href], area[href]")) {
+          const url = URL.parse(link.getAttribute("href")!, document.baseURI);
+          if (url?.origin === location.origin && (url.pathname === "/api" || url.pathname.startsWith("/api/"))) {
+            links.push(`Link to ${url.pathname}`);
+          }
+        }
+        // Assign a position to every sibling before pressing one. If three "Hide" buttons
+        // disappear in order, the third must not inherit the first one's two-press limit.
+        const controls: Array<{ el: HTMLElement; base: string; key?: string }> = [];
+        const reserved = new Set<string>();
         const left: string[] = [];
         for (const el of document.querySelectorAll<HTMLElement>(selector)) {
           if (el.closest("a[href]") || el.closest("[hidden], [inert], [aria-hidden=true]")) continue;
@@ -189,9 +199,21 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
           if (box.width === 0 || box.height === 0 || getComputedStyle(el).visibility !== "visible") continue;
           const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
           const base = `${el.getAttribute("role") ?? el.tagName.toLowerCase()}|${name}`;
-          const nth = seen.get(base) ?? 0;
-          seen.set(base, nth + 1);
-          const key = `${base}|${nth}`;
+          const old = el.dataset.sealKey;
+          const key = old?.startsWith(base + "|") && !reserved.has(old) ? old : undefined;
+          if (key) reserved.add(key);
+          controls.push({ el, base, key });
+        }
+        for (const control of controls) {
+          if (control.key) continue;
+          let nth = 0;
+          while (reserved.has(`${control.base}|${nth}`)) nth++;
+          control.key = `${control.base}|${nth}`;
+          control.el.dataset.sealKey = control.key;
+          reserved.add(control.key);
+        }
+        for (const { el, base, key } of controls) {
+          if (!key) continue;
           if (done.includes(key) || (retry !== null && key !== retry)) continue;
           // A control already pressed once is pressed again only if it is a new element (drawn again since).
           if (once.includes(key) && el.dataset.sealPressed === "1") continue;
@@ -206,9 +228,9 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
             host.__galleryPressed?.(attempt);
           }, { capture: true, once: true });
           el.dataset.sealTarget = "1";
-          return { key, base, left, toast: !!el.closest("[data-toast-id]") };
+          return { key, base, left, links, toast: !!el.closest("[data-toast-id]") };
         }
-        return { key: null, base: null, left };
+        return { key: null, base: null, left, links };
       }, { selector: INTERACTIVE, done, once, full, retry, attempt: i });
       unread = 0;
     } catch (error) {
@@ -222,6 +244,7 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
       await page.waitForLoadState("domcontentloaded").catch(() => {});
       continue;
     }
+    for (const link of found.links) if (!refused.includes(link)) refused.push(link);
     for (const base of found.left) repeated.add(base);
     const key = found.key;
     if (key === null) {

@@ -6,7 +6,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { DangerZone, type DeleteAction } from "@/components/account/DangerZone";
 import { AppearanceToggle } from "@/components/theme/AppearanceToggle";
 
-export function AccountSettings({ deleteAction }: { deleteAction?: DeleteAction }) {
+export function AccountSettings({ deleteAction, exportHref }: { deleteAction?: DeleteAction; exportHref?: string }) {
   return (
     <VStack gap={6}>
       <Card role="region" aria-labelledby="plan-billing-heading">
@@ -37,7 +37,7 @@ export function AccountSettings({ deleteAction }: { deleteAction?: DeleteAction 
       </Card>
 
       <section role="region" aria-label="Danger zone">
-        <DangerZone deleteAction={deleteAction} />
+        <DangerZone deleteAction={deleteAction} exportHref={exportHref} />
       </section>
     </VStack>
   );

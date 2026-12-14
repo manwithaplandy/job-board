@@ -73,7 +73,6 @@ export function Composer({
     <form className="agent-composer" data-agent="composer" onSubmit={onSubmit}>
       <ChatComposer
         elevation="none"
-        density="compact"
         value={value}
         onChange={onChange}
         onSubmit={send}

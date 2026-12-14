@@ -24,8 +24,7 @@ function customProperties(sheet: Root): Set<string> {
 
 test("every var() in the migrated stylesheets names a theme, Astryx or local property, even with a fallback", () => {
   const theme = new Set(Object.values(FILES).flatMap((css) => [...customProperties(parse(css))]));
-  // The legacy ui.css still uses the old :root palette and will be removed with it.
-  const files = globSync("{app,components,lib}/**/*.css", { cwd: ROOT, exclude: ["app/__fixtures__/**", "components/ui/ui.css"] });
+  const files = globSync("{app,components,lib}/**/*.css", { cwd: ROOT, exclude: ["app/__fixtures__/**"] });
   expect(files).toContain("components/agent/workspace/live-document.css");
   const missing: string[] = [];
   for (const file of files) {

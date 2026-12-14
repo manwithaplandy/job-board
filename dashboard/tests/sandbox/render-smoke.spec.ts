@@ -56,7 +56,7 @@ const MODES = ["inline"] as const;
 const AXE_SOURCE = readFileSync(createRequire(path.join(process.cwd(), "package.json")).resolve("axe-core/axe.min.js"), "utf8");
 /** The selector ui-cohesion.spec.ts checks for 44 px targets, plus the kit's own elements. */
 const INTERACTIVE =
-  "button,a[href],[role=button],[role=menuitem],[role=tab],[role=radio],input:not([type=hidden]),select,textarea,.rf-button,.rf-icon-button,jb-button,jb-field";
+  "button,a[href],[role=button],[role=menuitem],[role=tab],[role=radio],input:not([type=hidden]),select,textarea,[role=switch],[role=checkbox],jb-button,jb-field";
 
 const ENTRIES = listReplaySurfaces().map(({ surface, ...entry }) => ({ ...entry, gathered: surface.gathered }));
 

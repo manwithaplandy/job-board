@@ -221,7 +221,7 @@ function TableNode({ node }: { node: Extract<V2Node, { type: "Table" }> }) {
   const columns = node.columns.map((c, k) => ({ key: `c${k}`, header: c.header, renderCell: (row: TableRow) => row.cells[k] }));
   return (
     <div className="tree-table" data-tree-node="Table">
-      <Table<TableRow> aria-label={node.columns.map((c) => c.header).join(", ")} density="compact" idKey="id" data={data} columns={columns} />
+      <Table<TableRow> aria-label={node.columns.map((c) => c.header).join(", ")} idKey="id" data={data} columns={columns} />
     </div>
   );
 }
@@ -401,7 +401,7 @@ export function TreeNode({ node, depth }: { node: V2Node; depth: number }): Reac
       );
     case "List":
       return (
-        <List listStyle="disc" density="compact" className="tree-list" data-tree-node="List">
+        <List listStyle="disc" className="tree-list" data-tree-node="List">
           {node.items.map((item, i) => (
             <ListItem key={i} label={item} />
           ))}

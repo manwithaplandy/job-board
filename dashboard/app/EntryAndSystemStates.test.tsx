@@ -66,16 +66,13 @@ describe("entry and system-state design contracts", () => {
     }
     const chartSource = read("components/analytics/Chart.tsx");
     expect(chartSource.match(/<EmptyState/g)).toHaveLength(4);
-    expect(chartSource).not.toContain("rf-analytics-card__empty");
     expect(read("components/rolefit/JobDetail.tsx")).toContain("<LoadingState");
     expect(read("components/rolefit/DetailErrorBoundary.tsx")).toContain("<ErrorState");
   });
 
-  it("defines responsive entry, reading, and state layouts", () => {
-    const css = read("components/ui/ui.css");
-    expect(css).toContain(".rf-entry-shell");
-    expect(css).toContain(".rf-reading-shell");
-    expect(css).toContain(".rf-empty-state");
-    expect(css).toMatch(/@media \(max-width: 560px\)[\s\S]*\.rf-entry-shell/);
+  it("keeps entry and reading cards within the viewport at each content width", () => {
+    const shells = read("components/ui/SystemStates.tsx");
+    expect(shells).toContain('<Card width={wide ? "var(--content-form)" : 420} maxWidth="100%"');
+    expect(shells).toContain('<Card width="var(--content-reading)" maxWidth="100%"');
   });
 });

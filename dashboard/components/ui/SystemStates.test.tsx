@@ -2,7 +2,7 @@
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { ButtonLink } from "./Button";
+import { Button } from "@astryxdesign/core/Button";
 import { Alert, EmptyState, ErrorState, LoadingState } from "./SystemStates";
 
 afterEach(cleanup);
@@ -15,7 +15,7 @@ const withRole = (role: "alert" | "status", text: string) =>
 describe("shared system states", () => {
   it("announces danger alerts and exposes their title and action", () => {
     render(
-      <Alert tone="danger" title="Could not save" action={<ButtonLink href="/profile">Review profile</ButtonLink>}>
+      <Alert tone="danger" title="Could not save" action={<Button href="/profile" label="Review profile" />}>
         Check the highlighted fields and try again.
       </Alert>,
     );
@@ -37,7 +37,7 @@ describe("shared system states", () => {
       <EmptyState
         title="No roles match your filters"
         description="Try removing one or more filters."
-        action={<button type="button">Clear filters</button>}
+        action={<Button type="button" label="Clear filters" />}
       />,
     );
 

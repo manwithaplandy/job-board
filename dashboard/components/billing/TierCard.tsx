@@ -35,7 +35,7 @@ export function TierCard({
             <Text as="span" type="display-3" weight="bold">${prices[plan]}</Text>
             <Text as="span" color="secondary" weight="semibold">/mo</Text>
           </HStack>
-          <List listStyle="disc" density="compact">
+          <List listStyle="disc">
             {caps.map(([slot, cap]) => (
               <ListItem key={slot} label={<Text as="span">{`${cap.toLocaleString()} reviews/day on ${slotLabel(slot)}`}</Text>} />
             ))}

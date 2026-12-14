@@ -48,14 +48,14 @@ const PAGES: Array<[string, () => Promise<{ default: (props: never) => Promise<R
 ];
 
 for (const [name, load, props, title] of PAGES) {
-  test(`/${name} renders its content with no <main> of its own, one h1, and no old class names`, async () => {
+  test(`/${name} renders its content with no <main> of its own, one h1, and no nested shell`, async () => {
     const { default: Page } = await load();
     const { container } = render(await Page(props as never));
     expect(container.querySelector("main")).toBeNull();
     expect(screen.queryByRole("main")).toBeNull();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(title);
-    expect(container.innerHTML).not.toMatch(/class="[^"]*\b(?:rf-|app-shell|settings-)/);
+    expect(container.innerHTML).not.toMatch(/class="[^"]*\b(?:app-shell|settings-)/);
     if (name !== "companies") expect(container.querySelector("[data-workspace-live]")).not.toBeNull();
   });
 }

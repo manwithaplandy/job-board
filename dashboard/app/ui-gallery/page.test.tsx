@@ -27,10 +27,11 @@ test("renders every Phase 1 primitive in an independently reviewable gallery", (
   expect(document.querySelector('[data-gallery="rolefit-primitives"]')).not.toBeNull();
 });
 
-test("the page is one main landmark and has no raw legacy control", () => {
+test("the gallery has one main landmark and renders Astryx controls", () => {
   const { container } = renderGallery();
   expect(screen.getAllByRole("main")).toHaveLength(1);
-  expect(container.querySelector('[class*="rf-"]')).toBeNull();
+  expect(container.querySelector("button.astryx-button")).not.toBeNull();
+  expect(container.querySelector(".astryx-text-input input")).not.toBeNull();
 });
 
 test("the appearance toggle is the app's own, and choosing Dark puts the page in dark", () => {

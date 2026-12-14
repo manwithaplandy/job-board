@@ -50,7 +50,7 @@ export default function PrivacyPage() {
         <VStack gap={2}>
         <Heading level={2}>Third-party processors</Heading>
         <Text as="p">We share data with the following processors, each only as needed to run the Service:</Text>
-        <List listStyle="disc" edge="flush" density="compact">
+        <List listStyle="disc" edge="flush">
           <ListItem label={<><strong>Supabase</strong> — our database, authentication, and file storage. Your
             profile, reviews, and uploaded résumé files are stored here at rest.</>} />
           <ListItem label={<><strong>Vercel</strong> — hosts the web application (the dashboard you use).</>} />

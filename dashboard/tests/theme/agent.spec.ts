@@ -342,11 +342,11 @@ test.describe("carried items", () => {
       expect(blue, `${mode}: the categorical blue resolves to a palette colour`).toBe(rgb((mode === "light" ? palette.data4[0] : palette.data4[1])));
       const fills = await bars.evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).backgroundColor))]);
       expect(fills, `${mode}: every bar is the categorical blue`).toEqual([blue]);
-      // No agent rule reads an old --chart-* variable. (The shared legacy ui.css's .rf-visual-bars still does: Task 13's.)
+      // No remaining stylesheet may reference a retired chart token.
       const chartRules = await page.evaluate(() =>
         [...document.styleSheets]
           .flatMap((s) => { try { return [...s.cssRules].map((r) => r.cssText); } catch { return []; } })
-          .filter((t) => t.includes("var(--chart-") && !t.startsWith(".rf-")),
+          .filter((t) => t.includes("var(--chart-")),
       );
       expect(chartRules, "no --chart-* variable is used").toEqual([]);
     }

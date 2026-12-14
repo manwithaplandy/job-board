@@ -105,42 +105,76 @@ function resolve(value: ts.Expression, seen = new Set<ts.Expression>()): ts.Expr
 }
 
 type Prop = ts.JsxAttribute | ts.PropertyAssignment | ts.ShorthandPropertyAssignment;
-const attributes = new WeakMap<ts.JsxOpeningLikeElement, Map<string, Prop>>();
+type Props = Map<string, (Prop | undefined)[]>;
+const attributes = new WeakMap<ts.JsxOpeningLikeElement, Props>();
 
-function attr(node: ts.JsxOpeningLikeElement, name: string) {
+// JSX applies props left to right. Keep the possibilities for each key, not
+// every combination of props. A branch with no assignment keeps the old value.
+function attributesOf(node: ts.JsxOpeningLikeElement) {
   const cached = attributes.get(node);
-  if (cached) return cached.get(name);
-  const props = new Map<string, Prop>();
-  // JSX applies spreads left to right. A later explicit prop can override one.
-  function add(propsList: ts.JsxAttributes["properties"] | ts.ObjectLiteralExpression["properties"], seen: Set<ts.Expression>) {
-    for (const prop of propsList) {
-      if (ts.isJsxSpreadAttribute(prop) || ts.isSpreadAssignment(prop)) {
-        const object = resolve(prop.expression);
-        if (!ts.isObjectLiteralExpression(object)) {
-          // We can only guarantee the shared menu cap if a later spread cannot replace it.
-          props.delete("menuMaxHeight");
-          continue;
+  if (cached) return cached;
+  const seen = new Set<ts.Expression>();
+  function spread(value: ts.Expression, props: Props) {
+    const expr = resolve(value);
+    if (seen.has(expr)) return;
+    seen.add(expr);
+    if (ts.isObjectLiteralExpression(expr)) {
+      add(expr.properties, props);
+    } else if (ts.isConditionalExpression(expr) ||
+      (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)) {
+      const other = new Map(props);
+      if (ts.isConditionalExpression(expr)) {
+        spread(expr.whenTrue, props);
+        spread(expr.whenFalse, other);
+      } else {
+        spread(expr.right, props);
+      }
+      for (const key of new Set([...props.keys(), ...other.keys()])) {
+        const options = [...(props.get(key) ?? [undefined]), ...(other.get(key) ?? [undefined])];
+        props.set(key, [...new Set(options)]);
+      }
+    } else {
+      // We cannot guarantee the shared menu cap after an unknown spread.
+      props.delete("menuMaxHeight");
+    }
+    seen.delete(expr);
+  }
+  function add(list: ts.JsxAttributes["properties"] | ts.ObjectLiteralExpression["properties"], props: Props) {
+    for (const prop of list) {
+      if (ts.isJsxSpreadAttribute(prop) || ts.isSpreadAssignment(prop)) spread(prop.expression, props);
+      else if (ts.isJsxAttribute(prop) || ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
+        const key = ts.isComputedPropertyName(prop.name) ? resolve(prop.name.expression) : prop.name;
+        if (!ts.isComputedPropertyName(prop.name) || ts.isStringLiteralLike(key)) {
+          props.set(ts.isStringLiteralLike(key) ? key.text : key.getText(), [prop]);
         }
-        if (seen.has(object)) continue;
-        seen.add(object);
-        add(object.properties, seen);
-        seen.delete(object);
-      } else if (ts.isJsxAttribute(prop) || ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
-        props.set(prop.name.getText().replace(/["']/g, ""), prop);
       }
     }
   }
-  add(node.attributes.properties, new Set());
+  const props: Props = new Map();
+  add(node.attributes.properties, props);
   attributes.set(node, props);
-  return props.get(name);
+  return props;
 }
 
-function valueOf(node: ts.JsxOpeningLikeElement, name: string) {
-  const prop = attr(node, name);
+function attr(node: ts.JsxOpeningLikeElement, name: string) {
+  return attributesOf(node).get(name)?.every(Boolean);
+}
+
+function propValue(prop: Prop | undefined) {
   if (!prop) return;
   if (ts.isShorthandPropertyAssignment(prop)) return prop.name;
   const value = prop.initializer;
   return value && ts.isJsxExpression(value) ? value.expression : value;
+}
+
+function valuesOf(node: ts.JsxOpeningLikeElement, name: string) {
+  return (attributesOf(node).get(name) ?? []).map(propValue);
+}
+
+// A contract exemption needs one definite value on all paths.
+function valueOf(node: ts.JsxOpeningLikeElement, name: string) {
+  const values = valuesOf(node, name);
+  return values.every((value) => value?.getText() === values[0]?.getText()) ? values[0] : undefined;
 }
 
 function literal(node: ts.JsxOpeningLikeElement, name: string) {
@@ -284,12 +318,12 @@ function auditCode(file: string, source: string, fixture: boolean, report: Repor
     const tag = astryx.get(name) ?? name.split(".").at(-1)!;
     tags.add(tag);
     const start = node.getStart();
-    const roleButton = mayEqual(valueOf(node, "role"), "button");
+    const roleButton = valuesOf(node, "role").some((role) => mayEqual(role, "button"));
     const rawInput = name === "input" && !allowedInput(node, file + ":" + renderScope(node));
     if (rawInput || ["button", "textarea", "select"].includes(name) || (name === "a" && roleButton)) {
       report("raw-control", start, "Use an Astryx control or a shared form composite.");
     } else if ((name === "a" || nextLinks.has(name)) &&
-        (roleButton || ["className", "class", "style", "onClick"].some((key) => attr(node, key)))) {
+        (roleButton || ["className", "class", "style", "onClick"].some((key) => attributesOf(node).has(key)))) {
       report("unapproved-action", start, "Use Astryx Link or Button with href for navigation.");
     }
 
@@ -297,22 +331,22 @@ function auditCode(file: string, source: string, fixture: boolean, report: Repor
       report("unapproved-svg-icon", start, "Use Astryx Icon with a Lucide icon outside charts and fit rings.");
     }
 
-    const classes = valueOf(node, "className") ?? valueOf(node, "class");
-    if (classes) {
+    for (const classes of [...valuesOf(node, "className"), ...valuesOf(node, "class")]) {
+      if (!classes) continue;
       const expression = resolve(classes);
       for (const match of expression.getText().matchAll(LEGACY_CLASS)) {
         report("legacy-ui", expression.getStart() + match.index, match[1] + " is a retired class.");
       }
     }
 
-    const style = valueOf(node, "style");
-    if (style && numericGeometry(style) && !literal(node, "data-ui-contract-geometry")?.trim() &&
+    const style = valuesOf(node, "style").find((value) => value && numericGeometry(value));
+    if (style && !literal(node, "data-ui-contract-geometry")?.trim() &&
         !inside(node, "data-ui-contract-geometry-scope") && !GEOMETRY_SCOPES.has(file + ":" + renderScope(node))) {
       report("inline-geometry", style.getStart(), "Use Astryx layout or annotate the exact data-driven geometry.");
     }
 
-    const compactProvider = tag === "SizeProvider" && ["sm", "compact"].some((size) => mayEqual(valueOf(node, "value"), size));
-    if (!COMPACT_ROOT.test(file) && (compactProvider || mayEqual(valueOf(node, "density"), "compact"))) {
+    const compactProvider = tag === "SizeProvider" && valuesOf(node, "value").some((size) => mayEqual(size, "sm") || mayEqual(size, "compact"));
+    if (!COMPACT_ROOT.test(file) && (compactProvider || valuesOf(node, "density").some((value) => mayEqual(value, "compact")))) {
       report("undocumented-compact-density", start, "Compact density is reserved for analytics and admin.");
     }
 
@@ -378,7 +412,7 @@ function interactiveSelector(selector: string): boolean {
   return /(?:^|[,(]\s*)(?:a|button|input|select|textarea|summary|label)(?:$|[\s.#[:),])/i.test(subject) ||
     /\[role\s*=\s*["']?(?:button|menuitem(?:radio|checkbox)?|link|tab|checkbox|switch|radio|option|combobox|slider)["']?\s*\]/i.test(subject) ||
     /:(?:hover|focus|active)\b/.test(subject) ||
-    /[.#_-](?:button|btn|cta|action|link|trigger|control|menu-item|nav-item|tab|checkbox|switch|radio|selector|text-input|text-area)(?:$|[.#:_),[-])/i.test(subject);
+    /[.#_-](?:button|btn|cta|action|link|trigger|control|menu-item|nav-item|tab|checkbox|switch|radio|selector|(?:text|date|number|file)-input|text-area|selectable-card|slider-thumb)(?:$|[.#:_),[-])/i.test(subject);
 }
 
 function auditCss(file: string, source: string, report: Report) {
@@ -394,10 +428,14 @@ function auditCss(file: string, source: string, report: Report) {
       report("legacy-ui", start + match.index, "." + match[1] + " is a retired class.");
     }
 
+    // Nested @media and @container blocks still set this rule's size.
+    // Child selectors own their declarations and are visited independently.
     const prev = rule.prev();
     const annotated = prev?.type === "comment" && prev.text.startsWith("ui-contract-allow-overflow:");
-    for (const decl of rule.nodes) {
-      if (decl.type !== "decl") continue;
+    rule.walkDecls((decl) => {
+      let owner = decl.parent;
+      while (owner?.type === "atrule") owner = owner.parent;
+      if (owner !== rule) return;
       const value = /^(\d+(?:\.\d+)?|\.\d+)px$/i.exec(decl.value);
       const px = value ? Number(value[1]) : decl.value === "0" ? 0 : NaN;
       if (px < 44 && /^(?:min-)?(?:height|block-size)$/i.test(decl.prop) && rule.selectors.some(interactiveSelector)) {
@@ -406,7 +444,7 @@ function auditCss(file: string, source: string, report: Report) {
       if (px > 390 && /^(?:min-)?width$/i.test(decl.prop) && !annotated) {
         report("overflow-risk", decl.source!.start!.offset, "A width above 390px requires a local responsive override annotation.");
       }
-    }
+    });
   });
 }
 

@@ -45,6 +45,9 @@ describe("Astryx source contracts", () => {
     '<input {...props} />',
     '<a {...{ role: "button" }} />',
     '<a role={isAction ? "button" : "link"} />',
+    '<a {...(enabled && { role: "button" })} />',
+    '<a {...(enabled ? { role: "link" } : { role: "button" })} />',
+    '<a role="button" {...(enabled && { role: "link" })} />',
     'const props = { role: "button" } as const; const link = <a {...props} />',
   ])("rejects %s even inside components/ui", (control) => {
     expect(codes(control, "components/ui/New.tsx")).toEqual(["raw-control"]);
@@ -53,6 +56,11 @@ describe("Astryx source contracts", () => {
   test("an obsolete class cannot exempt a control", () => {
     expect(codes('<button className="rf-control" />')).toEqual(["legacy-ui", "raw-control"]);
     expect(codes('<button className="rf-control-bypass" />')).toEqual(["legacy-ui", "raw-control"]);
+  });
+
+  test("an unconditional prop after either branch of a spread takes precedence", () => {
+    expect(codes('<a {...(enabled && {role: "button"})} role="link" />')).toEqual([]);
+    expect(codes('<Table density="compact" {...(small ? {density: "regular"} : {density: "large"})} />')).toEqual([]);
   });
 
   test("a hidden form value is data transport", () => {
@@ -100,6 +108,8 @@ describe("Astryx source contracts", () => {
     'import Link from "next/link"; const go = <Link href="/" className={styles.primary} />',
     'import { default as Route } from "next/link"; const go = <Route href="/" onClick={navigate} />',
     'import NextLink from "next/link"; const go = <NextLink {...{ href: "/", className: "cta" }} />',
+    'import NextLink from "next/link"; const go = <NextLink {...(active && { className: "cta" })} />',
+    'import NextLink from "next/link"; const go = <NextLink {...(active ? { onClick: navigate } : {})} />',
   ])("rejects an action bypass through %s", (source) => {
     expect(codes(source)).toEqual(["unapproved-action"]);
   });
@@ -149,6 +159,7 @@ describe("Astryx source contracts", () => {
   });
 
   test("geometry annotations are local to the node or marked sub-tree", () => {
+    expect(codes('<div {...(small && { style: { height: 20 } })} />')).toEqual(["inline-geometry"]);
     expect(codes(`<>
       <div data-ui-contract-geometry="plot" style={{ width: 30 }} />
       <div data-ui-contract-geometry-scope="plot"><div style={{ height: 20 }} /></div>
@@ -164,6 +175,12 @@ describe("Astryx source contracts", () => {
     '[role = "button"] { height: 39px }',
     '.astryx-top-nav-item { height: 30px }',
     '.astryx-text-input { height: 36px }',
+    '.astryx-number-input { height: 31px }',
+    '.astryx-date-input { height: 24px }',
+    '.astryx-file-input { height: 30px }',
+    '.astryx-selectable-card { height: 24px }',
+    '.astryx-slider-thumb { height: 24px }',
+    'button { @media (width > 100px) { height: 24px } }',
     'label[for] { min-height: 20px }',
     'span, input[type="text"] { height: 43.99px }',
     '.astryx-segmented-control-item { min-height: 30px }',
@@ -178,6 +195,7 @@ describe("Astryx source contracts", () => {
       button { height: 44px; line-height: 16px }
       button > svg, .cta::before { height: 16px }
       .legend-dot { height: 4px }
+      button { @media (width > 100px) { & > svg { height: 24px } } }
       input { min-height: var(--size-element-md) }
     `, "app/globals.css")).toEqual([]);
   });
@@ -209,6 +227,9 @@ describe("Astryx source contracts", () => {
   });
   test.each([
     '<Table density={small ? "compact" : "regular"} />',
+    '<Table {...(small ? { density: "compact" } : {})} />',
+    'const small = { density: "compact" }; const view = <Table {...{ ...enabled && small }} />',
+    '<SizeProvider {...(dense ? { value: "md" } : { value: "sm" })} />',
     'const props = { density: "compact" }; const table = <Table {...props} />',
     'const size = "sm" as const; const app = <SizeProvider value={size} />',
   ])("can see compact density in %s", (source) => {
@@ -237,6 +258,8 @@ describe("Astryx source contracts", () => {
     const imports = `${menu} import { MENU_MAX_HEIGHT } from "@/components/ui/menuSize";`;
     expect(codes(`${imports} const view = <Menu menuMaxHeight={MENU_MAX_HEIGHT} {...props} />`)).toEqual(["overflow-risk"]);
     expect(codes(`${imports} const view = <Menu {...props} menuMaxHeight={MENU_MAX_HEIGHT} />`)).toEqual([]);
+    expect(codes(`${imports} const view = <Menu menuMaxHeight={MENU_MAX_HEIGHT} {...(small && { menuMaxHeight: 120 })} />`)).toEqual(["overflow-risk"]);
+    expect(codes(`${imports} const view = <Menu menuMaxHeight={MENU_MAX_HEIGHT} {...(small && { size: "sm" })} />`)).toEqual([]);
   });
 
   test("the legacy system is forbidden in every source root", () => {

@@ -71,16 +71,17 @@ function inspect(pages: string[], fixtures?: Record<string, string>) {
     return parsed;
   }
   function target(from: string, spec: string) {
-    spec = spec.replace(/\.jsx?$/, "");
     const base = spec.startsWith("@/") ? join(ROOT, spec.slice(2)) : spec.startsWith(".") ? resolve(dirname(from), spec) : null;
     if (!base) return;
-    for (const file of [base, base + ".tsx", base + ".ts", join(base, "index.tsx"), join(base, "index.ts")]) {
-      if (/\.tsx?$/.test(file) && read(file)) return file;
+    const stem = base.replace(/\.jsx?$/, "");
+    const candidates = [".tsx", ".ts", ".jsx", ".js"];
+    for (const file of [base, ...candidates.map((ext) => stem + ext), ...candidates.map((ext) => join(base, "index" + ext))]) {
+      if (/\.[jt]sx?$/.test(file) && read(file)) return file;
     }
   }
   // Bind only the modules reached by the walk. Local symbol resolution keeps
   // a shadowed binding distinct, and follows aliases through re-exports.
-  const options: ts.CompilerOptions = { noLib: true, types: [], jsx: ts.JsxEmit.Preserve };
+  const options: ts.CompilerOptions = { noLib: true, types: [], allowJs: true, jsx: ts.JsxEmit.Preserve };
   let checker: ts.TypeChecker | undefined;
   function symbols() {
     checker ??= ts.createProgram([...sources.keys()], options, {
@@ -94,18 +95,25 @@ function inspect(pages: string[], fixtures?: Record<string, string>) {
     }).getTypeChecker();
     return checker;
   }
-  function isBoundary(tag: ts.JsxTagNameExpression) {
-    if (ts.isIdentifier(tag) && /^[a-z]/.test(tag.text)) return true;
-    const checker = symbols();
-    const symbol = checker.getSymbolAtLocation(tag);
-    if (!symbol) return true;
-    const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-    const declaration = target.valueDeclaration;
-    return !declaration || !files.has(declaration.getSourceFile().fileName);
+  function constant(declaration?: ts.Declaration) {
+    return declaration && ts.isVariableDeclaration(declaration) && ts.isVariableDeclarationList(declaration.parent)
+      && declaration.parent.flags & ts.NodeFlags.Const ? declaration.initializer : undefined;
   }
-  function initializer(id: ts.Identifier) {
-    const declaration = symbols().getSymbolAtLocation(id)?.valueDeclaration;
-    return declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+  // Only a known component in the server walk is safe to forward arbitrary data to.
+  // A local variable may still name an intrinsic tag, a client import or either one.
+  function serverComponent(expr: ts.Expression, seen = new Set<ts.Node>()): boolean {
+    if (seen.has(expr)) return false;
+    const path = new Set(seen).add(expr);
+    if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) return serverComponent(expr.expression, path);
+    if (ts.isConditionalExpression(expr)) return serverComponent(expr.whenTrue, path) && serverComponent(expr.whenFalse, path);
+    if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) return true;
+    const symbol = symbols().getSymbolAtLocation(expr);
+    if (!symbol) return false;
+    const declaration = (symbol.flags & ts.SymbolFlags.Alias ? symbols().getAliasedSymbol(symbol) : symbol).valueDeclaration;
+    if (!declaration || !files.has(declaration.getSourceFile().fileName)) return false;
+    if (ts.isFunctionDeclaration(declaration)) return true;
+    const value = constant(declaration);
+    return !!value && serverComponent(value, path);
   }
 
   while (queue.length) {
@@ -127,6 +135,20 @@ function inspect(pages: string[], fixtures?: Record<string, string>) {
     follow(file);
   }
 
+  // A const object can still gain properties. Resolve writes by symbol before
+  // checking any spreads, including writes made later inside another function.
+  const changed = new Set<ts.Symbol>();
+  function recordWrites(node: ts.Node) {
+    const left = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? node.left : undefined;
+    const object = left && (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) ? left.expression :
+      ts.isCallExpression(node) && node.expression.getText() === "Object.assign" ? node.arguments[0] : undefined;
+    const symbol = object && symbols().getSymbolAtLocation(object);
+    if (symbol) changed.add(symbol);
+    ts.forEachChild(node, recordWrites);
+  }
+  for (const file of files.values()) recordWrites(file);
+
   function report(node: ts.Node, reason: string) {
     const file = node.getSourceFile();
     issues.push({ file: relative(ROOT, file.fileName), line: file.getLineAndCharacterOfPosition(node.getStart()).line + 1, reason });
@@ -141,7 +163,8 @@ function inspect(pages: string[], fixtures?: Record<string, string>) {
     const path = new Set(seen).add(expr);
     const check = (child: ts.Expression) => spread(child, boundary, path);
     if (ts.isIdentifier(expr)) {
-      const value = initializer(expr);
+      const symbol = symbols().getSymbolAtLocation(expr);
+      const value = symbol && !changed.has(symbol) && constant(symbol.valueDeclaration);
       return value ? check(value) : unknown();
     }
     if (ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isParenthesizedExpression(expr) || ts.isNonNullExpression(expr)) return check(expr.expression);
@@ -172,7 +195,11 @@ function inspect(pages: string[], fixtures?: Record<string, string>) {
       }
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
         for (const attr of node.attributes.properties) {
-          if (ts.isJsxSpreadAttribute(attr)) spread(attr.expression, isBoundary(node.tagName));
+          if (ts.isJsxSpreadAttribute(attr)) {
+            const tag = node.tagName;
+            const intrinsic = ts.isJsxNamespacedName(tag) || (ts.isIdentifier(tag) && /^[a-z]/.test(tag.text));
+            spread(attr.expression, intrinsic || !serverComponent(tag));
+          }
           else prop(attr.name.getText(), attr.initializer && ts.isJsxExpression(attr.initializer) ? attr.initializer.expression : undefined, attr);
         }
       }
@@ -222,6 +249,7 @@ describe("server boundary controls", () => {
 
   test("follows TypeScript modules imported with their emitted JS suffix", () => {
     expect(fixture('import "./child.js";', { "app/child.tsx": unsafe })).toEqual(["event handler"]);
+    expect(fixture('import "./child.js";', { "app/child.js": "React.useEffect(fn);" })).toEqual(["hook"]);
   });
 
   test("a renamed hook and context factory still run in the calling module", () => {
@@ -267,6 +295,23 @@ describe("server boundary controls", () => {
   test("data can be passed through to another local server component", () => {
     expect(fixture('import Header from "./header"; export const App = props => <Header {...props}/>;',
       { "app/header.tsx": 'export default function Header({title}) { return <h1>{title}</h1>; }' })).toEqual([]);
+  });
+
+  test("an alias cannot turn an intrinsic or client boundary into a server component", () => {
+    const code = `import { Link } from "./client";
+      const Item = Link, Tag = "nav" as const;
+      const Local = ({title}) => <h1>{title}</h1>;
+      const Heading = Local, Mixed = enabled ? Local : Item;
+      export const View = props => <><Heading {...props}/><Tag {...props}/><Item {...props}/><Mixed {...props}/></>;`;
+    expect(fixture(code, { "app/client.tsx": '"use client"; export const Link = () => null;' }))
+      .toEqual(["unresolved spread", "unresolved spread", "unresolved spread"]);
+  });
+
+  test("the initializer of a mutable binding cannot prove a spread is safe", () => {
+    expect(fixture('let props = {}; if (enabled) props = { onFocus: fn }; const view = <nav {...props}/>;'))
+      .toEqual(["unresolved spread"]);
+    expect(fixture('const props = {}; props.onFocus = fn; const view = <nav {...props}/>;')).toEqual(["unresolved spread"]);
+    expect(fixture('const props = {}; Object.assign(props, handlers); const view = <nav {...props}/>;')).toEqual(["unresolved spread"]);
   });
 
   test("a barrel exporting a client component does not turn it into a server component", () => {

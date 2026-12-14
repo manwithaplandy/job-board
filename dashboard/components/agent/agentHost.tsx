@@ -86,10 +86,8 @@ export function useAgentHost(): AgentHost {
         saveLiveDocument: (threadId, input) => saveLiveDocumentAction(threadId, input),
         commentLiveDocument: (threadId, input) => commentLiveDocumentAction(threadId, input),
         listLiveDocumentVersions: (threadId, documentId) => listLiveDocumentVersionsAction(threadId, documentId),
-        restoreLiveDocumentVersion: (threadId, documentId, targetSurfaceId) =>
-          restoreLiveDocumentVersionAction(threadId, documentId, targetSurfaceId),
-        saveLiveDocumentAsProfileResume: (threadId, documentId, expectedDocRev) =>
-          saveLiveDocumentAsProfileResumeAction(threadId, documentId, expectedDocRev),
+        restoreLiveDocumentVersion: (...args) => restoreLiveDocumentVersionAction(...args),
+        saveLiveDocumentAsProfileResume: (...args) => saveLiveDocumentAsProfileResumeAction(...args),
         undo: (actionId) => undoAgentAction(actionId),
         refreshSuggested: () => refreshSuggestedAction(),
         threadHref: agentThreadHref,

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AgentHostProvider, type AgentHost } from "@/components/agent/agentHost";
 import { LiveDocumentView } from "@/components/agent/workspace/LiveDocumentView";
+import { emptyGathered } from "@/lib/agent/gathered";
+import { assembleStoredWorkspace } from "@/lib/agent/workspace/assemble";
 import type { HostLiveDocumentElement } from "@/lib/agent/workspace/host";
 import { LIVE_DOCUMENT_VERSION, type LiveDocumentPayload } from "@/lib/agent/workspace/liveDocument";
 
@@ -11,6 +13,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: 
 const THREAD_ID = "11111111-1111-4111-8111-111111111111";
 const SURFACE_V1 = "33333333-3333-4333-8333-333333333331";
 const SURFACE_V2 = "33333333-3333-4333-8333-333333333332";
+const SURFACE_V3 = "33333333-3333-4333-8333-333333333333";
+const REPLACEMENT = "44444444-4444-4444-8444-444444444441";
+const SURFACES = [SURFACE_V1, SURFACE_V2, SURFACE_V3];
 
 function sampleDoc(overrides: Partial<LiveDocumentPayload> = {}): LiveDocumentPayload {
   return {
@@ -39,15 +44,24 @@ function sampleDoc(overrides: Partial<LiveDocumentPayload> = {}): LiveDocumentPa
   };
 }
 
-function makeElement(doc: LiveDocumentPayload = sampleDoc()): HostLiveDocumentElement {
-  return {
-    id: doc.documentId,
-    kind: "document",
-    type: "LiveDocument",
-    title: doc.title,
-    surfaceId: SURFACE_V1,
-    document: doc,
-  };
+function makeElement(doc: LiveDocumentPayload = sampleDoc(), surfaceId = SURFACES[doc.docRev - 1]): HostLiveDocumentElement {
+  const { documentId: id, title, docKind, docRev, updatedBy } = doc;
+  const workspace = assembleStoredWorkspace({
+    head: {
+      id: "workspace", threadId: THREAD_ID, createdAt: doc.updatedAt,
+      payload: {
+        variant: 1, version: 3, rev: docRev, focusTabId: "resume",
+        tabs: [{ id: "resume", label: title, elements: [
+          { id, title, type: "LiveDocument", docKind, surfaceId, docRev, updatedBy, openCommentCount: 1 },
+        ] }],
+      },
+    },
+    document: () => ({ document: doc, earlierIds: surfaceId === REPLACEMENT ? [] : SURFACES.slice(0, docRev - 1) }),
+    view: () => null, gathered: emptyGathered(), rows: {}, codeViewsEnabled: false,
+  });
+  const element = workspace.tabs[0].elements[0];
+  if (element.kind !== "document") throw new Error("expected live document");
+  return element;
 }
 
 function makeHost(overrides: Partial<AgentHost> = {}): AgentHost {
@@ -70,6 +84,25 @@ function makeHost(overrides: Partial<AgentHost> = {}): AgentHost {
     push: vi.fn(),
     replace: vi.fn(),
     ...overrides,
+  };
+}
+
+function renderEditor(host: AgentHost) {
+  const onSteer = vi.fn();
+  const view = (element: HostLiveDocumentElement) => (
+    <AgentHostProvider host={host}>
+      <LiveDocumentView threadId={THREAD_ID} element={element} onSteer={onSteer} />
+    </AgentHostProvider>
+  );
+  const { rerender } = render(view(makeElement()));
+  fireEvent.click(screen.getByRole("radio", { name: "Edit" }));
+  const editor = () => screen.getByLabelText("Document content (Markdown)") as HTMLTextAreaElement;
+  return {
+    onSteer,
+    editor,
+    edit: (value: string) => fireEvent.change(editor(), { target: { value } }),
+    refresh: (element: HostLiveDocumentElement) => rerender(view(element)),
+    button: (name: string) => screen.getByRole("button", { name }),
   };
 }
 
@@ -113,8 +146,9 @@ describe("LiveDocumentView", () => {
     const onRefreshWorkspace = vi.fn(async () => true);
     const onSteer = vi.fn();
 
+    const host = makeHost({ saveLiveDocument });
     render(
-      <AgentHostProvider host={makeHost({ saveLiveDocument })}>
+      <AgentHostProvider host={host}>
         <LiveDocumentView threadId={THREAD_ID} element={makeElement(doc)} onRefreshWorkspace={onRefreshWorkspace} onSteer={onSteer} />
       </AgentHostProvider>,
     );
@@ -138,11 +172,16 @@ describe("LiveDocumentView", () => {
         title: "Principal Backend Résumé",
         content: `${doc.content}\n- Mentored 6 senior engineers.`,
         expectedDocRev: 1,
+        expectedSurfaceId: SURFACE_V1,
       });
     });
     expect(onRefreshWorkspace).toHaveBeenCalled();
     expect(onSteer).toHaveBeenCalledWith(expect.stringContaining("Principal Backend Résumé"));
     expect(screen.getByText("v2")).toBeTruthy();
+    // The workspace prop is still v1. The visible, newly saved v2 is what gets confirmed.
+    fireEvent.click(screen.getByRole("button", { name: "Use as profile résumé" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm replacement" }));
+    await waitFor(() => expect(host.saveLiveDocumentAsProfileResume).toHaveBeenCalledWith(THREAD_ID, "staff-resume", 2, SURFACE_V2));
   });
 
   test("lets the user add a comment, reply, resolve, and ask the assistant to address open comments", async () => {
@@ -172,7 +211,7 @@ describe("LiveDocumentView", () => {
     const commentLiveDocument = vi
       .fn()
       .mockResolvedValueOnce({ ok: true, document: afterAdd, surfaceId: SURFACE_V2, rev: 2, commentId: "c-2" })
-      .mockResolvedValueOnce({ ok: true, document: afterResolve, surfaceId: SURFACE_V2, rev: 3, commentId: "c-1" });
+      .mockResolvedValueOnce({ ok: true, document: afterResolve, surfaceId: SURFACE_V3, rev: 3, commentId: "c-1" });
     const onSteer = vi.fn();
 
     render(
@@ -192,6 +231,7 @@ describe("LiveDocumentView", () => {
     await waitFor(() => {
       expect(commentLiveDocument).toHaveBeenCalledWith(THREAD_ID, {
         documentId: "staff-resume",
+        expectedSurfaceId: SURFACE_V1,
         action: "add",
         body: "Can you tighten the summary for Stripe?",
       });
@@ -204,6 +244,7 @@ describe("LiveDocumentView", () => {
     await waitFor(() => {
       expect(commentLiveDocument).toHaveBeenCalledWith(THREAD_ID, {
         documentId: "staff-resume",
+        expectedSurfaceId: SURFACE_V2,
         action: "resolve",
         commentId: "c-1",
       });
@@ -220,6 +261,7 @@ describe("LiveDocumentView", () => {
     const v3 = sampleDoc({ docRev: 3, content: "A newer revision" });
     const saveLiveDocument = vi.fn(async () => ({
       ok: false as const, reason: "conflict" as const, currentDocRev: 3, currentDocument: v3,
+      currentSurfaceId: SURFACE_V3, currentEarlierIds: [SURFACE_V2, SURFACE_V1],
     }));
     const host = makeHost({ saveLiveDocument });
     const onSteer = vi.fn();
@@ -248,12 +290,159 @@ describe("LiveDocumentView", () => {
     edit();
     expect(editor().value).toBe("My draft");
     fireEvent.click(button("Save my version anyway"));
-    expect(saveLiveDocument).toHaveBeenCalledWith(THREAD_ID, expect.objectContaining({ content: "My draft", expectedDocRev: 2 }));
+    expect(saveLiveDocument).toHaveBeenCalledWith(THREAD_ID, expect.objectContaining({
+      content: "My draft", expectedDocRev: 2, expectedSurfaceId: SURFACE_V2,
+    }));
     await screen.findByText(/document moved to v3/);
     expect(editor().value).toBe("My draft");
     fireEvent.click(button("Load latest"));
     expect(editor().value).toBe(v3.content);
     expect(screen.queryByText("Unsaved edits")).toBeNull();
+  });
+
+  test("a stale comment action explains why the change was refused outside the composer", async () => {
+    const commentLiveDocument = vi.fn().mockResolvedValue({
+      ok: false, reason: "invalid", message: "Review the latest version before commenting.",
+    });
+    const { button } = renderEditor(makeHost({ commentLiveDocument }));
+    fireEvent.click(button("Resolve"));
+    expect((await screen.findByText(/review the latest version before commenting/i)).closest('[role="alert"]')).toBeTruthy();
+  });
+
+  test.each([
+    sampleDoc({ content: "Replacement" }),
+    sampleDoc(),
+    sampleDoc({ docRev: 2, comments: [] }),
+  ])("a new surface outside the draft's history requires explicit overwrite (v$docRev)", async (replacement) => {
+    const saveLiveDocument = vi.fn().mockResolvedValue({ ok: false, reason: "invalid", message: "Rejected" });
+    const { edit, editor, refresh, button, onSteer } = renderEditor(makeHost({ saveLiveDocument }));
+    edit("My draft");
+    refresh(makeElement(replacement, REPLACEMENT));
+    expect(editor().value).toBe("My draft");
+    expect(button("Save").getAttribute("aria-disabled")).toBe("true");
+    expect(button("Save & ask assistant").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.keyDown(editor(), { ctrlKey: true, key: "s" });
+    expect(saveLiveDocument).not.toHaveBeenCalled();
+    expect(onSteer).not.toHaveBeenCalled();
+    fireEvent.click(button("Save my version anyway"));
+    expect(saveLiveDocument).toHaveBeenCalledWith(THREAD_ID, expect.objectContaining({
+      content: "My draft", expectedDocRev: replacement.docRev, expectedSurfaceId: REPLACEMENT,
+    }));
+    await screen.findByText("Rejected");
+    fireEvent.click(button("Load latest"));
+    expect(editor().value).toBe(replacement.content);
+  });
+
+  test("a conflict at the same slug and revision uses the server's new surface for a guarded retry", async () => {
+    const saveLiveDocument = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false, reason: "conflict", currentDocRev: 1, currentSurfaceId: REPLACEMENT,
+        currentDocument: sampleDoc({ content: "Replacement" }), currentEarlierIds: [],
+      })
+      .mockResolvedValueOnce({ ok: false, reason: "invalid", message: "Rejected" });
+    const { edit, editor, button } = renderEditor(makeHost({ saveLiveDocument }));
+    edit("My draft");
+    fireEvent.click(button("Save"));
+    await screen.findByRole("button", { name: "Save my version anyway" });
+    expect(editor().value).toBe("My draft");
+    const alerts = within(screen.getByTestId("live-doc-editor")).getAllByRole("alert").filter((el) => el.textContent);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toMatch(/replaced/i);
+    fireEvent.click(button("Save my version anyway"));
+    expect(saveLiveDocument).toHaveBeenLastCalledWith(THREAD_ID, expect.objectContaining({
+      content: "My draft", expectedDocRev: 1, expectedSurfaceId: REPLACEMENT,
+    }));
+    await screen.findByText("Rejected");
+  });
+
+  test("a comment-only race announces that Save failed and keeps the draft ready for retry", async () => {
+    const saveLiveDocument = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false, reason: "conflict", currentDocRev: 2, currentDocument: sampleDoc({ docRev: 2, comments: [] }),
+        currentSurfaceId: SURFACE_V2, currentEarlierIds: [SURFACE_V1],
+      })
+      .mockResolvedValueOnce({
+        ok: true, document: sampleDoc({ content: "My draft", docRev: 3, comments: [] }), surfaceId: SURFACE_V3, rev: 3,
+      });
+    const { edit, editor, button } = renderEditor(makeHost({ saveLiveDocument }));
+    edit("My draft");
+    fireEvent.click(button("Save"));
+    expect((await screen.findByText(/not saved/i)).closest('[role="alert"]')).toBeTruthy();
+    expect(editor().value).toBe("My draft");
+    fireEvent.click(button("Save"));
+    await screen.findByText("v3");
+    expect(saveLiveDocument).toHaveBeenLastCalledWith(THREAD_ID, expect.objectContaining({
+      expectedDocRev: 2, expectedSurfaceId: SURFACE_V2, content: "My draft",
+    }));
+    expect(screen.queryByText(/not saved/i)).toBeNull();
+  });
+
+  test("a replacement invalidates confirmation and updates a clean editor at the same revision", async () => {
+    const host = makeHost();
+    const { editor, refresh, button } = renderEditor(host);
+    fireEvent.click(button("Use as profile résumé"));
+    refresh(makeElement(sampleDoc({ content: "Replacement" }), REPLACEMENT));
+    expect(screen.queryByText("Confirm replacement")).toBeNull();
+    expect(editor().value).toBe("Replacement");
+    fireEvent.click(button("Use as profile résumé"));
+    fireEvent.click(button("Confirm replacement"));
+    await waitFor(() => expect(host.saveLiveDocumentAsProfileResume).toHaveBeenCalledWith(THREAD_ID, "staff-resume", 1, REPLACEMENT));
+  });
+
+  test.each([1, 2])("an optimistic v2 never masks an unrelated v%i, including pending confirmation", async (docRev) => {
+    const host = makeHost({
+      saveLiveDocument: vi.fn().mockResolvedValue({
+        ok: true, document: sampleDoc({ content: "My draft", docRev: 2 }), surfaceId: SURFACE_V2, rev: 2,
+      }),
+    });
+    const { edit, editor, refresh, button } = renderEditor(host);
+    edit("My draft");
+    fireEvent.click(button("Save"));
+    await screen.findByText("v2");
+    fireEvent.click(button("Use as profile résumé"));
+    expect(screen.getByText("Confirm replacement")).toBeTruthy();
+    refresh(makeElement(sampleDoc({ content: "Replacement", docRev }), REPLACEMENT));
+    expect(screen.queryByText("Confirm replacement")).toBeNull();
+    expect(editor().value).toBe("Replacement");
+  });
+
+  test("a delayed save result cannot clear a draft or ask about a replacement that arrived while saving", async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<AgentHost["saveLiveDocument"]>>>();
+    const { edit, editor, refresh, button, onSteer } = renderEditor(makeHost({ saveLiveDocument: () => pending.promise }));
+    edit("My draft");
+    fireEvent.click(button("Save & ask assistant"));
+    refresh(makeElement(sampleDoc({ content: "Replacement" }), REPLACEMENT));
+    await act(async () => pending.resolve({
+      ok: true, document: sampleDoc({ content: "My draft", docRev: 2 }), surfaceId: SURFACE_V2, rev: 2,
+    }));
+    expect(onSteer).not.toHaveBeenCalled();
+    expect(editor().value).toBe("My draft");
+    fireEvent.click(button("Load latest"));
+    expect(editor().value).toBe("Replacement");
+  });
+
+  test.each([
+    { dirty: true, incoming: sampleDoc({ docRev: 2, comments: [] }) },
+    { dirty: false, incoming: sampleDoc({ docRev: 2, content: "Assistant revision" }) },
+  ])("a failed Save & ask is announced even without a manual conflict (dirty=$dirty)", async ({ dirty, incoming }) => {
+    const saveLiveDocument = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false, reason: "conflict", currentDocRev: 2, currentDocument: incoming,
+        currentSurfaceId: SURFACE_V2, currentEarlierIds: [SURFACE_V1],
+      })
+      .mockResolvedValueOnce({ ok: false, reason: "invalid", message: "Rejected" });
+    const { edit, editor, button, onSteer } = renderEditor(makeHost({ saveLiveDocument }));
+    if (dirty) edit("My draft");
+    fireEvent.click(button("Save & ask assistant"));
+    expect((await screen.findByText(/assistant.*not asked/i)).closest('[role="alert"]')).toBeTruthy();
+    expect(onSteer).not.toHaveBeenCalled();
+    expect(editor().value).toBe(dirty ? "My draft" : incoming.content);
+    expect(screen.queryByText("Save my version anyway")).toBeNull();
+    fireEvent.click(button("Save & ask assistant"));
+    expect(saveLiveDocument).toHaveBeenLastCalledWith(THREAD_ID, expect.objectContaining({
+      content: editor().value, expectedDocRev: 2, expectedSurfaceId: SURFACE_V2,
+    }));
+    await screen.findByText("Rejected");
   });
 
   test("clean editors follow new revisions, and comment-only updates keep the draft", () => {
@@ -330,7 +519,7 @@ describe("LiveDocumentView", () => {
       },
     ]);
     const restoredDoc = sampleDoc({ docRev: 3, content: "# Alex Rivera\n\nOriginal draft.", changeSummary: "Restored from v1" });
-    const restoreLiveDocumentVersion = vi.fn(async () => ({ ok: true as const, document: restoredDoc, surfaceId: SURFACE_V2, rev: 4 }));
+    const restoreLiveDocumentVersion = vi.fn(async () => ({ ok: true as const, document: restoredDoc, surfaceId: SURFACE_V3, rev: 4 }));
     const saveLiveDocumentAsProfileResume = vi.fn(async () => ({ ok: true as const, changed: true }));
 
     render(
@@ -343,7 +532,7 @@ describe("LiveDocumentView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use as profile résumé" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm replacement" }));
     await waitFor(() => {
-      expect(saveLiveDocumentAsProfileResume).toHaveBeenCalledWith(THREAD_ID, "staff-resume", 2);
+      expect(saveLiveDocumentAsProfileResume).toHaveBeenCalledWith(THREAD_ID, "staff-resume", 2, SURFACE_V2);
     });
 
     // Switch to History and restore v1
@@ -361,7 +550,7 @@ describe("LiveDocumentView", () => {
     expect(preview.isConnected).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Restore" }));
     await waitFor(() => {
-      expect(restoreLiveDocumentVersion).toHaveBeenCalledWith(THREAD_ID, "staff-resume", SURFACE_V1);
+      expect(restoreLiveDocumentVersion).toHaveBeenCalledWith(THREAD_ID, "staff-resume", SURFACE_V1, SURFACE_V2);
     });
     expect(screen.getByText("Original draft.")).toBeTruthy();
   });

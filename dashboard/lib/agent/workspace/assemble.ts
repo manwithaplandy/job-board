@@ -7,7 +7,7 @@ import { emptyGathered, type GatheredData } from "@/lib/agent/gathered";
 import type { HostSurface } from "@/lib/agent/surfaces/host";
 import { fallbackSurface } from "@/lib/agent/surfaces/v1/fallback";
 import type { WorkspacePayload } from "@/lib/agent/workspace/schema";
-import type { LiveDocumentPayload } from "@/lib/agent/workspace/liveDocument";
+import { LIVE_DOC_LIMITS, type LiveDocumentPayload } from "@/lib/agent/workspace/liveDocument";
 import type { BlockRows } from "@/components/agent/blocks/types";
 import type { HostWorkspace, HostWorkspaceElement, HostWorkspaceTab } from "./host";
 import { hostNativeElement, isNativeElement, metricIndexOf, workspaceMetricSpecs } from "./native";
@@ -73,6 +73,7 @@ export function assembleStoredWorkspace(p: StoredWorkspaceParts): HostWorkspace 
           type: "LiveDocument",
           title: stored?.document.title ?? e.title,
           surfaceId: e.surfaceId,
+          earlierIds: stored?.earlierIds?.slice(0, LIVE_DOC_LIMITS.versionsMax) ?? [],
           document: stored?.document ?? null,
         };
       }

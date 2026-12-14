@@ -17,6 +17,8 @@ import {
   restoreLiveDocumentVersionByUser,
   updateLiveDocumentByUser,
 } from "@/lib/agent/workspace/liveDocumentStore";
+import { applyOps } from "@/lib/agent/workspace/ops";
+import { parseWorkspacePayload } from "@/lib/agent/workspace/schema";
 
 // In-memory surface store mimicking agent_surfaces + agent_save_surface + readWorkspaceBase.
 interface StoredRow {
@@ -110,10 +112,19 @@ vi.mock("@/lib/agent/surfaces/store", () => ({
     });
     return id;
   }),
-  listReferencedRowsTx: vi.fn(async (_tx: unknown, userId: string, threadId: string, ids: readonly string[]) => ({
-    rows: mem.rows.filter((r) => r.userId === userId && r.threadId === threadId && ids.includes(r.id)),
-    earlierIds: {},
-  })),
+  listReferencedRowsTx: vi.fn(async (_tx: unknown, userId: string, threadId: string, ids: readonly string[]) => {
+    const owned = mem.rows.filter((r) => r.userId === userId && r.threadId === threadId);
+    const rows = owned.filter((r) => ids.includes(r.id));
+    const earlierIds: Record<string, string[]> = {};
+    for (const row of rows) {
+      let previous = owned.find((r) => r.id === row.supersedes);
+      while (previous) {
+        (earlierIds[row.id] ??= []).push(previous.id);
+        previous = owned.find((r) => r.id === previous?.supersedes);
+      }
+    }
+    return { rows, earlierIds };
+  }),
 }));
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -145,6 +156,31 @@ beforeEach(() => {
   mem.seq = 0;
 });
 
+// A normal chat can drop a tab then create another document with the same slug.
+async function recreateResume() {
+  const creator = makeCtx();
+  const reader = makeCtx();
+  const draft = { title: "Staff Resume", kind: "resume" as const, content: "Original" };
+  const original = await runCreateLiveDocument(creator, draft);
+  if (original.outcome !== "valid") throw new Error("expected original");
+  await runReadLiveDocument(reader, { documentId: original.documentId });
+  const other = await runCreateLiveDocument(creator, { ...draft, title: "Other" });
+  if (other.outcome !== "valid") throw new Error("expected second tab");
+  const head = mem.rows.find((row) => row.id === other.workspaceSurfaceId);
+  const base = parseWorkspacePayload(head?.payload);
+  if (!head || !base) throw new Error("expected workspace");
+  const removed = applyOps(base, { ops: [{ op: "remove_tab", tabId: original.tabId }] }, {
+    turn: creator.gathered, fromView: false, codeViewsEnabled: true, codeRows: {},
+  });
+  if (!removed.ok) throw new Error(removed.errors.join(", "));
+  mem.rows.push({ ...head, id: nextUuid(), supersedes: head.id, payload: { ...removed.next, rev: base.rev + 1 } });
+  const replacement = await runCreateLiveDocument(makeCtx(), { ...draft, content: "Replacement" });
+  if (replacement.outcome !== "valid") throw new Error("expected replacement");
+  expect(replacement).toMatchObject({ tabId: original.tabId, documentId: original.documentId, docRev: 1 });
+  expect(replacement.surfaceId).not.toBe(original.surfaceId);
+  return { creator, reader, original, replacement, documentId: original.documentId };
+}
+
 describe("live document tool schemas", () => {
   test("no live document tool accepts a userId input", async () => {
     const tools = liveDocumentTools(makeCtx());
@@ -159,6 +195,60 @@ describe("live document tool schemas", () => {
 });
 
 describe("end-to-end live document collaboration lifecycle", () => {
+  test("a stale user save conflicts with a replacement at the same slug and revision", async () => {
+    const { original, replacement, documentId } = await recreateResume();
+    const save = (expectedSurfaceId: string) => updateLiveDocumentByUser(USER_ID, THREAD_ID, {
+      documentId, content: "User draft", expectedDocRev: 1, expectedSurfaceId,
+    });
+    const before = mem.rows.length;
+    expect(await save(original.surfaceId)).toMatchObject({
+      ok: false, reason: "conflict", currentDocRev: 1, currentSurfaceId: replacement.surfaceId,
+      currentDocument: { content: "Replacement" },
+    });
+    expect(await updateLiveDocumentByUser(USER_ID, THREAD_ID, {
+      documentId, content: "Wrong revision", expectedDocRev: 2, expectedSurfaceId: replacement.surfaceId,
+    })).toMatchObject({ ok: false, reason: "conflict" });
+    expect(mem.rows.length).toBe(before);
+    expect(await save(replacement.surfaceId)).toMatchObject({ ok: true, document: { docRev: 2, content: "User draft" } });
+  });
+
+  test("the assistant can immediately edit the surface it just created", async () => {
+    const turn = makeCtx();
+    const result = await runCreateLiveDocument(turn, { title: "Staff Resume", kind: "resume", content: "New" });
+    if (result.outcome !== "valid") throw new Error("expected created document");
+    expect(await runUpdateLiveDocument(turn, { documentId: result.documentId, content: "Revised" }))
+      .toMatchObject({ outcome: "valid", docRev: 2 });
+  });
+
+  test("a turn that created or read the removed draft must read the replacement before rewriting it", async () => {
+    const { creator, reader, documentId } = await recreateResume();
+    const update = (ctx: ToolCtx) => runUpdateLiveDocument(ctx, { documentId, content: "Assistant edit" });
+    for (const turn of [creator, reader]) {
+      expect(await update(turn)).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("read_live_document")] });
+    }
+    // A comment advances the new document from v1 to v2. The old v1 is unrelated.
+    expect(await runCommentLiveDocument(reader, { documentId, action: "add", body: "Note" }))
+      .toMatchObject({ outcome: "valid", docRev: 2 });
+    expect(await update(reader)).toMatchObject({ outcome: "invalid" });
+    expect(await runReadLiveDocument(reader, { documentId })).toMatchObject({
+      status: "ok", content: expect.stringContaining("Replacement"),
+    });
+    expect(await update(reader)).toMatchObject({ outcome: "valid", docRev: 3 });
+  });
+
+  test("comments and a history restore cannot target a replacement using the old surface", async () => {
+    const { original, replacement, documentId } = await recreateResume();
+    const before = mem.rows.length;
+    expect(await commentLiveDocumentByUser(USER_ID, THREAD_ID, {
+      documentId, action: "add", body: "Old note", expectedSurfaceId: original.surfaceId,
+    })).toMatchObject({ ok: false });
+    for (const head of [original.surfaceId, replacement.surfaceId]) {
+      expect(await restoreLiveDocumentVersionByUser(USER_ID, THREAD_ID, documentId, original.surfaceId, head))
+        .toMatchObject({ ok: false });
+    }
+    expect(mem.rows.length).toBe(before);
+  });
+
   test("an assistant rewrite cannot replace a human edit made since the last read", async () => {
     const ctx = makeCtx();
     const created = await runCreateLiveDocument(ctx, {
@@ -171,7 +261,7 @@ describe("end-to-end live document collaboration lifecycle", () => {
     expect(await replace()).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("read_live_document")] });
     expect(await runReadLiveDocument(turn, { documentId })).toMatchObject({ status: "ok", docRev: 1 });
     expect(await updateLiveDocumentByUser(USER_ID, THREAD_ID, {
-      documentId, content: "Human edit", expectedDocRev: 1,
+      documentId, content: "Human edit", expectedDocRev: 1, expectedSurfaceId: created.surfaceId,
     })).toMatchObject({ ok: true, document: { docRev: 2 } });
     expect(await replace()).toMatchObject({ outcome: "invalid", errors: [expect.stringContaining("read_live_document")] });
     expect(await runReadLiveDocument(turn, { documentId })).toMatchObject({
@@ -182,9 +272,11 @@ describe("end-to-end live document collaboration lifecycle", () => {
       .toMatchObject({ outcome: "valid", docRev: 4 });
     const comment = () => runCommentLiveDocument(turn, { documentId, action: "add", body: "Check the last bullet." });
     expect(await comment()).toMatchObject({ outcome: "valid", docRev: 5 });
-    expect(await replace()).toMatchObject({ outcome: "valid", docRev: 6 });
+    const sixth = await replace();
+    expect(sixth).toMatchObject({ outcome: "valid", docRev: 6 });
+    if (sixth.outcome !== "valid") throw new Error("expected updated document");
     expect(await updateLiveDocumentByUser(USER_ID, THREAD_ID, {
-      documentId, content: "Another human edit", expectedDocRev: 6,
+      documentId, content: "Another human edit", expectedDocRev: 6, expectedSurfaceId: sixth.surfaceId,
     })).toMatchObject({ ok: true });
     // A comment on the new version does not tell the assistant its revised text.
     expect(await comment()).toMatchObject({ outcome: "valid", docRev: 8 });
@@ -217,6 +309,7 @@ describe("end-to-end live document collaboration lifecycle", () => {
     // 2. Human replies to agent's comment and adds their own comment
     const humanReply = await commentLiveDocumentByUser(USER_ID, THREAD_ID, {
       documentId: created.documentId,
+      expectedSurfaceId: v1SurfaceId,
       action: "reply",
       commentId: "c-1",
       body: "It processed $1.2B annually at 99.99% uptime.",
@@ -228,6 +321,7 @@ describe("end-to-end live document collaboration lifecycle", () => {
 
     const humanComment = await commentLiveDocumentByUser(USER_ID, THREAD_ID, {
       documentId: created.documentId,
+      expectedSurfaceId: humanReply.surfaceId,
       action: "add",
       quote: "# Alex Rivera",
       body: "Add my Seattle location under my name.",
@@ -241,15 +335,18 @@ describe("end-to-end live document collaboration lifecycle", () => {
       documentId: created.documentId,
       content: "# Alex Rivera\nSeattle, WA\n\n## Experience\n\n- Built payment routing service.",
       expectedDocRev: 1,
+      expectedSurfaceId: v1SurfaceId,
     });
     expect(staleEdit.ok).toBe(false);
     if (staleEdit.ok) throw new Error("expected conflict");
     expect(staleEdit.reason).toBe("conflict");
+    expect(staleEdit).toMatchObject({ currentSurfaceId: humanComment.surfaceId, currentEarlierIds: [humanReply.surfaceId, v1SurfaceId] });
 
     const directEdit = await updateLiveDocumentByUser(USER_ID, THREAD_ID, {
       documentId: created.documentId,
       content: "# Alex Rivera\nSeattle, WA\n\n## Experience\n\n- Built payment routing service.",
       expectedDocRev: 3,
+      expectedSurfaceId: humanComment.surfaceId,
     });
     expect(directEdit.ok).toBe(true);
     if (!directEdit.ok) throw new Error("expected ok");
@@ -299,7 +396,9 @@ describe("end-to-end live document collaboration lifecycle", () => {
     const versions = await listLiveDocumentVersions(USER_ID, THREAD_ID, created.documentId);
     expect(versions.map((v) => v.docRev)).toEqual([6, 5, 4, 3, 2, 1]);
 
-    const restored = await restoreLiveDocumentVersionByUser(USER_ID, THREAD_ID, created.documentId, v1SurfaceId);
+    expect(await restoreLiveDocumentVersionByUser(USER_ID, THREAD_ID, created.documentId, v1SurfaceId, humanComment.surfaceId))
+      .toMatchObject({ ok: false });
+    const restored = await restoreLiveDocumentVersionByUser(USER_ID, THREAD_ID, created.documentId, v1SurfaceId, agentComment.surfaceId);
     expect(restored.ok).toBe(true);
     if (!restored.ok) throw new Error("expected ok");
     expect(restored.document.docRev).toBe(7);

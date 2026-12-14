@@ -8,7 +8,7 @@
 // always comes from ToolCtx, never from model input.
 import { tool } from "ai";
 import { z } from "zod";
-import type { ToolCtx } from "@/lib/agent/tools";
+import type { LiveDocumentRevision, ToolCtx } from "@/lib/agent/tools";
 import { untrustedBlock } from "@/lib/agent/untrusted";
 import {
   DocumentEditSchema,
@@ -199,13 +199,13 @@ export async function runCreateLiveDocument(ctx: ToolCtx, input: CreateLiveDocum
     jobId: input.jobId,
     comments: input.comments,
   });
-  if (result.ok) rememberRevision(ctx, result.documentId, result.docRev);
+  if (result.ok) rememberRevision(ctx, result);
   return toMutationOutput(result);
 }
 
-function rememberRevision(ctx: ToolCtx, documentId: string, revision: number) {
+function rememberRevision(ctx: ToolCtx, { documentId, docRev, surfaceId }: LiveDocumentRevision & { documentId: string }) {
   ctx.liveDocumentRevisions ??= new Map();
-  ctx.liveDocumentRevisions.set(documentId, revision);
+  ctx.liveDocumentRevisions.set(documentId, { docRev, surfaceId });
 }
 
 export async function runReadLiveDocument(ctx: ToolCtx, input: ReadLiveDocumentInput): Promise<ReadLiveDocumentOutput> {
@@ -222,7 +222,7 @@ export async function runReadLiveDocument(ctx: ToolCtx, input: ReadLiveDocumentI
     };
   }
   const { document } = result;
-  rememberRevision(ctx, document.documentId, document.docRev);
+  rememberRevision(ctx, { documentId: document.documentId, docRev: document.docRev, surfaceId: result.surfaceId });
   return {
     status: "ok",
     documentId: document.documentId,
@@ -244,9 +244,9 @@ export async function runReadLiveDocument(ctx: ToolCtx, input: ReadLiveDocumentI
 export async function runUpdateLiveDocument(ctx: ToolCtx, input: UpdateLiveDocumentInput): Promise<LiveDocumentMutationOutput> {
   // Capture the revision before any awaits. Parallel tool calls must not
   // silently adopt a new revision returned while this call waits for the lock.
-  const expectedDocRev = ctx.liveDocumentRevisions?.get(input.documentId);
-  const result = await commitUpdateLiveDocumentByAgent(ctx, input, expectedDocRev);
-  if (result.ok) rememberRevision(ctx, result.documentId, result.docRev);
+  const expected = ctx.liveDocumentRevisions?.get(input.documentId);
+  const result = await commitUpdateLiveDocumentByAgent(ctx, input, expected);
+  if (result.ok) rememberRevision(ctx, result);
   return toMutationOutput(result);
 }
 
@@ -254,9 +254,9 @@ export async function runCommentLiveDocument(ctx: ToolCtx, input: CommentLiveDoc
   const previous = ctx.liveDocumentRevisions?.get(input.documentId);
   const result = await commitCommentLiveDocumentByAgent(ctx, input);
   // A comment does not return the document text. Only carry the read forward
-  // when the comment itself accounts for the entire change in revision.
-  if (result.ok && previous !== undefined && result.docRev === previous + 1) {
-    rememberRevision(ctx, result.documentId, result.docRev);
+  // when it directly superseded the exact surface we read.
+  if (result.ok && previous && result.previousSurfaceId === previous.surfaceId && result.docRev === previous.docRev + 1) {
+    rememberRevision(ctx, result);
   }
   return toMutationOutput(result);
 }

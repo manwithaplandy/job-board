@@ -16,6 +16,8 @@ import { editWorkspaceTool } from "@/lib/agent/tools/editWorkspace";
 import { liveDocumentTools } from "@/lib/agent/tools/liveDocument";
 import { readWorkspaceTool } from "@/lib/agent/tools/readWorkspace";
 
+export type LiveDocumentRevision = { docRev: number; surfaceId: string };
+
 export interface ToolCtx {
   userId: string;
   email: string | null;
@@ -46,7 +48,7 @@ export interface ToolCtx {
    */
   documentsRead: { n: number };
   /** The live documents this turn has read or written. Never supplied by the model. */
-  liveDocumentRevisions?: Map<string, number>;
+  liveDocumentRevisions?: Map<string, LiveDocumentRevision>;
   /**
    * PR 6 (spec 08 S10.4): the turn answers a message sent from a view (its user message id
    * starts with "view-"; plan D6 for an approval continuation). Text a generated view wrote

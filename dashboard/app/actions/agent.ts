@@ -35,6 +35,7 @@ import {
   updateLiveDocumentByUser,
   type CommentOpInput,
   type UserCommentActionResult,
+  type UserDocumentSaveInput,
   type UserDocumentSaveResult,
 } from "@/lib/agent/workspace/liveDocumentStore";
 import { getMemo } from "@/lib/workspaces/memo";
@@ -315,14 +316,16 @@ export async function describeApprovalAction(threadId: string, approvalId: strin
 /** Saves direct human edits to a live document's title and/or Markdown content. */
 export async function saveLiveDocumentAction(
   threadId: string,
-  input: { documentId: string; title?: string; content: string; expectedDocRev?: number },
+  input: UserDocumentSaveInput,
 ): Promise<UserDocumentSaveResult> {
   const userId = await requireUserId();
   await assertNotDeleted(userId);
   if (typeof threadId !== "string" || !UUID_RE.test(threadId)) {
     return { ok: false, reason: "not_found", message: "Conversation not found." };
   }
-  if (!input || typeof input.documentId !== "string" || typeof input.content !== "string") {
+  if (!input || typeof input.documentId !== "string" || typeof input.content !== "string" ||
+      typeof input.expectedSurfaceId !== "string" || !UUID_RE.test(input.expectedSurfaceId) ||
+      !Number.isSafeInteger(input.expectedDocRev) || input.expectedDocRev < 1) {
     return { ok: false, reason: "invalid", message: "Invalid document update." };
   }
   if (!(await getThread(userId, threadId))) {
@@ -338,14 +341,14 @@ export async function saveLiveDocumentAction(
 /** Performs a human comment action (add, reply, resolve, reopen, delete) on a live document. */
 export async function commentLiveDocumentAction(
   threadId: string,
-  input: { documentId: string } & CommentOpInput,
+  input: { documentId: string; expectedSurfaceId: string } & CommentOpInput,
 ): Promise<UserCommentActionResult> {
   const userId = await requireUserId();
   await assertNotDeleted(userId);
   if (typeof threadId !== "string" || !UUID_RE.test(threadId)) {
     return { ok: false, reason: "not_found", message: "Conversation not found." };
   }
-  if (!input || typeof input.documentId !== "string") {
+  if (!input || typeof input.documentId !== "string" || typeof input.expectedSurfaceId !== "string" || !UUID_RE.test(input.expectedSurfaceId)) {
     return { ok: false, reason: "invalid", message: "Invalid comment request." };
   }
   if (!(await getThread(userId, threadId))) {
@@ -376,17 +379,19 @@ export async function restoreLiveDocumentVersionAction(
   threadId: string,
   documentId: string,
   targetSurfaceId: string,
+  expectedSurfaceId: string,
 ): Promise<UserDocumentSaveResult> {
   const userId = await requireUserId();
   await assertNotDeleted(userId);
-  if (typeof threadId !== "string" || !UUID_RE.test(threadId) || typeof documentId !== "string" || typeof targetSurfaceId !== "string") {
+  if (typeof threadId !== "string" || !UUID_RE.test(threadId) || typeof documentId !== "string" || typeof targetSurfaceId !== "string" ||
+      typeof expectedSurfaceId !== "string" || !UUID_RE.test(expectedSurfaceId)) {
     return { ok: false, reason: "not_found", message: "Version not found." };
   }
   if (!(await getThread(userId, threadId))) {
     return { ok: false, reason: "not_found", message: "Conversation not found." };
   }
   try {
-    return await restoreLiveDocumentVersionByUser(userId, threadId, documentId, targetSurfaceId);
+    return await restoreLiveDocumentVersionByUser(userId, threadId, documentId, targetSurfaceId, expectedSurfaceId);
   } catch (e) {
     return { ok: false, reason: "invalid", message: safeErrorMessage("live-doc.restore", e, "Could not restore version. Try again.") };
   }
@@ -399,10 +404,12 @@ export async function saveLiveDocumentAsProfileResumeAction(
   threadId: string,
   documentId: string,
   expectedDocRev: number,
+  expectedSurfaceId: string,
 ): Promise<PromoteResumeResult> {
   const userId = await requireUserId();
   await assertNotDeleted(userId);
   if (typeof threadId !== "string" || !UUID_RE.test(threadId) || typeof documentId !== "string" || !documentId ||
+      typeof expectedSurfaceId !== "string" || !UUID_RE.test(expectedSurfaceId) ||
       !Number.isSafeInteger(expectedDocRev) || expectedDocRev < 1) {
     return { ok: false, message: "That live document could not be found." };
   }
@@ -411,7 +418,8 @@ export async function saveLiveDocumentAsProfileResumeAction(
   }
   const read = await readLiveDocumentForThread(userId, threadId, documentId);
   if (!read.ok) return { ok: false, message: read.message };
-  if (read.document.docKind !== "resume" || read.document.documentId !== documentId || read.document.docRev !== expectedDocRev) {
+  if (read.document.docKind !== "resume" || read.document.documentId !== documentId ||
+      read.document.docRev !== expectedDocRev || read.surfaceId !== expectedSurfaceId) {
     return { ok: false, message: "The résumé changed. Review the latest version before replacing your profile résumé." };
   }
   try {

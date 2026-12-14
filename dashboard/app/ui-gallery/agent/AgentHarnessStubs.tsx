@@ -332,23 +332,23 @@ export function AgentHarnessStubs({
         return workspace ?? { workspace: null, memo: null };
       },
       saveLiveDocument: async (threadId, input) => {
-        log("saveLiveDocument", threadId, input.documentId);
+        log("saveLiveDocument", threadId, input.documentId, input.expectedDocRev, input.expectedSurfaceId);
         return { ok: false, reason: "invalid", message: "Gallery preview cannot save changes." };
       },
       commentLiveDocument: async (threadId, input) => {
-        log("commentLiveDocument", threadId, input.documentId, input.action);
+        log("commentLiveDocument", threadId, input.documentId, input.action, input.expectedSurfaceId);
         return { ok: false, reason: "invalid", message: "Gallery preview cannot save comments." };
       },
       listLiveDocumentVersions: async (threadId, documentId) => {
         log("listLiveDocumentVersions", threadId, documentId);
         return !fail && state === "agent-page-live-document" && documentId === LIVE_DOCUMENT.documentId ? LIVE_DOCUMENT_VERSIONS : [];
       },
-      restoreLiveDocumentVersion: async (threadId, documentId, targetSurfaceId) => {
-        log("restoreLiveDocumentVersion", threadId, documentId, targetSurfaceId);
+      restoreLiveDocumentVersion: async (...args) => {
+        log("restoreLiveDocumentVersion", ...args);
         return { ok: false, reason: "invalid", message: "Gallery preview cannot restore versions." };
       },
-      saveLiveDocumentAsProfileResume: async (threadId, documentId) => {
-        log("saveLiveDocumentAsProfileResume", threadId, documentId);
+      saveLiveDocumentAsProfileResume: async (...args) => {
+        log("saveLiveDocumentAsProfileResume", ...args);
         return { ok: false, message: "Gallery preview cannot update your profile résumé." };
       },
       undo: async (actionId) => (log("undo", actionId), { ok: true }),

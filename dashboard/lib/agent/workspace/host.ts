@@ -30,6 +30,8 @@ export interface HostLiveDocumentElement {
   type: "LiveDocument";
   title: string;
   surfaceId: string;
+  /** Recent revisions of this surface, for distinguishing edits from reused document ids. */
+  earlierIds?: readonly string[];
   document: LiveDocumentPayload | null;
 }
 

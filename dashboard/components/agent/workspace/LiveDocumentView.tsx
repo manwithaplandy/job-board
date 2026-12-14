@@ -48,6 +48,7 @@ import "./live-document.css";
 
 type DocMode = "review" | "edit" | "history";
 type CommentFilter = "open" | "resolved" | "all";
+type DocumentSnapshot = LiveDocumentPayload & { surfaceId: string; earlierIds: readonly string[] };
 
 export interface LiveDocumentViewProps {
   threadId: string | null;
@@ -193,16 +194,28 @@ export function LiveDocumentView({
   const host = useAgentHost();
   const appToast = useAppToast();
 
-  // Keep an optimistic latest copy so user edits/comments reflect immediately before the workspace reload settles.
-  const [optimisticDoc, setOptimisticDoc] = useState<LiveDocumentPayload | null>(null);
-  const incomingDoc = element.document;
-  const doc =
-    optimisticDoc &&
-    incomingDoc &&
-    optimisticDoc.documentId === incomingDoc.documentId &&
-    optimisticDoc.docRev >= incomingDoc.docRev
-      ? optimisticDoc
-      : (incomingDoc ?? optimisticDoc);
+  // Show an action's result while its workspace refresh is pending. A reused
+  // slug can restart at v1, so only supersede a known older workspace surface.
+  const [optimisticDoc, setOptimisticDoc] = useState<(DocumentSnapshot & { sourceSurfaceId: string }) | null>(null);
+  const incomingDoc = useMemo(() => element.document && {
+    ...element.document, surfaceId: element.surfaceId, earlierIds: element.earlierIds ?? [],
+  }, [element]);
+  const showOptimistic = optimisticDoc && incomingDoc?.documentId === optimisticDoc.documentId &&
+    (element.surfaceId === optimisticDoc.sourceSurfaceId || optimisticDoc.earlierIds.includes(element.surfaceId));
+  const doc = showOptimistic ? optimisticDoc : incomingDoc;
+  if (optimisticDoc && !showOptimistic) setOptimisticDoc(null);
+
+  const latestElement = useRef(element);
+  useEffect(() => { latestElement.current = element; }, [element]);
+
+  const showUpdate = (previous: DocumentSnapshot, result: { document: LiveDocumentPayload; surfaceId: string }) => {
+    const next = {
+      ...result.document, surfaceId: result.surfaceId,
+      earlierIds: [previous.surfaceId, ...previous.earlierIds].slice(0, LIVE_DOC_LIMITS.versionsMax),
+    };
+    setOptimisticDoc({ ...next, sourceSurfaceId: element.surfaceId });
+    return next;
+  };
 
   const [mode, setMode] = useState<DocMode>("review");
   const [commentsOpen, setCommentsOpen] = useState(true);
@@ -210,11 +223,11 @@ export function LiveDocumentView({
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
 
   // Direct editor state, tracked against the revision it was seeded from (no setState-in-effect).
-  const [draftBase, setDraftBase] = useState(doc);
+  const [draftBase, setDraftBase] = useState<DocumentSnapshot | null>(doc);
   const [draftTitle, setDraftTitle] = useState(doc?.title ?? element.title);
   const [draftContent, setDraftContent] = useState(doc?.content ?? "");
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; conflict?: boolean } | null>(null);
 
   // Selection-to-comment state
   const paperRef = useRef<HTMLDivElement>(null);
@@ -242,20 +255,27 @@ export function LiveDocumentView({
   const [promotionKey, setPromotionKey] = useState<string | null>(null);
   const [promoting, setPromoting] = useState(false);
 
-  const resetDraft = (source: LiveDocumentPayload) => {
+  const resetDraft = (source: DocumentSnapshot, clearError = true) => {
     setDraftBase(source);
     setDraftTitle(source.title);
     setDraftContent(source.content);
-    setSaveError(null);
+    if (clearError) setSaveError(null);
   };
 
   // Compare the draft with its original text, never with a newly arrived
   // revision. Review and History show saved content without losing the draft.
   const isDirty = draftBase !== null && (draftTitle !== draftBase.title || draftContent !== draftBase.content);
-  let conflictDoc: LiveDocumentPayload | null = null;
-  if (doc && (doc.documentId !== draftBase?.documentId || doc.docRev !== draftBase.docRev)) {
-    if (doc.documentId !== draftBase?.documentId || !isDirty || (doc.title === draftTitle && doc.content === draftContent)) {
+  let conflictDoc: DocumentSnapshot | null = null;
+  if (doc && (doc.documentId !== draftBase?.documentId || doc.surfaceId !== draftBase.surfaceId || doc.docRev !== draftBase.docRev)) {
+    if (doc.documentId !== draftBase?.documentId) {
       resetDraft(doc);
+    } else if (!isDirty) {
+      resetDraft(doc, false);
+    } else if (doc.docRev <= draftBase.docRev || !doc.earlierIds.includes(draftBase.surfaceId)) {
+      // Even identical text in a replacement belongs to a different document.
+      conflictDoc = doc;
+    } else if (doc.title === draftTitle && doc.content === draftContent) {
+      resetDraft(doc, false);
     } else if (doc.title === draftBase.title && doc.content === draftBase.content) {
       // A comment alone advances the revision without changing either editable field.
       setDraftBase(doc);
@@ -265,7 +285,7 @@ export function LiveDocumentView({
   }
 
   const canPromote = doc?.docKind === "resume" && !!threadId && !isDirty && !saving && !restoringId;
-  const currentDocKey = doc ? `${doc.documentId}:${doc.docRev}` : null;
+  const currentDocKey = doc ? `${doc.documentId}:${doc.docRev}:${doc.surfaceId}` : null;
   if (promotionKey && (!canPromote || currentDocKey !== promotionKey)) setPromotionKey(null);
 
   useEffect(() => {
@@ -318,6 +338,14 @@ export function LiveDocumentView({
 
   const saveDirectEdit = async (opts?: { overwrite?: boolean; askReview?: boolean }) => {
     if (!threadId || !doc || !draftBase || saving || restoringId || (conflictDoc && !opts?.overwrite)) return;
+    // An explicit overwrite is limited to the exact surface in the warning.
+    const expected = opts?.overwrite && conflictDoc ? conflictDoc : draftBase;
+    const changed = {
+      conflict: true,
+      message: opts?.askReview
+        ? "The document changed. The assistant was not asked. Review the latest version and try again."
+        : "Your edits were not saved. Review the latest version and try again.",
+    };
     setSaving(true);
     setSaveError(null);
     try {
@@ -325,26 +353,41 @@ export function LiveDocumentView({
         documentId: doc.documentId,
         title: draftTitle,
         content: draftContent,
-        // Even an explicit overwrite is limited to the revision in the warning.
-        expectedDocRev: opts?.overwrite && conflictDoc ? conflictDoc.docRev : draftBase.docRev,
+        expectedDocRev: expected.docRev,
+        expectedSurfaceId: expected.surfaceId,
       });
       if (!res.ok) {
         if (res.reason === "conflict") {
-          setOptimisticDoc(res.currentDocument);
+          setOptimisticDoc({
+            ...res.currentDocument, surfaceId: res.currentSurfaceId, earlierIds: res.currentEarlierIds,
+            sourceSurfaceId: element.surfaceId,
+          });
+          setSaveError(changed);
         } else {
-          setSaveError(res.message);
+          setSaveError({ message: res.message });
         }
         return;
       }
-      setOptimisticDoc(res.document);
-      resetDraft(res.document);
+      // A replacement can arrive while the request is pending. A late success
+      // for the old document must not discard the draft or steer the new one.
+      const stillCurrent = () => latestElement.current.surfaceId === element.surfaceId ||
+        latestElement.current.surfaceId === expected.surfaceId || latestElement.current.surfaceId === res.surfaceId;
+      if (!stillCurrent()) {
+        setSaveError(changed);
+        return;
+      }
+      resetDraft(showUpdate(expected, res));
       appToast.info("Saved changes to live document.");
       await onRefreshWorkspace?.();
       if (opts?.askReview && onSteer) {
+        if (!stillCurrent()) {
+          setSaveError(changed);
+          return;
+        }
         onSteer(`I just edited "${res.document.title}" (documentId: ${res.document.documentId}). Please review my latest changes and share feedback or comments.`);
       }
     } catch {
-      setSaveError("Could not save changes. Try again.");
+      setSaveError({ message: "Could not save changes. Try again." });
     } finally {
       setSaving(false);
     }
@@ -369,6 +412,7 @@ export function LiveDocumentView({
     try {
       const res = await host.commentLiveDocument(threadId, {
         documentId: doc.documentId,
+        expectedSurfaceId: doc.surfaceId,
         action: "add",
         ...(composerQuote ? { quote: composerQuote } : {}),
         body,
@@ -377,7 +421,7 @@ export function LiveDocumentView({
         setCommentError(res.message);
         return;
       }
-      setOptimisticDoc(res.document);
+      showUpdate(doc, res);
       setComposerBody("");
       setComposerQuote(null);
       setComposerOpen(false);
@@ -400,6 +444,7 @@ export function LiveDocumentView({
     try {
       const res = await host.commentLiveDocument(threadId, {
         documentId: doc.documentId,
+        expectedSurfaceId: doc.surfaceId,
         action: "reply",
         commentId,
         body,
@@ -408,7 +453,7 @@ export function LiveDocumentView({
         setCommentError(res.message);
         return;
       }
-      setOptimisticDoc(res.document);
+      showUpdate(doc, res);
       setReplyBody("");
       setReplyingTo(null);
       await onRefreshWorkspace?.();
@@ -426,6 +471,7 @@ export function LiveDocumentView({
     try {
       const res = await host.commentLiveDocument(threadId, {
         documentId: doc.documentId,
+        expectedSurfaceId: doc.surfaceId,
         action,
         commentId,
       });
@@ -433,7 +479,7 @@ export function LiveDocumentView({
         setCommentError(res.message);
         return;
       }
-      setOptimisticDoc(res.document);
+      showUpdate(doc, res);
       if (action === "delete" && activeCommentId === commentId) setActiveCommentId(null);
       await onRefreshWorkspace?.();
     } catch {
@@ -447,13 +493,12 @@ export function LiveDocumentView({
     if (!threadId || !doc || restoringId || isDirty || saving) return;
     setRestoringId(targetSurfaceId);
     try {
-      const res = await host.restoreLiveDocumentVersion(threadId, doc.documentId, targetSurfaceId);
+      const res = await host.restoreLiveDocumentVersion(threadId, doc.documentId, targetSurfaceId, doc.surfaceId);
       if (!res.ok) {
         appToast.error("message" in res ? res.message : "Could not restore version.");
         return;
       }
-      setOptimisticDoc(res.document);
-      resetDraft(res.document);
+      resetDraft(showUpdate(doc, res));
       setMode("review");
       appToast.info(`Restored version as v${res.document.docRev}.`);
       await onRefreshWorkspace?.();
@@ -489,7 +534,7 @@ export function LiveDocumentView({
     if (!threadId || !doc || promoting || !canPromote || promotionKey !== currentDocKey) return;
     setPromoting(true);
     try {
-      const res = await host.saveLiveDocumentAsProfileResume(threadId, doc.documentId, doc.docRev);
+      const res = await host.saveLiveDocumentAsProfileResume(threadId, doc.documentId, doc.docRev, doc.surfaceId);
       setPromotionKey(null);
       if (!res.ok) {
         appToast.error(res.message);
@@ -522,6 +567,11 @@ export function LiveDocumentView({
     commentFilter === "all" ? true : commentFilter === "open" ? c.status === "open" : c.status === "resolved",
   );
   const canPersist = threadId !== null;
+  const commentAlert = commentError && (
+    <Text as="p" type="supporting" className="live-doc__error" role="alert">
+      {commentError}
+    </Text>
+  );
 
   return (
     <div className="agent-view" data-view data-live-document={doc.documentId}>
@@ -646,7 +696,7 @@ export function LiveDocumentView({
                 </Text>
               ) : (
                 versions.map((v) => {
-                  const isCurrent = v.docRev === doc.docRev;
+                  const isCurrent = v.surfaceId === doc.surfaceId;
                   const expanded = expandedVersionId === v.surfaceId;
                   return (
                     <div key={v.surfaceId} className="live-doc__version-card">
@@ -789,9 +839,11 @@ export function LiveDocumentView({
               ) : (
                 <div className="live-doc__editor" data-testid="live-doc-editor" onKeyDown={handleEditorKeyDown}>
                   {conflictDoc && (
-                    <div className="live-doc__banner" data-tone="warning" role="alert">
+                    <div key={conflictDoc.surfaceId} className="live-doc__banner" data-tone="warning" role="alert">
                       <Text as="p" type="supporting" className="live-doc__banner-text">
-                        The document moved to v{conflictDoc.docRev} ({conflictDoc.updatedBy === "agent" ? "edited by assistant" : "updated elsewhere"}) while you were editing.
+                        {draftBase && !conflictDoc.earlierIds.includes(draftBase.surfaceId)
+                          ? "This document may have been replaced. Review the latest version before overwriting it."
+                          : `The document moved to v${conflictDoc.docRev} (${conflictDoc.updatedBy === "agent" ? "edited by assistant" : "updated elsewhere"}) while you were editing.`}
                       </Text>
                       <HStack gap={2} wrap="wrap">
                         <Button
@@ -828,9 +880,9 @@ export function LiveDocumentView({
                     description="Use # for your name, ## for sections, ### for roles, and - for bullet points. Press Cmd/Ctrl+S to save."
                   />
 
-                  {saveError && (
+                  {saveError && !(saveError.conflict && conflictDoc) && (
                     <Text as="p" type="supporting" className="live-doc__error" role="alert">
-                      {saveError}
+                      {saveError.message}
                     </Text>
                   )}
 
@@ -912,6 +964,7 @@ export function LiveDocumentView({
                     />
                   )}
 
+                  {!composerOpen && commentAlert}
                   {composerOpen && (
                     <div className="live-doc__composer" data-testid="live-doc-comment-composer">
                       {composerQuote && (
@@ -932,11 +985,7 @@ export function LiveDocumentView({
                         rows={3}
                         isDisabled={commentBusy}
                       />
-                      {commentError && (
-                        <Text as="p" type="supporting" className="live-doc__error" role="alert">
-                          {commentError}
-                        </Text>
-                      )}
+                      {commentAlert}
                       <HStack gap={2} justify="end">
                         <Button
                           variant="ghost"

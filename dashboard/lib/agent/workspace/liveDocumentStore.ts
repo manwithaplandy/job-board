@@ -10,7 +10,7 @@ import type { TransactionSql } from "postgres";
 import { z } from "zod";
 import { withUserSql } from "@/lib/db";
 import { emptyGathered } from "@/lib/agent/gathered";
-import type { ToolCtx } from "@/lib/agent/tools";
+import type { LiveDocumentRevision, ToolCtx } from "@/lib/agent/tools";
 import { listReferencedRowsTx, saveSurface } from "@/lib/agent/surfaces/store";
 import { workspaceIndex } from "@/lib/agent/workspace/index";
 import { WORKSPACE_LIMITS } from "@/lib/agent/workspace/limits";
@@ -63,13 +63,26 @@ export type AgentDocumentMutationResult =
       index: string;
       commentIds?: string[];
       commentId?: string;
+      /** Internal predecessor of a comment update, never sent to the model. */
+      previousSurfaceId?: string;
     }
   | { ok: false; reason: "invalid"; errors: string[]; index: string }
   | { ok: false; reason: "run_not_live" };
 
+export interface UserDocumentSaveInput {
+  documentId: string;
+  title?: string;
+  content: string;
+  expectedDocRev: number;
+  expectedSurfaceId: string;
+}
+
 export type UserDocumentSaveResult =
   | { ok: true; document: LiveDocumentPayload; surfaceId: string; rev: number }
-  | { ok: false; reason: "conflict"; currentDocRev: number; currentDocument: LiveDocumentPayload }
+  | {
+      ok: false; reason: "conflict"; currentDocRev: number; currentDocument: LiveDocumentPayload;
+      currentSurfaceId: string; currentEarlierIds: string[];
+    }
   | { ok: false; reason: "not_found" | "invalid"; message: string };
 
 export type UserCommentActionResult =
@@ -147,11 +160,12 @@ async function loadDocumentRowTx(
   userId: string,
   threadId: string,
   surfaceId: string,
-): Promise<LiveDocumentPayload | null> {
+): Promise<{ document: LiveDocumentPayload; earlierIds: string[] } | null> {
   const refs = await listReferencedRowsTx(tx, userId, threadId, [surfaceId]);
   const row = refs.rows.find((r) => r.id === surfaceId);
   if (!row || row.variant !== 1) return null;
-  return parseLiveDocumentPayload(row.payload);
+  const document = parseLiveDocumentPayload(row.payload);
+  return document ? { document, earlierIds: refs.earlierIds[surfaceId] ?? [] } : null;
 }
 
 function liveDocElementMeta(doc: LiveDocumentPayload, surfaceId: string): LiveDocElement {
@@ -486,8 +500,8 @@ export async function readLiveDocumentForThread(
       };
     }
 
-    const doc = await loadDocumentRowTx(tx, userId, threadId, target.element.surfaceId);
-    if (!doc) {
+    const row = await loadDocumentRowTx(tx, userId, threadId, target.element.surfaceId);
+    if (!row || row.document.documentId !== target.element.id) {
       return {
         ok: false,
         reason: "unreadable",
@@ -505,7 +519,7 @@ export async function readLiveDocumentForThread(
       surfaceId: target.element.surfaceId,
       workspaceRev,
       index,
-      document: doc,
+      document: row.document,
     };
   });
 }
@@ -543,7 +557,7 @@ export async function commitUpdateLiveDocumentByAgent(
     summary?: string;
     resolveCommentIds?: string[];
   },
-  expectedDocRev: number | undefined,
+  expected: LiveDocumentRevision | undefined,
 ): Promise<AgentDocumentMutationResult> {
   const threadId = ctx.threadId;
   if (threadId === null || !UUID_RE.test(threadId) || !UUID_RE.test(ctx.runId) || !UUID_RE.test(ctx.userId)) {
@@ -575,8 +589,8 @@ export async function commitUpdateLiveDocumentByAgent(
       };
     }
 
-    const current = await loadDocumentRowTx(tx, ctx.userId, threadId, found.element.surfaceId);
-    if (!current) {
+    const current = (await loadDocumentRowTx(tx, ctx.userId, threadId, found.element.surfaceId))?.document;
+    if (!current || current.documentId !== input.documentId) {
       return {
         ok: false,
         reason: "invalid",
@@ -587,7 +601,7 @@ export async function commitUpdateLiveDocumentByAgent(
 
     // Check under the thread lock, against the same version we would write.
     // A read before grabbing the lock alone cannot protect a human edit.
-    if (current.docRev !== expectedDocRev) {
+    if (!expected || current.docRev !== expected.docRev || found.element.surfaceId !== expected.surfaceId) {
       return {
         ok: false,
         reason: "invalid",
@@ -878,8 +892,8 @@ export async function commitCommentLiveDocumentByAgent(
       };
     }
 
-    const current = await loadDocumentRowTx(tx, ctx.userId, threadId, found.element.surfaceId);
-    if (!current) {
+    const current = (await loadDocumentRowTx(tx, ctx.userId, threadId, found.element.surfaceId))?.document;
+    if (!current || current.documentId !== input.documentId) {
       return {
         ok: false,
         reason: "invalid",
@@ -966,6 +980,7 @@ export async function commitCommentLiveDocumentByAgent(
       docRev: nextDoc.docRev,
       rev,
       commentId: applied.commentId,
+      previousSurfaceId: found.element.surfaceId,
       receipt: receipt(`${receiptVerb} ${nextDoc.title}`, found.tabId, nextDoc.documentId),
       index: workspaceIndex(nextWorkspace),
     };
@@ -974,17 +989,13 @@ export async function commitCommentLiveDocumentByAgent(
 
 /**
  * Direct human edit to a live document's title/content from the Workspace Pane.
- * Checks `expectedDocRev` when supplied so an edit never silently overwrites a concurrent agent edit.
+ * Slugs and revision numbers can recur after removing a tab. Even an explicit overwrite
+ * must name the exact surface the user saw.
  */
 export async function updateLiveDocumentByUser(
   userId: string,
   threadId: string,
-  input: {
-    documentId: string;
-    title?: string;
-    content: string;
-    expectedDocRev?: number;
-  },
+  input: UserDocumentSaveInput,
 ): Promise<UserDocumentSaveResult> {
   if (!UUID_RE.test(userId) || !UUID_RE.test(threadId)) {
     return { ok: false, reason: "not_found", message: "Conversation not found." };
@@ -999,13 +1010,17 @@ export async function updateLiveDocumentByUser(
       return { ok: false, reason: "not_found", message: "That live document is no longer in this workspace." };
     }
 
-    const current = await loadDocumentRowTx(tx, userId, threadId, found.element.surfaceId);
-    if (!current) {
+    const row = await loadDocumentRowTx(tx, userId, threadId, found.element.surfaceId);
+    if (!row || row.document.documentId !== input.documentId) {
       return { ok: false, reason: "not_found", message: "That live document could not be loaded." };
     }
 
-    if (input.expectedDocRev !== undefined && current.docRev !== input.expectedDocRev) {
-      return { ok: false, reason: "conflict", currentDocRev: current.docRev, currentDocument: current };
+    const { document: current } = row;
+    if (current.docRev !== input.expectedDocRev || found.element.surfaceId !== input.expectedSurfaceId) {
+      return {
+        ok: false, reason: "conflict", currentDocRev: current.docRev, currentDocument: current,
+        currentSurfaceId: found.element.surfaceId, currentEarlierIds: row.earlierIds.slice(0, LIVE_DOC_LIMITS.versionsMax),
+      };
     }
 
     const contentErr = validateDocumentText(input.content, "content");
@@ -1100,7 +1115,7 @@ export async function updateLiveDocumentByUser(
 export async function commentLiveDocumentByUser(
   userId: string,
   threadId: string,
-  input: { documentId: string } & CommentOpInput,
+  input: { documentId: string; expectedSurfaceId: string } & CommentOpInput,
 ): Promise<UserCommentActionResult> {
   if (!UUID_RE.test(userId) || !UUID_RE.test(threadId)) {
     return { ok: false, reason: "not_found", message: "Conversation not found." };
@@ -1115,8 +1130,11 @@ export async function commentLiveDocumentByUser(
       return { ok: false, reason: "not_found", message: "That live document is no longer in this workspace." };
     }
 
-    const current = await loadDocumentRowTx(tx, userId, threadId, found.element.surfaceId);
-    if (!current) {
+    if (input.expectedSurfaceId !== found.element.surfaceId) {
+      return { ok: false, reason: "invalid", message: "The document changed. Review the latest version before commenting." };
+    }
+    const current = (await loadDocumentRowTx(tx, userId, threadId, found.element.surfaceId))?.document;
+    if (!current || current.documentId !== input.documentId) {
       return { ok: false, reason: "not_found", message: "That live document could not be loaded." };
     }
 
@@ -1255,6 +1273,7 @@ export async function restoreLiveDocumentVersionByUser(
   threadId: string,
   documentId: string,
   targetSurfaceId: string,
+  expectedSurfaceId: string,
 ): Promise<UserDocumentSaveResult> {
   if (!UUID_RE.test(userId) || !UUID_RE.test(threadId) || !UUID_RE.test(targetSurfaceId)) {
     return { ok: false, reason: "not_found", message: "Version not found." };
@@ -1269,9 +1288,13 @@ export async function restoreLiveDocumentVersionByUser(
       return { ok: false, reason: "not_found", message: "That live document is no longer in this workspace." };
     }
 
-    const current = await loadDocumentRowTx(tx, userId, threadId, found.element.surfaceId);
-    const target = await loadDocumentRowTx(tx, userId, threadId, targetSurfaceId);
-    if (!current || !target || target.documentId !== current.documentId) {
+    const row = await loadDocumentRowTx(tx, userId, threadId, found.element.surfaceId);
+    if (expectedSurfaceId !== found.element.surfaceId || !row?.earlierIds.includes(targetSurfaceId)) {
+      return { ok: false, reason: "invalid", message: "The document changed. Review the latest history before restoring." };
+    }
+    const current = row.document;
+    const target = (await loadDocumentRowTx(tx, userId, threadId, targetSurfaceId))?.document;
+    if (!target || current.documentId !== documentId || target.documentId !== documentId) {
       return { ok: false, reason: "not_found", message: "That version could not be restored." };
     }
 

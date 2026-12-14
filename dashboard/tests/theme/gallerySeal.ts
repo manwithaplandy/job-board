@@ -116,9 +116,12 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   // receipt in the test process. Neither a completed pointer sequence nor a call to click()
   // proves a click event reached the element (a disabled button silently ignores click()).
   let received = -1;
-  await page.exposeFunction("__galleryPressed", (attempt: number) => { received = attempt; });
   // The control a press is being sent to, or was last sent to: what a request or a refusal is put down to.
   let last = "nothing";
+  await page.exposeFunction("__galleryPressed", (attempt: number, key: string) => {
+    received = attempt;
+    last = key;
+  });
   page.on("request", (request) => left.push({ method: request.method(), url: request.url(), after: last }));
   page.on("console", (message) => {
     const text = message.text();
@@ -131,10 +134,17 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   // that out in real time for every press would take hours. Each press is followed by half a second of page time.
   await page.clock.install();
   const start = new URL(path, "http://gallery.invalid");
-  // Anywhere else, the same page with another query included (a conversation the harness opened on itself), is away.
+  // The board mirrors its selection into history in place. Reloading on each selection
+  // would refill search and filter away the remaining jobs. All fixture options and
+  // other query changes (e.g. a new conversation) still identify a different page.
+  const view = (url: URL) => {
+    if (url.pathname === "/ui-gallery/board") url.searchParams.delete("job");
+    return url.search;
+  };
+  const initialView = view(start);
   const here = () => {
     const url = new URL(page.url());
-    return url.pathname === start.pathname && url.search === start.search;
+    return url.pathname === start.pathname && view(url) === initialView;
   };
   // Something to submit: a composer's Send is disabled while its field is empty. True when a field was filled.
   const fill = async () => {
@@ -179,7 +189,7 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
     const full = [...sameName].filter(([, times]) => times >= MAX_SAME_NAME).map(([base]) => base);
     let found: { key: string | null; base: string | null; left: string[]; links: string[]; toast?: boolean };
     try {
-      found = await page.evaluate(({ selector, done, once, full, retry, attempt }) => {
+      found = await page.evaluate(async ({ selector, done, once, full, retry, attempt, last }) => {
         const links: string[] = [];
         for (const link of document.querySelectorAll("a[href], area[href]")) {
           const url = URL.parse(link.getAttribute("href")!, document.baseURI);
@@ -190,7 +200,7 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
         // Assign a position to every sibling before pressing one. If three "Hide" buttons
         // disappear in order, the third must not inherit the first one's two-press limit.
         const host = window as Window & {
-          __galleryPressed?: (n: number) => void;
+          __galleryPressed?: (n: number, key: string) => Promise<void>;
           __gallerySlots?: Map<string, string[]>;
         };
         const controls: Array<{ el: HTMLElement; base: string; key: string }> = [];
@@ -202,7 +212,8 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
           if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
           const box = el.getBoundingClientRect();
           if (box.width === 0 || box.height === 0 || getComputedStyle(el).visibility !== "visible") continue;
-          const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+          // Distinct jobs can have long common prefixes, including in a virtual list.
+          const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
           const base = `${el.getAttribute("role") ?? el.tagName.toLowerCase()}|${name}`;
           const old = el.dataset.sealKey;
           const key = old?.slice(0, old.lastIndexOf("|")) === base && !reserved.has(old) ? old : "";
@@ -216,13 +227,11 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
         const slots = new Map<string, string[]>();
         for (const [base, group] of groups) {
           // A complete redraw loses every DOM marker. Keep the old order for a fixed
-          // list. If it shrank, give the remaining rows the unpressed positions first.
+          // list. If it shrank, retire the clicked row and keep the other rows in order.
+          // An earlier row can still be there even after being pressed (a refused action).
           const previous = host.__gallerySlots?.get(base) ?? [];
-          const available = previous.filter((key) => !reserved.has(key));
-          if (group.length < previous.length) {
-            const pressed = (key: string) => Number(once.includes(key) || done.includes(key));
-            available.sort((a, b) => pressed(a) - pressed(b));
-          }
+          const shrank = group.length < previous.length;
+          const available = previous.filter((key) => !reserved.has(key) && !(shrank && key === last));
           let nth = 0;
           for (const control of group) {
             if (control.key) continue;
@@ -244,14 +253,22 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
             continue;
           }
           for (const old of document.querySelectorAll("[data-seal-target]")) old.removeAttribute("data-seal-target");
+          let receipt: Promise<void> | undefined;
           el.addEventListener("click", () => {
-            host.__galleryPressed?.(attempt);
+            receipt = host.__galleryPressed?.(attempt, key);
           }, { capture: true, once: true });
           el.dataset.sealTarget = "1";
-          return { key, base, left, links, toast: !!el.closest("[data-toast-id]") };
+          // A toast may expire before the next browser round trip. Click it in
+          // this task, with the same event receipt required of any other control.
+          const toast = !!el.closest("[data-toast-id]");
+          if (toast) {
+            el.click();
+            await receipt;
+          }
+          return { key, base, left, links, toast };
         }
         return { key: null, base: null, left, links };
-      }, { selector: INTERACTIVE, done, once, full, retry, attempt: i });
+      }, { selector: INTERACTIVE, done, once, full, retry, attempt: i, last });
       unread = 0;
     } catch (error) {
       // A press that navigated takes the document away while it is read: load the page again and go on. A page that
@@ -290,10 +307,8 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
     const target = page.locator("[data-seal-target]");
     const before = last;
     last = key;
-    // An expiring toast can spend its remaining lifetime moving. Dispatch its click directly
-    // before it vanishes. Its control has to acknowledge the same click as every other control.
     if (!found.toast) await target.click({ timeout: 350 }).catch(() => {});
-    if (received !== i) {
+    if (!found.toast && received !== i) {
       await page.evaluate(() => {
         document.querySelector<HTMLElement>("[data-seal-target]")?.click();
       }).catch(() => {});

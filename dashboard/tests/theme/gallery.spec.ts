@@ -344,6 +344,28 @@ test.describe("the sweep itself", () => {
       }).observe(document.getElementById("root"), { attributes: true, subtree: true, attributeFilter: ["data-seal-target"] });
     </script>`;
 
+  test("selecting a job updates the board in place without losing the next control", async ({ page }) => {
+    const body = html(`
+      <button onclick="history.replaceState(null, '', '?mixed=1&job=harness-1'); this.nextElementSibling.hidden = false">Select</button>
+      <button hidden onclick="this.nextElementSibling.href='/api/zz-sweep/read'">Details</button>
+      <a>Download</a>`);
+    await page.route("**/ui-gallery/board?mixed=1", (route) => route.fulfill({ contentType: "text/html", body }));
+    const result = await sweep(page, "/ui-gallery/board?mixed=1");
+    expect(result.pressed).toEqual(["button|Select|0", "button|Details|0"]);
+    expect(result.refused).toEqual(["Link to /api/zz-sweep/read"]);
+  });
+
+  test("a notification expiring just after discovery still receives its click", async ({ page }) => {
+    const clicks = await serve(page, `<div data-toast-id="1"><button onclick="fetch('/zz-sweep/clicked?dismiss')">Dismiss</button></div>
+      <script>
+        const target = document.querySelector("button");
+        new MutationObserver(() => target.remove()).observe(target, { attributeFilter: ["data-seal-target"] });
+      </script>`);
+    const result = await sweep(page, "/zz-sweep/page");
+    expect(result.pressed).toEqual(["button|Dismiss|0"]);
+    expect(clicks).toEqual(["?dismiss"]);
+  });
+
   test("two plain buttons: each is pressed once, the presses arrive, and nothing is reported", async ({ page }) => {
     const clicks = await serve(page, `<button onclick="fetch('/zz-sweep/clicked?a')">First</button><button onclick="fetch('/zz-sweep/clicked?b')">Second</button>`);
     const result = await sweep(page, "/zz-sweep/page");
@@ -367,8 +389,8 @@ test.describe("the sweep itself", () => {
     expect(result.pressed).toHaveLength(3);
   });
 
-  for (const remove of [true, false]) {
-    test(`every row of a fully redrawn ${remove ? "shrinking" : "fixed"} list is pressed`, async ({ page }) => {
+  for (const remove of ["all", "none", "except-first"] as const) {
+    test(`every row of a fully redrawn list is pressed when removing ${remove}`, async ({ page }) => {
       const clicks = await serve(page, `<main></main><script>
         let rows = ["a", "b", "c"];
         function draw() {
@@ -377,7 +399,8 @@ test.describe("the sweep itself", () => {
             button.textContent = "Hide";
             button.onclick = () => {
               fetch("/zz-sweep/clicked?" + id);
-              if (${remove}) rows = rows.filter(row => row !== id);
+              const remove = "${remove}";
+              if (remove === "all" || (remove === "except-first" && id !== "a")) rows = rows.filter(row => row !== id);
               if (id === "c") document.body.insertAdjacentHTML("beforeend", '<a href="/api/zz-sweep/data">Download</a>');
               draw();
             };
@@ -492,11 +515,23 @@ test.describe("every control of every gallery page and state is pressed, and non
           await page.emulateMedia({ colorScheme: mode });
         }
         await page.setViewportSize({ width, height: 900 });
+        const selected = new Set<string>();
+        if (path === "/ui-gallery/board") {
+          page.on("framenavigated", (frame) => {
+            if (frame !== page.mainFrame()) return;
+            const job = new URL(frame.url()).searchParams.get("job");
+            if (job) selected.add(job);
+          });
+        }
         const result = await sweep(page, path);
         expect(result.writes, `requests that left the page (pressed: ${result.pressed.length}, forms: ${result.submitted})`).toEqual([]);
         expect(result.refused, "controls with no stand-in: the seal had to refuse what they asked for").toEqual([]);
         expect(result.capped, `the sweep ran out of presses (${result.pressed.length}) with controls left`).toBe(false);
         expect(result.repeated, `names pressed ${MAX_SAME_NAME} times with controls of that name still unpressed`).toEqual(MAKES_MORE_OF_ITSELF[path] ?? []);
+        if (path === "/ui-gallery/board") {
+          // The virtual list reuses positions. Several titles share the same first 60 characters.
+          expect(selected).toEqual(new Set(Array.from({ length: 40 }, (_, i) => `harness-${i + 1}`)));
+        }
         if (path === LIVE_DOCUMENT_PATH) {
           expect(result.pressed).toContain("radio|History|0");
           expect(result.pressed).toContain("button|Preview|1");

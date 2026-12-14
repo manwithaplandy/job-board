@@ -7,7 +7,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { EmptyState } from "@/components/ui/SystemStates";
-import { focusInViewProps } from "./keepFocusInView";
+import { useTableFocusInView } from "./keepFocusInView";
 import { AllowanceEditor } from "./AllowanceEditor";
 import { noticeEntryId, useRowNotices, type NoticeEntry, type NoticeKind, type OnNotice, type RowNotice } from "./RowNotices";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
@@ -57,6 +57,7 @@ export function TenantsTable({
   allowanceAction?: AllowanceAction;
   overrideAction?: OverrideAction;
 }) {
+  const focusInViewProps = useTableFocusInView();
   // Every notice of a tenant's row (a refused Invites left, a failed save of it, a failed plan override) is worded on one row of
   // its own under the tenant's row (the cells are narrow, and the table scrolls sideways), each beginning with the tenant
   // the row already names in its first column: the email, or the short id when there is none.

@@ -1684,6 +1684,23 @@ test.describe("smaller items", () => {
 
   // Astra's re-review of 09e1c4d7: only a pointer press is left alone. Focus that arrives any other way (a script's
   // focus() after a save, a screen reader moving focus, a late key release) is brought into the region too.
+  test("an expiry calendar reopened by keyboard after a resize stays inside the viewport", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 844 });
+    await open(page, "tenants");
+    const calendar = page.getByRole("button", { name: "Open calendar" }).first();
+    const dialog = page.getByRole("dialog").first();
+    await calendar.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(calendar).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(calendar).toBeInViewport({ ratio: 0.99 });
+    await expect(calendar).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeInViewport({ ratio: 0.99 });
+  });
+
   test("a half-hidden control in the tenants table that takes focus without a key press or a pointer press is brought into the region @size", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await open(page, "tenants");

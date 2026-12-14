@@ -4,7 +4,7 @@ import { Table, pixel } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { HStack } from "@astryxdesign/core/HStack";
 import { EmptyState } from "@/components/ui/SystemStates";
-import { focusInViewProps } from "./keepFocusInView";
+import { useTableFocusInView } from "./keepFocusInView";
 import { CopyButton } from "./CopyButton";
 import "./admin-layout.css";
 
@@ -23,6 +23,7 @@ export type InviteTableRow = {
 } & Record<string, unknown>;
 
 export function InvitesTable({ rows }: { rows: InviteTableRow[] }) {
+  const focusInViewProps = useTableFocusInView();
   if (rows.length === 0) return <EmptyState compact title="No invite codes yet." />;
   const columns = [
     {

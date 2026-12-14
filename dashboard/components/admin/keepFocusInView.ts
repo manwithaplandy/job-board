@@ -1,4 +1,4 @@
-import type { FocusEvent } from "react";
+import { useEffect, useRef, type FocusEvent } from "react";
 
 /**
  * Brings a control that takes focus inside a table's scroll region fully into the region's visible box, sideways.
@@ -29,24 +29,42 @@ function pressEnd() {
   pressing = false;
 }
 
-function keepFocusInView(event: FocusEvent<HTMLElement>) {
-  if (pressing) return;
-  const target = event.target;
+function keepFocusInView(target: HTMLElement) {
+  if (document.activeElement !== target) return;
   const region = target.closest<HTMLElement>('[role="group"][tabindex="0"]');
   if (!region || region === target) return;
-  const adjust = () => {
-    if (document.activeElement !== target || !region.isConnected) return;
-    const box = region.getBoundingClientRect();
-    const left = box.left + region.clientLeft;
-    const right = left + region.clientWidth;
-    const at = target.getBoundingClientRect();
-    if (at.width === 0) return;
-    if (at.left < left || at.width + 8 > region.clientWidth) region.scrollLeft += at.left - left - 4;
-    else if (at.right > right) region.scrollLeft += at.right - right + 4;
-  };
-  adjust();
-  requestAnimationFrame(adjust);
+  const box = region.getBoundingClientRect();
+  const left = box.left + region.clientLeft;
+  const right = left + region.clientWidth;
+  const at = target.getBoundingClientRect();
+  if (at.width === 0) return;
+  if (at.left < left || at.width + 8 > region.clientWidth) region.scrollLeft += at.left - left - 4;
+  else if (at.right > right) region.scrollLeft += at.right - right + 4;
 }
 
-/** Spread on the box around a table: `<div {...focusInViewProps}>`. */
-export const focusInViewProps = { onFocus: keepFocusInView, onMouseDownCapture: pressStart, onMouseUpCapture: pressEnd };
+/** Watch only the focused table. A resize does not fire another focus event,
+ * and a keyboard-opened popup uses the trigger's position as its anchor. */
+export function useTableFocusInView() {
+  const observer = useRef<ResizeObserver | null>(null);
+  useEffect(() => () => observer.current?.disconnect(), []);
+
+  function onFocus({ target, currentTarget: box }: FocusEvent<HTMLElement>) {
+    const adjust = () => keepFocusInView(target);
+    if (!pressing) {
+      adjust();
+      requestAnimationFrame(adjust);
+    }
+    if (typeof ResizeObserver === "undefined") return;
+    let width = box.clientWidth;
+    observer.current?.disconnect();
+    observer.current = new ResizeObserver(() => {
+      // Skip the initial delivery and changes in row height during a press.
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      requestAnimationFrame(adjust);
+    });
+    observer.current.observe(box);
+  }
+
+  return { onFocus, onBlur: () => observer.current?.disconnect(), onMouseDownCapture: pressStart, onMouseUpCapture: pressEnd };
+}

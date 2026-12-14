@@ -17,7 +17,7 @@ import {
 import { Announce } from "@/components/rolefit/detailControls";
 import { EmptyState } from "@/components/ui/SystemStates";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
-import { focusInViewProps } from "./keepFocusInView";
+import { useTableFocusInView } from "./keepFocusInView";
 import { useRowNotices, type RowNotice } from "./RowNotices";
 import "./admin-layout.css";
 
@@ -96,6 +96,7 @@ export function ClassificationJobsPanel({
   loadJobs?: () => Promise<unknown[] | null>;
 }) {
   const router = useRouter();
+  const focusInViewProps = useTableFocusInView();
   const [jobs, setJobs] = useState<ClassificationJobRow[]>(initial);
   const [cancelingId, setCancelingId] = useState<number | null>(null);
   const [cancelFailed, setCancelFailed] = useState<{ id: number; text: string } | null>(null);

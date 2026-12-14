@@ -117,7 +117,9 @@ describe("the script's lists match the app", () => {
     const head = layout.slice(layout.indexOf("<head>"), layout.indexOf("</head>"));
     expect(head).toContain("dangerouslySetInnerHTML={{ __html: ENTRY_QUERY_INIT_SCRIPT }}");
     expect(code(readFileSync(join(root, "components/ui/SystemStates.tsx"), "utf8"))).toMatch(/<VStack as="main" [^>]*data-entry-shell=""/);
-    const css = code(readFileSync(join(root, "app/globals.css"), "utf8"));
+    const globals = code(readFileSync(join(root, "app/globals.css"), "utf8"));
+    expect(globals).toContain('@import "../components/ui/entry-shell.css";');
+    const css = code(readFileSync(join(root, "components/ui/entry-shell.css"), "utf8"));
     expect(css).toMatch(new RegExp(`:root\\[${ENTRY_QUERY_ATTRIBUTE}="pending"\\] \\[data-entry-shell\\] \\{ visibility: hidden; \\}`));
   });
 });

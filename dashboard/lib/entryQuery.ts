@@ -6,7 +6,7 @@
 // A layout effect cannot stop that frame, since it runs after the file is already on screen. So:
 // - ENTRY_QUERY_INIT_SCRIPT, inline in <head> (app/layout.tsx, beside the theme's), runs before anything is painted.
 //   On an entry page whose query names one of the parameters the page reads, it marks <html> as pending, and
-//   app/globals.css paints nothing of the entry shell while the mark is there.
+//   components/ui/entry-shell.css hides the entry shell while the mark is there.
 // - The components that read the query (components/auth/AuthEntryQueryState.tsx) take the mark off in a layout
 //   effect, in the commit that draws the page for its query: the first frame that shows the shell shows it right.
 // - If React never arrives, the script takes the mark off itself after ENTRY_QUERY_REVEAL_MS, and the static form

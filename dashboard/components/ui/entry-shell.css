@@ -1,0 +1,4 @@
+/* The static entry pages have no query at render time. The head script in
+   lib/entryQuery.ts marks a pending query until its form, notice or invite
+   code is ready. Keep the layout in place while withholding that first paint. */
+:root[data-entry-query="pending"] [data-entry-shell] { visibility: hidden; }

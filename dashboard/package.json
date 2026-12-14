@@ -52,10 +52,7 @@
     "postgres": "^3.4.10",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-markdown": "10.1.0",
     "recharts": "^3.11.3",
-    "remark-gfm": "4.0.1",
-    "sonner": "^2.0.8",
     "stripe": "^20.4.1",
     "unpdf": "^2.2.3",
     "zod": "^4.6.7"

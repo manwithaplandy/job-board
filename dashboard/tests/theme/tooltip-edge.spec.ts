@@ -54,6 +54,9 @@ for (const mode of ["light", "dark"] as const) {
       await setMode(page, mode);
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto("/ui-gallery/theme-proof");
+      // Static HTML has System selected. A hover before React applies the cookie is never replayed.
+      const theme = page.getByRole("radiogroup", { name: "Theme" });
+      await expect(theme.getByRole("radio", { name: mode === "light" ? "Light" : "Dark" })).toBeChecked();
       await page.locator('[data-proof="tooltip-trigger"]').hover();
       const tooltip = page.getByRole("tooltip");
       await expect(tooltip).toBeVisible();

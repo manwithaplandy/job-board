@@ -1145,4 +1145,3 @@ their subject went; what follows is new.
   the page (one per `NumberInput`, and one on `<body>` that outlives a test's cleanup and is
   written a frame late). A test that means "no alert is shown" reads the alerts that have text,
   and empties `[data-astryx-live-region]` before each test (`ShortlistBoard.test.tsx`).
-

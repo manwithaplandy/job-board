@@ -108,4 +108,3 @@ export const TREE_FIXTURE_PAYLOAD: SurfacePayloadV2 = {
     ],
   },
 };
-

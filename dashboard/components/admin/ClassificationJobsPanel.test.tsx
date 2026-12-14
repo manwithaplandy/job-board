@@ -139,4 +139,3 @@ describe("a failed Cancel", () => {
     expect(cancelAction).toHaveBeenCalledTimes(3);
   });
 });
-

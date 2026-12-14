@@ -300,4 +300,3 @@ export function WorkspacesHarness({ page, fail = false, empty = false, slow = fa
     </WorkspaceActionsContext.Provider>
   );
 }
-

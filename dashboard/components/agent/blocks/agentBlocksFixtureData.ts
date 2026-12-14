@@ -188,4 +188,3 @@ export const PREP_FIXTURE_PAYLOAD: SurfacePayloadV1 = {
     { type: "StaleList", limit: 3 },
   ],
 };
-

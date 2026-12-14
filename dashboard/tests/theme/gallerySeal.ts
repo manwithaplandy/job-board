@@ -168,7 +168,16 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
     // that chose none never pressed it, and the seal's refusal of that upload went unseen (Task M fix round 1).
     for (const input of await page.locator("input[type=file]").all()) {
       if ((await input.evaluate((el: HTMLInputElement) => el.files?.length ?? 0).catch(() => 1)) > 0) continue;
-      filled = (await input.setInputFiles({ name: "seal.txt", mimeType: "text/plain", buffer: Buffer.from("seal") }, { timeout: 1_000 }).then(() => true, () => false)) || filled;
+      const file = { name: "seal.txt", mimeType: "text/plain", buffer: Buffer.from("seal") };
+      if (initial && await input.evaluate((el) => el.matches('[data-agent="attach"] input:enabled:not([aria-disabled=true])'))) {
+        // A reload after navigation starts the stub upload again. setInputFiles
+        // returns before React renders Remove, which may be the very next target.
+        await input.setInputFiles(file);
+        await page.locator('[data-agent="attach"]').getByRole("button", { name: "Remove seal.txt", exact: true }).first().waitFor();
+      } else if (!(await input.setInputFiles(file, { timeout: 1_000 }).then(() => true, () => false))) {
+        continue;
+      }
+      filled = true;
     }
     return filled;
   };

@@ -234,7 +234,11 @@ test.describe("the state pages call stand-ins, never the server", () => {
     const filters = async () => (await record(page, "posted")).filter((item) => item.name === "replaceCompanyFilters").map((item) => item.args);
     await expect.poll(filters).toEqual([["?bucket=all&q=Acme"]]);
     await page.getByRole("combobox", { name: "Filter by industry" }).click();
-    await page.getByRole("option", { name: "Fintech & Finance" }).click();
+    // An actionability retry during the entrance can scroll both the list and the
+    // document, moving the popup between Playwright's hit test and pointerdown.
+    const option = page.getByRole("option", { name: "Fintech & Finance" });
+    await expect(option).toBeInViewport({ ratio: 1 });
+    await option.click({ scroll: "none" });
     await expect.poll(filters).toEqual([["?bucket=all&q=Acme"], ["?bucket=all&industry=fintech_finance&q=Acme"]]);
     await expect(page).toHaveURL(path);
   });
@@ -343,6 +347,22 @@ test.describe("the sweep itself", () => {
         if (left > 0 && records.some((r) => r.target.hasAttribute && r.target.hasAttribute("data-seal-target"))) { left -= 1; draw(); }
       }).observe(document.getElementById("root"), { attributes: true, subtree: true, attributeFilter: ["data-seal-target"] });
     </script>`;
+
+  test("the initial agent upload finishes before the sweep looks for its Remove button", async ({ page }) => {
+    const clicks = await serve(page, `
+      <div data-agent="attach">
+        <input type="file">
+        <button hidden onclick="fetch('/zz-sweep/clicked?remove')">Remove seal.txt</button>
+      </div>
+      <script>
+        document.querySelector('input').onchange = () => {
+          setTimeout(() => { document.querySelector('button').hidden = false; }, 300);
+        };
+      </script>`);
+    const result = await sweep(page, "/zz-sweep/page");
+    expect(result.pressed).toEqual(["button|Remove seal.txt|0"]);
+    expect(clicks).toEqual(["?remove"]);
+  });
 
   test("selecting a job updates the board in place without losing the next control", async ({ page }) => {
     const body = html(`

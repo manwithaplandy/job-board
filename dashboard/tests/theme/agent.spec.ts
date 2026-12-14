@@ -1527,6 +1527,20 @@ test.describe("a scroll region takes Tab, is named, shows the theme's ring and s
     });
   }
 
+  test("the narrow résumé toolbar and comment counts show every label @size", async ({ page }) => {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, "agent-page-live-document");
+      const labels = page.locator(".live-doc__toolbar, .live-doc__comments").locator('[role="radio"] > span:last-child');
+      await expect(labels).toHaveCount(6);
+      await page.evaluate(() => document.fonts.ready);
+      const cropped = await labels.evaluateAll((els) =>
+        els.filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+          .map((el) => el.textContent));
+      expect(cropped).toEqual([]);
+    }
+  });
+
   for (const mode of ["light", "dark"] as const) {
     for (const width of [1440, 390]) {
       test(`agent-page-live-document at ${width}, ${mode}: the résumé confirmation is visible inside the pane @size`, async ({ page }) => {

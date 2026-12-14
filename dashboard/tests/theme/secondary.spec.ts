@@ -593,6 +593,49 @@ test.describe("the invites page's forms", () => {
 });
 
 test.describe("the classification console", () => {
+  test("a changing cost and company count keep Launch in place on narrow screens @size", async ({ page }) => {
+    await open(page, "classification");
+    await page.getByRole("checkbox", { name: /web search/i }).check();
+    const cap = page.getByRole("spinbutton", { name: "Company cap" });
+    const launch = page.getByRole("button", { name: "Launch classification" });
+    const top = () => launch.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+    for (const width of [320, 352, 390, 393, 480, 513]) {
+      await page.setViewportSize({ width, height: 900 });
+      await typeText(page, cap, "3");
+      await expect(page.getByText("for 3 companies", { exact: true })).toBeVisible();
+      const before = await top();
+      await typeText(page, cap, "2500");
+      await expect(page.getByTestId("classification-estimate")).toHaveText("$2.50");
+      await expect(page.getByText("for 2,500 companies", { exact: true })).toBeVisible();
+      expect(await top(), `${width}: changing the estimate moved Launch`).toBe(before);
+      await typeText(page, cap, "50000");
+      await expect(page.getByTestId("classification-estimate")).toHaveText("$10.00");
+      await expect(page.getByText("for 10,000 companies", { exact: true })).toBeVisible();
+      expect(await top(), `${width}: reaching the target count moved Launch`).toBe(before);
+    }
+  });
+
+  test("a refused cap keeps Launch in place when the model has no price @size", async ({ page }) => {
+    await open(page, "classification");
+    await page.getByRole("combobox", { name: "Model" }).click();
+    await page.getByRole("option", { name: "deepseek/deepseek-v4-flash" }).click({ scroll: "none" });
+    const cap = page.getByRole("spinbutton", { name: "Company cap" });
+    const estimate = page.getByTestId("classification-estimate");
+    const launch = page.getByRole("button", { name: "Launch classification" });
+    const top = () => launch.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+    for (const width of [320, 390, 480, 590, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      await typeText(page, cap, "3");
+      await expect(estimate).toHaveText("Estimate unavailable for this model", { useInnerText: true });
+      const before = await top();
+      await typeText(page, cap, "abc");
+      await page.keyboard.press("Tab");
+      await expect(estimate).toHaveText("$0.00", { useInnerText: true });
+      await expect(page.getByText("for 0 companies", { exact: true })).toBeVisible();
+      expect(await top(), `${width}: the unavailable price changed the position of Launch`).toBe(before);
+    }
+  });
+
   test("the cap, live estimate and first Launch press agree during sequential typing @size", async ({ page }) => {
     await open(page, "classification");
     await page.getByRole("checkbox", { name: /web search/i }).check();

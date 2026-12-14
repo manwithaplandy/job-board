@@ -84,6 +84,7 @@ const CAP_RULE: NumberRule = { min: 1, max: 50000, integer: true };
 const LAUNCH = "Launch classification";
 const LAUNCHING = "Launching…";
 const LAUNCH_FAILED = "Couldn't launch the classification run.";
+const UNPRICED = "Estimate unavailable for this model";
 
 type LaunchInput = { model: string; cap: number; mode: ClassificationSelectionMode; useSerp: boolean };
 type LaunchResult = { ok: boolean; error?: string };
@@ -123,6 +124,7 @@ export function ClassificationLauncher({
   const effectiveCount = Math.min(cap.draftValue ?? 0, targetCount);
 
   const estimate = estimateClassificationCost({ count: effectiveCount, useSerp, pricing });
+  const amount = estimate == null ? UNPRICED : usd(estimate);
   // Per-COMPANY SERP delta (extra prompt tokens + the Serper.dev query fee). It's a
   // fraction of a cent, so the checkbox label renders it scaled to a per-1,000-company
   // figure — at usd()'s cent precision a per-company value would round to $0.00 and
@@ -180,12 +182,14 @@ export function ClassificationLauncher({
         onChange={setUseSerp}
       />
 
-      <HStack gap={2} align="center" wrap="wrap">
+      <HStack gap={2} align="center" wrap="wrap" className="admin-estimate" data-unpriced={pricing === null || undefined}>
         <Text color="secondary">Estimated cost</Text>
         <Text weight="semibold" data-testid="classification-estimate">
-          {estimate == null ? "Estimate unavailable for this model" : usd(estimate)}
+          {/* With no price, an empty or refused cap still means zero work. Keep
+              the room for the longer message while showing that zero cost. */}
+          {pricing === null ? <StableLabel shown={amount} all={[UNPRICED]} /> : amount}
         </Text>
-        <Text color="secondary">for {effectiveCount.toLocaleString()} companies</Text>
+        <Text color="secondary" className="admin-estimate__count">for {effectiveCount.toLocaleString()} companies</Text>
       </HStack>
 
       <VStack gap={2} align="start">

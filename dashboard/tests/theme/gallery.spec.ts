@@ -515,8 +515,9 @@ test.describe("every control of every gallery page and state is pressed, and non
           await page.emulateMedia({ colorScheme: mode });
         }
         await page.setViewportSize({ width, height: 900 });
+        const checkJobs = path === "/ui-gallery/board" || path === "/ui-gallery/board?mixed=1";
         const selected = new Set<string>();
-        if (path === "/ui-gallery/board") {
+        if (checkJobs) {
           page.on("framenavigated", (frame) => {
             if (frame !== page.mainFrame()) return;
             const job = new URL(frame.url()).searchParams.get("job");
@@ -528,7 +529,7 @@ test.describe("every control of every gallery page and state is pressed, and non
         expect(result.refused, "controls with no stand-in: the seal had to refuse what they asked for").toEqual([]);
         expect(result.capped, `the sweep ran out of presses (${result.pressed.length}) with controls left`).toBe(false);
         expect(result.repeated, `names pressed ${MAX_SAME_NAME} times with controls of that name still unpressed`).toEqual(MAKES_MORE_OF_ITSELF[path] ?? []);
-        if (path === "/ui-gallery/board") {
+        if (checkJobs) {
           // The virtual list reuses positions. Several titles share the same first 60 characters.
           expect(selected).toEqual(new Set(Array.from({ length: 40 }, (_, i) => `harness-${i + 1}`)));
         }

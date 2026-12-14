@@ -33,8 +33,7 @@ const STATES = [
   "agent-page-chat-cards",
   "agent-page-workspace-long-tabs",
 ] as const;
-// Not a gallery state: the conversation fixture after a live send whose turn fails
-// (the route is stubbed with a model error), to show the error path as the user sees it.
+// A send through the sealed agent harness, with its failing reply enabled.
 const LIVE_FAILED = "agent-page-failed-live";
 const WIDTHS = [375, 768, 1024, 1280, 1440, 2000];
 const THEMES = ["dark", "light"] as const;
@@ -59,12 +58,6 @@ async function waitForServer(base: string, timeoutMs: number): Promise<void> {
   throw new Error(`server at ${base} did not answer within ${timeoutMs} ms`);
 }
 
-/** One UI message stream whose turn fails with the server's reason code, as /api/agent sends it. */
-function failedTurnBody(reason: string): string {
-  const chunks = [{ type: "start", messageId: "msg-failed" }, { type: "error", errorText: reason }];
-  return chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
-}
-
 type Box = { name: string; x: number; y: number; w: number; h: number };
 
 async function layoutProblems(page: Page): Promise<string[]> {
@@ -80,7 +73,9 @@ async function layoutProblems(page: Page): Promise<string[]> {
       if (r.width === 0 || r.height === 0) continue;
       const style = getComputedStyle(el);
       if (style.visibility === "hidden" || style.display === "none" || style.position === "fixed") continue;
-      if (el.closest(".sr-only, [aria-hidden='true']")) continue;
+      // A narrow workspace intentionally parks its inactive pane just outside
+      // the swipe viewport. The document and visible pane must still fit.
+      if (el.closest(".sr-only, [aria-hidden='true'], [data-agent=panes] > [inert]")) continue;
       if (r.right > vw + 1 || r.left < -1) {
         problems.push(`element past the viewport: <${el.tagName.toLowerCase()} class="${el.getAttribute("class") ?? ""}"> ${Math.round(r.left)}..${Math.round(r.right)} of ${vw}`);
         break;
@@ -115,6 +110,12 @@ async function layoutProblems(page: Page): Promise<string[]> {
           problems.push(`"${(el.textContent ?? "").trim().slice(0, 40)}" runs outside the conversation list`);
         }
       }
+    }
+    // Measure the keyboard-only link in its revealed state, after the screenshot.
+    const skip = document.querySelector<HTMLAnchorElement>('a[data-testid="skip-to-content"]');
+    skip?.focus({ preventScroll: true });
+    if (!skip || document.activeElement !== skip || getComputedStyle(skip).clipPath !== "none") {
+      problems.push("Skip to content was not revealed on focus");
     }
     // Interactive targets under 44 px (the visual suite's rule).
     const visible = (el: Element) => {
@@ -155,22 +156,24 @@ async function main(): Promise<void> {
           // The appearance choice is the rolefit-theme cookie, which the head script applies before first paint.
           await context.addCookies([{ name: "rolefit-theme", value: theme, url: base }]);
           const page = await context.newPage();
-          await page.route("**/api/agent", (route) =>
-            route.fulfill({ status: 200, headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" }, body: failedTurnBody("model_error:402") }),
-          );
-          await page.route("**/api/review/request**", (route) => route.fulfill({ status: 200, json: { status: null } }));
+          const requests: string[] = [];
+          await page.route("**/api/**", (route) => {
+            requests.push(new URL(route.request().url()).pathname);
+            return route.abort();
+          });
           for (const state of states) {
-            const gallery = state === LIVE_FAILED ? "agent-page-conversation" : state;
-            await page.goto(`${base}/ui-gallery/states/${gallery}`, { waitUntil: "networkidle" });
+            const route = state === LIVE_FAILED ? "agent?state=agent-page-conversation&fail=1" : `states/${state}`;
+            await page.goto(`${base}/ui-gallery/${route}`, { waitUntil: "networkidle" });
             if (state === LIVE_FAILED) {
               await page.getByRole("textbox", { name: "Message" }).fill("Show me remote platform roles.");
               await page.getByRole("button", { name: "Send" }).click();
               await page.waitForSelector("[data-agent=\"turn-error\"]", { timeout: 10_000 });
             }
             await page.waitForTimeout(150);
-            const problems = await layoutProblems(page);
             const name = `${state}-${width}-${theme}`;
             await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
+            const problems = await layoutProblems(page);
+            for (const url of requests.splice(0)) problems.push(`unhandled gallery API call: ${url}`);
             for (const p of problems) failures.push(`${name}: ${p}`);
             console.log(`${problems.length === 0 ? "ok  " : "FAIL"} ${name}${problems.length ? `\n      ${problems.join("\n      ")}` : ""}`);
           }

@@ -147,11 +147,22 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
     return url.pathname === start.pathname && view(url) === initialView;
   };
   // Something to submit: a composer's Send is disabled while its field is empty. True when a field was filled.
-  const fill = async () => {
+  const fill = async (initial = false) => {
     let filled = false;
     for (const field of await page.locator("textarea:visible, input[type=text]:visible, input[type=search]:visible, input[type=email]:visible, input:not([type]):visible").all()) {
+      // Clear filters deliberately restores the job list. Refilling this filter
+      // after the sweep would redraw the virtual list while it was being read.
+      const boardSearch = start.pathname === "/ui-gallery/board" && await field.evaluate((el) => el.matches('input[type="search"]'));
+      if (boardSearch && !initial) continue;
       if (!(await field.isEditable().catch(() => false)) || (await field.inputValue().catch(() => "x")) !== "") continue;
-      filled = (await field.fill("seal@example.com", { timeout: 1_000 }).then(() => true, () => false)) || filled;
+      if (boardSearch) {
+        await field.fill("seal@example.com");
+        // The board defers its search results. Do not discover stale cards in the meantime.
+        await page.getByRole("heading", { name: "No roles match your filters" }).waitFor();
+        filled = true;
+      } else {
+        filled = (await field.fill("seal@example.com", { timeout: 1_000 }).then(() => true, () => false)) || filled;
+      }
     }
     // And something to upload: an Upload button is disabled until a file is chosen (the documents page), so a sweep
     // that chose none never pressed it, and the seal's refusal of that upload went unseen (Task M fix round 1).
@@ -163,7 +174,7 @@ export async function sweep(page: Page, path: string): Promise<Sweep> {
   };
   const load = async () => {
     await page.goto(path, { waitUntil: "networkidle" });
-    await fill();
+    await fill(true);
   };
   await load();
 

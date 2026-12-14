@@ -15,8 +15,8 @@ import { VISUAL_ROUTES } from "./routes";
 // the pending ask shows its whole text, Dismiss clears it, and Send posts it to
 // /api/agent as a view message (its id starts "view-") and leaves a draft in the composer
 // alone; below 1100px agent-page-ask-pending starts on the workspace pane, so both are pressed
-// there (the pane off screen is inert). The gallery has no route to answer, so the request is
-// read with waitForRequest and nothing is routed or stubbed.
+// there (the pane off screen is inert). The sealed gallery records each message and
+// workspace reload locally. A request sent to the actual server is a test failure.
 
 const AUTHENTICATED_ONLY = process.env.VISUAL_SCOPE === "authenticated";
 const VIEWPORTS = [
@@ -88,6 +88,43 @@ function routePath(state: string): string {
   const route = VISUAL_ROUTES.find((entry) => entry.path === `/ui-gallery/states/${state}`);
   expect(route, `${state} is in the visual inventory`).toBeDefined();
   return route!.path;
+}
+
+async function guardServer(page: Page) {
+  const calls: string[] = [];
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (["GET", "HEAD"].includes(request.method()) && !path.startsWith("/api/")) return route.continue();
+    calls.push(`${request.method()} ${path}`);
+    return route.abort();
+  });
+  return calls;
+}
+
+// Let React commit each controlled radio before clicking the next one. Microtasks
+// run before the browser can deliver the queued Back navigation. Two synchronous
+// clicks in a single call stack otherwise leave the second radio already selected.
+async function switchBeforeBack(page: Page, choices: ("Chat" | "Workspace")[]) {
+  const result = await page.evaluate(async (choices) => {
+    const selected: boolean[] = [];
+    let navigated = false;
+    const onPop = () => { navigated = true; };
+    window.addEventListener("popstate", onPop);
+    try {
+      for (const name of choices) {
+        const radio = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="View"] [role="radio"]')]
+          .find((item) => item.textContent?.startsWith(name))!;
+        radio.click();
+        await Promise.resolve();
+        selected.push(radio.getAttribute("aria-checked") === "true");
+      }
+      return { selected, navigated };
+    } finally {
+      window.removeEventListener("popstate", onPop);
+    }
+  }, choices);
+  expect(result).toEqual({ selected: choices.map(() => true), navigated: false });
 }
 
 for (const viewport of VIEWPORTS) {
@@ -217,12 +254,7 @@ for (const viewport of VIEWPORTS) {
         const url = page.url();
         await paneRadio(page, "Workspace").click();
         await expectOnScreen(page, "workspace", viewport);
-        // No wait between the two: the page's own back() is still in flight when Workspace is picked.
-        await page.evaluate(() => {
-          const radio = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="View"] [role="radio"]')].find((r) => r.textContent?.startsWith(name))!;
-          radio("Chat").click();
-          radio("Workspace").click();
-        });
+        await switchBeforeBack(page, ["Chat", "Workspace"]);
         await expectOnScreen(page, "workspace", viewport);
         await page.goBack();
         await expectOnScreen(page, "chat", viewport);
@@ -240,14 +272,7 @@ for (const viewport of VIEWPORTS) {
         const url = page.url();
         await paneRadio(page, "Workspace").click();
         await expectOnScreen(page, "workspace", viewport);
-        // No wait between the three: the page's own back() from the first is still in flight
-        // when the third would go back again.
-        await page.evaluate(() => {
-          const radio = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="View"] [role="radio"]')].find((r) => r.textContent?.startsWith(name))!;
-          radio("Chat").click();
-          radio("Workspace").click();
-          radio("Chat").click();
-        });
+        await switchBeforeBack(page, ["Chat", "Workspace", "Chat"]);
         await expectOnScreen(page, "chat", viewport);
         // Let any back() still in flight land before reading where the page is.
         await page.waitForTimeout(1_000);
@@ -298,6 +323,7 @@ for (const viewport of VIEWPORTS) {
     });
 
     test(`Send posts the ask as a view message and keeps the composer's draft w${viewport.width}`, async ({ page }) => {
+      const calls = await guardServer(page);
       await page.goto(routePath("agent-page-ask-pending"), { waitUntil: "networkidle" });
       await page.reload({ waitUntil: "networkidle" });
       if (viewport.width < 1100) await expectOnScreen(page, "workspace", viewport);
@@ -316,14 +342,14 @@ for (const viewport of VIEWPORTS) {
       const after = await send.boundingBox();
       if (before === null || after === null || before.x !== after.x || before.y !== after.y) await page.waitForTimeout(900);
       await waitForFrameStill(page);
-      const sent = page.waitForRequest((req) => req.method() === "POST" && new URL(req.url()).pathname === "/api/agent");
       await send.click();
-      const body: unknown = (await sent).postDataJSON();
-      expect(body, "the request is a message").toMatchObject({ kind: "message", text: ASK_PENDING_TEXT, source: { kind: "view" } });
-      const id = (body as { id?: unknown }).id;
-      expect(typeof id === "string" && id.startsWith("view-"), `the message id starts "view-": ${String(id)}`).toBe(true);
+      await expect.poll(async () => {
+        const recorded: { url: string; body: unknown }[] = JSON.parse(await page.getByTestId("agent-harness-posted").innerText());
+        return recorded.filter((entry) => entry.url === "/api/agent").map((entry) => entry.body);
+      }).toMatchObject([{ kind: "message", id: expect.stringMatching(/^view-/), text: ASK_PENDING_TEXT, source: { kind: "view" } }]);
       await expect(pending, "Send cleared the pending ask").toHaveCount(0);
       await expect(composer, "the draft is still in the composer").toHaveValue("A draft I am still writing");
+      expect(calls, "the send stayed in the gallery").toEqual([]);
     });
 
     test(`only the pane off screen is ever inert w${viewport.width}`, async ({ page }) => {
@@ -335,9 +361,9 @@ for (const viewport of VIEWPORTS) {
     });
 
     // Final review C1 (spec 10 S10.1): a text-only conversation has no pane, and the reload a window
-    // focus runs never opens one, while it is in flight or after it answers. The gallery has no
-    // session, so that reload is a failed read: it must not show the load line either.
+    // focus runs never opens one, while it is in flight or after it answers.
     test(`a window blur and focus on a text-only conversation never opens the workspace pane w${viewport.width}`, async ({ page }) => {
+      const calls = await guardServer(page);
       await page.goto(routePath("agent-page-conversation"), { waitUntil: "networkidle" });
       await expect(page.locator('[data-agent="conversation"]')).toBeVisible();
       await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
@@ -355,19 +381,23 @@ for (const viewport of VIEWPORTS) {
           }
         }).observe(root, { attributes: true, attributeFilter: ["data-workspace-open"], childList: true, subtree: true });
       });
-      const reload = page.waitForResponse((res) => res.request().method() === "POST" && res.request().headers()["next-action"] !== undefined);
+      const reloads = async () => {
+        const host: { call: string }[] = JSON.parse(await page.getByTestId("agent-harness-host").innerText());
+        return host.filter(({ call }) => call === "loadWorkspace").length;
+      };
+      const before = await reloads();
       await page.evaluate(() => {
         window.dispatchEvent(new Event("blur"));
         window.dispatchEvent(new Event("focus"));
       });
-      await reload;
-      await page.waitForLoadState("networkidle");
+      await expect.poll(reloads).toBeGreaterThan(before);
       await page.waitForTimeout(300);
       expect(await page.evaluate(() => (window as unknown as { __paneSeen: string[] }).__paneSeen), "the pane never opened").toEqual([]);
       await expect(page.locator('[data-agent="conversation"]')).not.toHaveAttribute("data-workspace-open");
       await expect(page.locator('aside[data-agent="workspace"]')).toHaveCount(0);
       await expect(page.locator('[data-agent="pane-switch"]')).toHaveCount(0);
       await expect(page.getByText("The workspace could not be loaded.")).toHaveCount(0);
+      expect(calls, "the reload stayed in the gallery").toEqual([]);
     });
   });
 }

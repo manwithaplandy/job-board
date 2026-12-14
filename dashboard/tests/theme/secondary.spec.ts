@@ -1701,6 +1701,21 @@ test.describe("smaller items", () => {
     await expect(dialog).toBeInViewport({ ratio: 0.99 });
   });
 
+  test("a native expiry field keeps keyboard focus in view after a resize @size", async ({ page, hasTouch }) => {
+    test.skip(!hasTouch, "Touch devices use native dates.");
+    await page.setViewportSize({ width: 1440, height: 844 });
+    await open(page, "tenants");
+    const date = page.locator('.admin-table-box input[type="date"]').first();
+    await date.waitFor();
+    for (let i = 0; i < 24 && !(await date.evaluate((el) => document.activeElement === el)); i++) {
+      await page.keyboard.press("Tab");
+    }
+    await expect(date).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(date).toBeInViewport({ ratio: 0.99 });
+    await expect(date).toBeFocused();
+  });
+
   test("a half-hidden control in the tenants table that takes focus without a key press or a pointer press is brought into the region @size", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await open(page, "tenants");

@@ -96,12 +96,12 @@ export function ClassificationJobsPanel({
   loadJobs?: () => Promise<unknown[] | null>;
 }) {
   const router = useRouter();
-  const focusInViewProps = useTableFocusInView();
   const [jobs, setJobs] = useState<ClassificationJobRow[]>(initial);
   const [cancelingId, setCancelingId] = useState<number | null>(null);
   const [cancelFailed, setCancelFailed] = useState<{ id: number; text: string } | null>(null);
   const cancelInFlight = useRef(false);
   const tableBox = useRef<HTMLDivElement>(null);
+  const focusInViewProps = useTableFocusInView(tableBox);
   // A canceled run's Cancel button goes when the row stops being live; if focus was on it, it falls to <body>.
   // It goes to the table's scroll region (or, where the table fits and has none, the table's own box) instead,
   // so the person stays where they were.
@@ -256,7 +256,7 @@ export function ClassificationJobsPanel({
   return (
     <>
       <Announce>{cancelingId !== null ? "Canceling" : ""}</Announce>
-      <div ref={tableBox} tabIndex={-1} className="admin-table-box" {...focusInViewProps}>
+      <div tabIndex={-1} className="admin-table-box" {...focusInViewProps}>
         <Table<JobTableRow>
           aria-label="Classification jobs table, horizontally scrollable"
           density="compact"

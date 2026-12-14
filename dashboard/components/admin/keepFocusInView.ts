@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FocusEvent } from "react";
+import { useCallback, type RefObject } from "react";
 
 /**
  * Brings a control that takes focus inside a table's scroll region fully into the region's visible box, sideways.
@@ -42,29 +42,36 @@ function keepFocusInView(target: HTMLElement) {
   else if (at.right > right) region.scrollLeft += at.right - right + 4;
 }
 
-/** Watch only the focused table. A resize does not fire another focus event,
- * and a keyboard-opened popup uses the trigger's position as its anchor. */
-export function useTableFocusInView() {
-  const observer = useRef<ResizeObserver | null>(null);
-  useEffect(() => () => observer.current?.disconnect(), []);
-
-  function onFocus({ target, currentTarget: box }: FocusEvent<HTMLElement>) {
-    const adjust = () => keepFocusInView(target);
-    if (!pressing) {
-      adjust();
-      requestAnimationFrame(adjust);
-    }
-    if (typeof ResizeObserver === "undefined") return;
+/** Native date inputs in mobile WebKit can take keyboard focus without
+ * firing focusin (React's onFocus). Capture focus on the table itself. */
+export function useTableFocusInView(tableBoxRef?: RefObject<HTMLDivElement | null>) {
+  const ref = useCallback((box: HTMLDivElement | null) => {
+    if (!box) return;
+    if (tableBoxRef) tableBoxRef.current = box;
+    const onFocus = ({ target }: FocusEvent) => {
+      if (pressing || !(target instanceof HTMLElement)) return;
+      keepFocusInView(target);
+      requestAnimationFrame(() => keepFocusInView(target));
+    };
+    box.addEventListener("focus", onFocus, true);
+    // Resizing keeps the same focused element. A keyboard-opened popup
+    // will use its position as the anchor, so keep it inside the table.
     let width = box.clientWidth;
-    observer.current?.disconnect();
-    observer.current = new ResizeObserver(() => {
-      // Skip the initial delivery and changes in row height during a press.
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       if (box.clientWidth === width) return;
       width = box.clientWidth;
-      requestAnimationFrame(adjust);
+      const target = box.ownerDocument.activeElement;
+      if (target instanceof HTMLElement && box.contains(target)) {
+        requestAnimationFrame(() => keepFocusInView(target));
+      }
     });
-    observer.current.observe(box);
-  }
+    observer?.observe(box);
+    return () => {
+      box.removeEventListener("focus", onFocus, true);
+      observer?.disconnect();
+      if (tableBoxRef) tableBoxRef.current = null;
+    };
+  }, [tableBoxRef]);
 
-  return { onFocus, onBlur: () => observer.current?.disconnect(), onMouseDownCapture: pressStart, onMouseUpCapture: pressEnd };
+  return { ref, onMouseDownCapture: pressStart, onMouseUpCapture: pressEnd };
 }

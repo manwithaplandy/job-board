@@ -187,6 +187,9 @@ describe("Astryx source contracts", () => {
     'button { @media (width > 100px) { height: 24px } }',
     'button { &.small { height: 24px } }',
     '.astryx-number-input-stepper { height: 24px }',
+    '.astryx-switch { height: 24px }',
+    '.astryx-checkbox { height: 20px }',
+    'button.astryx-tab-indicator { height: 18px }',
     '.wrapper, button { @media (width > 100px) { &.small { min-height: 24px } } }',
     'label[for] { min-height: 20px }',
     'span, input[type="text"] { height: 43.99px }',
@@ -203,6 +206,10 @@ describe("Astryx source contracts", () => {
       button > svg, .cta::before { height: 16px }
       .legend-dot { height: 4px }
       .astryx-file-input-icon, .astryx-date-input-toggle-icon { height: 16px }
+      .astryx-checkbox-indicator-check, .astryx-switch-thumb { height: 16px }
+      .astryx-checkbox-indicator-dash, .astryx-selector-check { height: 16px }
+      .astryx-selector-indicator-icon, .astryx-radio-indicator-dot { height: 16px }
+      .astryx-tab-indicator { height: 2px }
       .astryx-slider-thumb::before, .astryx-selectable-card-content { height: 16px }
       button { @media (width > 100px) { & > svg { height: 24px } } }
       input { min-height: var(--size-element-md) }

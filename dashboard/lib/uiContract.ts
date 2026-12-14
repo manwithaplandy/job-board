@@ -416,7 +416,10 @@ function interactiveSelector(rule: Rule, selector: string): boolean {
   const compact = selector.replace(/\[[^\]]*\]/g, (attribute) => attribute.replace(/\s/g, ""));
   const target = list.space(compact.replace(/([>+~])/g, " $1 ")).at(-1) ?? "";
   if (target.includes("::")) return false;
-  const subject = target.replace(/:(?:not|has)\([^()]*\)/g, "");
+  // Indicator parts share the control's class prefix, but paint only its
+  // decoration. Other classes, element names and roles still count.
+  const subject = target.replace(/:(?:not|has)\([^()]*\)/g, "")
+    .replace(/\.astryx-(?:tab-indicator|checkbox-indicator(?:-check|-dash)?|radio-indicator(?:-dot)?|switch-thumb|selector-(?:indicator-icon|check))(?![\w-])/g, "");
   if (subject.includes("&")) {
     let parent = rule.parent;
     while (parent?.type === "atrule") parent = parent.parent;

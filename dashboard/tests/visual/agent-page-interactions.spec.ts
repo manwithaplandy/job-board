@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ASK_PENDING_TEXT } from "../../components/agent/agentPageFixtureStates";
 import { VISUAL_ROUTES } from "./routes";
-import { openVisualRoute } from "./runtime-contracts";
+import { openVisualRoute, waitForVisualPage } from "./runtime-contracts";
 
 // Behaviour on the agent page fixtures that a screenshot cannot prove (spec 08 section
 // 14.2, plan "Browser validation" item 4). It runs in the public visual job against the
@@ -327,6 +327,7 @@ for (const viewport of VIEWPORTS) {
       const calls = await guardServer(page);
       await openVisualRoute(page, routePath("agent-page-ask-pending"));
       await page.reload({ waitUntil: "networkidle" });
+      await waitForVisualPage(page);
       if (viewport.width < 1100) await expectOnScreen(page, "workspace", viewport);
       const pending = page.locator("[data-sandbox-ask]");
       await expect(pending).toHaveCount(1);

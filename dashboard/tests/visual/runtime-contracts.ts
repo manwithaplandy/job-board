@@ -5,11 +5,16 @@ import { expect, type Page } from "@playwright/test";
 // Wait for the fixture's mounted provider before clicking or hiding carets.
 export async function openVisualRoute(page: Page, path: string) {
   const response = await page.goto(path, { waitUntil: "networkidle" });
-  if (path.startsWith("/ui-gallery/states/") || path.startsWith("/ui-gallery/agent?")) {
+  await waitForVisualPage(page);
+  return response;
+}
+
+export async function waitForVisualPage(page: Page) {
+  const { pathname } = new URL(page.url());
+  if (pathname.startsWith("/ui-gallery/states/") || pathname === "/ui-gallery/agent") {
     await expect(page.getByTestId("agent-harness-host")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
   }
   await page.evaluate(async () => { await document.fonts.ready; });
-  return response;
 }
 
 // The runtime contracts every screenshot spec checks against the full, unmodified page

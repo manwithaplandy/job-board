@@ -1802,9 +1802,11 @@ test("the calendar button of the touch date field raises the native picker: it c
       return original.call(this);
     };
   });
+  // On touch, hydration replaces the server-rendered text field with a
+  // native date field. Scroll only once the element we're testing exists.
   const field = page.locator('[data-proof="date-input"] .astryx-date-input');
+  await expect(field.locator("input")).toHaveAttribute("type", "date");
   await field.scrollIntoViewIfNeeded();
-  expect(await field.locator("input").getAttribute("type"), "the touch field is the native date input").toBe("date");
   const button = page.getByRole("button", { name: "Open calendar" });
   const box = (await button.boundingBox())!;
   expect(box.width).toBeGreaterThanOrEqual(43.5);

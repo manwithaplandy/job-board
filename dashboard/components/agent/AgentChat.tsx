@@ -556,7 +556,8 @@ const BOTTOM_SLACK_PX = 4;
 function readingPosition(log: HTMLElement) {
   const rows = log.firstElementChild?.children;
   if (!rows?.length) return null;
-  const top = log.getBoundingClientRect().top;
+  // Before the first workspace opens on a phone, the log extends above the document viewport.
+  const top = Math.max(0, log.getBoundingClientRect().top);
   let low = 0;
   let high = rows.length;
   while (low < high) {
@@ -1302,20 +1303,33 @@ export function AgentChat({
     let reading: ReturnType<typeof readingPosition> = null;
     let width = el.clientWidth;
     let suspended = false;
+    let pageTop = window.scrollY;
     // The workspace can pass through a zero-height layout as the page becomes a pair of panes.
     // Its scrollHeight is already positive, but the transcript still has no viewport to restore.
     const range = () => el.clientHeight === 0 ? 0 : el.scrollHeight - el.clientHeight;
+    const remember = (top: number, previous: number, room: number) => {
+      if (room <= 0 || top === previous) return;
+      if (room - top <= BOTTOM_SLACK_PX) state.atBottom = true;
+      else if (top < previous) state.atBottom = false;
+      reading = state.atBottom ? null : readingPosition(el);
+    };
+    // Below 900px the document can be the only scrollable viewport. Keep its scroll history
+    // separate: when the workspace opens the page snaps to zero and the log takes over.
+    const onPageScroll = () => {
+      const previous = pageTop;
+      pageTop = window.scrollY;
+      if (!el.clientHeight || range() > 0) return;
+      const page = document.documentElement;
+      remember(pageTop, previous, page.scrollHeight - page.clientHeight);
+    };
     const onScroll = () => {
       const room = range();
       // Hiding the workspace below 900px makes the transcript part of the page. The browser can report the
       // forced scroll to zero before or after the resize. Keep the last position until the range returns.
       if (room <= 0 || suspended) return;
       const top = el.scrollTop;
-      if (top === state.lastTop) return;
-      if (room - top <= BOTTOM_SLACK_PX) state.atBottom = true;
-      else if (top < state.lastTop) state.atBottom = false;
+      remember(top, state.lastTop, room);
       state.lastTop = top;
-      reading = state.atBottom ? null : readingPosition(el);
     };
     const observer = new ResizeObserver(() => {
       const room = range();
@@ -1342,11 +1356,13 @@ export function AgentChat({
       state.lastTop = el.scrollTop;
     });
     el.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("scroll", onPageScroll, { passive: true });
     observer.observe(el);
     const content = el.firstElementChild;
     if (content) observer.observe(content);
     return () => {
       el.removeEventListener("scroll", onScroll);
+      window.removeEventListener("scroll", onPageScroll);
       observer.disconnect();
     };
   }, [hasTranscript]);

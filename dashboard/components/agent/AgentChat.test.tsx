@@ -1951,6 +1951,45 @@ describe("Task M fix round 1, D2: at the bottom, the transcript follows whatever
     expect(short(box)).toBe(0);
   });
 
+  test("a document scroll before the first workspace opens keeps the same line in the new scroll box", () => {
+    const { el, box } = open();
+    const pageHeight = vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(2200);
+    const viewport = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+    try {
+      box.client = box.scroll;
+      box.top = 0;
+      act(() => resized?.());
+      const question = el.querySelector('[data-message-id="u1"]')!;
+      const answer = el.querySelector('[data-message-id="a1"]')!;
+      let answerTop = 400;
+      const top = () => 100 - window.scrollY;
+      vi.spyOn(el, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top(), 300, box.client));
+      vi.spyOn(question, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top() - box.top, 300, answerTop - 16));
+      vi.spyOn(answer, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top() + answerTop - box.top, 300, 1000));
+      vi.stubGlobal("scrollY", 1600);
+      fireEvent.scroll(window);
+      vi.stubGlobal("scrollY", 550);
+      fireEvent.scroll(window);
+      expect(answer.getBoundingClientRect().top).toBe(-50);
+      // The document loses its range before the narrower transcript has a usable viewport.
+      pageHeight.mockReturnValue(600);
+      vi.stubGlobal("scrollY", 0);
+      box.client = 0;
+      fireEvent.scroll(window);
+      act(() => resized?.());
+      answerTop = 480;
+      box.client = 420;
+      act(() => resized?.());
+      expect(answer.getBoundingClientRect().top - el.getBoundingClientRect().top).toBe(-50);
+      box.scroll += 300;
+      act(() => resized?.());
+      expect(box.top, "still reading 50px into the answer").toBe(530);
+    } finally {
+      pageHeight.mockRestore();
+      viewport.mockRestore();
+    }
+  });
+
   test.each([true, false])("scrolled up: hiding and showing the workspace restores the reader's place (scroll event on collapse: %s)", (reportsScroll) => {
     const { el, box } = open();
     box.top = 300;

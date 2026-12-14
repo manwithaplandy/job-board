@@ -1,12 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // The growing reply sends an edit_workspace result between paragraphs 7 and 8. Below 900px the
-// transcript only scrolls inside itself with a workspace, so start there with one tab already open.
+// transcript only scrolls inside itself with a workspace. Until then the document scrolls.
 const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 
-async function start(page: Page) {
-  const state = page.viewportSize()!.width === 390 ? "agent-page-workspace-one" : "agent-page-conversation";
+async function start(page: Page, state = "agent-page-conversation") {
   await page.goto(`/ui-gallery/agent?state=${state}&grows=workspace`, { waitUntil: "networkidle" });
   const log = page.getByRole("log");
   const box = page.getByRole("textbox", { name: "Message" });
@@ -23,12 +22,14 @@ async function paragraph(page: Page, n: number) {
 
 async function position(log: Locator) {
   return log.evaluate(async (el) => {
-    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-    const top = el.getBoundingClientRect().top;
+    // A mobile viewport resize can take a second frame. Read after its ResizeObserver callbacks,
+    // which run between the animation frame callback and paint.
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0))));
+    const top = Math.max(0, el.getBoundingClientRect().top);
     const first = [...el.querySelectorAll("[data-message-id]")].find((m) => m.getBoundingClientRect().bottom > top);
     if (!first || first.getBoundingClientRect().top >= top + el.clientHeight) throw new Error("No message in the transcript viewport");
     return {
-      top: el.scrollTop, range: el.scrollHeight - el.clientHeight,
+      top: el.scrollTop, range: el.scrollHeight - el.clientHeight, pageTop: window.scrollY,
       message: first.getAttribute("data-message-id"), offset: Math.round(first.getBoundingClientRect().top - top),
     };
   });
@@ -38,7 +39,9 @@ async function swipeDown(page: Page, log: Locator) {
   const area = await log.boundingBox();
   if (!area) throw new Error("The transcript has no box");
   const cdp = await page.context().newCDPSession(page);
-  const at = (step: number) => [{ x: area.x + area.width / 2, y: area.y + area.height * (0.1 + step * 0.06) }];
+  const top = Math.max(0, area.y);
+  const height = Math.min(page.viewportSize()!.height, area.y + area.height) - top;
+  const at = (step: number) => [{ x: area.x + area.width / 2, y: top + height * (0.1 + step * 0.06) }];
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
   for (let step = 1; step <= 12; step++) {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(step) });
@@ -53,11 +56,13 @@ async function scrollUp(page: Page, log: Locator, input: "wheel" | "PageUp" | "t
   const before = await position(log);
   const scroll = await log.evaluateHandle((el) => {
     const result = { done: false };
-    el.addEventListener("scrollend", () => { result.done = true; }, { once: true });
+    const scroller = el.scrollHeight > el.clientHeight ? el : document;
+    scroller.addEventListener("scrollend", () => { result.done = true; }, { once: true });
     return result;
   });
   if (input === "wheel") {
-    await log.hover();
+    if (before.range === 0) await page.mouse.move(phone.width / 2, phone.height / 2);
+    else await log.hover();
     await page.mouse.wheel(0, -300);
   } else if (input === "PageUp") {
     await log.focus();
@@ -68,8 +73,9 @@ async function scrollUp(page: Page, log: Locator, input: "wheel" | "PageUp" | "t
   }
   await expect.poll(() => scroll.evaluate((s) => s.done)).toBe(true);
   const reading = await position(log);
-  expect(before.top - reading.top, "the input actually scrolled up").toBeGreaterThan(200);
-  expect(reading.top, "the reader stopped part-way up the transcript").toBeGreaterThan(0);
+  const key = before.range === 0 ? "pageTop" : "top";
+  expect(before[key] - reading[key], "the input actually scrolled up").toBeGreaterThan(200);
+  expect(reading[key], "the reader stopped part-way up the transcript").toBeGreaterThan(0);
   return reading;
 }
 
@@ -126,7 +132,7 @@ for (const input of ["wheel", "PageUp", "touch"] as const) {
     test.use(input === "touch" ? { viewport: phone, hasTouch: true, isMobile: true } : { viewport: desktop });
 
     test("the current message holds through the edit, the rest of the stream and its finish", async ({ page }) => {
-      const log = await start(page);
+      const log = await start(page, input === "touch" ? "agent-page-workspace-one" : "agent-page-conversation");
       const selected = page.locator('[data-agent="workspace"] [role="tab"][aria-selected="true"]');
       await paragraph(page, 4);
       const reading = await scrollUp(page, log, input);
@@ -150,8 +156,31 @@ for (const input of ["wheel", "PageUp", "touch"] as const) {
 test.describe("the narrow pane switch", () => {
   test.use({ viewport: phone, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
 
+  for (const input of ["wheel", "touch"] as const) {
+    test(`a document scroll by ${input} holds the reader's place when the first workspace opens`, async ({ page }) => {
+      const log = await start(page);
+      await paragraph(page, 2);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      expect((await position(log)).range, "the page scrolls at first").toBe(0);
+      const reading = await scrollUp(page, log, input);
+      const anchor = { message: reading.message, offset: reading.offset };
+      await paragraph(page, 7);
+      expect(await position(log), "still reading on the page").toMatchObject({ ...anchor, range: 0 });
+      await paragraph(page, 8);
+      await expect(log).toHaveAttribute("aria-busy", "true");
+      const opened = await position(log);
+      expect(opened.range).toBeGreaterThan(0);
+      expect(opened, "the transcript took over the scroll").toMatchObject({ ...anchor, pageTop: 0 });
+      await paragraph(page, 13);
+      expect(await position(log), "the reply kept growing").toMatchObject(anchor);
+      await finish(log);
+      expect(await position(log), "the stream finished").toMatchObject(anchor);
+      await followAgain(page, log);
+    });
+  }
+
   test("hiding the workspace mid-reply keeps the message at the top when the scroll range returns", async ({ page }) => {
-    const log = await start(page);
+    const log = await start(page, "agent-page-workspace-one");
     await paragraph(page, 3);
     // Read part-way through a previous answer. A jump to the newest text would hide this message entirely.
     await log.evaluate((el) => {

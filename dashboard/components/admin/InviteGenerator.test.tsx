@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render as renderRaw, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderRaw, screen } from "@testing-library/react";
 
 // The generator is a thin client shell over the server action: assert on rendered
 // state and the values handed to the (mocked) action — never real network or DB
@@ -87,6 +87,58 @@ describe("InviteGenerator", () => {
       expiresAt: "2026-12-31",
       code: "TEAM-2026",
     });
+  });
+
+  test("an impossible expiry blocks an unlimited invite until corrected", async () => {
+    render();
+    const date = screen.getByRole("combobox", { name: "Expires" });
+    const generate = screen.getByRole("button", { name: "Generate invite" });
+    fireEvent.input(date, { target: { value: "02/30/2027" } });
+    fireEvent.blur(date);
+    fireEvent.click(generate);
+    expect(action.createInviteAction).not.toHaveBeenCalled();
+    expect(date.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(date);
+
+    fireEvent.input(date, { target: { value: "12/31/2027" } });
+    fireEvent.blur(date);
+    fireEvent.click(generate);
+    expect(await screen.findByText("RF-QQQQ-WWWW")).toBeTruthy();
+    expect(action.createInviteAction).toHaveBeenCalledWith(expect.objectContaining({ expiresAt: "2027-12-31" }));
+  });
+
+  test("a keyboard submit refuses an unfinished expiry instead of using the last date, then allows clearing", async () => {
+    render();
+    const date = screen.getByRole("combobox", { name: "Expires" });
+    const form = date.closest("form")!;
+    fireEvent.input(date, { target: { value: "2028-05-01" } });
+    fireEvent.blur(date);
+    act(() => date.focus());
+    fireEvent.input(date, { target: { value: "02/" } });
+    fireEvent.keyDown(date, { key: "Enter" });
+    fireEvent.submit(form);
+    expect(action.createInviteAction).not.toHaveBeenCalled();
+    expect(date.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.input(date, { target: { value: "" } });
+    fireEvent.keyDown(date, { key: "Enter" });
+    fireEvent.submit(form);
+    expect(await screen.findByText("RF-QQQQ-WWWW")).toBeTruthy();
+    expect(action.createInviteAction).toHaveBeenCalledWith(expect.objectContaining({ expiresAt: null }));
+  });
+
+  test("submitting while the date still has focus checks the draft and uses the date committed by blur", async () => {
+    render();
+    const date = screen.getByRole("combobox", { name: "Expires" });
+    const form = date.closest("form")!;
+    act(() => date.focus());
+    fireEvent.input(date, { target: { value: "bad date" } });
+    fireEvent.submit(form);
+    expect(action.createInviteAction).not.toHaveBeenCalled();
+    expect(date.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.input(date, { target: { value: "31/12/2027" } });
+    fireEvent.submit(form);
+    expect(await screen.findByText("RF-QQQQ-WWWW")).toBeTruthy();
+    expect(action.createInviteAction).toHaveBeenCalledWith(expect.objectContaining({ expiresAt: "2027-12-31" }));
   });
 
   test("an { ok: false } result shows the error and mints nothing", async () => {

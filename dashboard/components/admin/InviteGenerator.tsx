@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ComponentProps } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@astryxdesign/core/Button";
 import { DateInput } from "@astryxdesign/core/DateInput";
@@ -11,6 +11,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { createInviteAction } from "@/app/actions/invites";
 import { Announce, StableLabel, useFocusReplacement } from "@/components/rolefit/detailControls";
+import { useOptionalDate } from "@/components/ui/useOptionalDate";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { CopyButton } from "./CopyButton";
 import { useMirroredState } from "./useMirroredState";
@@ -23,7 +24,6 @@ const MAX_USES_RULE: NumberRule = { min: 1, max: 1000, integer: true };
 const GENERATE = "Generate invite";
 const GENERATING = "Generating…";
 
-type ISODateString = NonNullable<ComponentProps<typeof DateInput>["value"]>;
 type CreateInput = { note?: string; maxUses: number; expiresAt: string | null; code?: string };
 type CreateResult = { ok: true; code: string } | { ok: false; error: string };
 
@@ -39,7 +39,7 @@ export function InviteGenerator({ action = createInviteAction }: {
   const router = useRouter();
   const [note, setNote, noteRef] = useMirroredState("");
   const maxUses = useNumberField(1, MAX_USES_RULE);
-  const [expires, setExpires, expiresRef] = useMirroredState("");
+  const expires = useOptionalDate();
   const [customCode, setCustomCode, customCodeRef] = useMirroredState("");
   const [showCustom, setShowCustom] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,17 +52,19 @@ export function InviteGenerator({ action = createInviteAction }: {
     e.preventDefault();
     if (inFlight.current) return;
     setMinted(null);
+    setError(null);
     // Empty, not a number, a fraction or out of range: nothing is minted, the field says what is allowed.
     const uses = maxUses.read();
     if (uses === null) return;
+    const expiryDate = expires.read();
+    if (expiryDate === null) return;
     inFlight.current = true;
     setBusy(true);
-    setError(null);
     try {
       const res = await action({
         note: noteRef.current.trim() || undefined,
         maxUses: uses,
-        expiresAt: expiresRef.current || null,
+        expiresAt: expiryDate || null,
         code: customCodeRef.current.trim() || undefined,
       });
       if (!res.ok) {
@@ -73,7 +75,7 @@ export function InviteGenerator({ action = createInviteAction }: {
         // silently inheriting the previous expiry / max-uses.
         setNote("");
         setCustomCode("");
-        setExpires("");
+        expires.reset();
         maxUses.reset(1);
         router.refresh(); // re-render the server list below with the new code
       }
@@ -96,8 +98,7 @@ export function InviteGenerator({ action = createInviteAction }: {
             label="Expires"
             format="system_date"
             hasClear
-            value={expires === "" ? undefined : (expires as ISODateString)}
-            onChange={(next) => setExpires(next ?? "")}
+            {...expires.inputProps}
           />
           <div className="admin-fields__action">
             <Text type="label" aria-hidden="true" className="admin-fields__spacer">&nbsp;</Text>

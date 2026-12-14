@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@astryxdesign/core/Button";
 import { DateInput } from "@astryxdesign/core/DateInput";
@@ -10,6 +10,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { setPlanOverrideAction } from "@/app/actions/adminSettings";
 import type { AdminActionResult } from "@/app/actions/adminSettings";
 import { Announce, StableLabel } from "@/components/rolefit/detailControls";
+import { useOptionalDate } from "@/components/ui/useOptionalDate";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import type { OnNotice } from "./RowNotices";
 import "./admin-layout.css";
@@ -22,8 +23,6 @@ const PLAN_OPTIONS = [
   { value: "standard", label: "Standard" },
   { value: "pro", label: "Pro" },
 ];
-
-type ISODateString = NonNullable<ComponentProps<typeof DateInput>["value"]>;
 
 // Per-tenant effective-tier pin (isAdmin-gated /admin/tenants; the action re-gates).
 // plan "" = no pin (natural subscription/invite resolution). Set with a plan upserts;
@@ -51,7 +50,7 @@ export function PlanOverrideControl({
 }) {
   const router = useRouter();
   const [value, setValue] = useState<string>(plan);
-  const [expiry, setExpiry] = useState(expiresAt);
+  const expiry = useOptionalDate(expiresAt);
   const [memo, setMemo] = useState(note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,14 +66,16 @@ export function PlanOverrideControl({
 
   const save = async () => {
     if (inFlight.current) return;
+    setError(null);
+    const expiryDate = value === "" ? "" : expiry.read();
+    if (expiryDate === null) return;
     inFlight.current = true;
     setBusy(true);
-    setError(null);
     try {
       const res = await action({
         userId,
         plan: value,
-        expiresAt: value === "" ? "" : expiry,
+        expiresAt: expiryDate,
         note: value === "" ? "" : memo,
       });
       if (!res.ok) { setFailures((n) => n + 1); setError(res.error); }
@@ -89,7 +90,7 @@ export function PlanOverrideControl({
   };
 
   return (
-    <HStack gap={2} align="end" wrap="wrap" className="admin-inline-editor">
+    <HStack gap={2} align="start" wrap="wrap" className="admin-override-editor">
       <Selector
         label={who ? `Plan override for ${who}` : "Plan override"}
         isLabelHidden
@@ -106,8 +107,7 @@ export function PlanOverrideControl({
             format="system_date"
             width={190}
             hasClear
-            value={expiry === "" ? undefined : (expiry as ISODateString)}
-            onChange={(next) => setExpiry(next ?? "")}
+            {...expiry.inputProps}
           />
           <TextInput
             label={who ? `Override note (optional) for ${who}` : "Override note (optional)"}

@@ -38,7 +38,7 @@
 }
 
 /* 3. The inline editors inside the tenants table: their controls in a wrapping row. */
-.admin-inline-editor { min-width: 0; }
+.admin-inline-editor, .admin-override-editor { min-width: 0; }
 .admin-inline-editor__alert { flex-basis: 100%; }
 
 /* 4. A minted invite code and the codes in the table: monospace, never wrapped. */

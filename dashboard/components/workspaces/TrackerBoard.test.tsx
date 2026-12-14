@@ -189,6 +189,27 @@ test("a note and a next step are saved through their actions", async () => {
   await waitFor(() => expect(actions.setNextStepAction).toHaveBeenCalledWith("gh:a:1", "2026-12-02"));
 });
 
+test.each(["2028-05-01", ""])("a rejected date cannot save the earlier unsaved next step %j", async (draft) => {
+  render(<TrackerBoard rows={[app("gh:a:1", "applied", { nextStepOn: "2027-11-01" })]} markers={{}} />);
+  const date = screen.getByRole("combobox", { name: "Next step on" });
+  const save = screen.getByRole("button", { name: "Save date" });
+  fireEvent.input(date, { target: { value: draft } });
+  fireEvent.blur(date);
+  expect(unavailable(save)).toBe(false);
+  fireEvent.input(date, { target: { value: "02/30/2027" } });
+  fireEvent.blur(date);
+  fireEvent.click(save);
+  expect(actions.setNextStepAction).not.toHaveBeenCalled();
+  expect(date.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(date);
+
+  fireEvent.input(date, { target: { value: draft ? "12/31/2027" : "" } });
+  fireEvent.blur(date);
+  fireEvent.click(save);
+  await settled(actions.setNextStepAction);
+  expect(actions.setNextStepAction).toHaveBeenCalledWith("gh:a:1", draft ? "2027-12-31" : null);
+});
+
 test("documents show for the job, with Outdated when the profile changed", () => {
   render(<TrackerBoard rows={[app("gh:a:1", "applied", { documents: { resume: true, cover: true, outdated: true } })]} markers={{}} />);
   const card = screen.getByRole("article", { name: "Title gh:a:1" });

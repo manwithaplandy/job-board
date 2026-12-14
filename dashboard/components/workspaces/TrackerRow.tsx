@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition, type ComponentProps } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { DateInput } from "@astryxdesign/core/DateInput";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -11,6 +11,7 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/VStack";
 import { addNoteAction, setNextStepAction, setStageAction } from "@/app/actions/tracker";
 import { ArmedButton, Announce } from "@/components/rolefit/detailControls";
+import { useOptionalDate } from "@/components/ui/useOptionalDate";
 import { AgentMarker } from "@/components/workspaces/AgentMarker";
 import { InlineAlert } from "@/components/workspaces/InlineAlert";
 import { JobLink } from "@/components/workspaces/JobLink";
@@ -19,8 +20,6 @@ import { useWorkspaceActions } from "@/components/workspaces/WorkspaceActions";
 import { MetaLine, RowCard } from "@/components/workspaces/WorkspaceParts";
 import { CLOSED_REASON_LABELS, STAGE_LABELS } from "@/lib/workspaces/labels";
 import type { ApplicationEvent, ApplicationRow, ClosedReason, Stage } from "@/lib/workspaces/types";
-
-type ISODateString = NonNullable<ComponentProps<typeof DateInput>["value"]>;
 
 const STAGE_ORDER = Object.keys(STAGE_LABELS) as Stage[];
 const CLOSED_ORDER = Object.keys(CLOSED_REASON_LABELS) as ClosedReason[];
@@ -69,7 +68,7 @@ export function TrackerRow({
   const [stage, setStage] = useState<Stage>(row.stage);
   const [reason, setReason] = useState<ClosedReason | "">("");
   const [note, setNote] = useState("");
-  const [nextStep, setNextStep] = useState(row.nextStepOn ?? "");
+  const nextStep = useOptionalDate(row.nextStepOn ?? "");
   const inFlight = useRef(false);
 
   const run = (from: "move" | "note" | "date", work: () => Promise<unknown>, failure: string, after?: () => void, onFail?: () => void) => {
@@ -113,8 +112,11 @@ export function TrackerRow({
     );
   const saveNote = () =>
     run("note", () => addNoteFn(row.jobId, note), "That note could not be saved. Try again.", () => setNote(""));
-  const saveNextStep = () =>
-    run("date", () => setNextStepFn(row.jobId, nextStep === "" ? null : nextStep), "That date could not be saved. Try again.");
+  const saveNextStep = () => {
+    const date = nextStep.read();
+    if (date === null) return;
+    run("date", () => setNextStepFn(row.jobId, date || null), "That date could not be saved. Try again.");
+  };
 
   const docs = row.documents;
   return (
@@ -197,16 +199,15 @@ export function TrackerRow({
             <DateInput
               label="Next step on"
               format="system_date"
-              value={nextStep === "" ? undefined : (nextStep as ISODateString)}
+              {...nextStep.inputProps}
               isDisabled={pending}
               hasClear
-              onChange={(value) => setNextStep(value ?? "")}
             />
             <HStack gap={2}>
               <ArmedButton
                 variant="secondary"
                 label="Save date"
-                isDisabled={pending || nextStep === (row.nextStepOn ?? "")}
+                isDisabled={pending || (nextStep.inputProps.value ?? null) === row.nextStepOn}
                 onClick={saveNextStep}
               />
             </HStack>

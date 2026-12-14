@@ -49,13 +49,63 @@ describe("PlanOverrideControl", () => {
     expect(nav.refresh).toHaveBeenCalled();
   });
 
+  test.each(["", "2028-05-01"])("a rejected date cannot save the previous expiry %j and a correction can", async (expiresAt) => {
+    const action = stub();
+    render(<PlanOverrideControl userId={UID} plan="pro" expiresAt={expiresAt} note="" action={action} />);
+    const date = screen.getByRole("combobox", { name: "Override expiry (optional)" });
+    const save = screen.getByRole("button", { name: "Set" });
+    fireEvent.input(date, { target: { value: "02/30/2027" } });
+    fireEvent.blur(date);
+    fireEvent.click(save);
+    expect(action).not.toHaveBeenCalled();
+    expect(date.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(date);
+
+    fireEvent.input(date, { target: { value: "12/31/2027" } });
+    fireEvent.keyDown(date, { key: "Enter" });
+    fireEvent.click(save);
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalledOnce());
+    expect(action).toHaveBeenCalledWith({ userId: UID, plan: "pro", expiresAt: "2027-12-31", note: "" });
+  });
+
+  test("an explicit clear after a rejected edit allows an override without expiry", async () => {
+    const action = stub();
+    render(<PlanOverrideControl userId={UID} plan="pro" expiresAt="2028-05-01" note="" action={action} />);
+    const date = screen.getByRole("combobox", { name: "Override expiry (optional)" });
+    fireEvent.input(date, { target: { value: "bad" } });
+    fireEvent.keyDown(date, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    expect(action).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Clear Override expiry (optional)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalledOnce());
+    expect(action).toHaveBeenCalledWith(expect.objectContaining({ plan: "pro", expiresAt: "" }));
+  });
+
   test("switching back to No override submits an empty plan (clear)", async () => {
     const action = stub();
     render(<PlanOverrideControl userId={UID} plan="pro" expiresAt="2099-01-02" note="x" action={action} />);
+    const date = screen.getByRole("combobox", { name: "Override expiry (optional)" });
+    fireEvent.input(date, { target: { value: "02/30/2027" } });
+    fireEvent.blur(date);
     pick("Plan override", "No override");
     fireEvent.click(screen.getByRole("button", { name: "Set" }));
     expect(await screen.findByRole("button", { name: "Set" })).toBeTruthy();
     expect(action).toHaveBeenCalledWith({ userId: UID, plan: "", expiresAt: "", note: "" });
+  });
+
+  test("a rejected edit is discarded when the expiry field is removed and reopened", async () => {
+    const action = stub();
+    render(<PlanOverrideControl userId={UID} plan="pro" expiresAt="2028-05-01" note="" action={action} />);
+    const date = screen.getByRole("combobox", { name: "Override expiry (optional)" });
+    fireEvent.input(date, { target: { value: "02/30/2027" } });
+    fireEvent.blur(date);
+    expect(date.getAttribute("aria-invalid")).toBe("true");
+    pick("Plan override", "No override");
+    pick("Plan override", "Pro");
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalledOnce());
+    expect(action).toHaveBeenCalledWith({ userId: UID, plan: "pro", expiresAt: "2028-05-01", note: "" });
   });
 
   test("an action error surfaces as an alert and does not refresh", async () => {

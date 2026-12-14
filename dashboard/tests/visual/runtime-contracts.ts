@@ -13,6 +13,11 @@ export async function waitForVisualPage(page: Page) {
   const { pathname } = new URL(page.url());
   if (pathname.startsWith("/ui-gallery/states/") || pathname === "/ui-gallery/agent") {
     await expect(page.getByTestId("agent-harness-host")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
+  } else if (pathname === "/ui-gallery" || pathname === "/ui-gallery/theme-proof") {
+    // The head script sets the page colours before React runs. The toggle stays
+    // on System until hydration applies the visual suite's Light or Dark cookie.
+    const theme = page.getByRole("radiogroup", { name: "Theme", exact: true });
+    await expect(theme.getByRole("radio", { checked: true })).toHaveText(/^(Light|Dark)$/, { timeout: 15_000 });
   }
   await page.evaluate(async () => { await document.fonts.ready; });
 }

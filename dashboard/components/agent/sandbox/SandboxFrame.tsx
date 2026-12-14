@@ -256,6 +256,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     let timer = 0;
     let pingTimer = 0;
     let pongTimer = 0;
+    let cancelInit: (() => void) | undefined;
     // Both beforeunload and pagehide stay (PR #58 follow-up, Task 2.8): when this page
     // unloads, the frame's beforeunload (and so the kit's navigating) comes in this page's
     // prompt-to-unload step, which can be well before this page's own pagehide (the
@@ -268,6 +269,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
     };
 
     function teardown() {
+      cancelInit?.();
       window.clearTimeout(timer);
       window.clearInterval(pingTimer);
       window.clearTimeout(pongTimer);
@@ -362,7 +364,7 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       const msg = parseFrameMessage(e.data);
       if (msg === null) return;
       if (msg.type === "inited") {
-        if (live.inited) return;
+        if (live.sentTheme === null || live.inited) return;
         live.inited = true;
         window.clearTimeout(timer);
         pingTimer = window.setInterval(ping, FRAME_LIVENESS.pingEveryMs);
@@ -419,8 +421,27 @@ export function SandboxFrame({ surface, onIntent, onFallback, onPrepSettled, ser
       // The handshake timer keeps running until the kit acknowledges init (inited).
       window.removeEventListener("message", onWindowMessage);
       port.onmessage = onPortMessage;
-      live.sentTheme = modeRef.current;
-      port.postMessage({ type: "init", data, theme: live.sentTheme });
+      const sendInit = () => {
+        cancelInit?.();
+        if (live.port !== port || live.sentTheme !== null) return;
+        live.sentTheme = modeRef.current;
+        port.postMessage({ type: "init", data, theme: live.sentTheme });
+      };
+      // When a view moves into a hidden workspace tab, WebKit measures its new
+      // frame while hidden. Changing height in onInit during that first observation
+      // can raise a frame error. Give that layout a turn before running onInit.
+      // Use the host's clock and flush if the page backgrounds and pauses rAF.
+      if (iframe.closest("[hidden]") && document.visibilityState === "visible") {
+        const frame = window.requestAnimationFrame(sendInit);
+        document.addEventListener("visibilitychange", sendInit);
+        cancelInit = () => {
+          cancelInit = undefined;
+          window.cancelAnimationFrame(frame);
+          document.removeEventListener("visibilitychange", sendInit);
+        };
+      } else {
+        sendInit();
+      }
     }
 
     function onLoad() {

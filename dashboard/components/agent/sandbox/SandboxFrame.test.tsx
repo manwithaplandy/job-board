@@ -252,6 +252,71 @@ describe("SandboxFrame", () => {
     expect(actions.describeFrameIntentAction).not.toHaveBeenCalled();
   });
 
+  test("a rebuilt view in a hidden panel gets one init on the next frame with the latest theme", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { iframe, onFallback } = mountThemed("light");
+    iframe.parentElement?.setAttribute("hidden", "");
+    const { received } = ready(iframe);
+    const duplicate = ready(iframe);
+    act(() => screen.getByRole("button", { name: "choose dark" }).click());
+    await flush();
+    expect(received).toEqual([]);
+    act(() => vi.advanceTimersToNextFrame());
+    await flush();
+    expect(received).toEqual([expect.objectContaining({ type: "init", theme: "dark" })]);
+    expect(duplicate.received).toEqual([]);
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  test("backgrounding the page flushes a hidden panel's init before animation frames pause", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { iframe, container } = mount();
+    container.hidden = true;
+    const { received } = ready(iframe);
+    await flush();
+    expect(received).toEqual([]);
+    visibility.mockReturnValue("hidden");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(received).toEqual([expect.objectContaining({ type: "init" })]);
+    act(() => vi.advanceTimersToNextFrame());
+    await flush();
+    expect(received).toHaveLength(1);
+  });
+
+  test("a hidden panel on a page already in the background initializes without animation frames", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const { iframe, container } = mount();
+    container.hidden = true;
+    const { received } = ready(iframe);
+    await flush();
+    expect(received).toEqual([expect.objectContaining({ type: "init" })]);
+  });
+
+  test("teardown cancels a hidden panel's pending init without moving the handshake deadline", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout"] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { iframe, container, onFallback } = mount();
+    container.hidden = true;
+    act(() => vi.advanceTimersByTime(2999));
+    const { received, port } = ready(iframe);
+    // An ack before the host sent init cannot end the timer.
+    port.postMessage({ type: "inited" });
+    await flush();
+    act(() => vi.advanceTimersByTime(1));
+    expect(onFallback).toHaveBeenCalledWith("no_handshake");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersToNextFrame();
+    });
+    await flush();
+    expect(received).toEqual([]);
+    expect(iframe.isConnected).toBe(false);
+  });
+
   test("no ready within 3000 ms triggers the fallback and reports the failure", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { iframe, onFallback, container } = mount();

@@ -29,15 +29,24 @@
 }
 .agent-ws-title { flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The tab list scrolls sideways inside the header when the tabs do not fit (TabList overflow="scroll"). */
-.agent-ws-tabs { flex: 1 1 16rem; min-width: 0; }
-/* Keep focus padding inside the strip. A touch-only device has no arrows, so the selected
-   tab can use the full width without its last words disappearing into an edge fade. */
-.agent-ws-tabs > [role="tablist"] { margin-inline: 0; scroll-padding-inline: 0; mask-image: none; }
+.agent-ws-tabs { flex: 1 1 16rem; min-width: 0; --tab-inset: var(--spacing-2); }
+/* Keep the ring inside the scrollport. A long label must fit in the space
+   Astryx reveals, including its final words when several labels start alike. */
+.agent-ws-tabs > [role="tablist"] { margin-inline: 0; scroll-padding-inline: var(--tab-inset); mask-image: none; }
+.agent-ws-tabs [role="tab"] {
+  max-inline-size: calc(100% - 2 * var(--tab-inset));
+  padding-block: var(--spacing-1);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
 /* Only hover-capable devices have scroll arrows. Keep space for both while the strip
    overflows so an arrow appearing or disappearing cannot move a tab under the pointer. */
 @media (hover: hover) {
-  .agent-ws-tabs:has(> button) { padding-inline: calc(var(--size-element-md) + var(--spacing-2)); }
-  .agent-ws-tabs > [role="tablist"] { scroll-padding-inline: var(--size-element-md); }
+  /* The arrows have their own gutters outside the strip. Inside it the tab
+     inset and its label padding together clear the 24px edge fade. */
+  .agent-ws-tabs { --tab-inset: var(--spacing-3); }
+  .agent-ws-tabs:has(> button) { padding-inline: calc(var(--size-element-md) + var(--spacing-1)); }
   .agent-ws-tabs:has(> button .lucide-chevron-left) > [role="tablist"] {
     mask-image: linear-gradient(to right, transparent, black var(--spacing-6));
   }

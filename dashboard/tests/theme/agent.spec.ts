@@ -1424,17 +1424,22 @@ for (const mode of ["light", "dark"] as const) {
           const strip = el.querySelector<HTMLElement>('[role="tablist"]')!;
           const box = (b: Element) => { const r = b.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
           const cs = getComputedStyle(strip);
+          const wrapper = getComputedStyle(el);
           return {
             start: box(el.querySelector(":scope > button:has(.lucide-chevron-left)")!),
             end: box(el.querySelector(":scope > button:has(.lucide-chevron-right)")!),
             strip: box(strip),
             scrollPadding: [Number.parseFloat(cs.scrollPaddingLeft), Number.parseFloat(cs.scrollPaddingRight)],
+            gutter: [Number.parseFloat(wrapper.paddingLeft), Number.parseFloat(wrapper.paddingRight)],
             fill: (getComputedStyle(el.querySelector(":scope > button")!).backgroundColor.match(/\d+/g) ?? []).slice(0, 3).map(Number),
           };
         });
         expect(geometry.fill, "the arrow's fill, read as rgb").toHaveLength(3);
         expect(geometry.start.width, "the arrow is a 44px target").toBeGreaterThanOrEqual(44);
-        expect(Math.min(...geometry.scrollPadding), "a tab brought into view stays clear of the arrow").toBeGreaterThanOrEqual(geometry.start.width);
+        // Both arrows have their own space outside the scrollport. Inside it
+        // reserve enough room for the focus ring and the label's edge fade.
+        expect(Math.min(...geometry.gutter), "neither arrow can cover a tab").toBeGreaterThanOrEqual(Math.max(geometry.start.width, geometry.end.width));
+        expect(Math.min(...geometry.scrollPadding), "a scrolled label clears the fade with its 12px padding").toBeGreaterThanOrEqual(12);
         for (const edge of ["start", "end"] as const) {
           const arrow = geometry[edge];
           const inner = edge === "start" ? arrow.x + arrow.width : arrow.x;

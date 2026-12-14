@@ -20,7 +20,7 @@ export { ELEMENT_UPDATED } from "./WorkspaceElementView";
 
 // The workspace pane (spec 10 S10.1, S11): the aside beside the conversation that holds every
 // view of the thread, one tab each. One tab shows its label as the title; two or more show a tab
-// list. A tab's panel mounts the first time it is shown and is only hidden after that, and Hide
+// list. A panel's contents mount the first time it is shown and are only hidden after that. Hide
 // hides the whole aside, so no frame inside ever reloads. While a view is being written its
 // preview shows here, and the header says the workspace is updating. While an edit_workspace call
 // streams (spec 10 S7.7), each tab it adds shows as a pending tab once its label has arrived, and
@@ -105,8 +105,8 @@ export function WorkspacePane({
   const tabs = state.workspace?.tabs ?? [];
   const active = state.activeTabId;
 
-  // The tabs whose panel has been shown. State adjusted during render, so the panel mounts in
-  // the same commit as the selection.
+  // Each tab needs a real aria-controls target from the start, even while pending.
+  // Mount the expensive views only on first selection, then keep their state.
   const [mounted, setMounted] = useState<readonly string[]>(() => (active ? [active] : []));
   if (active !== null && !mounted.includes(active)) setMounted([...mounted, active]);
 
@@ -131,8 +131,8 @@ export function WorkspacePane({
 
   const editing = building?.toolName === "edit_workspace" || building?.toolName === "create_live_document" || building?.toolName === "update_live_document";
   const pending = building?.toolName === "edit_workspace" || building?.toolName === "create_live_document" ? pendingTabsOf(building.input, building.toolName) : [];
-  const items: Array<{ id: string; label: string; marked?: boolean; pending?: boolean }> = [
-    ...tabs.map((t) => ({ id: t.id, label: t.label, marked: state.markedTabIds.includes(t.id) })),
+  const items: Array<{ id: string; label: string; marked?: boolean; pending?: boolean; tab?: (typeof tabs)[number] }> = [
+    ...tabs.map((tab) => ({ id: tab.id, label: tab.label, marked: state.markedTabIds.includes(tab.id), tab })),
     ...pending.map((p) => ({ id: p.id, label: p.label, pending: true })),
   ];
   const pendingIds = new Set(pending.map((p) => p.id));
@@ -197,55 +197,52 @@ export function WorkspacePane({
           <StreamingSurfacePreview toolName={previewTool} input={building.input} />
         </div>
       )}
-      {workspace !== null &&
-        tabs
-          .filter((t) => mounted.includes(t.id))
-          .map((tab) => (
-            <div
-              key={tab.id}
-              id={workspacePanelId(tab.id)}
-              className="agent-ws-panel"
-              role="tabpanel"
-              aria-labelledby={single ? titleId : workspaceTabId(tab.id)}
-              hidden={tab.id !== active}
-              data-tab-id={tab.id}
-            >
-              {tab.elements.map((element) => (
-                <WorkspaceElementView
-                  key={element.id}
-                  element={element}
-                  updated={state.updatedElementIds.includes(element.id)}
-                  onIntent={onIntent}
-                  onPrepSettled={onPrepSettled}
-                  onFallback={onFallback}
-                  onSteer={onSteer}
-                  ask={ask}
-                  // In a stored workspace a legacy reactive view reads and writes the tab's merged state,
-                  // as the tab's native elements do (S11, stage 3 review F6); a projection keeps the
-                  // page's per-tab map, seeded from the row.
-                  reactiveState={workspaceId === null ? reactiveStates[tab.id] : (state.tabStates[tab.id] ?? {})}
-                  onReactiveStateChange={(next) =>
-                    workspaceId === null ? onReactiveStateChange(tab.id, next) : state.changeTabState(tab.id, next)
-                  }
-                  initialRequest={initialRequest}
-                  body={renderBody?.(element)}
-                  threadId={threadId}
-                  onRefreshWorkspace={state.refresh}
-                  agentBusy={agentBusy}
-                  native={{
-                    gathered: workspace.gathered,
-                    rows: workspace.rows,
-                    state: state.tabStates[tab.id] ?? {},
-                    initialState: tab.state,
-                    onStateChange: (patch) => state.changeTabState(tab.id, patch),
-                    // A native element's press is sent for the workspace head's row (S11).
-                    onIntent: (intent) => (workspaceId === null ? undefined : onIntent(workspaceId, intent, "host")),
-                    onSteer,
-                  }}
-                />
-              ))}
-            </div>
+      {items.map(({ id, tab }) => (
+        <div
+          key={id}
+          id={workspacePanelId(id)}
+          className="agent-ws-panel"
+          role="tabpanel"
+          aria-labelledby={single ? titleId : workspaceTabId(id)}
+          hidden={!tab || id !== active}
+          data-tab-id={id}
+        >
+          {workspace && tab && mounted.includes(id) && tab.elements.map((element) => (
+            <WorkspaceElementView
+              key={element.id}
+              element={element}
+              updated={state.updatedElementIds.includes(element.id)}
+              onIntent={onIntent}
+              onPrepSettled={onPrepSettled}
+              onFallback={onFallback}
+              onSteer={onSteer}
+              ask={ask}
+              // In a stored workspace a legacy reactive view reads and writes the tab's merged state,
+              // as the tab's native elements do (S11, stage 3 review F6); a projection keeps the
+              // page's per-tab map, seeded from the row.
+              reactiveState={workspaceId === null ? reactiveStates[tab.id] : (state.tabStates[tab.id] ?? {})}
+              onReactiveStateChange={(next) =>
+                workspaceId === null ? onReactiveStateChange(tab.id, next) : state.changeTabState(tab.id, next)
+              }
+              initialRequest={initialRequest}
+              body={renderBody?.(element)}
+              threadId={threadId}
+              onRefreshWorkspace={state.refresh}
+              agentBusy={agentBusy}
+              native={{
+                gathered: workspace.gathered,
+                rows: workspace.rows,
+                state: state.tabStates[tab.id] ?? {},
+                initialState: tab.state,
+                onStateChange: (patch) => state.changeTabState(tab.id, patch),
+                // A native element's press is sent for the workspace head's row (S11).
+                onIntent: (intent) => (workspaceId === null ? undefined : onIntent(workspaceId, intent, "host")),
+                onSteer,
+              }}
+            />
           ))}
+        </div>
+      ))}
     </aside>
   );
 }

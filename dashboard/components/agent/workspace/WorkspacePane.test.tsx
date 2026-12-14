@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The workspace pane (spec 10 S10.1, S11; plan Task 1.5): one tab's label as the heading, a tab
-// list from two tabs, panels that mount on first show and are only hidden after, elements keyed
+// list from two tabs, panel contents that mount on first show and are only hidden after, elements keyed
 // by element id, the updating and load-failed lines in the header. Plan Task 1.6 (spec 10 S10.2):
 // below 1100px the chat and the pane are two swipeable panes with a required switch, the pane off
 // screen is inert, the dock never is, and the thread list collapses with real state.
@@ -145,7 +145,8 @@ test("with three tabs the header has a tab list of three and one visible panel, 
   expect(panel.getAttribute("aria-labelledby")).toBe(tabs[2].id);
   expect(tabs[2].getAttribute("aria-controls")).toBe(panel.id);
   expect(panel.textContent).toContain("Three body");
-  expect(panels(container)).toHaveLength(1);
+  expect(panels(container)).toHaveLength(3);
+  expect(panels(container).filter((p) => p.hasChildNodes())).toEqual([panel]);
 });
 
 test("Home, End and arrows show the focused workspace panel and skip the pending tab", async () => {
@@ -154,6 +155,12 @@ test("Home, End and arrows show the focused workspace panel and skip the pending
   const tabs = screen.getAllByRole("tab");
   expect(tabs).toHaveLength(4);
   expect(tabs[3].getAttribute("aria-disabled")).toBe("true");
+  for (const tab of tabs) {
+    const panel = document.getElementById(tab.getAttribute("aria-controls")!);
+    expect(panel?.getAttribute("role")).toBe("tabpanel");
+    expect(panel?.getAttribute("aria-labelledby")).toBe(tab.id);
+    expect(panel?.hidden).toBe(tab !== tabs[2]);
+  }
   tabs[2].focus();
   for (const [key, index] of [["Home", 0], ["ArrowRight", 1], ["End", 2], ["ArrowLeft", 1]] as const) {
     await act(async () => { fireEvent.keyDown(document.activeElement!, { key }); });
@@ -163,19 +170,23 @@ test("Home, End and arrows show the focused workspace panel and skip the pending
   }
 });
 
-test("selecting a tab mounts its panel; going back leaves both in the DOM, the other hidden", () => {
+test("selecting a tab mounts its content and going back preserves both views", () => {
   const { container } = render(<Harness initial={loadOf(["One", "Two", "Three"])} />);
-  const third = panels(container)[0];
+  const [first, second, third] = panels(container);
+  const thirdView = third.querySelector("[data-view]");
+  expect(thirdView).not.toBeNull();
+  expect(first.hasChildNodes()).toBe(false);
   fireEvent.click(screen.getByRole("tab", { name: "One" }));
-  expect(panels(container)).toHaveLength(2);
-  const first = panels(container).find((p) => p !== third)!;
+  const firstView = first.querySelector("[data-view]");
+  expect(firstView).not.toBeNull();
+  expect(second.hasChildNodes()).toBe(false);
   expect(first.hidden).toBe(false);
   expect(third.hidden).toBe(true);
   fireEvent.click(screen.getByRole("tab", { name: "Three" }));
-  expect(panels(container)).toHaveLength(2);
-  // The same nodes: nothing remounted.
-  expect(panels(container)).toContain(third);
-  expect(panels(container)).toContain(first);
+  expect(panels(container)).toEqual([first, second, third]);
+  expect(second.hasChildNodes()).toBe(false);
+  expect(third.querySelector("[data-view]")).toBe(thirdView);
+  expect(first.querySelector("[data-view]")).toBe(firstView);
   expect(third.hidden).toBe(false);
   expect(first.hidden).toBe(true);
 });

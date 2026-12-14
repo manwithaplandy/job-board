@@ -60,28 +60,45 @@ for (const mode of ["light", "dark"] as const) {
   });
 }
 
+for (const touch of [true, false]) {
+  test.describe(`narrow workspace tabs with ${touch ? "touch" : "a mouse"}`, () => {
+    test.use({ hasTouch: touch, isMobile: touch });
+    for (const mode of ["light", "dark"] as const) {
+      for (const width of [320, 375, 390]) {
+        test(`the full selected label and keyboard outline fit at ${width} (${mode})`, async ({ page, context, baseURL }) => {
+          await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
+          await page.setViewportSize({ width, height: 844 });
+          await page.goto(LONG_TABS, { waitUntil: "networkidle" });
+          const strip = page.getByRole("tablist", { name: "Workspace" });
+          const selected = strip.getByRole("tab", { selected: true });
+          const label = selected.locator("span > span:not([aria-hidden])");
+          const last = LONG_TAB_LABELS.length - 1;
+          for (const [key, index] of [["initial", last], ["Home", 0], ["ArrowRight", 1], ["End", last]] as const) {
+            if (key !== "initial") await selected.press(key);
+            await expect(label, key).toHaveText(LONG_TAB_LABELS[index]);
+            await expect(label, key).toBeInViewport({ ratio: 0.999, timeout: 2000 });
+            if (touch) await expect(strip).toHaveCSS("mask-image", "none");
+            if (key === "initial") continue;
+            await expect(selected).toBeFocused();
+            await expect.poll(() => selected.evaluate((tab) => {
+              const style = getComputedStyle(tab);
+              const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+              const button = tab.getBoundingClientRect();
+              const box = tab.closest('[role="tablist"]')!.getBoundingClientRect();
+              return ring > 0 && button.left - ring >= box.left - 1 && button.right + ring <= box.right + 1;
+            }), { message: `${key}: the whole focus ring is inside the strip` }).toBe(true);
+          }
+          // Activating the already selected tab by keyboard must keep it selected.
+          await selected.press("Enter");
+          await expect(label).toHaveText(LONG_TAB_LABELS[last]);
+        });
+      }
+    }
+  });
+}
+
 test.describe("workspace tabs on a touch-only phone", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
-  for (const mode of ["light", "dark"] as const) {
-    test(`the selected label fits on entry and after keyboard navigation (${mode})`, async ({ page, context, baseURL }) => {
-      await context.addCookies([{ name: "rolefit-theme", value: mode, url: baseURL! }]);
-      await page.goto(LONG_TABS, { waitUntil: "networkidle" });
-      const strip = page.getByRole("tablist", { name: "Workspace" });
-      const selected = strip.getByRole("tab", { selected: true });
-      const label = selected.locator("span > span:not([aria-hidden])");
-      for (const key of ["initial", "Home", "End"]) {
-        if (key !== "initial") {
-          await selected.press(key);
-          await page.keyboard.press("Enter");
-        }
-        await expect(label).toHaveText(key === "Home" ? LONG_TAB_LABELS[0] : LONG_TAB_LABELS.at(-1)!);
-        await expect(label).toBeInViewport({ ratio: 0.999, timeout: 2000 });
-        // A mask is paint only. An intersection check cannot tell if it fades the final digits.
-        await expect(strip).toHaveCSS("mask-image", "none");
-      }
-    });
-  }
-
   test("hidden arrows take no room away from the labels", async ({ page }) => {
     await page.goto(LONG_TABS, { waitUntil: "networkidle" });
     const strip = page.getByRole("tablist", { name: "Workspace" });

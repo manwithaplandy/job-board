@@ -1496,12 +1496,17 @@ test.describe("frames under edits and moves (plan Task 4.3)", () => {
       for (let i = 0; i < 2; i++) await frame.locator("#more").click();
       await expect(frame.locator("#count"), `${run.at}: the counter after two clicks`).toHaveText("2");
 
-      // Open both tabs, so the target's panel is mounted (a tab mounts the first time it is shown).
+      // Each tab has an aria-controls target from the start. Its contents
+      // mount only on the first visit and stay mounted across tab switches.
       await tabs.nth(0).click();
       await expect(page.locator(`${targetSel} [data-native-element="notes-1"]`), `${run.at}: the target tab is drawn`).toBeVisible();
       await tabs.nth(1).click();
       await expect(tabs.nth(1), `${run.at}: back on the code view's tab`).toHaveAttribute("aria-selected", "true");
-      await expect(page.locator('[data-tab-id="later"]'), `${run.at}: the third tab was never opened, so its panel is not mounted`).toHaveCount(0);
+      const unopened = page.locator('[data-tab-id="later"][role="tabpanel"]');
+      await expect(unopened, `${run.at}: the unopened tab has a panel`).toHaveCount(1);
+      await expect(tabs.nth(2)).toHaveAttribute("aria-controls", (await unopened.getAttribute("id"))!);
+      await expect(unopened).toBeHidden();
+      await expect(unopened, `${run.at}: the unopened panel has no mounted content`).toBeEmpty();
       expect(loadsBySurface(await harnessLog(page, "loads")), `${run.at}: one load before the move`).toEqual({ [movedId]: 1 });
       const oldIframe = await page.locator(`${sourceSel} iframe`).elementHandle();
 
@@ -1517,7 +1522,8 @@ test.describe("frames under edits and moves (plan Task 4.3)", () => {
       await tabs.nth(0).click();
       const moved = page.frameLocator(`${targetSel} [data-element-id="frame-1"] iframe`);
       await expect(moved.locator("#count"), `${run.at}: the frame in the new panel is a new document (its count starts again)`).toHaveText("0");
-      await expect(page.locator('[data-tab-id="later"]'), `${run.at}: the third tab is still not mounted`).toHaveCount(0);
+      await expect(unopened, `${run.at}: the unopened panel stays empty after the move`).toBeEmpty();
+      await expect(unopened).toBeHidden();
 
       await finishCase(run, 1_000);
       expect(loadsBySurface(run.record.loads), `${run.at}: exactly one more load after the move, none for the frame in the tab never opened`).toEqual({ [movedId]: 2 });

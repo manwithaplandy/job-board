@@ -233,6 +233,17 @@
   .live-doc__comments .astryx-segmented-control-item { padding-inline: var(--spacing-1); }
 }
 
+.live-doc__ask-all {
+  height: auto;
+  min-height: var(--size-element-md);
+  padding-block: var(--spacing-2);
+}
+.live-doc__ask-all > span > span:last-child {
+  white-space: normal;
+  text-wrap: balance;
+  text-align: center;
+}
+
 .live-doc__comments-head {
   display: flex;
   flex-wrap: wrap;

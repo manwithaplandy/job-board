@@ -1019,6 +1019,7 @@ export function LiveDocumentView({
                       variant="secondary"
                       size="sm"
                       width="100%"
+                      className="live-doc__ask-all"
                       label={`Ask assistant to address open comments (${openCount})`}
                       icon={<Icon icon={Sparkles} size="sm" />}
                       isDisabled={agentBusy}
